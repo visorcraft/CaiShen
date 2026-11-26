@@ -11,6 +11,7 @@ export interface NeedsReviewScreenProps {
   data: NeedsReviewDto;
   reportingCurrency: string;
   reportingScale: number;
+  readOnly?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
@@ -21,6 +22,7 @@ export function NeedsReviewScreen({
   data,
   reportingCurrency,
   reportingScale,
+  readOnly = false,
   onDataUpdated,
   onLockedError,
   onSelectRow,
@@ -96,6 +98,9 @@ export function NeedsReviewScreen({
   };
 
   const handleSave = async (row: AccountRowDto, forceClear = false) => {
+    if (readOnly) {
+      return;
+    }
     const raw = forceClear ? "" : (drafts[row.id] ?? "").trim();
     setBusyRowId(row.id);
     setBanner(null);
@@ -144,6 +149,9 @@ export function NeedsReviewScreen({
   };
 
   const handleConfirmUnchanged = async (row: AccountRowDto) => {
+    if (readOnly) {
+      return;
+    }
     setBusyRowId(row.id);
     setBanner(null);
     try {
@@ -264,7 +272,7 @@ export function NeedsReviewScreen({
                       aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
                       placeholder={t("review-balance-placeholder")}
                       value={draftValue}
-                      disabled={isBusy}
+                      disabled={isBusy || readOnly}
                       onChange={(e) => {
                         setDrafts((prev) => ({ ...prev, [row.id]: e.target.value }));
                         if (rowErrors[row.id]) {
@@ -277,7 +285,7 @@ export function NeedsReviewScreen({
                       }}
                       onPaste={(e) => handlePaste(row, e)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
+                        if (e.key === "Enter" && !readOnly) {
                           e.preventDefault();
                           void handleSave(row, false);
                         }
@@ -286,7 +294,7 @@ export function NeedsReviewScreen({
                     <button
                       type="button"
                       className="btn-primary btn-sm"
-                      disabled={isBusy}
+                      disabled={isBusy || readOnly}
                       onClick={() => void handleSave(row, false)}
                     >
                       {t("review-save")}
@@ -294,7 +302,7 @@ export function NeedsReviewScreen({
                     <button
                       type="button"
                       className="btn-sm"
-                      disabled={isBusy}
+                      disabled={isBusy || readOnly}
                       onClick={() => void handleConfirmUnchanged(row)}
                     >
                       {t("review-confirm-unchanged")}
@@ -302,7 +310,7 @@ export function NeedsReviewScreen({
                     <button
                       type="button"
                       className="btn-sm btn-subtle"
-                      disabled={isBusy}
+                      disabled={isBusy || readOnly}
                       onClick={() => void handleSave(row, true)}
                     >
                       {t("review-clear-balance")}

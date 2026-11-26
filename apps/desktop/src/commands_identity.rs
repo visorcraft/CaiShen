@@ -175,6 +175,9 @@ impl DesktopService {
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<IdentityDocumentDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_identity_documents", serde_json::json!({ "person_id": &person_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -187,6 +190,9 @@ impl DesktopService {
         &self,
         req: CreateIdentityDocumentReq,
     ) -> Result<IdentityDocumentDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_identity_document", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -214,6 +220,9 @@ impl DesktopService {
         &self,
         req: UpdateIdentityDocumentReq,
     ) -> Result<IdentityDocumentDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_identity_document", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -241,6 +250,9 @@ impl DesktopService {
     }
 
     pub fn delete_identity_document(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_identity_document", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_identity_document(id).map_err(map_book_error)
@@ -250,6 +262,9 @@ impl DesktopService {
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<CreditScoreDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_credit_scores", serde_json::json!({ "person_id": &person_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_credit_scores(person_id).map_err(map_book_error)?;
@@ -260,6 +275,9 @@ impl DesktopService {
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<CreditScoreDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_latest_credit_scores", serde_json::json!({ "person_id": &person_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -269,6 +287,9 @@ impl DesktopService {
     }
 
     pub fn add_credit_score(&self, req: AddCreditScoreReq) -> Result<CreditScoreDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_credit_score", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let recorded_on = parse_required_date(&req.recorded_on)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -288,6 +309,9 @@ impl DesktopService {
         &self,
         req: UpdateCreditScoreReq,
     ) -> Result<CreditScoreDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_credit_score", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let recorded_on = parse_required_date(&req.recorded_on)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -306,6 +330,9 @@ impl DesktopService {
     }
 
     pub fn delete_credit_score(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_credit_score", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_credit_score(id).map_err(map_book_error)

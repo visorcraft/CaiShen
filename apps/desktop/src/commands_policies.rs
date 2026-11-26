@@ -576,6 +576,9 @@ impl DesktopService {
         &self,
         filter: Option<PolicyVehicleFilterDto>,
     ) -> Result<Vec<PolicyRowDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_policies", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let f = filter.unwrap_or_default();
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -586,6 +589,9 @@ impl DesktopService {
     }
 
     pub fn create_policy(&self, req: CreatePolicyReq) -> Result<PolicyRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_policy", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let cash_value_bucket = match req.cash_value_bucket.as_deref() {
             None | Some("") => None,
             Some(s) => Some(
@@ -630,6 +636,9 @@ impl DesktopService {
     }
 
     pub fn update_policy(&self, req: UpdatePolicyReq) -> Result<PolicyRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_policy", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let cash_value_bucket = Bucket::from_str_name(&req.cash_value_bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -673,6 +682,9 @@ impl DesktopService {
     }
 
     pub fn delete_policy(&self, policy_id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_policy", serde_json::json!({ "policy_id": &policy_id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_policy(policy_id).map_err(map_book_error)
@@ -682,6 +694,9 @@ impl DesktopService {
         &self,
         req: SetPolicyCoveragesReq,
     ) -> Result<Vec<PolicyCoverageDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_policy_coverages", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut inputs = Vec::with_capacity(req.coverages.len());
         for c in req.coverages {
             inputs.push(PolicyCoverageInput {
@@ -706,6 +721,9 @@ impl DesktopService {
         &self,
         req: SetPolicyBeneficiariesReq,
     ) -> Result<Vec<PolicyBeneficiaryDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_policy_beneficiaries", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let inputs = req
             .beneficiaries
             .into_iter()
@@ -726,6 +744,9 @@ impl DesktopService {
         &self,
         req: SavePolicyCashValueReq,
     ) -> Result<SavePolicyCashValueResponseDto, IpcError> {
+        if let Some(res) = self.try_hosted("save_policy_cash_value", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
@@ -754,6 +775,9 @@ impl DesktopService {
         &self,
         filter: Option<PolicyVehicleFilterDto>,
     ) -> Result<Vec<VehicleRowDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_vehicles", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let f = filter.unwrap_or_default();
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -764,6 +788,9 @@ impl DesktopService {
     }
 
     pub fn create_vehicle(&self, req: CreateVehicleReq) -> Result<VehicleRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_vehicle", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let bucket = match req.bucket.as_deref() {
             None | Some("") => None,
             Some(s) => Some(
@@ -793,6 +820,9 @@ impl DesktopService {
     }
 
     pub fn update_vehicle(&self, req: UpdateVehicleReq) -> Result<VehicleRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_vehicle", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let bucket = Bucket::from_str_name(&req.bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -821,6 +851,9 @@ impl DesktopService {
     }
 
     pub fn delete_vehicle(&self, vehicle_id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_vehicle", serde_json::json!({ "vehicle_id": &vehicle_id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_vehicle(vehicle_id).map_err(map_book_error)
@@ -830,6 +863,9 @@ impl DesktopService {
         &self,
         req: AddVehicleOdometerReq,
     ) -> Result<VehicleOdometerDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_vehicle_odometer", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -848,6 +884,9 @@ impl DesktopService {
         &self,
         req: SaveVehicleValueReq,
     ) -> Result<SaveVehicleValueResponseDto, IpcError> {
+        if let Some(res) = self.try_hosted("save_vehicle_value", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
@@ -876,6 +915,9 @@ impl DesktopService {
         &self,
         req: SetVehicleWarrantiesReq,
     ) -> Result<Vec<VehicleWarrantyDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_vehicle_warranties", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut inputs = Vec::with_capacity(req.warranties.len());
         for w in req.warranties {
             inputs.push(VehicleWarrantyInput {

@@ -237,6 +237,9 @@ pub struct LoyaltyTransferResultDto {
 
 impl DesktopService {
     pub fn list_loyalty_programs(&self) -> Result<Vec<LoyaltyProgramDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_loyalty_programs", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_loyalty_programs().map_err(map_book_error)?;
@@ -247,6 +250,9 @@ impl DesktopService {
         &self,
         req: CreateLoyaltyProgramReq,
     ) -> Result<LoyaltyProgramDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_loyalty_program", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let next_expiration_on = parse_optional_date(req.next_expiration_on.as_deref())?;
         let next_expiration_amount =
             parse_optional_minor_str(req.next_expiration_amount.as_deref())?;
@@ -275,6 +281,9 @@ impl DesktopService {
         &self,
         req: UpdateLoyaltyProgramReq,
     ) -> Result<LoyaltyProgramDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_loyalty_program", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let next_expiration_on = parse_optional_date(req.next_expiration_on.as_deref())?;
         let next_expiration_amount =
             parse_optional_minor_str(req.next_expiration_amount.as_deref())?;
@@ -302,6 +311,9 @@ impl DesktopService {
     }
 
     pub fn delete_loyalty_program(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_loyalty_program", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_loyalty_program(id).map_err(map_book_error)
@@ -311,6 +323,9 @@ impl DesktopService {
         &self,
         req: SaveLoyaltyBalanceReq,
     ) -> Result<LoyaltyProgramDto, IpcError> {
+        if let Some(res) = self.try_hosted("save_loyalty_balance", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let balance = parse_optional_minor_str(req.balance.as_deref())?;
         let as_of_opt = parse_optional_date(req.as_of.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -334,6 +349,9 @@ impl DesktopService {
         &self,
         req: RecordLoyaltyActivityReq,
     ) -> Result<LoyaltyProgramDto, IpcError> {
+        if let Some(res) = self.try_hosted("record_loyalty_activity", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let activity_on = parse_required_date(&req.activity_on)?;
         let delta_points = parse_required_i64_str(&req.delta_points)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -355,6 +373,9 @@ impl DesktopService {
         &self,
         req: TransferLoyaltyPointsReq,
     ) -> Result<LoyaltyTransferResultDto, IpcError> {
+        if let Some(res) = self.try_hosted("transfer_loyalty_points", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let activity_on = parse_required_date(&req.activity_on)?;
         let from_points = parse_required_i64_str(&req.from_points)?;
         let to_points = parse_required_i64_str(&req.to_points)?;
@@ -382,6 +403,9 @@ impl DesktopService {
         &self,
         program_id: Option<i64>,
     ) -> Result<Vec<LoyaltyActivityDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_loyalty_activities", serde_json::json!({ "program_id": &program_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book

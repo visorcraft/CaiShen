@@ -1,17 +1,26 @@
 import { useI18n } from "@/i18n/I18nProvider";
 
 export interface LockCurtainProps {
-  reason: "idle" | "manual";
+  reason: "idle" | "manual" | "background";
   idleMinutes: number;
+  isMobile?: boolean;
   onProceedToUnlock: () => void;
 }
 
 export function LockCurtain({
   reason,
   idleMinutes,
+  isMobile = false,
   onProceedToUnlock,
 }: LockCurtainProps) {
   const { t } = useI18n();
+
+  const reasonText =
+    reason === "idle"
+      ? t("lock-curtain-idle-reason", { minutes: idleMinutes })
+      : reason === "background"
+        ? t("lock-curtain-background-reason")
+        : t("lock-curtain-manual-reason");
 
   return (
     <div
@@ -42,12 +51,10 @@ export function LockCurtain({
           {t("lock-curtain-subtitle")}
         </p>
         <p style={{ margin: 0, fontSize: "12px", color: "var(--text-muted)" }}>
-          {reason === "idle"
-            ? t("lock-curtain-idle-reason", { minutes: idleMinutes })
-            : t("lock-curtain-manual-reason")}
+          {reasonText}
         </p>
         <button type="button" className="btn-primary" onClick={onProceedToUnlock}>
-          {t("lock-curtain-unlock-action")}
+          {isMobile ? t("lock-curtain-mobile-unlock-action") : t("lock-curtain-unlock-action")}
         </button>
       </div>
     </div>

@@ -864,6 +864,9 @@ pub struct StatedAnnualIncomeDto {
 
 impl DesktopService {
     pub fn get_budget_view(&self, year: i32, month: u8) -> Result<BudgetViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("get_budget_view", serde_json::json!({ "year": &year, "month": &month })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let view = book.budget_view(year, month).map_err(map_book_error)?;
@@ -874,6 +877,9 @@ impl DesktopService {
         &self,
         req: SetStatedAnnualIncomeReq,
     ) -> Result<StatedAnnualIncomeDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_stated_annual_after_tax_income", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -887,6 +893,9 @@ impl DesktopService {
     }
 
     pub fn create_budget_line(&self, req: CreateBudgetLineReq) -> Result<BudgetLineDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_budget_line", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let due_date = parse_optional_date(req.due_date.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
@@ -922,6 +931,9 @@ impl DesktopService {
     }
 
     pub fn update_budget_line(&self, req: UpdateBudgetLineReq) -> Result<BudgetLineDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_budget_line", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let due_date = parse_optional_date(req.due_date.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
@@ -959,6 +971,9 @@ impl DesktopService {
     }
 
     pub fn delete_budget_line(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_budget_line", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_budget_line(id).map_err(map_book_error)
@@ -968,6 +983,9 @@ impl DesktopService {
         &self,
         req: CopyBudgetLineSourceReq,
     ) -> Result<BudgetLineDto, IpcError> {
+        if let Some(res) = self.try_hosted("copy_budget_line_from_source", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
@@ -977,6 +995,9 @@ impl DesktopService {
     }
 
     pub fn create_employment(&self, req: CreateEmploymentReq) -> Result<EmploymentDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_employment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let hired_on = parse_required_date(&req.hired_on)?;
         let ended_on = parse_optional_date(req.ended_on.as_deref())?;
         let pay_amount = parse_required_minor_str(&req.pay_amount_minor)?;
@@ -1011,6 +1032,9 @@ impl DesktopService {
     }
 
     pub fn update_employment(&self, req: UpdateEmploymentReq) -> Result<EmploymentDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_employment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let hired_on = parse_required_date(&req.hired_on)?;
         let ended_on = parse_optional_date(req.ended_on.as_deref())?;
         let pay_amount = parse_required_minor_str(&req.pay_amount_minor)?;
@@ -1047,6 +1071,9 @@ impl DesktopService {
     }
 
     pub fn delete_employment(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_employment", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_employment(id).map_err(map_book_error)
@@ -1056,6 +1083,9 @@ impl DesktopService {
         &self,
         req: SetPayrollSplitsReq,
     ) -> Result<Vec<PayrollSplitDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_payroll_splits", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut splits = Vec::with_capacity(req.splits.len());
         for s in req.splits {
             splits.push(PayrollSplitInput {
@@ -1073,6 +1103,9 @@ impl DesktopService {
     }
 
     pub fn create_income_line(&self, req: CreateIncomeLineReq) -> Result<IncomeLineDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_income_line", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -1091,6 +1124,9 @@ impl DesktopService {
     }
 
     pub fn update_income_line(&self, req: UpdateIncomeLineReq) -> Result<IncomeLineDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_income_line", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -1111,12 +1147,18 @@ impl DesktopService {
     }
 
     pub fn delete_income_line(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_income_line", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_income_line(id).map_err(map_book_error)
     }
 
     pub fn list_services(&self) -> Result<Vec<ServiceDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_services", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_services().map_err(map_book_error)?;
@@ -1124,6 +1166,9 @@ impl DesktopService {
     }
 
     pub fn create_service(&self, req: CreateServiceReq) -> Result<ServiceDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_service", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let started_on = parse_optional_date(req.started_on.as_deref())?;
         let rate_lock_ends_on = parse_optional_date(req.rate_lock_ends_on.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
@@ -1156,6 +1201,9 @@ impl DesktopService {
     }
 
     pub fn update_service(&self, req: UpdateServiceReq) -> Result<ServiceDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_service", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let started_on = parse_optional_date(req.started_on.as_deref())?;
         let rate_lock_ends_on = parse_optional_date(req.rate_lock_ends_on.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
@@ -1191,6 +1239,9 @@ impl DesktopService {
     }
 
     pub fn delete_service(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_service", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_service(id).map_err(map_book_error)

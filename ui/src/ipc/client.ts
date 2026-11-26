@@ -29,6 +29,7 @@ import type {
   CardsViewDto,
   CashAccountRowDto,
   CashAccountsViewDto,
+  ConnectHostedReq,
   ContributionEntryDto,
   ContributionLimitDto,
   ContributionsOverviewDto,
@@ -60,6 +61,7 @@ import type {
   ExportRegisterCsvDto,
   ExportRegisterCsvReq,
   ExportableRegistersDto,
+  HostedBackupResultDto,
   IdentityDocumentDto,
   IncomeLineDto,
   InvestmentsViewDto,
@@ -356,6 +358,10 @@ export interface CaiShenClient {
   backupBook(destPath: string): Promise<BackupResultDto>;
   listExportableRegisters(): Promise<ExportableRegistersDto>;
   exportRegisterCsv(req: ExportRegisterCsvReq): Promise<ExportRegisterCsvDto>;
+  connectHosted(req: ConnectHostedReq): Promise<BookStatusDto>;
+  unlockFromKeychain(osUnlockConfirmed: boolean): Promise<BookStatusDto>;
+  clearMobileKeychainToken(): Promise<void>;
+  hostedRequestBackup(): Promise<HostedBackupResultDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -572,6 +578,13 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     listExportableRegisters: () =>
       call<ExportableRegistersDto>("list_exportable_registers"),
     exportRegisterCsv: (req) => call<ExportRegisterCsvDto>("export_register_csv", { req }),
+    connectHosted: (req) => call<BookStatusDto>("connect_hosted", { req }),
+    unlockFromKeychain: (osUnlockConfirmed) =>
+      call<BookStatusDto>("unlock_from_keychain", {
+        os_unlock_confirmed: osUnlockConfirmed,
+      }),
+    clearMobileKeychainToken: () => call<void>("clear_mobile_keychain_token"),
+    hostedRequestBackup: () => call<HostedBackupResultDto>("hosted_request_backup"),
   };
 }
 

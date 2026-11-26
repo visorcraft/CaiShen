@@ -20,6 +20,7 @@ import type {
   BackupResultDto,
   BeneficiaryDto,
   BenefitsRecordDto,
+  BookMode,
   BookStatusDto,
   BudgetContributionFactDto,
   BudgetLineDto,
@@ -32,6 +33,7 @@ import type {
   CardsViewDto,
   CashAccountRowDto,
   CashAccountsViewDto,
+  ConnectHostedReq,
   ContributionAccountSummaryDto,
   ContributionEntryDto,
   ContributionLimitDto,
@@ -67,6 +69,7 @@ import type {
   ExportRegisterCsvReq,
   ExportableRegistersDto,
   FooterDto,
+  HostedBackupResultDto,
   HousingFactDto,
   IdentityDocumentDto,
   IncomeLineDto,
@@ -107,6 +110,7 @@ import type {
   SavePropertyValueResponseDto,
   SaveVehicleValueReq,
   SaveVehicleValueResponseDto,
+  SchemaMismatchDto,
   SearchHitDto,
   SecretFieldReq,
   SeedStarterLimitsDto,
@@ -169,6 +173,12 @@ export interface MockBackendOptions {
   today?: string;
   idleMinutes?: number;
   autoClearSupported?: boolean;
+  mode?: BookMode;
+  isMobile?: boolean;
+  hostUrl?: string | null;
+  keychainHasToken?: boolean;
+  disconnected?: boolean;
+  schemaMismatch?: SchemaMismatchDto | null;
   people?: PersonDto[];
   accounts?: AccountRowDto[];
   currencies?: CurrencyDto[];
@@ -251,6 +261,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const idleMinutes = opts.idleMinutes ?? 5;
   let autoClearSupported = opts.autoClearSupported ?? true;
   let forceNextConflict = false;
+  let mode: BookMode = opts.mode ?? (opts.isMobile ? "hosted" : "embedded");
+  const isMobile = Boolean(opts.isMobile);
+  let hostUrl: string | null = opts.hostUrl ?? null;
+  let keychainHasToken = Boolean(opts.keychainHasToken);
+  let disconnected = Boolean(opts.disconnected);
+  let schemaMismatch: SchemaMismatchDto | null = opts.schemaMismatch ?? null;
 
   let settings: DeviceSettingsDto = {
     theme: "system",
@@ -2101,14 +2117,121 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "book_status":
           return {
-            unlocked,
-            path: unlocked ? bookPath : null,
+            unlocked: unlocked && !disconnected,
+            path: unlocked && mode === "embedded" ? bookPath : null,
             time_zone: unlocked ? timeZone : null,
             idle_minutes: idleMinutes,
             reporting_currency: "USD",
             reporting_scale: 2,
             today: unlocked ? today : null,
+            mode,
+            host_url: hostUrl,
+            schema_mismatch: schemaMismatch,
+            disconnected,
+            is_mobile: isMobile,
+            keychain_has_token: keychainHasToken,
           } satisfies BookStatusDto as T;
+
+        case "connect_hosted": {
+          const req = args?.req as ConnectHostedReq;
+          const trimmedUrl = (req.url ?? "").trim();
+          if (!/^https:\/\//i.test(trimmedUrl)) {
+            throw new IpcClientError("insecure_scheme");
+          }
+          if (trimmedUrl.includes("redirect.test")) {
+            throw new IpcClientError("redirect_rejected");
+          }
+          if ((req.trusted_cert_pem ?? "").includes("BAD_CERT")) {
+            throw new IpcClientError("certificate_rejected");
+          }
+          if (req.token === "bad-token") {
+            throw new IpcClientError("unauthorized");
+          }
+          mode = "hosted";
+          hostUrl = trimmedUrl;
+          unlocked = true;
+          disconnected = false;
+          if (isMobile && req.save_to_keychain) {
+            keychainHasToken = true;
+          }
+          return {
+            unlocked: true,
+            path: null,
+            time_zone: timeZone,
+            idle_minutes: idleMinutes,
+            reporting_currency: "USD",
+            reporting_scale: 2,
+            today,
+            mode: "hosted",
+            host_url: hostUrl,
+            schema_mismatch: schemaMismatch,
+            disconnected: false,
+            is_mobile: isMobile,
+            keychain_has_token: keychainHasToken,
+          } satisfies BookStatusDto as T;
+        }
+
+        case "unlock_from_keychain": {
+          const confirmed = Boolean(args?.os_unlock_confirmed);
+          if (!confirmed) {
+            throw new IpcClientError("keychain_unlock_required");
+          }
+          if (!keychainHasToken) {
+            throw new IpcClientError("unauthorized");
+          }
+          if (disconnected) {
+            unlocked = false;
+            return {
+              unlocked: false,
+              path: null,
+              time_zone: null,
+              idle_minutes: idleMinutes,
+              reporting_currency: "USD",
+              reporting_scale: 2,
+              today: null,
+              mode: "hosted",
+              host_url: hostUrl,
+              schema_mismatch: schemaMismatch,
+              disconnected: true,
+              is_mobile: isMobile,
+              keychain_has_token: keychainHasToken,
+            } satisfies BookStatusDto as T;
+          }
+          mode = "hosted";
+          unlocked = true;
+          return {
+            unlocked: true,
+            path: null,
+            time_zone: timeZone,
+            idle_minutes: idleMinutes,
+            reporting_currency: "USD",
+            reporting_scale: 2,
+            today,
+            mode: "hosted",
+            host_url: hostUrl,
+            schema_mismatch: schemaMismatch,
+            disconnected: false,
+            is_mobile: isMobile,
+            keychain_has_token: keychainHasToken,
+          } satisfies BookStatusDto as T;
+        }
+
+        case "clear_mobile_keychain_token": {
+          keychainHasToken = false;
+          unlocked = false;
+          return undefined as T;
+        }
+
+        case "hosted_request_backup": {
+          ensureUnlocked();
+          if (mode !== "hosted") {
+            throw new IpcClientError("hosted_mode_unsupported");
+          }
+          if (schemaMismatch) {
+            throw new IpcClientError("schema_mismatch");
+          }
+          return { backup_completed: true } satisfies HostedBackupResultDto as T;
+        }
 
         case "list_people":
           ensureUnlocked();
@@ -4865,6 +4988,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     },
     setForceNextConflict: (val: boolean) => {
       forceNextConflict = val;
+    },
+    setDisconnected: (val: boolean) => {
+      disconnected = val;
+    },
+    setSchemaMismatch: (val: SchemaMismatchDto | null) => {
+      schemaMismatch = val;
     },
   };
 }

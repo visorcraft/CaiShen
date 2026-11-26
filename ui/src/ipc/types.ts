@@ -65,6 +65,16 @@ export interface OpenBookReq {
   passphrase: string;
 }
 
+export type BookMode = "embedded" | "hosted";
+
+export type UpgradeSide = "client" | "server";
+
+export interface SchemaMismatchDto {
+  client_version: number;
+  book_version: number;
+  upgrade_side: UpgradeSide;
+}
+
 export interface BookStatusDto {
   unlocked: boolean;
   path?: string | null;
@@ -73,6 +83,23 @@ export interface BookStatusDto {
   reporting_currency: string;
   reporting_scale?: number | null;
   today?: string | null;
+  mode?: BookMode;
+  host_url?: string | null;
+  schema_mismatch?: SchemaMismatchDto | null;
+  disconnected?: boolean;
+  is_mobile?: boolean;
+  keychain_has_token?: boolean;
+}
+
+export interface ConnectHostedReq {
+  url: string;
+  token: string;
+  trusted_cert_pem: string;
+  save_to_keychain?: boolean;
+}
+
+export interface HostedBackupResultDto {
+  backup_completed: boolean;
 }
 
 export interface PersonDto {

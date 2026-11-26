@@ -1259,3 +1259,55 @@ bk-reg-quote = อัตราแลกเปลี่ยนและราค�
 bk-reg-snapshot = สแนปช็อตความมั่งคั่งสุทธิ
 bk-reg-tax-installment = งวดภาษีประมาณการ
 bk-reg-tax-payment = ประวัติการชำระภาษี
+
+## Hosted Desktop & Phone Client
+error-insecure-scheme = อนุญาตเฉพาะ URL ที่ขึ้นต้นด้วย https:// เท่านั้น ปฏิเสธ http:// แบบไม่เข้ารหัส
+error-redirect-rejected = ปฏิเสธการเปลี่ยนเส้นทาง (redirect) เพื่อความปลอดภัย กรุณาตรวจสอบ URL https:// ให้ถูกต้อง
+error-certificate-rejected = ใบรับรอง TLS ของเซิร์ฟเวอร์ไม่ตรงกับใบรับรองที่เชื่อถือที่คุณระบุ
+error-unauthorized = โทเคน (Bearer token) ถูกเซิร์ฟเวอร์ปฏิเสธ
+error-disconnected = ไม่สามารถติดต่อเซิร์ฟเวอร์ของครัวเรือนได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่
+error-schema-mismatch = เวอร์ชันโครงสร้างข้อมูลไม่ตรงกันระหว่างแอปนี้กับสมุดบัญชีบนเซิร์ฟเวอร์ ปิดการแก้ไขจนกว่าจะอัปเกรด
+error-keychain-unlock-required = ต้องยืนยันตัวตนผ่านระบบปฏิบัติการก่อนอ่านโทเคนจาก Keychain
+error-hosted-mode-unsupported = การดำเนินการนี้ใช้ได้เฉพาะโหมดสมุดบัญชีในเครื่องเท่านั้น
+
+auth-tab-hosted = เชื่อมต่อเซิร์ฟเวอร์
+auth-hosted-notice = เชื่อมต่อกับเซิร์ฟเวอร์ caishen host ของครัวเรือนผ่าน HTTPS ด้วยโทเคนและใบรับรอง TLS ที่เชื่อถือ ห้ามกรอกวลีรหัสผ่านของสมุดบัญชีที่นี่
+auth-hosted-url = URL ของเซิร์ฟเวอร์ (https://)
+auth-hosted-url-placeholder = https://ledger.home.arpa:8443
+auth-hosted-token = โทเคนยืนยันตัวตน (Bearer token)
+auth-hosted-token-hint = เก็บในหน่วยความจำเท่านั้นบนเดสก์ท็อป หรือเก็บใน Keychain ที่ต้องปลดล็อกด้วยระบบปฏิบัติการบนมือถือ
+auth-hosted-cert-pem = ใบรับรอง TLS ที่เชื่อถือ (PEM)
+auth-hosted-cert-placeholder = -----BEGIN CERTIFICATE-----
+auth-hosted-save-keychain = บันทึกโทเคนใน Keychain ของระบบ (ต้องยืนยันตัวตนทุกครั้งเมื่อเปิดใช้งานใหม่)
+auth-hosted-connect-submit = เชื่อมต่อเซิร์ฟเวอร์
+auth-hosted-connecting = กำลังเชื่อมต่อ…
+auth-mobile-title = เชื่อมต่อเซิร์ฟเวอร์ครัวเรือน
+auth-mobile-keychain-title = มีโทเคนบันทึกไว้ใน Keychain ของระบบ
+auth-mobile-keychain-note = การอ่านโทเคนที่บันทึกไว้ต้องยืนยันตัวตนผ่านระบบปฏิบัติการทุกครั้ง การสลับกลับเข้าแอปจะไม่ปลดล็อกให้อัตโนมัติ
+auth-mobile-os-unlock-submit = ปลดล็อกด้วยการยืนยันตัวตนของระบบ
+auth-mobile-clear-keychain = ลบโทเคนที่บันทึกไว้
+auth-mobile-new-connection = ใช้เซิร์ฟเวอร์หรือโทเคนอื่น
+
+lock-curtain-background-reason = ล็อกอัตโนมัติเมื่อแอปถูกย่อหรือออกจากหน้าจอหลัก
+lock-curtain-mobile-unlock-action = ยืนยันตัวตนเพื่อปลดล็อก
+
+book-status-hosted = เซิร์ฟเวอร์: { $url }
+
+disconnected-title = ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์
+disconnected-subtitle = ไม่สามารถติดต่อเซิร์ฟเวอร์ caishen host ของครัวเรือนได้
+disconnected-detail = ไม่สามารถเปิดดูทะเบียนบัญชีขณะออฟไลน์ได้ และไม่มีสำเนาที่แก้ไขได้เก็บไว้ในอุปกรณ์นี้
+disconnected-host = เซิร์ฟเวอร์: { $url }
+disconnected-retry = ลองเชื่อมต่อใหม่
+disconnected-retrying = กำลังเชื่อมต่อใหม่…
+disconnected-change-host = เปลี่ยนเซิร์ฟเวอร์หรือล็อก
+
+schema-mismatch-banner-client = โครงสร้างข้อมูลไม่ตรงกัน: แอปนี้รองรับ v{ $clientVersion } แต่สมุดบัญชีบนเซิร์ฟเวอร์เป็น v{ $bookVersion } กรุณาอัปเกรดแอปนี้ (ฝั่งไคลเอนต์) ปิดการแก้ไขชั่วคราว
+schema-mismatch-banner-server = โครงสร้างข้อมูลไม่ตรงกัน: แอปนี้รองรับ v{ $clientVersion } แต่สมุดบัญชีบนเซิร์ฟเวอร์เป็น v{ $bookVersion } กรุณาอัปเกรด caishen host (ฝั่งเซิร์ฟเวอร์) ปิดการแก้ไขชั่วคราว
+
+bk-hosted-backup-title = ขอสำรองข้อมูลบนเซิร์ฟเวอร์
+bk-hosted-backup-note = การสำรองข้อมูลจะทำงานบนเซิร์ฟเวอร์ของครัวเรือนไปยังโฟลเดอร์ที่ตั้งค่าไว้ อุปกรณ์นี้จะไม่เลือกตำแหน่งไฟล์ ไม่คัดลอก และไม่ดาวน์โหลดสมุดบัญชี
+bk-hosted-backup-action = ขอสำรองข้อมูลบนเซิร์ฟเวอร์
+bk-hosted-backup-success = สำรองข้อมูลบนเซิร์ฟเวอร์สำเร็จในโฟลเดอร์ที่เซิร์ฟเวอร์กำหนดไว้แล้ว
+bk-hosted-backup-failed = เซิร์ฟเวอร์ไม่สามารถดำเนินการสำรองข้อมูลได้
+
+mobile-nav-label = เมนูนำทาง

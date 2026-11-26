@@ -81,6 +81,8 @@ pub fn is_mutating_rpc(method: &str) -> bool {
         method,
         "get_about_info"
             | "book_status"
+            | "today"
+            | "snapshot_on"
             | "list_people"
             | "list_accounts"
             | "needs_review"
@@ -170,6 +172,29 @@ pub fn dispatch_rpc(
             let book = book_lock.read().expect("book lock poisoned");
             let settings = book.settings().map_err(RpcError::from_book)?;
             to_json(settings)
+        }
+        "today" => {
+            let book = book_lock.read().expect("book lock poisoned");
+            let today = book.today().map_err(RpcError::from_book)?;
+            to_json(today)
+        }
+        "snapshot_on" => {
+            let as_of = match opt_str(&params, "as_of").and_then(Date::parse_iso) {
+                Some(d) => d,
+                None => {
+                    let book = book_lock.read().expect("book lock poisoned");
+                    book.today().map_err(RpcError::from_book)?
+                }
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            to_json(book.snapshot_on(as_of).map_err(RpcError::from_book)?)
+        }
+        "undo_edit" => {
+            let edit: caishen_core::SessionEdit = parse_params(params)?;
+            let session = caishen_core::Session::new();
+            session.note_edit(edit);
+            let mut book = book_lock.write().expect("book lock poisoned");
+            to_json(book.undo_last(&session).map_err(RpcError::from_book)?)
         }
         "list_people" => {
             let book = book_lock.read().expect("book lock poisoned");

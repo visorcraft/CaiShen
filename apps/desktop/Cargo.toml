@@ -4,13 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Tauri 2 desktop shell for Cai Shen (embedded encrypted book)."
+description = "Tauri 2 desktop shell for Cai Shen (embedded encrypted book and hosted mode)."
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 caishen-core = { path = "../../crates/caishen-core", features = ["engine"] }
+caishen-remote = { path = "../../crates/caishen-remote" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 arboard = "3"
@@ -20,4 +21,9 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+caishen-host = { path = "../host" }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

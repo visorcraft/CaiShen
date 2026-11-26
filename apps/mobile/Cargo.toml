@@ -4,7 +4,24 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Mobile shell for Cai Shen (remote HTTPS client only, no embedded engine)."
+description = "Tauri 2 mobile shell for Cai Shen (remote HTTPS client only, no embedded engine)."
+
+[lib]
+name = "caishen_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
+caishen-core = { path = "../../crates/caishen-core", default-features = false }
 caishen-remote = { path = "../../crates/caishen-remote" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"

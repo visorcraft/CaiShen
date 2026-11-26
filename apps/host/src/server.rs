@@ -119,7 +119,9 @@ async fn handle_status(State(state): State<Arc<HostState>>, headers: HeaderMap) 
     let book_lock = Arc::clone(&state.book);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
-        book.settings()
+        let settings = book.settings()?;
+        let today = book.today()?;
+        Ok::<_, caishen_core::BookError>((settings, today))
     })
     .await;
 
@@ -127,13 +129,14 @@ async fn handle_status(State(state): State<Arc<HostState>>, headers: HeaderMap) 
         std::env::var(ENV_PASSPHRASE).is_err() && std::env::var(ENV_TOKEN).is_err();
 
     match res {
-        Ok(Ok(settings)) => (
+        Ok(Ok((settings, today))) => (
             StatusCode::OK,
             Json(json!({
                 "schema_version": SCHEMA_VERSION,
                 "book_status": settings,
                 "about_info": about_info(),
                 "env_secrets_cleared": env_secrets_cleared,
+                "today": today.to_string(),
             })),
         )
             .into_response(),

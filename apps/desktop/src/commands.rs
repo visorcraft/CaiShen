@@ -14,6 +14,9 @@ use caishen_core::{
     Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome,
     UpdateBenefitsRecord, UpdateProperty, Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
 };
+use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
+use caishen_remote::{Certificate, Client, RemoteError, SchemaMismatchInfo, SecretString};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State, WebviewWindow};
@@ -113,6 +116,20 @@ pub struct OpenBookReq {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectHostedReq {
+    pub url: String,
+    pub token: String,
+    pub trusted_cert_pem: String,
+    #[serde(default)]
+    pub save_to_keychain: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedBackupResultDto {
+    pub backup_completed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BookStatusDto {
     pub unlocked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,7 +139,17 @@ pub struct BookStatusDto {
     pub idle_minutes: i64,
     pub reporting_currency: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reporting_scale: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub today: Option<String>,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_mismatch: Option<SchemaMismatchInfo>,
+    pub disconnected: bool,
+    pub is_mobile: bool,
+    pub keychain_has_token: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1332,6 +1359,9 @@ pub fn validate_external_url(url: &str) -> Result<String, IpcError> {
 pub(crate) struct DesktopState {
     pub(crate) book: Option<Book>,
     pub(crate) book_path: Option<PathBuf>,
+    pub(crate) remote: Option<Client>,
+    pub(crate) host_url: Option<String>,
+    pub(crate) disconnected: bool,
     pub(crate) session: Session,
     pub(crate) today_override: Option<Date>,
     pub(crate) dispatched_agenda_keys: std::collections::HashSet<String>,
@@ -1342,10 +1372,20 @@ impl Default for DesktopState {
         Self {
             book: None,
             book_path: None,
+            remote: None,
+            host_url: None,
+            disconnected: false,
             session: Session::new(),
             today_override: None,
             dispatched_agenda_keys: std::collections::HashSet::new(),
         }
+    }
+}
+
+fn map_remote_ipc_error(err: RemoteIpcError) -> IpcError {
+    IpcError {
+        code: err.code,
+        details: err.details,
     }
 }
 
@@ -1436,6 +1476,9 @@ impl DesktopService {
         if let Some(mut old) = guard.book.take() {
             old.lock();
         }
+        guard.remote = None;
+        guard.host_url = None;
+        guard.disconnected = false;
         book.set_today_override(guard.today_override);
         guard.book = Some(book);
         guard.book_path = Some(path);
@@ -1458,6 +1501,9 @@ impl DesktopService {
         if let Some(mut old) = guard.book.take() {
             old.lock();
         }
+        guard.remote = None;
+        guard.host_url = None;
+        guard.disconnected = false;
         book.set_today_override(guard.today_override);
         guard.book = Some(book);
         guard.book_path = Some(path);
@@ -1467,11 +1513,106 @@ impl DesktopService {
         build_status(&guard)
     }
 
+    /// Connects desktop hosted mode to a `caishen host` endpoint without opening any local
+    /// book directory or keeping a second writable copy (`SPEC.md` §5, `PLAN.md` Task 12 Step 3).
+    pub fn connect_hosted(&self, req: ConnectHostedReq) -> Result<BookStatusDto, IpcError> {
+        self.connect_hosted_with_schema_version(req, caishen_core::SCHEMA_VERSION)
+    }
+
+    pub fn connect_hosted_with_schema_version(
+        &self,
+        req: ConnectHostedReq,
+        client_schema_version: i64,
+    ) -> Result<BookStatusDto, IpcError> {
+        let token = SecretString::new(req.token);
+        let cert = Certificate::from_pem(&req.trusted_cert_pem);
+        let res = Client::connect_with_schema_version(&req.url, token, &cert, client_schema_version);
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        if let Some(mut old) = guard.book.take() {
+            old.lock();
+        }
+        guard.book_path = None;
+        guard.session = Session::new();
+        guard.dispatched_agenda_keys.clear();
+
+        match res {
+            Ok(client) => {
+                guard.host_url = Some(client.url().to_string());
+                guard.remote = Some(client);
+                guard.disconnected = false;
+                build_status(&guard)
+            }
+            Err(RemoteError::Disconnected) => {
+                guard.remote = None;
+                guard.host_url = Some(req.url.trim().to_string());
+                guard.disconnected = true;
+                Err(IpcError::new("disconnected"))
+            }
+            Err(err) => {
+                guard.remote = None;
+                guard.disconnected = false;
+                Err(map_remote_ipc_error(map_remote_error(err)))
+            }
+        }
+    }
+
+    pub fn unlock_from_keychain(
+        &self,
+        _os_unlock_confirmed: bool,
+    ) -> Result<BookStatusDto, IpcError> {
+        Err(IpcError::new("hosted_mode_unsupported"))
+    }
+
+    pub fn clear_mobile_keychain_token(&self) -> Result<(), IpcError> {
+        Ok(())
+    }
+
+    pub fn hosted_request_backup(&self) -> Result<HostedBackupResultDto, IpcError> {
+        match self.try_hosted("hosted_request_backup", Value::Null) {
+            Some(res) => res,
+            None => Err(IpcError::new("hosted_mode_unsupported")),
+        }
+    }
+
+    /// Dispatches `command` via the active hosted [`Client`] if the desktop is in hosted mode.
+    /// Returns `None` when in embedded mode so callers proceed to their local `Book` branch.
+    pub(crate) fn try_hosted<T: DeserializeOwned>(
+        &self,
+        command: &str,
+        args: Value,
+    ) -> Option<Result<T, IpcError>> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        if guard.remote.is_none() {
+            if guard.disconnected {
+                return Some(Err(IpcError::new("disconnected")));
+            }
+            return None;
+        }
+        let client = guard.remote.as_ref().expect("remote checked");
+        let res = gateway::dispatch(client, &guard.session, command, args);
+        match res {
+            Ok(val) => Some(serde_json::from_value(val).map_err(|e| {
+                IpcError::with_details("internal", json!({ "detail": format!("hosted dto decode: {e}") }))
+            })),
+            Err(err) => {
+                if err.code == "disconnected" {
+                    guard.remote = None;
+                    guard.disconnected = true;
+                    guard.session = Session::new();
+                }
+                Some(Err(map_remote_ipc_error(err)))
+            }
+        }
+    }
+
     pub fn lock_book(&self) {
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         if let Some(mut book) = guard.book.take() {
             book.lock();
         }
+        guard.remote = None;
+        guard.disconnected = false;
         guard.session = Session::new();
         guard.dispatched_agenda_keys.clear();
     }
@@ -1482,6 +1623,9 @@ impl DesktopService {
     }
 
     pub fn list_people(&self) -> Result<Vec<PersonDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_people", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let people = book.list_people().map_err(map_book_error)?;
@@ -1489,6 +1633,9 @@ impl DesktopService {
     }
 
     pub fn create_person(&self, req: CreatePersonReq) -> Result<PersonDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_person", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let person = book
@@ -1507,6 +1654,9 @@ impl DesktopService {
         &self,
         filter: Option<RegisterFilterDto>,
     ) -> Result<AccountsViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_accounts", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let core_filter = filter.unwrap_or_default().to_core()?;
@@ -1537,6 +1687,9 @@ impl DesktopService {
     }
 
     pub fn create_account(&self, req: CreateAccountReq) -> Result<AccountRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_account", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
 
@@ -1576,6 +1729,9 @@ impl DesktopService {
     }
 
     pub fn needs_review(&self) -> Result<NeedsReviewDto, IpcError> {
+        if let Some(res) = self.try_hosted("needs_review", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let today = book.today().map_err(map_book_error)?;
@@ -1608,6 +1764,9 @@ impl DesktopService {
         input: &str,
         currency_code: &str,
     ) -> Result<String, IpcError> {
+        if let Some(res) = self.try_hosted("parse_money_input", serde_json::json!({ "input": &input, "currency_code": &currency_code })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let scale = if let Some(ref book) = guard.book {
             book.currency_scale(currency_code).map_err(map_book_error)?
@@ -1627,6 +1786,9 @@ impl DesktopService {
     }
 
     pub fn save_balance(&self, req: SaveBalanceReq) -> Result<SaveBalanceResponseDto, IpcError> {
+        if let Some(res) = self.try_hosted("save_balance", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let DesktopState {
             ref mut book,
@@ -1696,6 +1858,9 @@ impl DesktopService {
     }
 
     pub fn undo_last(&self) -> Result<UndoResponseDto, IpcError> {
+        if let Some(res) = self.try_hosted("undo_last", serde_json::Value::Null) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let DesktopState {
             ref mut book,
@@ -1751,6 +1916,9 @@ impl DesktopService {
     }
 
     pub fn search_book(&self, query: &str) -> Result<Vec<SearchHitDto>, IpcError> {
+        if let Some(res) = self.try_hosted("search_book", serde_json::json!({ "query": &query })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let hits = book.search(query).map_err(map_book_error)?;
@@ -1758,6 +1926,9 @@ impl DesktopService {
     }
 
     pub fn reveal_secret(&self, req: RevealSecretReq) -> Result<RevealSecretDto, IpcError> {
+        if let Some(res) = self.try_hosted("reveal_secret", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let value = book
@@ -1818,6 +1989,9 @@ impl DesktopService {
     }
 
     pub fn list_currencies(&self) -> Result<Vec<CurrencyDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_currencies", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let list = book.list_currencies().map_err(map_book_error)?;
@@ -1825,6 +1999,9 @@ impl DesktopService {
     }
 
     pub fn upsert_currency(&self, req: UpsertCurrencyReq) -> Result<CurrencyDto, IpcError> {
+        if let Some(res) = self.try_hosted("upsert_currency", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let rec = book
@@ -1834,6 +2011,9 @@ impl DesktopService {
     }
 
     pub fn list_quotes(&self) -> Result<Vec<QuoteDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_quotes", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let quotes = book.list_quotes().map_err(map_book_error)?;
@@ -1841,6 +2021,9 @@ impl DesktopService {
     }
 
     pub fn add_quote(&self, req: AddQuoteReq) -> Result<QuoteDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_quote", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let numerator = req
             .numerator
             .trim()
@@ -1869,6 +2052,9 @@ impl DesktopService {
     }
 
     pub fn delete_quote(&self, quote_id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_quote", serde_json::json!({ "quote_id": &quote_id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_quote(quote_id).map_err(map_book_error)
@@ -1878,6 +2064,9 @@ impl DesktopService {
         &self,
         filter: Option<RegisterFilterDto>,
     ) -> Result<InvestmentsViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_investments", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let mut core_filter = match filter {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
@@ -1913,6 +2102,9 @@ impl DesktopService {
         &self,
         req: SetReceivableDetailReq,
     ) -> Result<ReceivableDetailDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_receivable_detail", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let detail = book
@@ -1925,6 +2117,9 @@ impl DesktopService {
         &self,
         req: SetExpectedInflowDetailReq,
     ) -> Result<ExpectedInflowUpdateDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_expected_inflow_detail", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let status = ExpectedInflowStatus::from_str_name(&req.status)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
         let received_on = match req.received_on.as_deref() {
@@ -1963,6 +2158,9 @@ impl DesktopService {
         &self,
         account_kind: Option<String>,
     ) -> Result<Vec<AccountSubtypeDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_account_subtypes", serde_json::json!({ "account_kind": &account_kind })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -1975,6 +2173,9 @@ impl DesktopService {
         &self,
         req: AddAccountSubtypeReq,
     ) -> Result<AccountSubtypeDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_account_subtype", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
@@ -1987,6 +2188,9 @@ impl DesktopService {
         &self,
         filter: Option<RegisterFilterDto>,
     ) -> Result<RetirementEducationViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_retirement_and_education", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let mut core_filter = match filter {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
@@ -2028,6 +2232,9 @@ impl DesktopService {
         &self,
         req: SetRetirementEducationDetailReq,
     ) -> Result<RetirementEducationDetailDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_retirement_education_detail", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
@@ -2047,6 +2254,9 @@ impl DesktopService {
         &self,
         req: SetAccountBeneficiariesReq,
     ) -> Result<Vec<BeneficiaryDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_account_beneficiaries", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let input = req
@@ -2067,6 +2277,9 @@ impl DesktopService {
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<BenefitsRecordDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_benefits_records", serde_json::json!({ "person_id": &person_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -2079,6 +2292,9 @@ impl DesktopService {
         &self,
         req: CreateBenefitsRecordReq,
     ) -> Result<BenefitsRecordDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_benefits_record", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
@@ -2097,6 +2313,9 @@ impl DesktopService {
         &self,
         req: UpdateBenefitsRecordReq,
     ) -> Result<BenefitsRecordDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_benefits_record", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
@@ -2114,12 +2333,18 @@ impl DesktopService {
     }
 
     pub fn delete_benefits_record(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_benefits_record", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_benefits_record(id).map_err(map_book_error)
     }
 
     pub fn list_loans(&self, filter: Option<RegisterFilterDto>) -> Result<LoansViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_loans", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let mut core_filter = match filter {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
@@ -2145,6 +2370,9 @@ impl DesktopService {
     }
 
     pub fn set_loan_detail(&self, req: SetLoanDetailReq) -> Result<LoanRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_loan_detail", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let payment_amount = parse_optional_minor_str(req.payment_amount_minor.as_deref())?;
         let original_amount = parse_optional_minor_str(req.original_amount_minor.as_deref())?;
         let payoff_payment_amount =
@@ -2176,6 +2404,9 @@ impl DesktopService {
         &self,
         filter: Option<PropertyFilterDto>,
     ) -> Result<PropertiesViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_properties", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let f = filter.unwrap_or_default();
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -2195,6 +2426,9 @@ impl DesktopService {
     }
 
     pub fn create_property(&self, req: CreatePropertyReq) -> Result<PropertyRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_property", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let bucket = match req.bucket.as_deref() {
             None | Some("") => None,
             Some(s) => Some(
@@ -2239,6 +2473,9 @@ impl DesktopService {
     }
 
     pub fn update_property(&self, req: UpdatePropertyReq) -> Result<PropertyRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_property", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let bucket = Bucket::from_str_name(&req.bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
         let acquired_on = parse_optional_date(req.acquired_on.as_deref())?;
@@ -2284,6 +2521,9 @@ impl DesktopService {
         &self,
         req: SavePropertyValueReq,
     ) -> Result<SavePropertyValueResponseDto, IpcError> {
+        if let Some(res) = self.try_hosted("save_property_value", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
@@ -2315,6 +2555,9 @@ impl DesktopService {
         &self,
         filter: Option<NetWorthFilterDto>,
     ) -> Result<NetWorthOverviewDto, IpcError> {
+        if let Some(res) = self.try_hosted("net_worth_overview", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let f = filter.unwrap_or_default();
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -2374,6 +2617,9 @@ impl DesktopService {
     }
 
     pub fn snapshot_now(&self) -> Result<SnapshotDto, IpcError> {
+        if let Some(res) = self.try_hosted("snapshot_now", serde_json::Value::Null) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let snap = book.snapshot_now().map_err(map_book_error)?;
@@ -2381,12 +2627,18 @@ impl DesktopService {
     }
 
     pub fn delete_snapshot(&self, snapshot_id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_snapshot", serde_json::json!({ "snapshot_id": &snapshot_id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_snapshot(snapshot_id).map_err(map_book_error)
     }
 
     pub fn revise_snapshot(&self, as_of: &str) -> Result<SnapshotDto, IpcError> {
+        if let Some(res) = self.try_hosted("revise_snapshot", serde_json::json!({ "as_of": &as_of })) {
+            return res;
+        }
         let date = Date::parse_iso(as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -2395,6 +2647,9 @@ impl DesktopService {
     }
 
     pub fn set_include_entities(&self, include: bool) -> Result<bool, IpcError> {
+        if let Some(res) = self.try_hosted("set_include_entities", serde_json::json!({ "include": &include })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.set_include_entities(include).map_err(map_book_error)?;
@@ -2418,7 +2673,31 @@ pub(crate) fn parse_optional_date(raw: Option<&str>) -> Result<Option<Date>, Ipc
 }
 
 fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
+    if let Some(ref client) = guard.remote {
+        let cached = client.cached_status();
+        return Ok(BookStatusDto {
+            unlocked: !guard.disconnected,
+            path: None,
+            time_zone: Some(cached.book_status.time_zone.clone()),
+            idle_minutes: cached.book_status.idle_minutes,
+            reporting_currency: cached.book_status.reporting_currency.clone(),
+            reporting_scale: Some(cached.book_status.reporting_scale),
+            today: cached.today.clone(),
+            mode: "hosted".to_string(),
+            host_url: Some(client.url().to_string()),
+            schema_mismatch: client.schema_mismatch(),
+            disconnected: guard.disconnected,
+            is_mobile: false,
+            keychain_has_token: false,
+        });
+    }
+
     let Some(ref book) = guard.book else {
+        let mode = if guard.disconnected || guard.host_url.is_some() {
+            "hosted"
+        } else {
+            "embedded"
+        };
         return Ok(BookStatusDto {
             unlocked: false,
             path: guard
@@ -2428,7 +2707,14 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
             time_zone: None,
             idle_minutes: 5,
             reporting_currency: "USD".to_string(),
+            reporting_scale: Some(2),
             today: None,
+            mode: mode.to_string(),
+            host_url: guard.host_url.clone(),
+            schema_mismatch: None,
+            disconnected: guard.disconnected,
+            is_mobile: false,
+            keychain_has_token: false,
         });
     };
 
@@ -2443,7 +2729,14 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
         time_zone: Some(settings.time_zone),
         idle_minutes: settings.idle_minutes,
         reporting_currency: settings.reporting_currency,
+        reporting_scale: Some(settings.reporting_scale),
         today: Some(today.to_string()),
+        mode: "embedded".to_string(),
+        host_url: None,
+        schema_mismatch: None,
+        disconnected: false,
+        is_mobile: false,
+        keychain_has_token: false,
     })
 }
 
@@ -2489,6 +2782,37 @@ pub fn open_book(
     let status = state.open_book(req)?;
     let _ = window.set_content_protected(false);
     Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn connect_hosted(
+    window: WebviewWindow,
+    state: State<'_, DesktopService>,
+    req: ConnectHostedReq,
+) -> Result<BookStatusDto, IpcError> {
+    let status = state.connect_hosted(req)?;
+    let _ = window.set_content_protected(false);
+    Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn unlock_from_keychain(
+    state: State<'_, DesktopService>,
+    os_unlock_confirmed: bool,
+) -> Result<BookStatusDto, IpcError> {
+    state.unlock_from_keychain(os_unlock_confirmed)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn clear_mobile_keychain_token(state: State<'_, DesktopService>) -> Result<(), IpcError> {
+    state.clear_mobile_keychain_token()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn hosted_request_backup(
+    state: State<'_, DesktopService>,
+) -> Result<HostedBackupResultDto, IpcError> {
+    state.hosted_request_backup()
 }
 
 #[tauri::command(rename_all = "snake_case")]

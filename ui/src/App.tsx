@@ -57,6 +57,7 @@ import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { ContributionsScreen } from "./components/ContributionsScreen";
 import { CustomColumnsModal } from "./components/CustomColumnsModal";
+import { DisconnectedScreen } from "./components/DisconnectedScreen";
 import { IdentityScoresScreen } from "./components/IdentityScoresScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
@@ -223,8 +224,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     unlocked: false,
     idle_minutes: 5,
     reporting_currency: "USD",
+    mode: "embedded",
+    is_mobile: false,
+    disconnected: false,
+    keychain_has_token: false,
   });
   const [lastPath, setLastPath] = useState<string | null>(null);
+  const [lastHostUrl, setLastHostUrl] = useState<string | null>(null);
   const [screen, setScreen] = useState<ActiveScreen>("needs-review");
   const [registerTab, setRegisterTab] = useState<RegisterTabId>("all");
   const [filter, setFilter] = useState<RegisterFilterDto>({
@@ -327,7 +333,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [customColumnsOpen, setCustomColumnsOpen] = useState(false);
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
-  const [lockCurtain, setLockCurtain] = useState<{ reason: "idle" | "manual" } | null>(null);
+  const [lockCurtain, setLockCurtain] = useState<{
+    reason: "idle" | "manual" | "background";
+  } | null>(null);
   const [lockEpoch, setLockEpoch] = useState(0);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
@@ -421,7 +429,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   }, []);
 
   const performLock = useCallback(
-    async (reason: "idle" | "manual") => {
+    async (reason: "idle" | "manual" | "background") => {
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
@@ -435,8 +443,23 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setBookStatus((prev) => ({
         ...prev,
         unlocked: false,
+        disconnected: false,
       }));
       setLockCurtain({ reason });
+      // Refresh keychain status metadata while staying locked.
+      try {
+        const fresh = await client.bookStatus();
+        setBookStatus((prev) => ({
+          ...prev,
+          unlocked: false,
+          disconnected: false,
+          is_mobile: fresh.is_mobile ?? prev.is_mobile,
+          keychain_has_token: fresh.keychain_has_token ?? prev.keychain_has_token,
+          host_url: fresh.host_url ?? prev.host_url,
+        }));
+      } catch {
+        // Keep locked state on error.
+      }
     },
     [client, purgeBookMemory],
   );
@@ -514,7 +537,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listAttachmentsMeta("account"),
         client.listExportableRegisters(),
       ]);
-      if (!status.unlocked) {
+      if (!status.unlocked || status.disconnected) {
         purgeBookMemory();
         setBookStatus(status);
         return;
@@ -522,6 +545,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setBookStatus(status);
       if (status.path) {
         setLastPath(status.path);
+      }
+      if (status.host_url) {
+        setLastHostUrl(status.host_url);
       }
       setPeople(peopleList);
       setReviewData(review);
@@ -561,6 +587,15 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         handleLockedError();
         return;
       }
+      if (ipcErr.code === "disconnected") {
+        purgeBookMemory();
+        setBookStatus((prev) => ({
+          ...prev,
+          unlocked: false,
+          disconnected: true,
+        }));
+        return;
+      }
       setGlobalError(formatError(ipcErr.code));
     }
   }, [
@@ -587,6 +622,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         setBookStatus(status);
         if (status.path) {
           setLastPath(status.path);
+        }
+        if (status.host_url) {
+          setLastHostUrl(status.host_url);
         }
       })
       .catch(() => {
@@ -639,6 +677,28 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       }
     };
   }, [bookStatus.unlocked, bookStatus.idle_minutes, performLock]);
+
+  // Mobile background/app-switcher lock (`SPEC.md` sec 5, `PLAN.md` Task 12 Step 4):
+  // leaving the foreground immediately locks, wipes secrets/token, and masks the window.
+  useEffect(() => {
+    if (!bookStatus.unlocked || !bookStatus.is_mobile) {
+      return;
+    }
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        void performLock("background");
+      }
+    };
+    const handlePageHide = () => {
+      void performLock("background");
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [bookStatus.unlocked, bookStatus.is_mobile, performLock]);
 
   const reportingCurrency = bookStatus.reporting_currency || "USD";
   const reportingScale =
@@ -695,13 +755,76 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     }
   };
 
+  const isMobile = Boolean(bookStatus.is_mobile);
+  const bookMode = bookStatus.mode ?? (isMobile ? "hosted" : "embedded");
+  const schemaMismatch = bookStatus.schema_mismatch ?? null;
+  const isReadOnlyMismatch = schemaMismatch !== null;
+
+  const handleRetryDisconnected = useCallback(async () => {
+    try {
+      const status = await client.bookStatus();
+      setBookStatus(status);
+      if (status.host_url) {
+        setLastHostUrl(status.host_url);
+      }
+      if (status.unlocked && !status.disconnected) {
+        await refreshBookData();
+      }
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "disconnected") {
+        setBookStatus((prev) => ({ ...prev, unlocked: false, disconnected: true }));
+      }
+    }
+  }, [client, refreshBookData]);
+
   if (lockCurtain) {
     return (
       <LockCurtain
         reason={lockCurtain.reason}
         idleMinutes={bookStatus.idle_minutes || 5}
+        isMobile={isMobile}
         onProceedToUnlock={() => setLockCurtain(null)}
       />
+    );
+  }
+
+  if (bookStatus.disconnected) {
+    return (
+      <>
+        <DisconnectedScreen
+          hostUrl={bookStatus.host_url ?? lastHostUrl}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenAbout={() => setAboutOpen(true)}
+          onRetry={handleRetryDisconnected}
+          onChangeHost={async () => {
+            try {
+              await client.lockBook();
+            } catch {
+              // Proceed to unlock/connect screen cleanly.
+            }
+            purgeBookMemory();
+            setBookStatus((prev) => ({
+              ...prev,
+              unlocked: false,
+              disconnected: false,
+            }));
+          }}
+        />
+        <SettingsModal
+          open={settingsOpen}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+        <AboutModal
+          open={aboutOpen}
+          client={client}
+          onClose={() => setAboutOpen(false)}
+        />
+      </>
     );
   }
 
@@ -711,14 +834,23 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         <UnlockScreen
           client={client}
           initialPath={lastPath}
+          initialHostUrl={bookStatus.host_url ?? lastHostUrl}
+          isMobile={isMobile}
+          keychainHasToken={Boolean(bookStatus.keychain_has_token)}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenAbout={() => setAboutOpen(true)}
+          onKeychainCleared={() => {
+            setBookStatus((prev) => ({ ...prev, keychain_has_token: false }));
+          }}
           onUnlocked={(status) => {
             setBookStatus(status);
             if (status.path) {
               setLastPath(status.path);
+            }
+            if (status.host_url) {
+              setLastHostUrl(status.host_url);
             }
             setScreen("needs-review");
           }}
@@ -739,7 +871,11 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${isMobile ? "app-shell--mobile" : ""}`}
+      data-mode={bookMode}
+      data-mobile={isMobile ? "true" : "false"}
+    >
       <aside className="sidebar">
         <div className="brand-block">
           <h1 className="brand-title">{t("app-name")}</h1>
@@ -904,20 +1040,32 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         </nav>
 
         <div className="sidebar-section">
-          <button type="button" onClick={() => setAddPersonOpen(true)}>
+          <button
+            type="button"
+            disabled={isReadOnlyMismatch}
+            onClick={() => setAddPersonOpen(true)}
+          >
             {t("nav-add-person")}
           </button>
-          <button type="button" onClick={() => setAddAccountOpen(true)}>
+          <button
+            type="button"
+            disabled={isReadOnlyMismatch}
+            onClick={() => setAddAccountOpen(true)}
+          >
             {t("nav-add-account")}
           </button>
         </div>
 
         <div className="sidebar-section">
-          {bookStatus.path && (
+          {bookMode === "hosted" && bookStatus.host_url ? (
+            <div className="sidebar-meta" data-testid="book-status-hosted">
+              {t("book-status-hosted", { url: bookStatus.host_url })}
+            </div>
+          ) : bookStatus.path ? (
             <div className="sidebar-meta">
               {t("book-status-unlocked", { path: bookStatus.path })}
             </div>
-          )}
+          ) : null}
           {today && bookStatus.time_zone && (
             <div className="sidebar-meta">
               {t("book-status-today", {
@@ -971,6 +1119,26 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         </header>
 
         <main className="content-area">
+          {schemaMismatch && (
+            <div
+              className="banner banner--error"
+              role="alert"
+              data-testid="schema-mismatch-banner"
+            >
+              <span>
+                {schemaMismatch.upgrade_side === "client"
+                  ? t("schema-mismatch-banner-client", {
+                      clientVersion: schemaMismatch.client_version,
+                      bookVersion: schemaMismatch.book_version,
+                    })
+                  : t("schema-mismatch-banner-server", {
+                      clientVersion: schemaMismatch.client_version,
+                      bookVersion: schemaMismatch.book_version,
+                    })}
+              </span>
+            </div>
+          )}
+
           {globalError && (
             <div className="banner banner--error" role="alert">
               <span>{globalError}</span>
@@ -990,6 +1158,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               data={reviewData}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
+              readOnly={isReadOnlyMismatch}
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
@@ -1163,6 +1332,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <BackupExportScreen
               client={client}
               exportable={exportableRegisters}
+              mode={bookMode}
+              readOnly={isReadOnlyMismatch}
               lockEpoch={lockEpoch}
               onLockedError={handleLockedError}
             />
@@ -1188,6 +1359,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               customColumnDefs={customColumnDefs}
               customColumnValues={customColumnValues}
               attachmentsMeta={accountAttachmentsMeta}
+              readOnly={isReadOnlyMismatch}
+              isMobile={isMobile}
               onOpenCustomColumns={() => setCustomColumnsOpen(true)}
               onOpenAttachments={(row) =>
                 setAttachmentTarget({

@@ -249,6 +249,9 @@ impl DesktopService {
         as_of: Option<String>,
         person_id: Option<i64>,
     ) -> Result<AgendaViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("get_agenda", serde_json::json!({ "as_of": &as_of, "person_id": &person_id })) {
+            return res;
+        }
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -265,6 +268,9 @@ impl DesktopService {
     }
 
     pub fn get_agenda_settings(&self) -> Result<AgendaSettingsDto, IpcError> {
+        if let Some(res) = self.try_hosted("get_agenda_settings", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let settings = book.agenda_settings().map_err(map_book_error)?;
@@ -275,6 +281,9 @@ impl DesktopService {
         &self,
         req: UpdateAgendaSettingsReq,
     ) -> Result<AgendaSettingsDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_agenda_settings", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -304,6 +313,9 @@ impl DesktopService {
         &self,
         as_of: Option<String>,
     ) -> Result<NotificationSyncDto, IpcError> {
+        if let Some(res) = self.try_hosted("sync_agenda_notifications", serde_json::json!({ "as_of": &as_of })) {
+            return res;
+        }
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;

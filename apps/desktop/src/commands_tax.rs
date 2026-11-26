@@ -322,6 +322,9 @@ pub struct UpdatePinnedLinkReq {
 
 impl DesktopService {
     pub fn list_tax_years(&self) -> Result<Vec<TaxYearDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_tax_years", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_tax_years().map_err(map_book_error)?;
@@ -329,6 +332,9 @@ impl DesktopService {
     }
 
     pub fn get_tax_year(&self, id: i64) -> Result<TaxYearDto, IpcError> {
+        if let Some(res) = self.try_hosted("get_tax_year", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let row = book.get_tax_year(id).map_err(map_book_error)?;
@@ -336,6 +342,9 @@ impl DesktopService {
     }
 
     pub fn create_tax_year(&self, req: CreateTaxYearReq) -> Result<TaxYearDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_tax_year", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
@@ -351,6 +360,9 @@ impl DesktopService {
     }
 
     pub fn delete_tax_year(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_tax_year", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_tax_year(id).map_err(map_book_error)
@@ -360,6 +372,9 @@ impl DesktopService {
         &self,
         req: AddTaxInstallmentReq,
     ) -> Result<TaxInstallmentDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_tax_installment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let due_date = parse_required_date(&req.due_date)?;
         let amount_due = parse_optional_minor_str(req.amount_due_minor.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -380,6 +395,9 @@ impl DesktopService {
         &self,
         req: UpdateTaxInstallmentReq,
     ) -> Result<TaxInstallmentDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_tax_installment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let due_date = parse_required_date(&req.due_date)?;
         let amount_due = parse_optional_minor_str(req.amount_due_minor.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -398,12 +416,18 @@ impl DesktopService {
     }
 
     pub fn delete_tax_installment(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_tax_installment", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_tax_installment(id).map_err(map_book_error)
     }
 
     pub fn add_tax_payment(&self, req: AddTaxPaymentReq) -> Result<TaxPaymentDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_tax_payment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let paid_on = parse_required_date(&req.paid_on)?;
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let processor_fee =
@@ -429,6 +453,9 @@ impl DesktopService {
     }
 
     pub fn update_tax_payment(&self, req: UpdateTaxPaymentReq) -> Result<TaxPaymentDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_tax_payment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let paid_on = parse_required_date(&req.paid_on)?;
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let processor_fee =
@@ -457,6 +484,9 @@ impl DesktopService {
     }
 
     pub fn delete_tax_payment(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_tax_payment", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_tax_payment(id).map_err(map_book_error)
@@ -466,6 +496,9 @@ impl DesktopService {
         &self,
         tax_year_id: Option<i64>,
     ) -> Result<Vec<PinnedLinkDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_pinned_links", serde_json::json!({ "tax_year_id": &tax_year_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_pinned_links(tax_year_id).map_err(map_book_error)?;
@@ -473,6 +506,9 @@ impl DesktopService {
     }
 
     pub fn create_pinned_link(&self, req: CreatePinnedLinkReq) -> Result<PinnedLinkDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_pinned_link", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -488,6 +524,9 @@ impl DesktopService {
     }
 
     pub fn update_pinned_link(&self, req: UpdatePinnedLinkReq) -> Result<PinnedLinkDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_pinned_link", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -505,6 +544,9 @@ impl DesktopService {
     }
 
     pub fn delete_pinned_link(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_pinned_link", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_pinned_link(id).map_err(map_book_error)

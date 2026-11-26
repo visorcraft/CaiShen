@@ -1,0 +1,1854 @@
+use caishen_core::{
+    about_info, parse_minor_units, AccountRow, AccountSubtypeRecord, BalanceEdit,
+    BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, BookError, Bucket, CardAuthorizedUserRecord,
+    CardExtrasInput, CardPriorProductInput, CardPriorProductRecord, CardRewardRuleInput,
+    CardRewardRuleRecord, CardRow, CashAccountRow, CashExtrasInput, CurrencyRecord, Date,
+    ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth,
+    LoanDetailInput, LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewPolicy,
+    NewProperty, NewQuote, NewVehicle, PassphraseReject, PersonRecord, PolicyBeneficiaryInput,
+    PolicyBeneficiaryRecord, PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord,
+    PolicyRow, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry, ReceivableDetail,
+    RegisterFilter, RetirementEducationDetailInput, RetirementEducationDetailRecord,
+    RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit, Session, SessionEdit,
+    SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome, UpdateBenefitsRecord,
+    UpdatePolicy, UpdateProperty, UpdateVehicle, Uuid, VehicleOdometerInput, VehicleOdometerRecord,
+    VehicleRow, VehicleValueEdit, VehicleWarrantyInput, VehicleWarrantyRecord, INVESTMENT_KINDS,
+    RETIREMENT_EDUCATION_KINDS,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{Client, RemoteError};
+
+/// Structured IPC error payload identical to the desktop & mobile frontend contract (`#144`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteIpcError {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+}
+
+impl RemoteIpcError {
+    pub fn new(code: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            details: None,
+        }
+    }
+
+    pub fn with_details(code: impl Into<String>, details: Value) -> Self {
+        Self {
+            code: code.into(),
+            details: Some(details),
+        }
+    }
+}
+
+pub fn map_book_error(err: BookError) -> RemoteIpcError {
+    match err {
+        BookError::Passphrase(PassphraseReject::Empty) => RemoteIpcError::new("empty"),
+        BookError::Passphrase(PassphraseReject::TooShort) => RemoteIpcError::new("too_short"),
+        BookError::Passphrase(PassphraseReject::Mismatch) => RemoteIpcError::new("mismatch"),
+        BookError::LossNotAcknowledged => RemoteIpcError::new("loss_not_acknowledged"),
+        BookError::WrongPassphrase => RemoteIpcError::new("wrong_passphrase"),
+        BookError::Locked => RemoteIpcError::new("locked"),
+        BookError::BookBusy => RemoteIpcError::new("book_busy"),
+        BookError::Conflict => RemoteIpcError::new("conflict"),
+        BookError::PersonInUse => RemoteIpcError::new("person_in_use"),
+        BookError::SecretFieldNotFilterable => RemoteIpcError::new("secret_field_not_filterable"),
+        BookError::InvalidConstraint(kind) => {
+            RemoteIpcError::with_details("invalid_constraint", json!({ "kind": format!("{kind:?}") }))
+        }
+        BookError::Migration(detail) => {
+            RemoteIpcError::with_details("migration", json!({ "detail": detail }))
+        }
+        BookError::Money(MoneyError::Overflow) => RemoteIpcError::new("money_overflow"),
+        BookError::Money(MoneyError::BadRatio) => RemoteIpcError::new("bad_ratio"),
+        BookError::ImportBlockedUnclassified => RemoteIpcError::new("import_blocked_unclassified"),
+        BookError::ImportBlockedConflict => RemoteIpcError::new("import_blocked_conflict"),
+        BookError::ImportAlreadyPopulated => RemoteIpcError::new("import_already_populated"),
+        BookError::ImportParse(detail) => {
+            RemoteIpcError::with_details("import_parse", json!({ "detail": detail }))
+        }
+        BookError::Other(detail) => {
+            if detail == "secrets_export_confirmation_required" {
+                RemoteIpcError::new("secrets_export_confirmation_required")
+            } else if detail.contains("not found") {
+                RemoteIpcError::with_details("not_found", json!({ "detail": detail }))
+            } else {
+                RemoteIpcError::with_details("internal", json!({ "detail": detail }))
+            }
+        }
+    }
+}
+
+pub fn map_remote_error(err: RemoteError) -> RemoteIpcError {
+    match err {
+        RemoteError::InsecureScheme => RemoteIpcError::new("insecure_scheme"),
+        RemoteError::RedirectRefused => RemoteIpcError::new("redirect_rejected"),
+        RemoteError::UntrustedCertificate => RemoteIpcError::new("certificate_rejected"),
+        RemoteError::Unauthorized => RemoteIpcError::new("unauthorized"),
+        RemoteError::Disconnected => RemoteIpcError::new("disconnected"),
+        RemoteError::SchemaMismatch {
+            client_version,
+            book_version,
+            upgrade_side,
+        } => RemoteIpcError::with_details(
+            "schema_mismatch",
+            json!({
+                "client_version": client_version,
+                "book_version": book_version,
+                "upgrade_side": upgrade_side,
+            }),
+        ),
+        RemoteError::Book(book_err) => map_book_error(book_err),
+        RemoteError::Transport(detail) => {
+            RemoteIpcError::with_details("internal", json!({ "detail": detail }))
+        }
+    }
+}
+
+pub(crate) fn staleness_str(s: Staleness) -> &'static str {
+    match s {
+        Staleness::Unknown => "unknown",
+        Staleness::Fresh => "fresh",
+        Staleness::Aging => "aging",
+        Staleness::Stale => "stale",
+    }
+}
+
+pub(crate) fn opt_date_str(d: Option<Date>) -> Option<String> {
+    d.map(|v| v.to_string())
+}
+
+pub(crate) fn opt_minor_str(v: Option<i64>) -> Option<String> {
+    v.map(|n| n.to_string())
+}
+
+pub(crate) fn parse_opt_minor(v: &Value, key: &str) -> Result<Option<i64>, RemoteIpcError> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| RemoteIpcError::new("invalid_money")),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                Ok(None)
+            } else {
+                t.parse::<i64>()
+                    .map(Some)
+                    .map_err(|_| RemoteIpcError::new("invalid_money"))
+            }
+        }
+        _ => Err(RemoteIpcError::new("invalid_money")),
+    }
+}
+
+pub(crate) fn parse_req_minor(v: &Value, key: &str) -> Result<i64, RemoteIpcError> {
+    parse_opt_minor(v, key)?.ok_or_else(|| RemoteIpcError::new("invalid_money"))
+}
+
+pub(crate) fn parse_opt_date(v: &Value, key: &str) -> Result<Option<Date>, RemoteIpcError> {
+    match v.get(key).and_then(Value::as_str).map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(s) => Date::parse_iso(s)
+            .map(Some)
+            .ok_or_else(|| RemoteIpcError::new("invalid_date")),
+    }
+}
+
+pub(crate) fn parse_req_date(v: &Value, key: &str) -> Result<Date, RemoteIpcError> {
+    parse_opt_date(v, key)?.ok_or_else(|| RemoteIpcError::new("invalid_date"))
+}
+
+pub(crate) fn opt_str(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(ToOwned::to_owned)
+}
+
+pub(crate) fn req_str(v: &Value, key: &str) -> Result<String, RemoteIpcError> {
+    opt_str(v, key).ok_or_else(|| RemoteIpcError::new("invalid_constraint"))
+}
+
+pub(crate) fn opt_i64(v: &Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(Value::as_i64)
+}
+
+pub(crate) fn req_i64(v: &Value, key: &str) -> Result<i64, RemoteIpcError> {
+    opt_i64(v, key).ok_or_else(|| RemoteIpcError::new("invalid_constraint"))
+}
+
+pub(crate) fn opt_bool(v: &Value, key: &str) -> Option<bool> {
+    v.get(key).and_then(Value::as_bool)
+}
+
+pub(crate) fn opt_vec_i64(v: &Value, key: &str) -> Vec<i64> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn parse_opt_bucket(v: &Value, key: &str) -> Result<Option<Bucket>, RemoteIpcError> {
+    match v.get(key).and_then(Value::as_str).map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(s) => Bucket::from_str_name(s)
+            .map(Some)
+            .ok_or_else(|| RemoteIpcError::new("invalid_constraint")),
+    }
+}
+
+pub(crate) fn parse_req_bucket(v: &Value, key: &str) -> Result<Bucket, RemoteIpcError> {
+    parse_opt_bucket(v, key)?.ok_or_else(|| RemoteIpcError::new("invalid_constraint"))
+}
+
+pub(crate) fn parse_filter_dto(v: &Value) -> Result<RegisterFilter, RemoteIpcError> {
+    if v.is_null() {
+        return Ok(RegisterFilter::default());
+    }
+    let bucket = parse_opt_bucket(v, "bucket")?;
+    let as_of = parse_opt_date(v, "as_of")?;
+    let kinds = v.get("kinds").and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect()
+    });
+    Ok(RegisterFilter {
+        person_id: opt_i64(v, "person_id"),
+        include_closed: opt_bool(v, "include_closed").unwrap_or(false),
+        include_entities: opt_bool(v, "include_entities"),
+        kinds,
+        bucket,
+        as_of,
+        filter_field: opt_str(v, "filter_field"),
+        filter_value: opt_str(v, "filter_value"),
+        sort_by: opt_str(v, "sort_by"),
+        sort_dir: if opt_bool(v, "sort_desc").unwrap_or(false) {
+            SortDirection::Desc
+        } else {
+            SortDirection::Asc
+        },
+    })
+}
+
+pub(crate) fn person_dto(p: PersonRecord) -> Value {
+    json!({
+        "id": p.id,
+        "legal_name": p.legal_name,
+        "preferred_name": p.preferred_name,
+        "kind": p.kind,
+        "color": p.color.unwrap_or_default(),
+        "relationship": p.relationship,
+        "archived": p.archived,
+    })
+}
+
+pub(crate) fn account_row_dto(a: AccountRow) -> Value {
+    let utilization = a.utilization();
+    let owner_names: Vec<String> = a.owners.iter().map(|o| o.preferred_name.clone()).collect();
+    let primary_owner_color = a.owners.first().and_then(|o| o.color.clone());
+    json!({
+        "id": a.id,
+        "name": a.name,
+        "kind": a.kind,
+        "subtype": a.subtype,
+        "currency": a.currency,
+        "currency_scale": a.currency_scale,
+        "bucket": a.bucket.as_str(),
+        "business": a.business,
+        "counts_toward_net_worth": a.counts_toward_net_worth,
+        "opened_on": opt_date_str(a.opened_on),
+        "closed_on": opt_date_str(a.closed_on),
+        "last_checked": opt_date_str(a.last_checked),
+        "balance_minor": opt_minor_str(a.balance_minor),
+        "converted_balance_minor": opt_minor_str(a.converted_balance_minor),
+        "staleness": staleness_str(a.staleness),
+        "version": a.version,
+        "last4": a.last4,
+        "credit_limit_minor": opt_minor_str(a.credit_limit),
+        "pending_amount_minor": opt_minor_str(a.pending_amount),
+        "annual_fee_minor": opt_minor_str(a.annual_fee),
+        "utilization": utilization,
+        "due_day": a.due_day,
+        "statement_close_day": a.statement_close_day,
+        "login_id": a.login_id,
+        "login_url": a.login_url,
+        "login_username": a.login_username,
+        "notes": a.notes,
+        "has_secret_note": a.has_secret_note,
+        "owner_ids": a.owner_ids,
+        "owner_names": owner_names,
+        "primary_owner_color": primary_owner_color,
+        "is_joint": a.is_joint,
+    })
+}
+
+pub(crate) fn footer_dto(f: Footer) -> Value {
+    json!({
+        "visible_total_minor": f.visible_total_minor.to_string(),
+        "person_share_minor": opt_minor_str(f.person_share_minor),
+        "household_total_minor": f.household_total_minor.to_string(),
+        "visible_excluded_count": f.visible_excluded_count,
+        "household_excluded_count": f.household_excluded_count,
+        "credit_limit_total_minor": f.credit_limit_total_minor.to_string(),
+        "pending_total_minor": f.pending_total_minor.to_string(),
+        "annual_fee_total_minor": f.annual_fee_total_minor.to_string(),
+    })
+}
+
+pub(crate) fn snapshot_dto(s: SnapshotDetail) -> Value {
+    let origin = match s.origin {
+        SnapshotOrigin::Computed => "computed",
+        SnapshotOrigin::Imported => "imported",
+    };
+    let buckets: Vec<Value> = s
+        .buckets
+        .into_iter()
+        .map(|(bucket, amount)| json!({ "bucket": bucket, "total_minor": amount.to_string() }))
+        .collect();
+    let gaps: Vec<Value> = s
+        .gaps
+        .into_iter()
+        .map(|g| {
+            json!({
+                "account_id": g.account_id,
+                "property_id": g.property_id,
+                "reason": g.reason,
+            })
+        })
+        .collect();
+    json!({
+        "id": s.id,
+        "as_of": s.as_of.to_string(),
+        "origin": origin,
+        "revised": s.revised,
+        "include_entities": s.include_entities,
+        "unallocated_minor": s.unallocated.to_string(),
+        "buckets": buckets,
+        "total_minor": s.total_minor.to_string(),
+        "gaps": gaps,
+    })
+}
+
+fn live_net_worth_dto(l: LiveNetWorth) -> Value {
+    let buckets: Vec<Value> = l
+        .buckets
+        .into_iter()
+        .map(|(bucket, amount)| json!({ "bucket": bucket, "total_minor": amount.to_string() }))
+        .collect();
+    let gaps: Vec<Value> = l
+        .gaps
+        .into_iter()
+        .map(|g| {
+            json!({
+                "account_id": g.account_id,
+                "property_id": g.property_id,
+                "reason": g.reason,
+            })
+        })
+        .collect();
+    json!({
+        "as_of": l.as_of.to_string(),
+        "person_id": l.person_id,
+        "include_entities": l.include_entities,
+        "buckets": buckets,
+        "total_minor": l.total_minor.to_string(),
+        "gaps": gaps,
+    })
+}
+
+fn quote_dto(q: QuoteEntry) -> Value {
+    json!({
+        "id": q.id,
+        "base_code": q.base_code,
+        "quote_currency": q.quote_currency,
+        "numerator": q.numerator.to_string(),
+        "denominator": q.denominator.to_string(),
+        "as_of": q.as_of.to_string(),
+    })
+}
+
+fn investment_row_dto(r: InvestmentRow) -> Value {
+    let inflow_status = r.inflow_status.map(|s| match s {
+        ExpectedInflowStatus::Open => "open",
+        ExpectedInflowStatus::Received => "received",
+    });
+    json!({
+        "account": account_row_dto(r.account),
+        "counterparty_name": r.counterparty_name,
+        "inflow_reason": r.inflow_reason,
+        "inflow_tax_year": r.inflow_tax_year,
+        "inflow_status": inflow_status,
+        "inflow_received_on": opt_date_str(r.inflow_received_on),
+        "missing_quote": r.missing_quote,
+    })
+}
+
+fn beneficiary_dto(b: BeneficiaryRecord) -> Value {
+    json!({
+        "id": b.id,
+        "account_id": b.account_id,
+        "person_id": b.person_id,
+        "person_name": b.person_name,
+        "percent_bps": b.percent_bps,
+    })
+}
+
+fn ret_ed_row_dto(r: RetirementEducationRow) -> Value {
+    json!({
+        "account": account_row_dto(r.account),
+        "subtype_id": r.subtype_id,
+        "subtype_label": r.subtype_label,
+        "has_account_number": r.has_account_number,
+        "custodian_person_id": r.custodian_person_id,
+        "custodian_name": r.custodian_name,
+        "accepts_employer_contributions": r.accepts_employer_contributions,
+        "beneficiaries": r.beneficiaries.into_iter().map(beneficiary_dto).collect::<Vec<_>>(),
+        "ytd_employee_contributions_minor": r.ytd_employee_contributions_minor.to_string(),
+        "shared_owner_room_minor": opt_minor_str(r.shared_owner_room_minor),
+    })
+}
+
+fn loan_row_dto(r: LoanRow) -> Value {
+    json!({
+        "account": account_row_dto(r.account),
+        "interest_rate_bps": r.interest_rate_bps,
+        "payment_amount_minor": opt_minor_str(r.payment_amount),
+        "payment_cadence": r.payment_cadence,
+        "next_due_on": opt_date_str(r.next_due_on),
+        "original_amount_minor": opt_minor_str(r.original_amount),
+        "payoff_payment_amount_minor": opt_minor_str(r.payoff_payment_amount),
+        "payoff_cadence": r.payoff_cadence,
+        "payoff_target_date": opt_date_str(r.payoff_target_date),
+        "linked_property_id": r.linked_property_id,
+        "linked_property_nickname": r.linked_property_nickname,
+        "linked_vehicle_id": r.linked_vehicle_id,
+    })
+}
+
+fn property_row_dto(p: PropertyRow) -> Value {
+    let owner_names: Vec<String> = p.owners.iter().map(|o| o.preferred_name.clone()).collect();
+    let primary_owner_color = p.owners.first().and_then(|o| o.color.clone());
+    json!({
+        "id": p.id,
+        "nickname": p.nickname,
+        "kind": p.kind,
+        "street": p.street,
+        "locality": p.locality,
+        "region": p.region,
+        "postal_code": p.postal_code,
+        "country": p.country,
+        "acquired_on": opt_date_str(p.acquired_on),
+        "closed_on": opt_date_str(p.closed_on),
+        "value_minor": opt_minor_str(p.value_minor),
+        "value_as_of": opt_date_str(p.value_as_of),
+        "value_basis": p.value_basis,
+        "hoa_amount_minor": opt_minor_str(p.hoa_amount),
+        "hoa_cadence": p.hoa_cadence,
+        "property_tax_amount_minor": opt_minor_str(p.property_tax_amount),
+        "property_tax_cadence": p.property_tax_cadence,
+        "linked_loan_id": p.linked_loan_id,
+        "linked_loan_name": p.linked_loan_name,
+        "linked_loan_balance_minor": opt_minor_str(p.linked_loan_balance_minor),
+        "linked_policy_id": p.linked_policy_id,
+        "equity_minor": opt_minor_str(p.equity_minor),
+        "bucket": p.bucket.as_str(),
+        "counts_toward_net_worth": p.counts_toward_net_worth,
+        "business": p.business,
+        "notes": p.notes,
+        "version": p.version,
+        "owner_ids": p.owner_ids,
+        "owner_names": owner_names,
+        "primary_owner_color": primary_owner_color,
+        "is_joint": p.is_joint,
+    })
+}
+
+fn property_footer_dto(f: PropertyFooter) -> Value {
+    json!({
+        "visible_value_total_minor": f.visible_value_total_minor.to_string(),
+        "visible_linked_loan_total_minor": f.visible_linked_loan_total_minor.to_string(),
+        "visible_equity_total_minor": f.visible_equity_total_minor.to_string(),
+        "household_value_total_minor": f.household_value_total_minor.to_string(),
+        "visible_excluded_count": f.visible_excluded_count,
+        "household_excluded_count": f.household_excluded_count,
+    })
+}
+
+fn policy_coverage_dto(c: PolicyCoverageRecord) -> Value {
+    json!({
+        "id": c.id,
+        "policy_id": c.policy_id,
+        "name": c.name,
+        "limit_amount_minor": opt_minor_str(c.limit_amount),
+        "deductible_amount_minor": opt_minor_str(c.deductible_amount),
+        "premium_allocation_minor": opt_minor_str(c.premium_allocation),
+        "vehicle_id": c.vehicle_id,
+        "vehicle_nickname": c.vehicle_nickname,
+    })
+}
+
+fn policy_beneficiary_dto(b: PolicyBeneficiaryRecord) -> Value {
+    json!({
+        "id": b.id,
+        "policy_id": b.policy_id,
+        "person_id": b.person_id,
+        "person_name": b.person_name,
+        "percent_bps": b.percent_bps,
+    })
+}
+
+fn policy_row_dto(p: PolicyRow) -> Value {
+    let owner_names: Vec<String> = p.owners.iter().map(|o| o.preferred_name.clone()).collect();
+    let primary_owner_color = p.owners.first().and_then(|o| o.color.clone());
+    json!({
+        "id": p.id,
+        "policy_type": p.policy_type,
+        "carrier_name": p.carrier_name,
+        "has_policy_number": p.has_policy_number,
+        "last4": p.last4,
+        "term_start": opt_date_str(p.term_start),
+        "term_end": opt_date_str(p.term_end),
+        "renewal_date": opt_date_str(p.renewal_date),
+        "premium_amount_minor": opt_minor_str(p.premium_amount),
+        "premium_cadence": p.premium_cadence,
+        "next_premium_on": opt_date_str(p.next_premium_on),
+        "autopay": p.autopay,
+        "pay_from_account_id": p.pay_from_account_id,
+        "pay_from_account_name": p.pay_from_account_name,
+        "agent_name": p.agent_name,
+        "agent_email": p.agent_email,
+        "agent_phone": p.agent_phone,
+        "agent_company": p.agent_company,
+        "login_id": p.login_id,
+        "login_username": p.login_username,
+        "login_url": p.login_url,
+        "linked_property_id": p.linked_property_id,
+        "linked_property_nickname": p.linked_property_nickname,
+        "linked_vehicle_ids": p.linked_vehicle_ids,
+        "death_benefit_minor": opt_minor_str(p.death_benefit),
+        "cash_value_minor": opt_minor_str(p.cash_value_minor),
+        "cash_value_as_of": opt_date_str(p.cash_value_as_of),
+        "cash_value_bucket": p.cash_value_bucket.as_str(),
+        "cash_value_counts_toward_net_worth": p.cash_value_counts_toward_net_worth,
+        "no_autopay_warning": p.no_autopay_warning,
+        "business": p.business,
+        "notes": p.notes,
+        "version": p.version,
+        "owner_ids": p.owner_ids,
+        "owner_names": owner_names,
+        "primary_owner_color": primary_owner_color,
+        "is_joint": p.is_joint,
+        "coverages": p.coverages.into_iter().map(policy_coverage_dto).collect::<Vec<_>>(),
+        "beneficiaries": p.beneficiaries.into_iter().map(policy_beneficiary_dto).collect::<Vec<_>>(),
+    })
+}
+
+fn vehicle_warranty_dto(w: VehicleWarrantyRecord) -> Value {
+    json!({
+        "id": w.id,
+        "vehicle_id": w.vehicle_id,
+        "name": w.name,
+        "end_date": opt_date_str(w.end_date),
+        "mileage_cap": w.mileage_cap,
+        "remaining_miles": w.remaining_miles,
+        "notes": w.notes,
+    })
+}
+
+fn vehicle_odometer_dto(o: VehicleOdometerRecord) -> Value {
+    json!({
+        "id": o.id,
+        "vehicle_id": o.vehicle_id,
+        "miles": o.miles,
+        "as_of": o.as_of.to_string(),
+        "recorded_at": o.recorded_at,
+    })
+}
+
+fn vehicle_row_dto(v: VehicleRow) -> Value {
+    json!({
+        "id": v.id,
+        "nickname": v.nickname,
+        "year": v.year,
+        "make": v.make,
+        "model": v.model,
+        "has_vin": v.has_vin,
+        "vin_last": v.vin_last,
+        "plate": v.plate,
+        "plate_region": v.plate_region,
+        "owner_person_id": v.owner_person_id,
+        "owner_name": v.owner_name,
+        "owner_color": v.owner_color,
+        "current_odometer_miles": v.current_odometer_miles,
+        "current_odometer_as_of": opt_date_str(v.current_odometer_as_of),
+        "value_minor": opt_minor_str(v.value_minor),
+        "value_as_of": opt_date_str(v.value_as_of),
+        "bucket": v.bucket.as_str(),
+        "counts_toward_net_worth": v.counts_toward_net_worth,
+        "business": v.business,
+        "notes": v.notes,
+        "version": v.version,
+        "linked_policy_ids": v.linked_policy_ids,
+        "warranties": v.warranties.into_iter().map(vehicle_warranty_dto).collect::<Vec<_>>(),
+    })
+}
+
+fn card_prior_dto(p: CardPriorProductRecord) -> Value {
+    json!({
+        "id": p.id,
+        "account_id": p.account_id,
+        "changed_on": p.changed_on.to_string(),
+        "prior_name": p.prior_name,
+    })
+}
+
+fn card_rule_dto(r: CardRewardRuleRecord) -> Value {
+    json!({
+        "id": r.id,
+        "account_id": r.account_id,
+        "category": r.category,
+        "rate_bps": r.rate_bps,
+        "cap_amount_minor": opt_minor_str(r.cap_amount),
+        "ends_on": opt_date_str(r.ends_on),
+    })
+}
+
+fn card_row_dto(c: CardRow) -> Value {
+    json!({
+        "account": account_row_dto(c.account),
+        "has_full_number": c.has_full_number,
+        "has_expiration": c.has_expiration,
+        "has_cvv": c.has_cvv,
+        "has_pin": c.has_pin,
+        "network": c.network,
+        "product": c.product,
+        "annual_fee_due_on": opt_date_str(c.annual_fee_due_on),
+        "promo_apr_ends_on": opt_date_str(c.promo_apr_ends_on),
+        "payoff_payment_amount_minor": opt_minor_str(c.payoff_payment_amount),
+        "payoff_cadence": c.payoff_cadence,
+        "payoff_target_date": opt_date_str(c.payoff_target_date),
+        "signup_bonus_status": c.signup_bonus_status,
+        "signup_bonus_spend_required_minor": opt_minor_str(c.signup_bonus_spend_required),
+        "signup_bonus_spend_so_far_minor": opt_minor_str(c.signup_bonus_spend_so_far),
+        "signup_bonus_deadline": opt_date_str(c.signup_bonus_deadline),
+        "signup_bonus_reward_text": c.signup_bonus_reward_text,
+        "signup_bonus_urgent": c.signup_bonus_urgent,
+        "signup_bonus_days_left": c.signup_bonus_days_left,
+        "autopay_kind": c.autopay_kind,
+        "autopay_day": c.autopay_day,
+        "pay_from_account_id": c.pay_from_account_id,
+        "pay_from_account_name": c.pay_from_account_name,
+        "debit_draws_from_account_id": c.debit_draws_from_account_id,
+        "debit_draws_from_account_name": c.debit_draws_from_account_name,
+        "prior_products": c.prior_products.into_iter().map(card_prior_dto).collect::<Vec<_>>(),
+        "authorized_users": c.authorized_users,
+        "reward_rules": c.reward_rules.into_iter().map(card_rule_dto).collect::<Vec<_>>(),
+        "loyalty_program_id": c.loyalty_program_id,
+        "loyalty_program_name": c.loyalty_program_name,
+        "loyalty_program_unit": c.loyalty_program_unit,
+        "loyalty_points_balance": opt_minor_str(c.loyalty_points_balance),
+        "loyalty_program_version": c.loyalty_program_version,
+    })
+}
+
+fn cash_row_dto(c: CashAccountRow) -> Value {
+    json!({
+        "account": account_row_dto(c.account),
+        "apy_bps": c.apy_bps,
+        "has_account_number": c.has_account_number,
+        "has_member_number": c.has_member_number,
+        "routing_number": c.routing_number,
+        "min_balance_waive_fee_minor": opt_minor_str(c.min_balance_waive_fee),
+        "monthly_fee_minor": opt_minor_str(c.monthly_fee),
+        "fee_waived_when": c.fee_waived_when,
+        "direct_deposit_req": c.direct_deposit_req,
+        "overdraft_limit_minor": opt_minor_str(c.overdraft_limit),
+        "promo_text": c.promo_text,
+        "promo_ends_on": opt_date_str(c.promo_ends_on),
+        "atm_rebate": c.atm_rebate,
+    })
+}
+
+pub(crate) fn fetch_today_snapshot(client: &Client) -> Result<(Date, Option<SnapshotDetail>), RemoteIpcError> {
+    let today: Date = client.rpc("today", Value::Null).map_err(map_remote_error)?;
+    let snap: Option<SnapshotDetail> = client
+        .rpc("snapshot_on", json!({ "as_of": today.to_string() }))
+        .map_err(map_remote_error)?;
+    Ok((today, snap))
+}
+
+#[derive(Deserialize)]
+struct AccountsListRpc {
+    rows: Vec<AccountRow>,
+    footer: Footer,
+}
+
+/// Dispatches any UI IPC register/book command over an authenticated [`Client`], returning the
+/// exact JSON DTO shape consumed by the shared Cai Shen UI (`ui/src/ipc/types.ts`).
+pub fn dispatch(
+    client: &Client,
+    session: &Session,
+    command: &str,
+    args: Value,
+) -> Result<Value, RemoteIpcError> {
+    match command {
+        "get_about_info" => Ok(serde_json::to_value(about_info()).unwrap()),
+        "hosted_request_backup" => {
+            client.request_backup().map_err(map_remote_error)?;
+            Ok(json!({ "backup_completed": true }))
+        }
+        "list_people" => {
+            let list: Vec<PersonRecord> =
+                client.rpc("list_people", Value::Null).map_err(map_remote_error)?;
+            Ok(Value::Array(list.into_iter().map(person_dto).collect()))
+        }
+        "create_person" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewPerson {
+                legal_name: req_str(req, "legal_name")?,
+                preferred_name: req_str(req, "preferred_name")?,
+                kind: req_str(req, "kind")?,
+                color: opt_str(req, "color"),
+                relationship: opt_str(req, "relationship"),
+            };
+            let p: PersonRecord = client
+                .rpc("create_person", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(person_dto(p))
+        }
+        "list_accounts" => {
+            let filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let resp: AccountsListRpc = client
+                .rpc("list_accounts", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            let filterable_fields: Vec<String> = RegisterFilter::field_names("account")
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
+            Ok(json!({
+                "rows": resp.rows.into_iter().map(account_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": snap.map(snapshot_dto),
+                "filterable_fields": filterable_fields,
+            }))
+        }
+        "create_account" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewAccount {
+                name: req_str(req, "name")?,
+                kind: req_str(req, "kind")?,
+                subtype: opt_str(req, "subtype"),
+                primary_owner_id: req_i64(req, "primary_owner_id")?,
+                additional_owner_ids: opt_vec_i64(req, "additional_owner_ids"),
+                currency: opt_str(req, "currency").unwrap_or_else(|| "USD".to_string()),
+                bucket: parse_opt_bucket(req, "bucket")?,
+                credit_limit: parse_opt_minor(req, "credit_limit_minor")?,
+                annual_fee: parse_opt_minor(req, "annual_fee_minor")?,
+                due_day: opt_i64(req, "due_day"),
+                statement_close_day: opt_i64(req, "statement_close_day"),
+                login_url: opt_str(req, "login_url"),
+                login_username: opt_str(req, "login_username"),
+                notes: opt_str(req, "notes"),
+                secret_note: opt_str(req, "secret_note"),
+                last4: opt_str(req, "last4"),
+                business: opt_bool(req, "business"),
+            };
+            let acc: AccountRow = client
+                .rpc("create_account", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(account_row_dto(acc))
+        }
+        "needs_review" => {
+            let (today, snap) = fetch_today_snapshot(client)?;
+            let resp: AccountsListRpc = client
+                .rpc("needs_review", json!({ "as_of": today.to_string() }))
+                .map_err(map_remote_error)?;
+            Ok(json!({
+                "rows": resp.rows.into_iter().map(account_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": snap.map(snapshot_dto),
+                "today": today.to_string(),
+            }))
+        }
+        "parse_money_input" => {
+            let input = req_str(&args, "input")?;
+            let code = opt_str(&args, "currency_code").unwrap_or_else(|| "USD".to_string());
+            let currencies: Vec<CurrencyRecord> = client
+                .rpc("list_currencies", Value::Null)
+                .map_err(map_remote_error)?;
+            let scale = currencies
+                .iter()
+                .find(|c| c.code.eq_ignore_ascii_case(&code))
+                .map(|c| c.scale)
+                .unwrap_or(2);
+            let cleaned = input
+                .trim()
+                .trim_start_matches(['$', '€', '£', '¥', '฿'])
+                .replace([',', ' '], "");
+            let minor = parse_minor_units(&cleaned, scale)
+                .map_err(|_| RemoteIpcError::new("invalid_money"))?;
+            Ok(Value::String(minor.to_string()))
+        }
+        "save_balance" => {
+            let req = args.get("req").unwrap_or(&args);
+            let account_id = req_i64(req, "account_id")?;
+            let expected_version = req_i64(req, "expected_version")?;
+            let key_str = req_str(req, "idempotency_key")?;
+            let idempotency_key = Uuid::parse_str(&key_str)
+                .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
+            let edit_val = req
+                .get("edit")
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            let edit_kind = req_str(edit_val, "kind")?;
+            let edit = match edit_kind.as_str() {
+                "set" => {
+                    let amount = parse_opt_minor(edit_val, "amount_minor")?;
+                    let as_of = parse_req_date(edit_val, "as_of")?;
+                    BalanceEdit::Set { amount, as_of }
+                }
+                "confirm_unchanged" => BalanceEdit::ConfirmUnchanged,
+                _ => return Err(RemoteIpcError::new("invalid_constraint")),
+            };
+
+            // Capture previous last_checked for session undo metadata.
+            let before_list: AccountsListRpc = client
+                .rpc(
+                    "list_accounts",
+                    serde_json::to_value(RegisterFilter {
+                        include_closed: true,
+                        include_entities: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap(),
+                )
+                .map_err(map_remote_error)?;
+            let prev_last_checked = before_list
+                .rows
+                .iter()
+                .find(|r| r.id == account_id)
+                .and_then(|r| r.last_checked);
+
+            let cmd = SaveBalance {
+                account_id,
+                expected_version,
+                idempotency_key,
+                edit: edit.clone(),
+            };
+            let outcome = client.save_balance(cmd).map_err(map_remote_error)?;
+
+            match &outcome {
+                SaveOutcome::Applied(obs) => {
+                    session.note_edit(SessionEdit {
+                        account_id,
+                        previous_version: expected_version,
+                        written_version: obs.version,
+                        previous_last_checked: prev_last_checked,
+                        inserted_observation_id: Some(obs.id),
+                        edit_as_of: Some(obs.as_of),
+                        previous_notes: None,
+                        previous_secret_note: None,
+                    });
+                }
+                SaveOutcome::Confirmed => {
+                    session.note_edit(SessionEdit {
+                        account_id,
+                        previous_version: expected_version,
+                        written_version: expected_version + 1,
+                        previous_last_checked: prev_last_checked,
+                        inserted_observation_id: None,
+                        edit_as_of: None,
+                        previous_notes: None,
+                        previous_secret_note: None,
+                    });
+                }
+                SaveOutcome::Replay(_) | SaveOutcome::Conflict { .. } => {}
+            }
+
+            let after_list: AccountsListRpc = client
+                .rpc(
+                    "list_accounts",
+                    serde_json::to_value(RegisterFilter {
+                        include_closed: true,
+                        include_entities: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap(),
+                )
+                .map_err(map_remote_error)?;
+            let row = after_list
+                .rows
+                .into_iter()
+                .find(|r| r.id == account_id)
+                .ok_or_else(|| RemoteIpcError::new("not_found"))?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(RegisterFilter::default()).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+
+            let (outcome_str, current_version) = match outcome {
+                SaveOutcome::Applied(_) => ("applied", None),
+                SaveOutcome::Confirmed => ("confirmed", None),
+                SaveOutcome::Replay(_) => ("replay", None),
+                SaveOutcome::Conflict { current_version } => ("conflict", Some(current_version)),
+            };
+            Ok(json!({
+                "outcome": outcome_str,
+                "current_version": current_version,
+                "row": account_row_dto(row),
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "undo_last" => {
+            let Some(edit) = session.pop_last() else {
+                return Ok(json!({
+                    "status": "refused",
+                    "reason": "empty",
+                }));
+            };
+            let outcome: UndoOutcome = client
+                .rpc("undo_edit", serde_json::to_value(edit).unwrap())
+                .map_err(map_remote_error)?;
+            match outcome {
+                UndoOutcome::Undone(row) => {
+                    let footer: Footer = client
+                        .rpc("footer", serde_json::to_value(RegisterFilter::default()).unwrap())
+                        .map_err(map_remote_error)?;
+                    let (_, snap) = fetch_today_snapshot(client)?;
+                    Ok(json!({
+                        "status": "undone",
+                        "row": account_row_dto(row),
+                        "footer": footer_dto(footer),
+                        "snapshot": snap.map(snapshot_dto),
+                    }))
+                }
+                UndoOutcome::Empty => Ok(json!({ "status": "refused", "reason": "empty" })),
+                UndoOutcome::VersionMismatch { current_row } => Ok(json!({
+                    "status": "refused",
+                    "reason": "version_mismatch",
+                    "row": account_row_dto(current_row),
+                })),
+            }
+        }
+        "search_book" => {
+            let query = req_str(&args, "query")?;
+            let hits: Vec<SearchHit> = client
+                .rpc("search_book", json!({ "query": query }))
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(hits).unwrap())
+        }
+        "reveal_secret" => {
+            let req = args.get("req").unwrap_or(&args);
+            let res: Value = client
+                .rpc(
+                    "reveal_secret",
+                    json!({
+                        "entity": req_str(req, "entity")?,
+                        "id": req_i64(req, "id")?,
+                        "field": req_str(req, "field")?,
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(res)
+        }
+        "list_currencies" => {
+            let list: Vec<CurrencyRecord> = client
+                .rpc("list_currencies", Value::Null)
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(list).unwrap())
+        }
+        "upsert_currency" => {
+            let req = args.get("req").unwrap_or(&args);
+            let cur: CurrencyRecord = client
+                .rpc(
+                    "upsert_currency",
+                    json!({
+                        "code": req_str(req, "code")?,
+                        "scale": req_i64(req, "scale")?,
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(cur).unwrap())
+        }
+        "list_quotes" => {
+            let list: Vec<QuoteEntry> =
+                client.rpc("list_quotes", Value::Null).map_err(map_remote_error)?;
+            Ok(Value::Array(list.into_iter().map(quote_dto).collect()))
+        }
+        "add_quote" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewQuote {
+                base_code: req_str(req, "base_code")?,
+                quote_currency: req_str(req, "quote_currency")?,
+                numerator: parse_req_minor(req, "numerator")?,
+                denominator: parse_req_minor(req, "denominator")?,
+                as_of: parse_req_date(req, "as_of")?,
+            };
+            let q: QuoteEntry = client
+                .rpc("add_quote", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(quote_dto(q))
+        }
+        "delete_quote" => {
+            let id = opt_i64(&args, "quote_id")
+                .or_else(|| opt_i64(&args, "id"))
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            let _: Value = client
+                .rpc("delete_quote", json!({ "id": id }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Null)
+        }
+        "list_investments" => {
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            if filter.kinds.is_none() {
+                filter.kinds = Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect());
+            }
+            let rows: Vec<InvestmentRow> = client
+                .rpc("list_investments", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "rows": rows.into_iter().map(investment_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "set_receivable_detail" => {
+            let req = args.get("req").unwrap_or(&args);
+            let d: ReceivableDetail = client
+                .rpc(
+                    "set_receivable_detail",
+                    json!({
+                        "account_id": req_i64(req, "account_id")?,
+                        "counterparty_name": req_str(req, "counterparty_name")?,
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(d).unwrap())
+        }
+        "set_expected_inflow_detail" => {
+            let req = args.get("req").unwrap_or(&args);
+            let status = match req_str(req, "status")?.as_str() {
+                "open" => ExpectedInflowStatus::Open,
+                "received" => ExpectedInflowStatus::Received,
+                _ => return Err(RemoteIpcError::new("invalid_constraint")),
+            };
+            let input = ExpectedInflowDetail {
+                account_id: req_i64(req, "account_id")?,
+                reason: opt_str(req, "reason"),
+                tax_year: opt_i64(req, "tax_year"),
+                status,
+                received_on: parse_opt_date(req, "received_on")?,
+            };
+            let detail: ExpectedInflowDetail = client
+                .rpc(
+                    "set_expected_inflow_detail",
+                    serde_json::to_value(input).unwrap(),
+                )
+                .map_err(map_remote_error)?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(RegisterFilter::default()).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            let status_s = match detail.status {
+                ExpectedInflowStatus::Open => "open",
+                ExpectedInflowStatus::Received => "received",
+            };
+            Ok(json!({
+                "detail": {
+                    "account_id": detail.account_id,
+                    "reason": detail.reason,
+                    "tax_year": detail.tax_year,
+                    "status": status_s,
+                    "received_on": opt_date_str(detail.received_on),
+                },
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "list_account_subtypes" => {
+            let list: Vec<AccountSubtypeRecord> = client
+                .rpc(
+                    "list_account_subtypes",
+                    json!({ "account_kind": opt_str(&args, "account_kind") }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(list).unwrap())
+        }
+        "add_account_subtype" => {
+            let req = args.get("req").unwrap_or(&args);
+            let sub: AccountSubtypeRecord = client
+                .rpc(
+                    "add_account_subtype",
+                    json!({
+                        "account_kind": req_str(req, "account_kind")?,
+                        "code": req_str(req, "code")?,
+                        "label": req_str(req, "label")?,
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(sub).unwrap())
+        }
+        "list_retirement_and_education" => {
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            if filter.kinds.is_none() {
+                filter.kinds = Some(
+                    RETIREMENT_EDUCATION_KINDS
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect(),
+                );
+            }
+            let rows: Vec<RetirementEducationRow> = client
+                .rpc(
+                    "list_retirement_and_education",
+                    serde_json::to_value(&filter).unwrap(),
+                )
+                .map_err(map_remote_error)?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "rows": rows.into_iter().map(ret_ed_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "set_retirement_education_detail" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = RetirementEducationDetailInput {
+                account_id: req_i64(req, "account_id")?,
+                account_number: opt_str(req, "account_number"),
+                clear_account_number: opt_bool(req, "clear_account_number").unwrap_or(false),
+                last4: opt_str(req, "last4"),
+                custodian_person_id: opt_i64(req, "custodian_person_id"),
+                accepts_employer_contributions: opt_bool(req, "accepts_employer_contributions")
+                    .unwrap_or(false),
+            };
+            let res: RetirementEducationDetailRecord = client
+                .rpc(
+                    "set_retirement_education_detail",
+                    serde_json::to_value(input).unwrap(),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(res).unwrap())
+        }
+        "set_account_beneficiaries" => {
+            let req = args.get("req").unwrap_or(&args);
+            let account_id = req_i64(req, "account_id")?;
+            let list: Vec<BeneficiaryInput> = serde_json::from_value(
+                req.get("beneficiaries").cloned().unwrap_or(json!([])),
+            )
+            .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
+            let res: Vec<BeneficiaryRecord> = client
+                .rpc(
+                    "set_account_beneficiaries",
+                    json!({ "account_id": account_id, "beneficiaries": list }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(res.into_iter().map(beneficiary_dto).collect()))
+        }
+        "list_benefits_records" => {
+            let res: Vec<BenefitsRecord> = client
+                .rpc(
+                    "list_benefits_records",
+                    json!({ "person_id": opt_i64(&args, "person_id") }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(res).unwrap())
+        }
+        "create_benefits_record" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewBenefitsRecord {
+                person_id: req_i64(req, "person_id")?,
+                program_name: req_str(req, "program_name")?,
+                login_url: opt_str(req, "login_url"),
+                login_username: opt_str(req, "login_username"),
+                notes: opt_str(req, "notes"),
+            };
+            let res: BenefitsRecord = client
+                .rpc("create_benefits_record", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(res).unwrap())
+        }
+        "update_benefits_record" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = UpdateBenefitsRecord {
+                id: req_i64(req, "id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                person_id: req_i64(req, "person_id")?,
+                program_name: req_str(req, "program_name")?,
+                login_url: opt_str(req, "login_url"),
+                login_username: opt_str(req, "login_username"),
+                notes: opt_str(req, "notes"),
+            };
+            let res: BenefitsRecord = client
+                .rpc("update_benefits_record", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(res).unwrap())
+        }
+        "delete_benefits_record" => {
+            let _: Value = client
+                .rpc("delete_benefits_record", json!({ "id": req_i64(&args, "id")? }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Null)
+        }
+        "list_loans" => {
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            if filter.kinds.is_none() {
+                filter.kinds = Some(vec!["loan".to_string()]);
+            }
+            let rows: Vec<LoanRow> = client
+                .rpc("list_loans", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "rows": rows.into_iter().map(loan_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "set_loan_detail" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = LoanDetailInput {
+                account_id: req_i64(req, "account_id")?,
+                interest_rate_bps: opt_i64(req, "interest_rate_bps"),
+                payment_amount: parse_opt_minor(req, "payment_amount_minor")?,
+                payment_cadence: opt_str(req, "payment_cadence"),
+                next_due_on: parse_opt_date(req, "next_due_on")?,
+                original_amount: parse_opt_minor(req, "original_amount_minor")?,
+                payoff_payment_amount: parse_opt_minor(req, "payoff_payment_amount_minor")?,
+                payoff_cadence: opt_str(req, "payoff_cadence"),
+                payoff_target_date: parse_opt_date(req, "payoff_target_date")?,
+                linked_property_id: opt_i64(req, "linked_property_id"),
+                linked_vehicle_id: opt_i64(req, "linked_vehicle_id"),
+            };
+            let res: LoanRow = client
+                .rpc("set_loan_detail", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(loan_row_dto(res))
+        }
+        "list_properties" => {
+            let f = args.get("filter").unwrap_or(&Value::Null);
+            let rpc_params = json!({
+                "person_id": opt_i64(f, "person_id"),
+                "include_closed": opt_bool(f, "include_closed").unwrap_or(false),
+                "include_entities": opt_bool(f, "include_entities"),
+            });
+            let (rows, footer): (Vec<PropertyRow>, PropertyFooter) = client
+                .rpc("list_properties", rpc_params)
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "rows": rows.into_iter().map(property_row_dto).collect::<Vec<_>>(),
+                "footer": property_footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "create_property" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewProperty {
+                nickname: req_str(req, "nickname")?,
+                kind: req_str(req, "kind")?,
+                street: opt_str(req, "street"),
+                locality: opt_str(req, "locality"),
+                region: opt_str(req, "region"),
+                postal_code: opt_str(req, "postal_code"),
+                country: opt_str(req, "country"),
+                primary_owner_id: req_i64(req, "primary_owner_id")?,
+                additional_owner_ids: opt_vec_i64(req, "additional_owner_ids"),
+                acquired_on: parse_opt_date(req, "acquired_on")?,
+                closed_on: parse_opt_date(req, "closed_on")?,
+                value_basis: opt_str(req, "value_basis"),
+                hoa_amount: parse_opt_minor(req, "hoa_amount_minor")?,
+                hoa_cadence: opt_str(req, "hoa_cadence"),
+                property_tax_amount: parse_opt_minor(req, "property_tax_amount_minor")?,
+                property_tax_cadence: opt_str(req, "property_tax_cadence"),
+                linked_loan_id: opt_i64(req, "linked_loan_id"),
+                linked_policy_id: opt_i64(req, "linked_policy_id"),
+                bucket: parse_opt_bucket(req, "bucket")?,
+                counts_toward_net_worth: opt_bool(req, "counts_toward_net_worth"),
+                business: opt_bool(req, "business"),
+                notes: opt_str(req, "notes"),
+            };
+            let res: PropertyRow = client
+                .rpc("create_property", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(property_row_dto(res))
+        }
+        "update_property" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = UpdateProperty {
+                id: req_i64(req, "id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                nickname: req_str(req, "nickname")?,
+                kind: req_str(req, "kind")?,
+                street: opt_str(req, "street"),
+                locality: opt_str(req, "locality"),
+                region: opt_str(req, "region"),
+                postal_code: opt_str(req, "postal_code"),
+                country: opt_str(req, "country"),
+                primary_owner_id: req_i64(req, "primary_owner_id")?,
+                additional_owner_ids: opt_vec_i64(req, "additional_owner_ids"),
+                acquired_on: parse_opt_date(req, "acquired_on")?,
+                closed_on: parse_opt_date(req, "closed_on")?,
+                value_basis: opt_str(req, "value_basis"),
+                hoa_amount: parse_opt_minor(req, "hoa_amount_minor")?,
+                hoa_cadence: opt_str(req, "hoa_cadence"),
+                property_tax_amount: parse_opt_minor(req, "property_tax_amount_minor")?,
+                property_tax_cadence: opt_str(req, "property_tax_cadence"),
+                linked_loan_id: opt_i64(req, "linked_loan_id"),
+                linked_policy_id: opt_i64(req, "linked_policy_id"),
+                bucket: parse_req_bucket(req, "bucket")?,
+                counts_toward_net_worth: opt_bool(req, "counts_toward_net_worth").unwrap_or(true),
+                business: opt_bool(req, "business").unwrap_or(false),
+                notes: opt_str(req, "notes"),
+            };
+            let res: PropertyRow = client
+                .rpc("update_property", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(property_row_dto(res))
+        }
+        "save_property_value" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = PropertyValueEdit {
+                property_id: req_i64(req, "property_id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                amount: parse_opt_minor(req, "amount_minor")?,
+                as_of: parse_req_date(req, "as_of")?,
+            };
+            let row: PropertyRow = client
+                .rpc("save_property_value", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, footer): (Vec<PropertyRow>, PropertyFooter) = client
+                .rpc("list_properties", json!({}))
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "row": property_row_dto(row),
+                "footer": property_footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "net_worth_overview" => {
+            let f = args.get("filter").unwrap_or(&Value::Null);
+            let settings = client.status().map_err(map_remote_error)?.book_status;
+            let include_entities = opt_bool(f, "include_entities").unwrap_or(settings.include_entities);
+            let live: LiveNetWorth = client
+                .rpc(
+                    "live_net_worth",
+                    json!({
+                        "person_id": opt_i64(f, "person_id"),
+                        "include_entities": include_entities,
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            let snapshots: Vec<SnapshotDetail> = client
+                .rpc("list_snapshots", Value::Null)
+                .map_err(map_remote_error)?;
+            Ok(json!({
+                "live": live_net_worth_dto(live),
+                "snapshots": snapshots.into_iter().map(snapshot_dto).collect::<Vec<_>>(),
+                "default_include_entities": settings.include_entities,
+            }))
+        }
+        "snapshot_now" => {
+            let s: SnapshotDetail = client
+                .rpc("snapshot_now", Value::Null)
+                .map_err(map_remote_error)?;
+            Ok(snapshot_dto(s))
+        }
+        "delete_snapshot" => {
+            let id = opt_i64(&args, "snapshot_id")
+                .or_else(|| opt_i64(&args, "id"))
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            let _: Value = client
+                .rpc("delete_snapshot", json!({ "id": id }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Null)
+        }
+        "revise_snapshot" => {
+            let as_of = parse_req_date(&args, "as_of")?;
+            let s: SnapshotDetail = client
+                .rpc("revise_snapshot", json!({ "as_of": as_of }))
+                .map_err(map_remote_error)?;
+            Ok(snapshot_dto(s))
+        }
+        "set_include_entities" => {
+            let include = opt_bool(&args, "include")
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            let _: Value = client
+                .rpc("set_include_entities", json!({ "include": include }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Bool(include))
+        }
+        "list_policies" => {
+            let f = args.get("filter").unwrap_or(&Value::Null);
+            let rows: Vec<PolicyRow> = client
+                .rpc(
+                    "list_policies",
+                    json!({
+                        "person_id": opt_i64(f, "person_id"),
+                        "include_entities": opt_bool(f, "include_entities"),
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(rows.into_iter().map(policy_row_dto).collect()))
+        }
+        "create_policy" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewPolicy {
+                policy_type: req_str(req, "policy_type")?,
+                carrier_name: req_str(req, "carrier_name")?,
+                policy_number: opt_str(req, "policy_number"),
+                last4: opt_str(req, "last4"),
+                primary_owner_id: req_i64(req, "primary_owner_id")?,
+                additional_owner_ids: opt_vec_i64(req, "additional_owner_ids"),
+                term_start: parse_opt_date(req, "term_start")?,
+                term_end: parse_opt_date(req, "term_end")?,
+                renewal_date: parse_opt_date(req, "renewal_date")?,
+                premium_amount: parse_opt_minor(req, "premium_amount_minor")?,
+                premium_cadence: opt_str(req, "premium_cadence"),
+                next_premium_on: parse_opt_date(req, "next_premium_on")?,
+                autopay: opt_bool(req, "autopay").unwrap_or(false),
+                pay_from_account_id: opt_i64(req, "pay_from_account_id"),
+                agent_name: opt_str(req, "agent_name"),
+                agent_email: opt_str(req, "agent_email"),
+                agent_phone: opt_str(req, "agent_phone"),
+                agent_company: opt_str(req, "agent_company"),
+                login_url: opt_str(req, "login_url"),
+                login_username: opt_str(req, "login_username"),
+                linked_property_id: opt_i64(req, "linked_property_id"),
+                linked_vehicle_ids: opt_vec_i64(req, "linked_vehicle_ids"),
+                death_benefit: parse_opt_minor(req, "death_benefit_minor")?,
+                cash_value_bucket: parse_opt_bucket(req, "cash_value_bucket")?,
+                cash_value_counts_toward_net_worth: opt_bool(
+                    req,
+                    "cash_value_counts_toward_net_worth",
+                ),
+                no_autopay_warning: opt_bool(req, "no_autopay_warning").unwrap_or(false),
+                business: opt_bool(req, "business"),
+                notes: opt_str(req, "notes"),
+            };
+            let row: PolicyRow = client
+                .rpc("create_policy", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(policy_row_dto(row))
+        }
+        "update_policy" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = UpdatePolicy {
+                id: req_i64(req, "id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                policy_type: req_str(req, "policy_type")?,
+                carrier_name: req_str(req, "carrier_name")?,
+                policy_number: opt_str(req, "policy_number"),
+                clear_policy_number: opt_bool(req, "clear_policy_number").unwrap_or(false),
+                last4: opt_str(req, "last4"),
+                primary_owner_id: req_i64(req, "primary_owner_id")?,
+                additional_owner_ids: opt_vec_i64(req, "additional_owner_ids"),
+                term_start: parse_opt_date(req, "term_start")?,
+                term_end: parse_opt_date(req, "term_end")?,
+                renewal_date: parse_opt_date(req, "renewal_date")?,
+                premium_amount: parse_opt_minor(req, "premium_amount_minor")?,
+                premium_cadence: opt_str(req, "premium_cadence"),
+                next_premium_on: parse_opt_date(req, "next_premium_on")?,
+                autopay: opt_bool(req, "autopay").unwrap_or(false),
+                pay_from_account_id: opt_i64(req, "pay_from_account_id"),
+                agent_name: opt_str(req, "agent_name"),
+                agent_email: opt_str(req, "agent_email"),
+                agent_phone: opt_str(req, "agent_phone"),
+                agent_company: opt_str(req, "agent_company"),
+                login_url: opt_str(req, "login_url"),
+                login_username: opt_str(req, "login_username"),
+                linked_property_id: opt_i64(req, "linked_property_id"),
+                linked_vehicle_ids: opt_vec_i64(req, "linked_vehicle_ids"),
+                death_benefit: parse_opt_minor(req, "death_benefit_minor")?,
+                cash_value_bucket: parse_req_bucket(req, "cash_value_bucket")?,
+                cash_value_counts_toward_net_worth: opt_bool(
+                    req,
+                    "cash_value_counts_toward_net_worth",
+                )
+                .unwrap_or(false),
+                no_autopay_warning: opt_bool(req, "no_autopay_warning").unwrap_or(false),
+                business: opt_bool(req, "business").unwrap_or(false),
+                notes: opt_str(req, "notes"),
+            };
+            let row: PolicyRow = client
+                .rpc("update_policy", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(policy_row_dto(row))
+        }
+        "delete_policy" => {
+            let id = opt_i64(&args, "policy_id")
+                .or_else(|| opt_i64(&args, "id"))
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            let _: Value = client
+                .rpc("delete_policy", json!({ "id": id }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Null)
+        }
+        "set_policy_coverages" => {
+            let req = args.get("req").unwrap_or(&args);
+            let policy_id = req_i64(req, "policy_id")?;
+            let mut coverages = Vec::new();
+            for item in req
+                .get("coverages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                coverages.push(PolicyCoverageInput {
+                    name: req_str(&item, "name")?,
+                    limit_amount: parse_opt_minor(&item, "limit_amount_minor")?,
+                    deductible_amount: parse_opt_minor(&item, "deductible_amount_minor")?,
+                    premium_allocation: parse_opt_minor(&item, "premium_allocation_minor")?,
+                    vehicle_id: opt_i64(&item, "vehicle_id"),
+                });
+            }
+            let res: Vec<PolicyCoverageRecord> = client
+                .rpc(
+                    "set_policy_coverages",
+                    json!({ "policy_id": policy_id, "coverages": coverages }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(res.into_iter().map(policy_coverage_dto).collect()))
+        }
+        "set_policy_beneficiaries" => {
+            let req = args.get("req").unwrap_or(&args);
+            let policy_id = req_i64(req, "policy_id")?;
+            let bens: Vec<PolicyBeneficiaryInput> = serde_json::from_value(
+                req.get("beneficiaries").cloned().unwrap_or(json!([])),
+            )
+            .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
+            let res: Vec<PolicyBeneficiaryRecord> = client
+                .rpc(
+                    "set_policy_beneficiaries",
+                    json!({ "policy_id": policy_id, "beneficiaries": bens }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(
+                res.into_iter().map(policy_beneficiary_dto).collect(),
+            ))
+        }
+        "save_policy_cash_value" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = PolicyCashValueEdit {
+                policy_id: req_i64(req, "policy_id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                amount: parse_opt_minor(req, "amount_minor")?,
+                as_of: parse_req_date(req, "as_of")?,
+            };
+            let row: PolicyRow = client
+                .rpc("save_policy_cash_value", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({ "row": policy_row_dto(row), "snapshot": snap.map(snapshot_dto) }))
+        }
+        "list_vehicles" => {
+            let f = args.get("filter").unwrap_or(&Value::Null);
+            let rows: Vec<VehicleRow> = client
+                .rpc(
+                    "list_vehicles",
+                    json!({
+                        "person_id": opt_i64(f, "person_id"),
+                        "include_entities": opt_bool(f, "include_entities"),
+                    }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(rows.into_iter().map(vehicle_row_dto).collect()))
+        }
+        "create_vehicle" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = NewVehicle {
+                nickname: req_str(req, "nickname")?,
+                year: opt_i64(req, "year"),
+                make: opt_str(req, "make"),
+                model: opt_str(req, "model"),
+                vin: opt_str(req, "vin"),
+                vin_last: opt_str(req, "vin_last"),
+                plate: opt_str(req, "plate"),
+                plate_region: opt_str(req, "plate_region"),
+                owner_person_id: req_i64(req, "owner_person_id")?,
+                bucket: parse_opt_bucket(req, "bucket")?,
+                counts_toward_net_worth: opt_bool(req, "counts_toward_net_worth"),
+                business: opt_bool(req, "business"),
+                notes: opt_str(req, "notes"),
+            };
+            let row: VehicleRow = client
+                .rpc("create_vehicle", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(vehicle_row_dto(row))
+        }
+        "update_vehicle" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = UpdateVehicle {
+                id: req_i64(req, "id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                nickname: req_str(req, "nickname")?,
+                year: opt_i64(req, "year"),
+                make: opt_str(req, "make"),
+                model: opt_str(req, "model"),
+                vin: opt_str(req, "vin"),
+                clear_vin: opt_bool(req, "clear_vin").unwrap_or(false),
+                vin_last: opt_str(req, "vin_last"),
+                plate: opt_str(req, "plate"),
+                plate_region: opt_str(req, "plate_region"),
+                owner_person_id: req_i64(req, "owner_person_id")?,
+                bucket: parse_req_bucket(req, "bucket")?,
+                counts_toward_net_worth: opt_bool(req, "counts_toward_net_worth").unwrap_or(true),
+                business: opt_bool(req, "business").unwrap_or(false),
+                notes: opt_str(req, "notes"),
+            };
+            let row: VehicleRow = client
+                .rpc("update_vehicle", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(vehicle_row_dto(row))
+        }
+        "delete_vehicle" => {
+            let id = opt_i64(&args, "vehicle_id")
+                .or_else(|| opt_i64(&args, "id"))
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            let _: Value = client
+                .rpc("delete_vehicle", json!({ "id": id }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Null)
+        }
+        "add_vehicle_odometer" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = VehicleOdometerInput {
+                vehicle_id: req_i64(req, "vehicle_id")?,
+                miles: req_i64(req, "miles")?,
+                as_of: parse_req_date(req, "as_of")?,
+            };
+            let rec: VehicleOdometerRecord = client
+                .rpc("add_vehicle_odometer", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(vehicle_odometer_dto(rec))
+        }
+        "save_vehicle_value" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = VehicleValueEdit {
+                vehicle_id: req_i64(req, "vehicle_id")?,
+                expected_version: req_i64(req, "expected_version")?,
+                amount: parse_opt_minor(req, "amount_minor")?,
+                as_of: parse_req_date(req, "as_of")?,
+            };
+            let row: VehicleRow = client
+                .rpc("save_vehicle_value", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({ "row": vehicle_row_dto(row), "snapshot": snap.map(snapshot_dto) }))
+        }
+        "set_vehicle_warranties" => {
+            let req = args.get("req").unwrap_or(&args);
+            let vehicle_id = req_i64(req, "vehicle_id")?;
+            let mut list = Vec::new();
+            for item in req
+                .get("warranties")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                list.push(VehicleWarrantyInput {
+                    name: req_str(&item, "name")?,
+                    end_date: parse_opt_date(&item, "end_date")?,
+                    mileage_cap: opt_i64(&item, "mileage_cap"),
+                    notes: opt_str(&item, "notes"),
+                });
+            }
+            let res: Vec<VehicleWarrantyRecord> = client
+                .rpc(
+                    "set_vehicle_warranties",
+                    json!({ "vehicle_id": vehicle_id, "warranties": list }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(
+                res.into_iter().map(vehicle_warranty_dto).collect(),
+            ))
+        }
+        "list_cards" => {
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            if filter.kinds.is_none() {
+                filter.kinds = Some(vec!["credit_card".into(), "debit_card".into()]);
+            }
+            let rows: Vec<CardRow> = client
+                .rpc("list_cards", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "rows": rows.into_iter().map(card_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "set_card_extras" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = CardExtrasInput {
+                account_id: req_i64(req, "account_id")?,
+                full_number: opt_str(req, "full_number"),
+                clear_full_number: opt_bool(req, "clear_full_number").unwrap_or(false),
+                expiration: opt_str(req, "expiration"),
+                clear_expiration: opt_bool(req, "clear_expiration").unwrap_or(false),
+                cvv: opt_str(req, "cvv"),
+                clear_cvv: opt_bool(req, "clear_cvv").unwrap_or(false),
+                pin: opt_str(req, "pin"),
+                clear_pin: opt_bool(req, "clear_pin").unwrap_or(false),
+                last4: opt_str(req, "last4"),
+                network: opt_str(req, "network"),
+                product: opt_str(req, "product"),
+                annual_fee_due_on: parse_opt_date(req, "annual_fee_due_on")?,
+                promo_apr_ends_on: parse_opt_date(req, "promo_apr_ends_on")?,
+                payoff_payment_amount: parse_opt_minor(req, "payoff_payment_amount_minor")?,
+                payoff_cadence: opt_str(req, "payoff_cadence"),
+                payoff_target_date: parse_opt_date(req, "payoff_target_date")?,
+                signup_bonus_status: opt_str(req, "signup_bonus_status")
+                    .unwrap_or_else(|| "unknown".to_string()),
+                signup_bonus_spend_required: parse_opt_minor(
+                    req,
+                    "signup_bonus_spend_required_minor",
+                )?,
+                signup_bonus_spend_so_far: parse_opt_minor(
+                    req,
+                    "signup_bonus_spend_so_far_minor",
+                )?,
+                signup_bonus_deadline: parse_opt_date(req, "signup_bonus_deadline")?,
+                signup_bonus_reward_text: opt_str(req, "signup_bonus_reward_text"),
+                autopay_kind: opt_str(req, "autopay_kind"),
+                autopay_day: opt_i64(req, "autopay_day"),
+                pay_from_account_id: opt_i64(req, "pay_from_account_id"),
+                debit_draws_from_account_id: opt_i64(req, "debit_draws_from_account_id"),
+            };
+            let row: CardRow = client
+                .rpc("set_card_extras", serde_json::to_value(input).unwrap())
+                .map_err(map_remote_error)?;
+            Ok(card_row_dto(row))
+        }
+        "set_card_prior_products" => {
+            let req = args.get("req").unwrap_or(&args);
+            let account_id = req_i64(req, "account_id")?;
+            let mut items = Vec::new();
+            for item in req
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                items.push(CardPriorProductInput {
+                    changed_on: parse_req_date(&item, "changed_on")?,
+                    prior_name: req_str(&item, "prior_name")?,
+                });
+            }
+            let res: Vec<CardPriorProductRecord> = client
+                .rpc(
+                    "set_card_prior_products",
+                    json!({ "account_id": account_id, "prior_products": items }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(res.into_iter().map(card_prior_dto).collect()))
+        }
+        "set_card_authorized_users" => {
+            let req = args.get("req").unwrap_or(&args);
+            let account_id = req_i64(req, "account_id")?;
+            let person_ids = opt_vec_i64(req, "person_ids");
+            let res: Vec<CardAuthorizedUserRecord> = client
+                .rpc(
+                    "set_card_authorized_users",
+                    json!({ "account_id": account_id, "person_ids": person_ids }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(serde_json::to_value(res).unwrap())
+        }
+        "set_card_reward_rules" => {
+            let req = args.get("req").unwrap_or(&args);
+            let account_id = req_i64(req, "account_id")?;
+            let mut rules = Vec::new();
+            for item in req
+                .get("rules")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                rules.push(CardRewardRuleInput {
+                    category: req_str(&item, "category")?,
+                    rate_bps: req_i64(&item, "rate_bps")?,
+                    cap_amount: parse_opt_minor(&item, "cap_amount_minor")?,
+                    ends_on: parse_opt_date(&item, "ends_on")?,
+                });
+            }
+            let res: Vec<CardRewardRuleRecord> = client
+                .rpc(
+                    "set_card_reward_rules",
+                    json!({ "account_id": account_id, "rules": rules }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(res.into_iter().map(card_rule_dto).collect()))
+        }
+        "list_cash_accounts" => {
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            if filter.kinds.is_none() {
+                filter.kinds = Some(vec![
+                    "checking".into(),
+                    "savings".into(),
+                    "cash".into(),
+                    "gift_card".into(),
+                ]);
+            }
+            let rows: Vec<CashAccountRow> = client
+                .rpc("list_cash_accounts", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let footer: Footer = client
+                .rpc("footer", serde_json::to_value(&filter).unwrap())
+                .map_err(map_remote_error)?;
+            let (_, snap) = fetch_today_snapshot(client)?;
+            Ok(json!({
+                "rows": rows.into_iter().map(cash_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(footer),
+                "snapshot": snap.map(snapshot_dto),
+            }))
+        }
+        "set_cash_account_extras" => {
+            let req = args.get("req").unwrap_or(&args);
+            let input = CashExtrasInput {
+                account_id: req_i64(req, "account_id")?,
+                apy_bps: opt_i64(req, "apy_bps"),
+                account_number: opt_str(req, "account_number"),
+                clear_account_number: opt_bool(req, "clear_account_number").unwrap_or(false),
+                last4: opt_str(req, "last4"),
+                routing_number: opt_str(req, "routing_number"),
+                member_number: opt_str(req, "member_number"),
+                clear_member_number: opt_bool(req, "clear_member_number").unwrap_or(false),
+                min_balance_waive_fee: parse_opt_minor(req, "min_balance_waive_fee_minor")?,
+                monthly_fee: parse_opt_minor(req, "monthly_fee_minor")?,
+                fee_waived_when: opt_str(req, "fee_waived_when"),
+                direct_deposit_req: opt_str(req, "direct_deposit_req"),
+                overdraft_limit: parse_opt_minor(req, "overdraft_limit_minor")?,
+                promo_text: opt_str(req, "promo_text"),
+                promo_ends_on: parse_opt_date(req, "promo_ends_on")?,
+                atm_rebate: opt_str(req, "atm_rebate"),
+            };
+            let row: CashAccountRow = client
+                .rpc(
+                    "set_cash_account_extras",
+                    serde_json::to_value(input).unwrap(),
+                )
+                .map_err(map_remote_error)?;
+            Ok(cash_row_dto(row))
+        }
+        other => crate::gateway_ext::dispatch_ext(client, other, args),
+    }
+}

@@ -259,6 +259,9 @@ impl DesktopService {
         &self,
         tax_year: i32,
     ) -> Result<ContributionsOverviewDto, IpcError> {
+        if let Some(res) = self.try_hosted("get_contributions_overview", serde_json::json!({ "tax_year": &tax_year })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let overview = book
@@ -271,6 +274,9 @@ impl DesktopService {
         &self,
         tax_year: i32,
     ) -> Result<SeedStarterLimitsDto, IpcError> {
+        if let Some(res) = self.try_hosted("seed_starter_contribution_limits", serde_json::json!({ "tax_year": &tax_year })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let inserted_count = book
@@ -283,6 +289,9 @@ impl DesktopService {
     }
 
     pub fn acknowledge_contribution_starter_notice(&self, tax_year: i32) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("acknowledge_contribution_starter_notice", serde_json::json!({ "tax_year": &tax_year })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.acknowledge_contribution_starter_notice(tax_year)
@@ -293,6 +302,9 @@ impl DesktopService {
         &self,
         req: UpsertContributionLimitReq,
     ) -> Result<ContributionLimitDto, IpcError> {
+        if let Some(res) = self.try_hosted("upsert_contribution_limit", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let limit_amount = parse_required_minor_str(&req.limit_amount_minor)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -309,6 +321,9 @@ impl DesktopService {
     }
 
     pub fn delete_contribution_limit(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_contribution_limit", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_contribution_limit(id).map_err(map_book_error)
@@ -318,6 +333,9 @@ impl DesktopService {
         &self,
         req: AddContributionEntryReq,
     ) -> Result<ContributionEntryDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_contribution_entry", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let contributed_on = parse_required_date(&req.contributed_on)?;
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -339,6 +357,9 @@ impl DesktopService {
         &self,
         req: UpdateContributionEntryReq,
     ) -> Result<ContributionEntryDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_contribution_entry", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let contributed_on = parse_required_date(&req.contributed_on)?;
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -359,6 +380,9 @@ impl DesktopService {
     }
 
     pub fn delete_contribution_entry(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_contribution_entry", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_contribution_entry(id).map_err(map_book_error)

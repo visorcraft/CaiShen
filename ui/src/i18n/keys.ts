@@ -1222,6 +1222,57 @@ export interface MessageVariableMap {
   "bk-reg-snapshot": undefined;
   "bk-reg-tax-installment": undefined;
   "bk-reg-tax-payment": undefined;
+
+  "error-insecure-scheme": undefined;
+  "error-redirect-rejected": undefined;
+  "error-certificate-rejected": undefined;
+  "error-unauthorized": undefined;
+  "error-disconnected": undefined;
+  "error-schema-mismatch": undefined;
+  "error-keychain-unlock-required": undefined;
+  "error-hosted-mode-unsupported": undefined;
+
+  "auth-tab-hosted": undefined;
+  "auth-hosted-notice": undefined;
+  "auth-hosted-url": undefined;
+  "auth-hosted-url-placeholder": undefined;
+  "auth-hosted-token": undefined;
+  "auth-hosted-token-hint": undefined;
+  "auth-hosted-cert-pem": undefined;
+  "auth-hosted-cert-placeholder": undefined;
+  "auth-hosted-save-keychain": undefined;
+  "auth-hosted-connect-submit": undefined;
+  "auth-hosted-connecting": undefined;
+  "auth-mobile-title": undefined;
+  "auth-mobile-keychain-title": undefined;
+  "auth-mobile-keychain-note": undefined;
+  "auth-mobile-os-unlock-submit": undefined;
+  "auth-mobile-clear-keychain": undefined;
+  "auth-mobile-new-connection": undefined;
+
+  "lock-curtain-background-reason": undefined;
+  "lock-curtain-mobile-unlock-action": undefined;
+
+  "book-status-hosted": { url: string };
+
+  "disconnected-title": undefined;
+  "disconnected-subtitle": undefined;
+  "disconnected-detail": undefined;
+  "disconnected-host": { url: string };
+  "disconnected-retry": undefined;
+  "disconnected-retrying": undefined;
+  "disconnected-change-host": undefined;
+
+  "schema-mismatch-banner-client": { clientVersion: number; bookVersion: number };
+  "schema-mismatch-banner-server": { clientVersion: number; bookVersion: number };
+
+  "bk-hosted-backup-title": undefined;
+  "bk-hosted-backup-note": undefined;
+  "bk-hosted-backup-action": undefined;
+  "bk-hosted-backup-success": undefined;
+  "bk-hosted-backup-failed": undefined;
+
+  "mobile-nav-label": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -44,6 +44,8 @@ function countCsvDataRows(csv: string): number {
 export interface BackupExportScreenProps {
   client: CaiShenClient;
   exportable: ExportableRegistersDto;
+  mode?: "embedded" | "hosted";
+  readOnly?: boolean;
   lockEpoch: number;
   onLockedError: () => void;
 }
@@ -51,16 +53,20 @@ export interface BackupExportScreenProps {
 export function BackupExportScreen({
   client,
   exportable,
+  mode = "embedded",
+  readOnly = false,
   lockEpoch,
   onLockedError,
 }: BackupExportScreenProps) {
   const { locale, t, formatError } = useI18n();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const isHosted = mode === "hosted";
 
   // Encrypted backup state
   const [destPath, setDestPath] = useState("");
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupResult, setBackupResult] = useState<BackupResultDto | null>(null);
+  const [hostedBackupDone, setHostedBackupDone] = useState<boolean | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
   // Per-register CSV export state (include_secrets STRICTLY defaults false)
@@ -90,6 +96,7 @@ export function BackupExportScreen({
   useEffect(() => {
     setDestPath("");
     setBackupResult(null);
+    setHostedBackupDone(null);
     setBackupError(null);
     setOutputPath("");
     setIncludeSecrets(false);
@@ -130,7 +137,7 @@ export function BackupExportScreen({
   const handleRunBackup = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = destPath.trim();
-    if (!trimmed || backupBusy) {
+    if (!trimmed || backupBusy || readOnly) {
       return;
     }
     setBackupBusy(true);
@@ -139,6 +146,32 @@ export function BackupExportScreen({
     try {
       const res = await client.backupBook(trimmed);
       setBackupResult(res);
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setBackupError(formatError(ipcErr.code));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleHostedRequestBackup = async () => {
+    if (backupBusy || readOnly) {
+      return;
+    }
+    setBackupBusy(true);
+    setBackupError(null);
+    setHostedBackupDone(null);
+    try {
+      const res = await client.hostedRequestBackup();
+      if (res.backup_completed) {
+        setHostedBackupDone(true);
+      } else {
+        setBackupError(t("bk-hosted-backup-failed"));
+      }
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
@@ -233,59 +266,96 @@ export function BackupExportScreen({
         <span>{t("bk-policy-note")}</span>
       </div>
 
-      {/* Section 1: Encrypted Backup */}
-      <form
-        className="panel"
-        data-testid="bk-backup-form"
-        onSubmit={(e) => void handleRunBackup(e)}
-      >
-        <h3>{t("bk-backup-title")}</h3>
-        <p className="muted-text" data-testid="bk-backup-security-note">
-          {t("bk-backup-security-note")}
-        </p>
+      {/* Section 1: Encrypted Backup (embedded picks local path; hosted requests server backup without path) */}
+      {isHosted ? (
+        <section className="panel" data-testid="bk-hosted-backup-section">
+          <h3>{t("bk-hosted-backup-title")}</h3>
+          <p className="muted-text" data-testid="bk-hosted-backup-note">
+            {t("bk-hosted-backup-note")}
+          </p>
 
-        {backupError && (
-          <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-            <span>{backupError}</span>
+          {backupError && (
+            <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
+              <span>{backupError}</span>
+            </div>
+          )}
+
+          {hostedBackupDone && (
+            <div
+              className="banner banner--success"
+              role="status"
+              data-testid="bk-hosted-backup-result"
+            >
+              <span>{t("bk-hosted-backup-success")}</span>
+            </div>
+          )}
+
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={backupBusy || readOnly}
+              data-testid="bk-hosted-backup-btn"
+              onClick={() => void handleHostedRequestBackup()}
+            >
+              {t("bk-hosted-backup-action")}
+            </button>
           </div>
-        )}
+        </section>
+      ) : (
+        <form
+          className="panel"
+          data-testid="bk-backup-form"
+          onSubmit={(e) => void handleRunBackup(e)}
+        >
+          <h3>{t("bk-backup-title")}</h3>
+          <p className="muted-text" data-testid="bk-backup-security-note">
+            {t("bk-backup-security-note")}
+          </p>
 
-        {backupResult && (
-          <div className="banner banner--success" role="status" data-testid="bk-backup-result">
-            <span>
-              {t("bk-backup-success", {
-                path: backupResult.dest_path,
-                files: backupResult.files_copied,
-                size: formatByteLen(backupResult.bytes_copied),
-              })}
-            </span>
+          {backupError && (
+            <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
+              <span>{backupError}</span>
+            </div>
+          )}
+
+          {backupResult && (
+            <div className="banner banner--success" role="status" data-testid="bk-backup-result">
+              <span>
+                {t("bk-backup-success", {
+                  path: backupResult.dest_path,
+                  files: backupResult.files_copied,
+                  size: formatByteLen(backupResult.bytes_copied),
+                })}
+              </span>
+            </div>
+          )}
+
+          <div className="form-grid">
+            <label className="field">
+              <span>{t("bk-dest-path-label")}</span>
+              <input
+                type="text"
+                data-testid="bk-dest-path-input"
+                placeholder={t("bk-dest-path-placeholder")}
+                value={destPath}
+                onChange={(e) => setDestPath(e.target.value)}
+              />
+            </label>
           </div>
-        )}
 
-        <div className="form-grid">
-          <label className="field">
-            <span>{t("bk-dest-path-label")}</span>
-            <input
-              type="text"
-              data-testid="bk-dest-path-input"
-              placeholder={t("bk-dest-path-placeholder")}
-              value={destPath}
-              onChange={(e) => setDestPath(e.target.value)}
-            />
-          </label>
-        </div>
-
-        <div className="form-actions">
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={backupBusy || destPath.trim().length === 0}
-            data-testid="bk-run-backup-btn"
-          >
-            {t("bk-run-backup")}
-          </button>
-        </div>
-      </form>
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={backupBusy || readOnly || destPath.trim().length === 0}
+              data-testid="bk-run-backup-btn"
+            >
+              {t("bk-run-backup")}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Section 2: Per-register CSV Export */}
       <form
@@ -317,16 +387,18 @@ export function BackupExportScreen({
             </select>
           </label>
 
-          <label className="field">
-            <span>{t("bk-output-path-label")}</span>
-            <input
-              type="text"
-              data-testid="bk-output-path-input"
-              placeholder={t("bk-output-path-placeholder")}
-              value={outputPath}
-              onChange={(e) => setOutputPath(e.target.value)}
-            />
-          </label>
+          {!isHosted && (
+            <label className="field">
+              <span>{t("bk-output-path-label")}</span>
+              <input
+                type="text"
+                data-testid="bk-output-path-input"
+                placeholder={t("bk-output-path-placeholder")}
+                value={outputPath}
+                onChange={(e) => setOutputPath(e.target.value)}
+              />
+            </label>
+          )}
         </div>
 
         <div className="field">

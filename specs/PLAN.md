@@ -813,7 +813,7 @@ impl Client {
 
 Do not add a crate to `mongreldb_kit`. Do not enable `mongreldb-kit`'s `remote` feature. That feature still depends on `mongreldb-core` and `mongreldb-query`. `caishen-remote` is the HTTPS client of `caishen host`. It depends on `caishen-core` with `default-features = false` and without `engine`, for the command types only. There is no `rules` feature. `apps/mobile` depends on `caishen-remote` and does not enable `engine`.
 
-- [ ] **Step 1: Dependency test**
+- [x] **Step 1: Dependency test**
 
 After the phone manifest exists, run this for each phone target the ADR names:
 
@@ -824,15 +824,15 @@ cargo tree -p <phone-package> -i mongreldb-query --target <phone-target>
 
 Expected: both print that the package is unused. A phone binary that still links either crate is not a finished build.
 
-- [ ] **Step 2: Client tests against `caishen host`**
+- [x] **Step 2: Client tests against `caishen host`**
 
 An `http://` URL fails. A redirect response fails. A certificate mismatch fails. A retried idempotency key returns the original result and does not append a second observation. Two overlapping saves of different accounts are sequenced inside the host, and the later snapshot includes both. A same-row conflict returns `Conflict`. The client does not compute the snapshot. A schema mismatch refuses the edit and names which side to upgrade.
 
-- [ ] **Step 3: Hosted desktop**
+- [x] **Step 3: Hosted desktop**
 
 The desktop can open a directory, or connect with `Client` to the same host a phone uses. Hosted mode uses the Task 7 and Task 8 registers. It follows the same TLS, token, redirect, certificate, and schema-version rules. It does not open the directory and it does not keep a second writable copy.
 
-- [ ] **Step 4: Phone UI**
+- [x] **Step 4: Phone UI**
 
 The first screen asks for the endpoint URL and the token. The token is stored in the OS keychain. Reading it back requires the OS unlock prompt. No route shows the disconnected screen, no register, and no second writable copy.
 
@@ -840,7 +840,7 @@ The phone implements the same registers as the desktop, and the same read and ed
 
 Lock uses the book idle timeout, default 5 minutes, and also runs when the app leaves the foreground. Either trigger masks the window, including the app-switcher image, clears revealed secrets, and drops the in-memory token and client. Resume requires the OS unlock prompt. A silent resume is not an unlock.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/caishen-remote apps/desktop apps/mobile

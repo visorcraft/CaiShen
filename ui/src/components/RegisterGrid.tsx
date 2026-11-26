@@ -302,6 +302,8 @@ export interface RegisterGridProps {
   customColumnDefs?: CustomColumnDefDto[];
   customColumnValues?: CustomColumnValueDto[];
   attachmentsMeta?: AttachmentMetaDto[];
+  readOnly?: boolean;
+  isMobile?: boolean;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
 }
@@ -327,6 +329,8 @@ export function RegisterGrid({
   customColumnDefs = [],
   customColumnValues = [],
   attachmentsMeta = [],
+  readOnly = false,
+  isMobile = false,
   onOpenCustomColumns,
   onOpenAttachments,
 }: RegisterGridProps) {
@@ -583,6 +587,9 @@ export function RegisterGrid({
 
   const startCustomEdit = useCallback(
     (row: AccountRowDto, def: CustomColumnDefDto, seedValue?: string) => {
+      if (readOnly) {
+        return;
+      }
       const currentRaw = customValueMap.get(`${def.id}:${row.id}`) ?? "";
       const initial =
         seedValue !== undefined
@@ -594,7 +601,7 @@ export function RegisterGrid({
       setCustomEditing({ rowId: row.id, defId: def.id, value: initial, invalid: false });
       setBanner(null);
     },
-    [customValueMap, reportingScale],
+    [customValueMap, readOnly, reportingScale],
   );
 
   const commitCustomEdit = useCallback(
@@ -668,13 +675,16 @@ export function RegisterGrid({
 
   const startBalanceEdit = useCallback(
     (row: AccountRowDto, seedValue?: string) => {
+      if (readOnly) {
+        return;
+      }
       const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
       const initial =
         seedValue !== undefined ? seedValue : minorUnitsToEditableString(row.balance_minor, scale);
       setEditing({ rowId: row.id, value: initial, invalid: false });
       setBanner(null);
     },
-    [],
+    [readOnly],
   );
 
   const commitBalanceEdit = useCallback(
@@ -831,7 +841,14 @@ export function RegisterGrid({
     }
 
     // Undo shortcut when not actively typing in an input.
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !editing && !customEditing) {
+    if (
+      !readOnly &&
+      (e.ctrlKey || e.metaKey) &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === "z" &&
+      !editing &&
+      !customEditing
+    ) {
       e.preventDefault();
       void handleUndo();
       return;
@@ -960,13 +977,19 @@ export function RegisterGrid({
             <span className="tag-badge" data-testid="register-row-count">
               {t("register-row-count", { count: sortedRows.length })}
             </span>
-            <button type="button" className="btn-sm" onClick={() => void handleUndo()}>
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={readOnly}
+              onClick={() => void handleUndo()}
+            >
               {t("nav-undo")}
             </button>
             {activeRow && (
               <button
                 type="button"
                 className="btn-sm"
+                disabled={readOnly}
                 onClick={() => void handleConfirmUnchanged(activeRow)}
               >
                 {t("review-confirm-unchanged")}
@@ -984,6 +1007,7 @@ export function RegisterGrid({
               <button
                 type="button"
                 className="btn-sm"
+                disabled={readOnly}
                 data-testid="register-custom-columns-btn"
                 onClick={onOpenCustomColumns}
               >
@@ -1347,7 +1371,12 @@ export function RegisterGrid({
                               .filter(Boolean)
                               .join(" ")}
                             style={{ width: `${width}px` }}
-                            onClick={() => setActiveCell({ rowIndex: vRow.index, colIndex })}
+                            onClick={() => {
+                              setActiveCell({ rowIndex: vRow.index, colIndex });
+                              if (isMobile && col.id === "name") {
+                                onSelectRow(row);
+                              }
+                            }}
                             onDoubleClick={() => {
                               if (col.id === "balance") {
                                 startBalanceEdit(row);
@@ -1534,6 +1563,7 @@ export function RegisterGrid({
                                   <select
                                     aria-label={`${row.name} ${def.name}`}
                                     data-testid={`custom-cell-bool-${def.id}-${row.id}`}
+                                    disabled={readOnly}
                                     value={rawVal ?? ""}
                                     onClick={(e) => e.stopPropagation()}
                                     onChange={(e) =>

@@ -81,6 +81,12 @@ impl DesktopService {
     }
 
     pub fn backup_book(&self, dest_path: String) -> Result<BackupResultDto, IpcError> {
+        {
+            let guard = self.state.lock().expect("desktop state lock poisoned");
+            if guard.remote.is_some() || guard.disconnected {
+                return Err(IpcError::new("hosted_mode_unsupported"));
+            }
+        }
         let trimmed = dest_path.trim();
         if trimmed.is_empty() {
             return Err(IpcError::new("invalid_constraint"));
@@ -97,6 +103,9 @@ impl DesktopService {
     }
 
     pub fn list_exportable_registers(&self) -> Result<ExportableRegistersDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_exportable_registers", serde_json::Value::Null) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let registers = book.exportable_registers().map_err(map_book_error)?;
@@ -111,6 +120,12 @@ impl DesktopService {
         &self,
         req: ExportRegisterCsvReq,
     ) -> Result<ExportRegisterCsvDto, IpcError> {
+        if let Some(res) = self.try_hosted(
+            "export_register_csv",
+            serde_json::json!({ "req": req }),
+        ) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let book_name = book_display_name(guard.book_path.as_ref());

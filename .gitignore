@@ -2,6 +2,7 @@
 ui/node_modules/
 ui/dist/
 apps/desktop/gen/
+apps/mobile/gen/
 container/secrets/
 container/certs/
 container/backups/

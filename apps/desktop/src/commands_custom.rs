@@ -143,6 +143,9 @@ impl DesktopService {
         &self,
         register: Option<String>,
     ) -> Result<Vec<CustomColumnDefDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_custom_column_defs", serde_json::json!({ "register": &register })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -155,6 +158,9 @@ impl DesktopService {
         &self,
         req: CreateCustomColumnDefReq,
     ) -> Result<CustomColumnDefDto, IpcError> {
+        if let Some(res) = self.try_hosted("create_custom_column_def", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -172,6 +178,9 @@ impl DesktopService {
         &self,
         req: UpdateCustomColumnDefReq,
     ) -> Result<CustomColumnDefDto, IpcError> {
+        if let Some(res) = self.try_hosted("update_custom_column_def", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -186,6 +195,9 @@ impl DesktopService {
     }
 
     pub fn delete_custom_column_def(&self, id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_custom_column_def", serde_json::json!({ "id": &id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_custom_column_def(id).map_err(map_book_error)
@@ -196,6 +208,9 @@ impl DesktopService {
         register: String,
         record_id: Option<i64>,
     ) -> Result<Vec<CustomColumnValueDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_custom_column_values", serde_json::json!({ "register": &register, "record_id": &record_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -208,6 +223,9 @@ impl DesktopService {
         &self,
         req: SetCustomColumnValueReq,
     ) -> Result<Option<CustomColumnValueDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_custom_column_value", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -225,6 +243,9 @@ impl DesktopService {
         record_table: Option<String>,
         record_id: Option<i64>,
     ) -> Result<Vec<AttachmentMetaDto>, IpcError> {
+        if let Some(res) = self.try_hosted("list_attachments_meta", serde_json::json!({ "record_table": &record_table, "record_id": &record_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
@@ -234,6 +255,9 @@ impl DesktopService {
     }
 
     pub fn add_attachment(&self, req: AddAttachmentReq) -> Result<AttachmentMetaDto, IpcError> {
+        if let Some(res) = self.try_hosted("add_attachment", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let bytes = decode_base64(&req.bytes_base64).map_err(map_book_error)?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
@@ -254,6 +278,9 @@ impl DesktopService {
         &self,
         attachment_id: i64,
     ) -> Result<AttachmentPayloadDto, IpcError> {
+        if let Some(res) = self.try_hosted("read_attachment_bytes", serde_json::json!({ "attachment_id": &attachment_id })) {
+            return res;
+        }
         let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let payload = book
@@ -266,6 +293,9 @@ impl DesktopService {
     }
 
     pub fn delete_attachment(&self, attachment_id: i64) -> Result<(), IpcError> {
+        if let Some(res) = self.try_hosted("delete_attachment", serde_json::json!({ "attachment_id": &attachment_id })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_attachment(attachment_id).map_err(map_book_error)

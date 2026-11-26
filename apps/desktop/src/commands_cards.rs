@@ -374,6 +374,9 @@ pub struct SetCashAccountExtrasReq {
 
 impl DesktopService {
     pub fn list_cards(&self, filter: Option<RegisterFilterDto>) -> Result<CardsViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_cards", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let mut core_filter = match filter {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
@@ -403,6 +406,9 @@ impl DesktopService {
     }
 
     pub fn set_card_extras(&self, req: SetCardExtrasReq) -> Result<CardRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_card_extras", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
@@ -448,6 +454,9 @@ impl DesktopService {
         &self,
         req: SetCardPriorProductsReq,
     ) -> Result<Vec<CardPriorProductDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_card_prior_products", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut items = Vec::with_capacity(req.items.len());
         for item in req.items {
             let changed_on = Date::parse_iso(&item.changed_on)
@@ -469,6 +478,9 @@ impl DesktopService {
         &self,
         req: SetCardAuthorizedUsersReq,
     ) -> Result<Vec<CardAuthorizedUserDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_card_authorized_users", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
@@ -481,6 +493,9 @@ impl DesktopService {
         &self,
         req: SetCardRewardRulesReq,
     ) -> Result<Vec<CardRewardRuleDto>, IpcError> {
+        if let Some(res) = self.try_hosted("set_card_reward_rules", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut rules = Vec::with_capacity(req.rules.len());
         for r in req.rules {
             rules.push(CardRewardRuleInput {
@@ -502,6 +517,9 @@ impl DesktopService {
         &self,
         filter: Option<RegisterFilterDto>,
     ) -> Result<CashAccountsViewDto, IpcError> {
+        if let Some(res) = self.try_hosted("list_cash_accounts", serde_json::json!({ "filter": &filter })) {
+            return res;
+        }
         let mut core_filter = match filter {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
@@ -534,6 +552,9 @@ impl DesktopService {
         &self,
         req: SetCashAccountExtrasReq,
     ) -> Result<CashAccountRowDto, IpcError> {
+        if let Some(res) = self.try_hosted("set_cash_account_extras", serde_json::json!({ "req": &req })) {
+            return res;
+        }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book

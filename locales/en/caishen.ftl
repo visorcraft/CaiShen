@@ -1265,3 +1265,55 @@ bk-reg-quote = Quotes
 bk-reg-snapshot = Net-worth snapshots
 bk-reg-tax-installment = Tax installments
 bk-reg-tax-payment = Tax payments
+
+## Hosted Desktop & Phone Client
+error-insecure-scheme = Only https:// server URLs are allowed. Plaintext http:// is rejected.
+error-redirect-rejected = Server redirects are rejected for security. Check the exact https:// endpoint URL.
+error-certificate-rejected = The server's TLS certificate did not match your trusted certificate.
+error-unauthorized = Bearer token was rejected by the server.
+error-disconnected = Cannot reach the household server. Check your connection and retry.
+error-schema-mismatch = Schema version mismatch between this app and the hosted book. Editing is disabled until upgraded.
+error-keychain-unlock-required = OS authentication is required before reading the saved keychain token.
+error-hosted-mode-unsupported = This action is only available in local embedded mode.
+
+auth-tab-hosted = Connect to host
+auth-hosted-notice = Connect to your household caishen host over HTTPS using your bearer token and trusted TLS certificate. Never enter the book passphrase here.
+auth-hosted-url = Server URL (https://)
+auth-hosted-url-placeholder = https://ledger.home.arpa:8443
+auth-hosted-token = Bearer token
+auth-hosted-token-hint = Stored only in memory on desktop, or in the OS-unlock-gated keychain on phone.
+auth-hosted-cert-pem = Trusted TLS certificate (PEM)
+auth-hosted-cert-placeholder = -----BEGIN CERTIFICATE-----
+auth-hosted-save-keychain = Save token in OS keychain (requires OS unlock prompt on resume)
+auth-hosted-connect-submit = Connect to host
+auth-hosted-connecting = Connecting…
+auth-mobile-title = Connect to household host
+auth-mobile-keychain-title = Saved host token in OS keychain
+auth-mobile-keychain-note = Reading the saved token requires an explicit OS unlock prompt. Resuming the app silently never unlocks the book.
+auth-mobile-os-unlock-submit = Unlock with OS authentication
+auth-mobile-clear-keychain = Forget saved token
+auth-mobile-new-connection = Use a different host or token
+
+lock-curtain-background-reason = Locked automatically when the app left the foreground.
+lock-curtain-mobile-unlock-action = Authenticate with OS unlock
+
+book-status-hosted = Hosted: { $url }
+
+disconnected-title = Server unreachable
+disconnected-subtitle = Cannot connect to your household caishen host.
+disconnected-detail = Registers are unavailable while disconnected, and no local writable copy is stored on this device.
+disconnected-host = Host: { $url }
+disconnected-retry = Retry connection
+disconnected-retrying = Retrying…
+disconnected-change-host = Change host or lock
+
+schema-mismatch-banner-client = Schema mismatch: this app supports schema v{ $clientVersion }, but the hosted book is v{ $bookVersion }. Upgrade this app (client). Editing is disabled.
+schema-mismatch-banner-server = Schema mismatch: this app supports schema v{ $clientVersion }, but the hosted book is v{ $bookVersion }. Upgrade caishen host (server). Editing is disabled.
+
+bk-hosted-backup-title = Request server backup
+bk-hosted-backup-note = Backup runs on your household server into its configured backup directory. This device never chooses a backup path, copies the volume, or downloads the book.
+bk-hosted-backup-action = Request server backup
+bk-hosted-backup-success = Server backup completed in the host's configured backup directory.
+bk-hosted-backup-failed = Server did not complete the backup request.
+
+mobile-nav-label = Navigation
