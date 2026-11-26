@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod book;
 pub mod budget;
 pub mod contributions;
+pub mod loyalty;
 pub mod money;
 pub mod passphrase;
 pub mod policies;
@@ -48,6 +49,10 @@ pub use contributions::{
     NewContributionEntry, PersonId, Source, SubtypeId, UpdateContributionEntry,
     UpsertContributionLimit,
 };
+pub use loyalty::{
+    LinkedAccountSummary, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit,
+    LoyaltyProgramRow, LoyaltyTransferInput, NewLoyaltyProgram, UpdateLoyaltyProgram,
+};
 pub use money::{
     convert_minor, credit_utilization, format_minor_units, minor_ratio, monthly_share,
     parse_minor_units, round_half_away, split_joint, Cadence, MoneyError,
@@ -74,7 +79,7 @@ pub use schema::{
     BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_CATEGORIES,
     BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS,
     CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES,
-    OBSERVATION_SOURCES,
+    LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES,
     PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS,
     REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES,
     SEEDED_POLICY_TYPES, SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES,

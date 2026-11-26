@@ -16,6 +16,8 @@ import type {
   DeviceSettingsDto,
   InvestmentsViewDto,
   LoansViewDto,
+  LoyaltyActivityDto,
+  LoyaltyProgramDto,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -45,6 +47,7 @@ import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { LockCurtain } from "./components/LockCurtain";
+import { LoyaltyScreen } from "./components/LoyaltyScreen";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { NetWorthScreen } from "./components/NetWorthScreen";
 import { REGISTER_TABS, RegisterGrid, type RegisterTabId } from "./components/RegisterGrid";
@@ -160,7 +163,8 @@ type ActiveScreen =
   | "cards-cash"
   | "budget"
   | "contributions"
-  | "tax";
+  | "tax"
+  | "loyalty";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -256,6 +260,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   );
   const [taxYears, setTaxYears] = useState<TaxYearDto[]>([]);
   const [pinnedLinks, setPinnedLinks] = useState<PinnedLinkDto[]>([]);
+  const [loyaltyPrograms, setLoyaltyPrograms] = useState<LoyaltyProgramDto[]>([]);
+  const [loyaltyActivities, setLoyaltyActivities] = useState<LoyaltyActivityDto[]>([]);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -334,6 +340,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setContributionsOverview(emptyContributionsOverview(new Date().getUTCFullYear()));
     setTaxYears([]);
     setPinnedLinks([]);
+    setLoyaltyPrograms([]);
+    setLoyaltyActivities([]);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -391,6 +399,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         contributions,
         taxYearList,
         pinnedLinkList,
+        loyaltyProgramList,
+        loyaltyActivityList,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -413,6 +423,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.getContributionsOverview(effectiveContributionYear),
         client.listTaxYears(),
         client.listPinnedLinks(),
+        client.listLoyaltyPrograms(),
+        client.listLoyaltyActivities(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -443,6 +455,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setContributionsOverview(contributions);
       setTaxYears(taxYearList);
       setPinnedLinks(pinnedLinkList);
+      setLoyaltyPrograms(loyaltyProgramList);
+      setLoyaltyActivities(loyaltyActivityList);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -743,6 +757,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <span>{t("nav-tax")}</span>
             <span className="nav-count-pill">{taxYears.length}</span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "loyalty" ? "page" : undefined}
+            onClick={() => setScreen("loyalty")}
+          >
+            <span>{t("nav-loyalty")}</span>
+            <span className="nav-count-pill">{loyaltyPrograms.length}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -956,6 +980,17 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+            />
+          ) : screen === "loyalty" ? (
+            <LoyaltyScreen
+              client={client}
+              programs={loyaltyPrograms}
+              activities={loyaltyActivities}
+              people={people}
+              accounts={accountsView.rows}
+              today={today}
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
             />

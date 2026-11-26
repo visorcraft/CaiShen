@@ -36,6 +36,7 @@ import type {
   CreateBudgetLineReq,
   CreateEmploymentReq,
   CreateIncomeLineReq,
+  CreateLoyaltyProgramReq,
   CreatePersonReq,
   CreatePinnedLinkReq,
   CreatePolicyReq,
@@ -55,6 +56,9 @@ import type {
   InvestmentsViewDto,
   LoanRowDto,
   LoansViewDto,
+  LoyaltyActivityDto,
+  LoyaltyProgramDto,
+  LoyaltyTransferResultDto,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -70,12 +74,14 @@ import type {
   PropertyRowDto,
   QuoteDto,
   ReceivableDetailDto,
+  RecordLoyaltyActivityReq,
   RegisterFilterDto,
   RetirementEducationDetailDto,
   RetirementEducationRowDto,
   RetirementEducationViewDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
+  SaveLoyaltyBalanceReq,
   SavePolicyCashValueReq,
   SavePolicyCashValueResponseDto,
   SavePropertyValueReq,
@@ -106,12 +112,14 @@ import type {
   TaxInstallmentDto,
   TaxPaymentDto,
   TaxYearDto,
+  TransferLoyaltyPointsReq,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateEmploymentReq,
   UpdateIncomeLineReq,
+  UpdateLoyaltyProgramReq,
   UpdatePinnedLinkReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
@@ -495,6 +503,75 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const taxInstallmentsStore: StoredTaxInstallment[] = [];
   const taxPaymentsStore: StoredTaxPayment[] = [];
   const pinnedLinksStore: StoredPinnedLink[] = [];
+
+  interface StoredLoyaltyProgram {
+    id: number;
+    name: string;
+    kind: string;
+    unit: string;
+    balance: string | null;
+    balance_as_of: string | null;
+    last_checked: string | null;
+    expiration_policy: string | null;
+    next_expiration_on: string | null;
+    next_expiration_amount: string | null;
+    login_url: string | null;
+    login_username: string | null;
+    notes: string | null;
+    version: number;
+    owner_ids: number[];
+    linked_account_ids: number[];
+  }
+
+  const loyaltyProgramsStore: StoredLoyaltyProgram[] = [];
+  const loyaltyActivitiesStore: LoyaltyActivityDto[] = [];
+
+  function materializeLoyaltyProgram(p: StoredLoyaltyProgram): LoyaltyProgramDto {
+    const staleness =
+      p.balance == null || !p.last_checked
+        ? "unknown"
+        : p.last_checked >= today
+          ? "fresh"
+          : "aging";
+    return {
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      unit: p.unit,
+      balance: p.balance,
+      balance_as_of: p.balance_as_of,
+      last_checked: p.last_checked,
+      staleness,
+      expiration_policy: p.expiration_policy,
+      next_expiration_on: p.next_expiration_on,
+      next_expiration_amount: p.next_expiration_amount,
+      login_id: p.login_url || p.login_username ? 800 + p.id : null,
+      login_username: p.login_username,
+      login_url: p.login_url,
+      notes: p.notes,
+      version: p.version,
+      owner_ids: [...p.owner_ids],
+      owners: p.owner_ids.map((pid, idx) => {
+        const per = people.find((x) => x.id === pid);
+        return {
+          person_id: pid,
+          preferred_name: per?.preferred_name ?? `person-${pid}`,
+          color: per?.color ?? "#2D7FF9",
+          position: idx + 1,
+          share_weight: 1,
+        };
+      }),
+      is_joint: p.owner_ids.length > 1,
+      linked_accounts: p.linked_account_ids
+        .map((aid) => accounts.find((a) => a.id === aid))
+        .filter((a): a is AccountRowDto => Boolean(a))
+        .map((a) => ({
+          account_id: a.id,
+          account_name: a.name,
+          account_kind: a.kind,
+        })),
+    };
+  }
 
   function materializePinnedLink(lk: StoredPinnedLink): PinnedLinkDto {
     return {
@@ -1076,6 +1153,17 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       prior_products: (cardPriorProductsByAccount[a.id] ?? []).map((p) => ({ ...p })),
       authorized_users: (cardAuthorizedUsersByAccount[a.id] ?? []).map((u) => ({ ...u })),
       reward_rules: (cardRewardRulesByAccount[a.id] ?? []).map((r) => ({ ...r })),
+      ...(() => {
+        const linkedProg = loyaltyProgramsStore.find((p) => p.linked_account_ids.includes(a.id));
+        if (!linkedProg) return {};
+        return {
+          loyalty_program_id: linkedProg.id,
+          loyalty_program_name: linkedProg.name,
+          loyalty_program_unit: linkedProg.unit,
+          loyalty_points_balance: linkedProg.balance,
+          loyalty_program_version: linkedProg.version,
+        };
+      })(),
     };
   }
 
@@ -3541,6 +3629,158 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const idx = pinnedLinksStore.findIndex((lk) => lk.id === id);
           if (idx >= 0) pinnedLinksStore.splice(idx, 1);
           return undefined as T;
+        }
+
+        case "list_loyalty_programs":
+          ensureUnlocked();
+          return loyaltyProgramsStore.map(materializeLoyaltyProgram) as T;
+
+        case "create_loyalty_program": {
+          ensureUnlocked();
+          const req = args?.req as CreateLoyaltyProgramReq;
+          const nextId = loyaltyProgramsStore.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+          const ownerIds = [req.primary_owner_id, ...(req.additional_owner_ids ?? [])];
+          const created: StoredLoyaltyProgram = {
+            id: nextId,
+            name: req.name,
+            kind: req.kind,
+            unit: req.unit,
+            balance: null,
+            balance_as_of: null,
+            last_checked: null,
+            expiration_policy: req.expiration_policy ?? null,
+            next_expiration_on: req.next_expiration_on ?? null,
+            next_expiration_amount: req.next_expiration_amount ?? null,
+            login_url: req.login_url ?? null,
+            login_username: req.login_username ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+            owner_ids: ownerIds,
+            linked_account_ids: [...(req.linked_account_ids ?? [])],
+          };
+          loyaltyProgramsStore.push(created);
+          return materializeLoyaltyProgram(created) as T;
+        }
+
+        case "update_loyalty_program": {
+          ensureUnlocked();
+          const req = args?.req as UpdateLoyaltyProgramReq;
+          const existing = loyaltyProgramsStore.find((p) => p.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.name = req.name;
+          existing.kind = req.kind;
+          existing.unit = req.unit;
+          existing.owner_ids = [req.primary_owner_id, ...(req.additional_owner_ids ?? [])];
+          existing.linked_account_ids = [...(req.linked_account_ids ?? [])];
+          existing.expiration_policy = req.expiration_policy ?? null;
+          existing.next_expiration_on = req.next_expiration_on ?? null;
+          existing.next_expiration_amount = req.next_expiration_amount ?? null;
+          existing.login_url = req.login_url ?? null;
+          existing.login_username = req.login_username ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return materializeLoyaltyProgram(existing) as T;
+        }
+
+        case "delete_loyalty_program": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = loyaltyProgramsStore.findIndex((p) => p.id === id);
+          if (idx >= 0) loyaltyProgramsStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "save_loyalty_balance": {
+          ensureUnlocked();
+          const req = args?.req as SaveLoyaltyBalanceReq;
+          const existing = loyaltyProgramsStore.find((p) => p.id === req.program_id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.balance = req.balance ?? null;
+          existing.balance_as_of = req.balance != null ? (req.as_of ?? today) : null;
+          existing.last_checked = req.balance != null ? (req.as_of ?? today) : null;
+          existing.version += 1;
+          return materializeLoyaltyProgram(existing) as T;
+        }
+
+        case "record_loyalty_activity": {
+          ensureUnlocked();
+          const req = args?.req as RecordLoyaltyActivityReq;
+          const existing = loyaltyProgramsStore.find((p) => p.id === req.program_id);
+          if (!existing) throw new IpcClientError("not_found");
+          const cur = existing.balance != null ? BigInt(existing.balance) : 0n;
+          const nextBal = cur + BigInt(req.delta_points);
+          existing.balance = nextBal.toString();
+          existing.balance_as_of = req.activity_on;
+          existing.last_checked = req.activity_on;
+          existing.version += 1;
+          const nextActId = loyaltyActivitiesStore.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+          loyaltyActivitiesStore.push({
+            id: nextActId,
+            program_id: existing.id,
+            program_name: existing.name,
+            activity_on: req.activity_on,
+            kind: req.kind,
+            delta_points: req.delta_points,
+            counterparty_program_id: null,
+            counterparty_program_name: null,
+            notes: req.notes ?? null,
+          });
+          return materializeLoyaltyProgram(existing) as T;
+        }
+
+        case "transfer_loyalty_points": {
+          ensureUnlocked();
+          const req = args?.req as TransferLoyaltyPointsReq;
+          const fromProg = loyaltyProgramsStore.find((p) => p.id === req.from_program_id);
+          const toProg = loyaltyProgramsStore.find((p) => p.id === req.to_program_id);
+          if (!fromProg || !toProg || fromProg.id === toProg.id) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const fp = BigInt(req.from_points);
+          const tp = BigInt(req.to_points);
+          fromProg.balance = ((fromProg.balance != null ? BigInt(fromProg.balance) : 0n) - fp).toString();
+          toProg.balance = ((toProg.balance != null ? BigInt(toProg.balance) : 0n) + tp).toString();
+          fromProg.balance_as_of = req.activity_on;
+          fromProg.last_checked = req.activity_on;
+          fromProg.version += 1;
+          toProg.balance_as_of = req.activity_on;
+          toProg.last_checked = req.activity_on;
+          toProg.version += 1;
+          const id1 = loyaltyActivitiesStore.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+          loyaltyActivitiesStore.push({
+            id: id1,
+            program_id: fromProg.id,
+            program_name: fromProg.name,
+            activity_on: req.activity_on,
+            kind: "transfer_out",
+            delta_points: (-fp).toString(),
+            counterparty_program_id: toProg.id,
+            counterparty_program_name: toProg.name,
+            notes: req.notes ?? null,
+          });
+          loyaltyActivitiesStore.push({
+            id: id1 + 1,
+            program_id: toProg.id,
+            program_name: toProg.name,
+            activity_on: req.activity_on,
+            kind: "transfer_in",
+            delta_points: tp.toString(),
+            counterparty_program_id: fromProg.id,
+            counterparty_program_name: fromProg.name,
+            notes: req.notes ?? null,
+          });
+          return {
+            from_program: materializeLoyaltyProgram(fromProg),
+            to_program: materializeLoyaltyProgram(toProg),
+          } satisfies LoyaltyTransferResultDto as T;
+        }
+
+        case "list_loyalty_activities": {
+          ensureUnlocked();
+          const pid = args?.program_id as number | null | undefined;
+          return loyaltyActivitiesStore
+            .filter((a) => pid == null || a.program_id === pid)
+            .map((a) => ({ ...a })) as T;
         }
 
         default:

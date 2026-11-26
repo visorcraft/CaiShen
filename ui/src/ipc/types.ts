@@ -955,6 +955,11 @@ export interface CardRowDto {
   prior_products: CardPriorProductDto[];
   authorized_users: CardAuthorizedUserDto[];
   reward_rules: CardRewardRuleDto[];
+  loyalty_program_id?: number | null;
+  loyalty_program_name?: string | null;
+  loyalty_program_unit?: string | null;
+  loyalty_points_balance?: MinorUnitsString | null;
+  loyalty_program_version?: number | null;
 }
 
 export interface CardsViewDto {
@@ -1639,4 +1644,115 @@ export interface UpdatePinnedLinkReq {
   tax_year_id?: number | null;
   person_id?: number | null;
   notes?: string | null;
+}
+
+export type LoyaltyProgramKind = "card_program" | "airline" | "hotel" | "other";
+
+export type LoyaltyActivityKind =
+  | "earn"
+  | "redeem"
+  | "transfer_in"
+  | "transfer_out"
+  | "expire"
+  | "adjust";
+
+export interface OwnerSummaryDto {
+  person_id: number;
+  preferred_name: string;
+  color?: string | null;
+  position: number;
+  share_weight: number;
+}
+
+export interface LinkedAccountSummaryDto {
+  account_id: number;
+  account_name: string;
+  account_kind: string;
+}
+
+export interface LoyaltyProgramDto {
+  id: number;
+  name: string;
+  kind: LoyaltyProgramKind | string;
+  unit: string;
+  balance?: MinorUnitsString | null;
+  balance_as_of?: string | null;
+  last_checked?: string | null;
+  staleness: StalenessCode | string;
+  expiration_policy?: string | null;
+  next_expiration_on?: string | null;
+  next_expiration_amount?: MinorUnitsString | null;
+  login_id?: number | null;
+  login_username?: string | null;
+  login_url?: string | null;
+  notes?: string | null;
+  version: number;
+  owner_ids: number[];
+  owners: OwnerSummaryDto[];
+  is_joint: boolean;
+  linked_accounts: LinkedAccountSummaryDto[];
+}
+
+export interface LoyaltyActivityDto {
+  id: number;
+  program_id: number;
+  program_name: string;
+  activity_on: string;
+  kind: LoyaltyActivityKind | string;
+  delta_points: MinorUnitsString;
+  counterparty_program_id?: number | null;
+  counterparty_program_name?: string | null;
+  notes?: string | null;
+}
+
+export interface CreateLoyaltyProgramReq {
+  name: string;
+  kind: LoyaltyProgramKind | string;
+  unit: string;
+  primary_owner_id: number;
+  additional_owner_ids?: number[];
+  linked_account_ids?: number[];
+  expiration_policy?: string | null;
+  next_expiration_on?: string | null;
+  next_expiration_amount?: MinorUnitsString | null;
+  login_url?: string | null;
+  login_username?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateLoyaltyProgramReq extends CreateLoyaltyProgramReq {
+  id: number;
+  expected_version: number;
+}
+
+export interface SaveLoyaltyBalanceReq {
+  program_id: number;
+  expected_version: number;
+  balance?: MinorUnitsString | null;
+  as_of?: string | null;
+}
+
+export interface RecordLoyaltyActivityReq {
+  program_id: number;
+  expected_version: number;
+  activity_on: string;
+  kind: "earn" | "redeem" | "expire" | "adjust" | string;
+  delta_points: MinorUnitsString;
+  notes?: string | null;
+}
+
+export interface TransferLoyaltyPointsReq {
+  from_program_id: number;
+  to_program_id: number;
+  activity_on: string;
+  from_points: MinorUnitsString;
+  to_points: MinorUnitsString;
+  expected_from_version: number;
+  expected_to_version: number;
+  notes?: string | null;
+}
+
+export interface LoyaltyTransferResultDto {
+  from_program: LoyaltyProgramDto;
+  to_program: LoyaltyProgramDto;
 }

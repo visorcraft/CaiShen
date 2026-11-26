@@ -18,6 +18,9 @@ use caishen_desktop::commands_cards::{
 use caishen_desktop::commands_contributions::{
     AddContributionEntryReq, UpsertContributionLimitReq,
 };
+use caishen_desktop::commands_loyalty::{
+    CreateLoyaltyProgramReq, SaveLoyaltyBalanceReq, TransferLoyaltyPointsReq,
+};
 use caishen_desktop::commands_policies::{
     AddVehicleOdometerReq, CreatePolicyReq, CreateVehicleReq, PolicyCoverageInputDto,
     SavePolicyCashValueReq, SaveVehicleValueReq, SetPolicyCoveragesReq, SetVehicleWarrantiesReq,
@@ -1894,4 +1897,125 @@ fn desktop_tax_ipc_loop() {
         .links
         .iter()
         .any(|l| l.url == "https://1098t.example.invalid"));
+}
+
+#[test]
+fn desktop_loyalty_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-loyalty-book");
+    let today = Date::from_ymd(2026, 6, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-loy-legal".to_string(),
+            preferred_name: "qa-verify-loy".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let card = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-rewards-card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: Some("1000000".to_string()),
+            annual_fee_minor: None,
+            due_day: Some(15),
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: Some("4242".to_string()),
+            business: None,
+        })
+        .unwrap();
+
+    let prog_a = svc
+        .create_loyalty_program(CreateLoyaltyProgramReq {
+            name: "qa-verify-points-pool".to_string(),
+            kind: "card_program".to_string(),
+            unit: "points".to_string(),
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            linked_account_ids: vec![card.id],
+            expiration_policy: Some("Never".to_string()),
+            next_expiration_on: Some("2027-06-30".to_string()),
+            next_expiration_amount: Some("5000".to_string()),
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .unwrap();
+    let prog_b = svc
+        .create_loyalty_program(CreateLoyaltyProgramReq {
+            name: "qa-verify-miles".to_string(),
+            kind: "airline".to_string(),
+            unit: "miles".to_string(),
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            linked_account_ids: Vec::new(),
+            expiration_policy: None,
+            next_expiration_on: None,
+            next_expiration_amount: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let a2 = svc
+        .save_loyalty_balance(SaveLoyaltyBalanceReq {
+            program_id: prog_a.id,
+            expected_version: prog_a.version,
+            balance: Some("60000".to_string()),
+            as_of: None,
+        })
+        .unwrap();
+    assert_eq!(a2.balance.as_deref(), Some("60000"));
+
+    // Card row displays linked loyalty program name & balance without altering card debt or net worth!
+    let cards = svc.list_cards(None).unwrap();
+    assert_eq!(
+        cards.rows[0].loyalty_program_name.as_deref(),
+        Some("qa-verify-points-pool")
+    );
+    assert_eq!(
+        cards.rows[0].loyalty_points_balance.as_deref(),
+        Some("60000")
+    );
+    assert_eq!(svc.net_worth_overview(None).unwrap().live.total_minor, "0");
+
+    let xfer = svc
+        .transfer_loyalty_points(TransferLoyaltyPointsReq {
+            from_program_id: a2.id,
+            to_program_id: prog_b.id,
+            activity_on: "2026-06-15".to_string(),
+            from_points: "20000".to_string(),
+            to_points: "20000".to_string(),
+            expected_from_version: a2.version,
+            expected_to_version: prog_b.version,
+            notes: Some("qa-verify-ipc-xfer".to_string()),
+        })
+        .unwrap();
+    assert_eq!(xfer.from_program.balance.as_deref(), Some("40000"));
+    assert_eq!(xfer.to_program.balance.as_deref(), Some("20000"));
+    assert_eq!(svc.list_loyalty_activities(None).unwrap().len(), 2);
 }

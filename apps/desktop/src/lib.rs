@@ -2,6 +2,7 @@ pub mod commands;
 pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_contributions;
+pub mod commands_loyalty;
 pub mod commands_policies;
 pub mod commands_tax;
 pub mod settings;
@@ -132,5 +133,13 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_tax::create_pinned_link,
             commands_tax::update_pinned_link,
             commands_tax::delete_pinned_link,
+            commands_loyalty::list_loyalty_programs,
+            commands_loyalty::create_loyalty_program,
+            commands_loyalty::update_loyalty_program,
+            commands_loyalty::delete_loyalty_program,
+            commands_loyalty::save_loyalty_balance,
+            commands_loyalty::record_loyalty_activity,
+            commands_loyalty::transfer_loyalty_points,
+            commands_loyalty::list_loyalty_activities,
         ])
 }

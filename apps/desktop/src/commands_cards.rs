@@ -138,6 +138,16 @@ pub struct CardRowDto {
     pub prior_products: Vec<CardPriorProductDto>,
     pub authorized_users: Vec<CardAuthorizedUserDto>,
     pub reward_rules: Vec<CardRewardRuleDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loyalty_program_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loyalty_program_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loyalty_program_unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loyalty_points_balance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loyalty_program_version: Option<i64>,
 }
 
 impl From<CardRow> for CardRowDto {
@@ -183,6 +193,11 @@ impl From<CardRow> for CardRowDto {
                 .into_iter()
                 .map(CardRewardRuleDto::from)
                 .collect(),
+            loyalty_program_id: r.loyalty_program_id,
+            loyalty_program_name: r.loyalty_program_name,
+            loyalty_program_unit: r.loyalty_program_unit,
+            loyalty_points_balance: r.loyalty_points_balance.map(|v| v.to_string()),
+            loyalty_program_version: r.loyalty_program_version,
         }
     }
 }

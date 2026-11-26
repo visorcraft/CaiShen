@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -187,6 +187,19 @@ pub const PAYROLL_SPLIT_KINDS: &[&str] = &["percent", "fixed", "remainder"];
 /// Contribution ledger entry sources (`SPEC.md` section 14).
 pub const CONTRIBUTION_SOURCES: &[&str] = &["employee", "employer", "rollover"];
 
+/// Loyalty program kinds (`SPEC.md` section 16).
+pub const LOYALTY_PROGRAM_KINDS: &[&str] = &["card_program", "airline", "hotel", "other"];
+
+/// Loyalty activity kinds (`SPEC.md` section 16).
+pub const LOYALTY_ACTIVITY_KINDS: &[&str] = &[
+    "earn",
+    "redeem",
+    "transfer_in",
+    "transfer_out",
+    "expire",
+    "adjust",
+];
+
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
@@ -200,6 +213,8 @@ pub const REGISTER_NAMES: &[&str] = &[
     "income_line",
     "institution",
     "login",
+    "loyalty_activity",
+    "loyalty_program",
     "person",
     "pinned_link",
     "policy",
@@ -590,6 +605,31 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "version",
         ],
         "pinned_link" => &["id", "label", "url", "tax_year_id", "person_id", "notes", "version"],
+        "loyalty_program" => &[
+            "id",
+            "name",
+            "kind",
+            "unit",
+            "expiration_policy",
+            "next_expiration_on",
+            "next_expiration_amount",
+            "login_id",
+            "last_checked",
+            "notes",
+            "version",
+        ],
+        "loyalty_program_owner" => &["id", "program_id", "person_id", "position"],
+        "loyalty_card_link" => &["id", "program_id", "account_id"],
+        "loyalty_observation" => &["id", "program_id", "balance", "as_of", "recorded_at", "source"],
+        "loyalty_activity" => &[
+            "id",
+            "program_id",
+            "activity_on",
+            "kind",
+            "delta_points",
+            "counterparty_program_id",
+            "notes",
+        ],
         _ => &[],
     }
 }
@@ -630,8 +670,9 @@ mod engine_schema {
     use super::{
         ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES,
         BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES,
-        CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS,
-        PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, LOYALTY_ACTIVITY_KINDS,
+        LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
+        PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
         SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
         TAX_ID_KINDS,
     };
@@ -2555,6 +2596,155 @@ mod engine_schema {
         }
     }
 
+    fn loyalty_program_table() -> Table {
+        Table {
+            id: 56,
+            name: "loyalty_program".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "loyalty_program_id"),
+                col(2, "name", ColumnType::Text),
+                with_enum(col(3, "kind", ColumnType::Text), LOYALTY_PROGRAM_KINDS),
+                col(4, "unit", ColumnType::Text),
+                nullable_col(5, "expiration_policy", ColumnType::Text),
+                nullable_col(6, "next_expiration_on", ColumnType::Date),
+                nullable_col(7, "next_expiration_amount", ColumnType::Int64),
+                nullable_col(8, "login_id", ColumnType::Int64),
+                nullable_col(9, "last_checked", ColumnType::Date),
+                nullable_col(10, "notes", ColumnType::Text),
+                with_default(col(11, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict("fk_loyalty_login", "login_id", "login", "id")],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("loyalty_name_nonempty", "name != ''"),
+                check("loyalty_unit_nonempty", "unit != ''"),
+                check("loyalty_next_exp_nonneg", "next_expiration_amount >= 0"),
+                check("loyalty_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn loyalty_program_owner_table() -> Table {
+        Table {
+            id: 57,
+            name: "loyalty_program_owner".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "loyalty_program_owner_id"),
+                col(2, "program_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                col(4, "position", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_loyalty_owner_program",
+                    "program_id",
+                    "loyalty_program",
+                    "id",
+                ),
+                fk_restrict("fk_loyalty_owner_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_loyalty_owner_pair",
+                &["program_id", "person_id"],
+            )],
+            check_constraints: vec![check("loyalty_owner_pos_nonneg", "position >= 0")],
+        }
+    }
+
+    fn loyalty_card_link_table() -> Table {
+        Table {
+            id: 58,
+            name: "loyalty_card_link".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "loyalty_card_link_id"),
+                col(2, "program_id", ColumnType::Int64),
+                col(3, "account_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_loyalty_card_program",
+                    "program_id",
+                    "loyalty_program",
+                    "id",
+                ),
+                fk_restrict("fk_loyalty_card_account", "account_id", "account", "id"),
+            ],
+            unique_constraints: vec![unique("uq_loyalty_card_account", &["account_id"])],
+            check_constraints: vec![
+                check("loyalty_card_prog_pos", "program_id > 0"),
+                check("loyalty_card_acc_pos", "account_id > 0"),
+            ],
+        }
+    }
+
+    fn loyalty_observation_table() -> Table {
+        Table {
+            id: 59,
+            name: "loyalty_observation".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "loyalty_observation_id"),
+                col(2, "program_id", ColumnType::Int64),
+                nullable_col(3, "balance", ColumnType::Int64),
+                col(4, "as_of", ColumnType::Date),
+                col(5, "recorded_at", ColumnType::Int64),
+                with_enum(col(6, "source", ColumnType::Text), OBSERVATION_SOURCES),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_loyalty_obs_program",
+                "program_id",
+                "loyalty_program",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("loyalty_obs_bal_nonneg", "balance >= 0"),
+                check("loyalty_obs_recorded_nonneg", "recorded_at >= 0"),
+            ],
+        }
+    }
+
+    fn loyalty_activity_table() -> Table {
+        Table {
+            id: 60,
+            name: "loyalty_activity".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "loyalty_activity_id"),
+                col(2, "program_id", ColumnType::Int64),
+                col(3, "activity_on", ColumnType::Date),
+                with_enum(col(4, "kind", ColumnType::Text), LOYALTY_ACTIVITY_KINDS),
+                col(5, "delta_points", ColumnType::Int64),
+                nullable_col(6, "counterparty_program_id", ColumnType::Int64),
+                nullable_col(7, "notes", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_loyalty_act_program",
+                    "program_id",
+                    "loyalty_program",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_loyalty_act_counterparty",
+                    "counterparty_program_id",
+                    "loyalty_program",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("loyalty_act_prog_pos", "program_id > 0")],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -2613,6 +2803,11 @@ mod engine_schema {
             tax_installment_table(),
             tax_payment_table(),
             pinned_link_table(),
+            loyalty_program_table(),
+            loyalty_program_owner_table(),
+            loyalty_card_link_table(),
+            loyalty_observation_table(),
+            loyalty_activity_table(),
         ])
         .expect("valid book schema")
     }
@@ -2635,6 +2830,7 @@ mod engine_schema {
     /// - Version 8: Task 8 Commit 7 budget, employment, income lines, and services tables.
     /// - Version 9: Task 8 Commit 8 contributions and limits tables.
     /// - Version 10: Task 8 Commit 9 tax payments and pinned links tables.
+    /// - Version 11: Task 8 Commit 10 loyalty programs, links, observations, and activities tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -2748,6 +2944,17 @@ mod engine_schema {
                     create_op("tax_installment"),
                     create_op("tax_payment"),
                     create_op("pinned_link"),
+                ],
+            },
+            Migration {
+                version: 11,
+                name: "loyalty_programs".to_string(),
+                ops: vec![
+                    create_op("loyalty_program"),
+                    create_op("loyalty_program_owner"),
+                    create_op("loyalty_card_link"),
+                    create_op("loyalty_observation"),
+                    create_op("loyalty_activity"),
                 ],
             },
         ]

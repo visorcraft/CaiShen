@@ -578,6 +578,7 @@ pub struct Book {
     time_zone: String,
     today_override: Option<Date>,
     fail_after_observation_insert: bool,
+    pub(crate) fail_after_loyalty_transfer_debit: bool,
 }
 
 impl Book {
@@ -603,6 +604,7 @@ impl Book {
             time_zone: time_zone.to_string(),
             today_override: None,
             fail_after_observation_insert: false,
+            fail_after_loyalty_transfer_debit: false,
         })
     }
 
@@ -619,6 +621,7 @@ impl Book {
             time_zone,
             today_override: None,
             fail_after_observation_insert: false,
+            fail_after_loyalty_transfer_debit: false,
         })
     }
 
@@ -631,6 +634,12 @@ impl Book {
     /// committing so callers can verify atomicity.
     pub fn set_fail_after_observation_insert(&mut self, fail: bool) {
         self.fail_after_observation_insert = fail;
+    }
+
+    /// Test-only failure hook: aborts `transfer_loyalty_points` after writing the debit side and
+    /// before committing so callers can verify transfer atomicity (`PLAN.md` Commit 10).
+    pub fn set_fail_after_loyalty_transfer_debit(&mut self, fail: bool) {
+        self.fail_after_loyalty_transfer_debit = fail;
     }
 
     /// Returns the book's current civil date in its configured time zone (or test override).

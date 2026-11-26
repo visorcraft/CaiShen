@@ -32,6 +32,7 @@ import type {
   CreateBudgetLineReq,
   CreateEmploymentReq,
   CreateIncomeLineReq,
+  CreateLoyaltyProgramReq,
   CreatePersonReq,
   CreatePinnedLinkReq,
   CreatePolicyReq,
@@ -48,6 +49,9 @@ import type {
   IpcErrorPayload,
   LoanRowDto,
   LoansViewDto,
+  LoyaltyActivityDto,
+  LoyaltyProgramDto,
+  LoyaltyTransferResultDto,
   MinorUnitsString,
   NeedsReviewDto,
   NetWorthFilterDto,
@@ -66,12 +70,14 @@ import type {
   PropertyRowDto,
   QuoteDto,
   ReceivableDetailDto,
+  RecordLoyaltyActivityReq,
   RegisterFilterDto,
   RetirementEducationDetailDto,
   RetirementEducationViewDto,
   RevealSecretDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
+  SaveLoyaltyBalanceReq,
   SavePolicyCashValueReq,
   SavePolicyCashValueResponseDto,
   SavePropertyValueReq,
@@ -102,12 +108,14 @@ import type {
   TaxInstallmentDto,
   TaxPaymentDto,
   TaxYearDto,
+  TransferLoyaltyPointsReq,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateEmploymentReq,
   UpdateIncomeLineReq,
+  UpdateLoyaltyProgramReq,
   UpdatePinnedLinkReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
@@ -284,6 +292,14 @@ export interface CaiShenClient {
   createPinnedLink(req: CreatePinnedLinkReq): Promise<PinnedLinkDto>;
   updatePinnedLink(req: UpdatePinnedLinkReq): Promise<PinnedLinkDto>;
   deletePinnedLink(id: number): Promise<void>;
+  listLoyaltyPrograms(): Promise<LoyaltyProgramDto[]>;
+  createLoyaltyProgram(req: CreateLoyaltyProgramReq): Promise<LoyaltyProgramDto>;
+  updateLoyaltyProgram(req: UpdateLoyaltyProgramReq): Promise<LoyaltyProgramDto>;
+  deleteLoyaltyProgram(id: number): Promise<void>;
+  saveLoyaltyBalance(req: SaveLoyaltyBalanceReq): Promise<LoyaltyProgramDto>;
+  recordLoyaltyActivity(req: RecordLoyaltyActivityReq): Promise<LoyaltyProgramDto>;
+  transferLoyaltyPoints(req: TransferLoyaltyPointsReq): Promise<LoyaltyTransferResultDto>;
+  listLoyaltyActivities(programId?: number | null): Promise<LoyaltyActivityDto[]>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -438,6 +454,16 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createPinnedLink: (req) => call<PinnedLinkDto>("create_pinned_link", { req }),
     updatePinnedLink: (req) => call<PinnedLinkDto>("update_pinned_link", { req }),
     deletePinnedLink: (id) => call<void>("delete_pinned_link", { id }),
+    listLoyaltyPrograms: () => call<LoyaltyProgramDto[]>("list_loyalty_programs"),
+    createLoyaltyProgram: (req) => call<LoyaltyProgramDto>("create_loyalty_program", { req }),
+    updateLoyaltyProgram: (req) => call<LoyaltyProgramDto>("update_loyalty_program", { req }),
+    deleteLoyaltyProgram: (id) => call<void>("delete_loyalty_program", { id }),
+    saveLoyaltyBalance: (req) => call<LoyaltyProgramDto>("save_loyalty_balance", { req }),
+    recordLoyaltyActivity: (req) => call<LoyaltyProgramDto>("record_loyalty_activity", { req }),
+    transferLoyaltyPoints: (req) =>
+      call<LoyaltyTransferResultDto>("transfer_loyalty_points", { req }),
+    listLoyaltyActivities: (programId) =>
+      call<LoyaltyActivityDto[]>("list_loyalty_activities", { program_id: programId ?? null }),
   };
 }
 

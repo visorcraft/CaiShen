@@ -280,6 +280,11 @@ pub struct CardRow {
     pub prior_products: Vec<CardPriorProductRecord>,
     pub authorized_users: Vec<CardAuthorizedUserRecord>,
     pub reward_rules: Vec<CardRewardRuleRecord>,
+    pub loyalty_program_id: Option<i64>,
+    pub loyalty_program_name: Option<String>,
+    pub loyalty_program_unit: Option<String>,
+    pub loyalty_points_balance: Option<i64>,
+    pub loyalty_program_version: Option<i64>,
 }
 
 /// Input for updating cash account extras (`SPEC.md` section 8).
@@ -1799,6 +1804,8 @@ mod engine_accounts {
                 });
             }
 
+            let loyalty_by_acc = crate::loyalty::linked_loyalty_by_account_in_txn(&tx)?;
+
             let mut out = Vec::with_capacity(accounts.len());
             for account in accounts {
                 let (autopay_kind, pay_from_account_id) = acc_autopay
@@ -1807,6 +1814,12 @@ mod engine_accounts {
                     .unwrap_or((None, None));
                 let pay_from_account_name =
                     pay_from_account_id.and_then(|aid| acc_names.get(&aid).cloned());
+                let loy = loyalty_by_acc.get(&account.id);
+                let loyalty_program_id = loy.map(|l| l.program_id);
+                let loyalty_program_name = loy.map(|l| l.program_name.clone());
+                let loyalty_program_unit = loy.map(|l| l.unit.clone());
+                let loyalty_points_balance = loy.and_then(|l| l.balance);
+                let loyalty_program_version = loy.map(|l| l.version);
 
                 if let Some(ex) = extras.get(&account.id) {
                     let status = ex
@@ -1892,6 +1905,11 @@ mod engine_accounts {
                         prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
                         authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
                         reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
+                        loyalty_program_id,
+                        loyalty_program_name,
+                        loyalty_program_unit,
+                        loyalty_points_balance,
+                        loyalty_program_version,
                         account,
                     });
                 } else {
@@ -1923,6 +1941,11 @@ mod engine_accounts {
                         prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
                         authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
                         reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
+                        loyalty_program_id,
+                        loyalty_program_name,
+                        loyalty_program_unit,
+                        loyalty_points_balance,
+                        loyalty_program_version,
                         account,
                     });
                 }

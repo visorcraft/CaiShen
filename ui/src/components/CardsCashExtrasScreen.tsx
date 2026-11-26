@@ -220,7 +220,8 @@ export function CardsCashExtrasScreen({
   onLockedError,
   onSelectRow,
 }: CardsCashExtrasScreenProps) {
-  const { t, formatMoney, formatDate, formatPercent, formatError, sanitizeMoneyInput } = useI18n();
+  const { locale, t, formatMoney, formatDate, formatPercent, formatError, sanitizeMoneyInput } =
+    useI18n();
   const activePeople = people.filter((p) => !p.archived);
   const openAccounts = allAccounts.filter((a) => !a.closed_on);
 
@@ -231,6 +232,7 @@ export function CardsCashExtrasScreen({
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
 
   const [cardDrafts, setCardDrafts] = useState<Record<number, CardExtrasDraft>>({});
+  const [cardLoyaltyDrafts, setCardLoyaltyDrafts] = useState<Record<number, string>>({});
   const [priorDrafts, setPriorDrafts] = useState<Record<number, PriorProductDraft[]>>({});
   const [authUserDrafts, setAuthUserDrafts] = useState<Record<number, number[]>>({});
   const [rewardDrafts, setRewardDrafts] = useState<Record<number, RewardRuleDraft[]>>({});
@@ -249,6 +251,18 @@ export function CardsCashExtrasScreen({
       const next: Record<number, CardExtrasDraft> = {};
       for (const row of cardsView.rows) {
         next[row.account.id] = prev[row.account.id] ?? cardRowToDraft(row);
+      }
+      return next;
+    });
+    setCardLoyaltyDrafts((prev) => {
+      const next: Record<number, string> = {};
+      for (const row of cardsView.rows) {
+        if (row.loyalty_program_id != null) {
+          next[row.account.id] =
+            row.account.id in prev
+              ? (prev[row.account.id] ?? "")
+              : (row.loyalty_points_balance ?? "");
+        }
       }
       return next;
     });
@@ -610,6 +624,44 @@ export function CardsCashExtrasScreen({
     return found ? t(found.labelKey) : status;
   };
 
+  const handleSaveCardLoyaltyPoints = async (row: CardRowDto) => {
+    if (row.loyalty_program_id == null || !row.loyalty_program_name) return;
+    const raw = (cardLoyaltyDrafts[row.account.id] ?? "").trim().replace(/[,\s_]/g, "");
+    if (raw && !/^\d+$/.test(raw)) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setBusyCardId(row.account.id);
+    setBanner(null);
+    try {
+      const updated = await client.saveLoyaltyBalance({
+        program_id: row.loyalty_program_id,
+        expected_version: row.loyalty_program_version ?? 1,
+        balance: raw ? BigInt(raw).toString() : null,
+        as_of: today || null,
+      });
+      const nextVal = updated.balance ?? "";
+      setCardLoyaltyDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of cardsView.rows) {
+          if (r.loyalty_program_id === row.loyalty_program_id) {
+            next[r.account.id] = nextVal;
+          }
+        }
+        return next;
+      });
+      await onDataUpdated();
+      setBanner({
+        kind: "success",
+        text: t("cc-card-loyalty-saved", { program: row.loyalty_program_name }),
+      });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
   const renderSecretRow = (
     entity: "card_extras" | "cash_account_extras",
     id: number,
@@ -851,6 +903,50 @@ export function CardsCashExtrasScreen({
                           {localizeBonusStatus(row.signup_bonus_status)}
                         </div>
                       </div>
+                      {row.loyalty_program_id != null && row.loyalty_program_name && (
+                        <div data-testid={`card-loyalty-cell-${acc.id}`}>
+                          <label
+                            className="metric-label"
+                            htmlFor={`card-loy-in-${acc.id}`}
+                          >
+                            {t("cc-card-loyalty-label", {
+                              program: row.loyalty_program_name,
+                              unit: row.loyalty_program_unit ?? "",
+                            })}
+                          </label>
+                          <div className="quotes-form-inline">
+                            <input
+                              id={`card-loy-in-${acc.id}`}
+                              type="text"
+                              style={{ width: "120px" }}
+                              data-testid={`card-loyalty-input-${acc.id}`}
+                              placeholder={t("loy-prog-balance-unknown")}
+                              value={cardLoyaltyDrafts[acc.id] ?? ""}
+                              onChange={(e) =>
+                                setCardLoyaltyDrafts((prev) => ({
+                                  ...prev,
+                                  [acc.id]: e.target.value,
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn-sm btn-primary"
+                              disabled={busy}
+                              onClick={() => void handleSaveCardLoyaltyPoints(row)}
+                            >
+                              {t("cc-card-loyalty-save")}
+                            </button>
+                          </div>
+                          <div className="field-hint mono-num" data-testid={`card-loyalty-val-${acc.id}`}>
+                            {row.loyalty_points_balance != null
+                              ? new Intl.NumberFormat(locale).format(
+                                  BigInt(row.loyalty_points_balance),
+                                )
+                              : t("loy-prog-balance-unknown")}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="secret-box" data-testid={`card-secrets-${acc.id}`}>
