@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod book;
 pub mod budget;
 pub mod contributions;
+pub mod identity;
 pub mod loyalty;
 pub mod money;
 pub mod passphrase;
@@ -49,6 +50,10 @@ pub use contributions::{
     NewContributionEntry, PersonId, Source, SubtypeId, UpdateContributionEntry,
     UpsertContributionLimit,
 };
+pub use identity::{
+    CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument, UpdateCreditScore,
+    UpdateIdentityDocument,
+};
 pub use loyalty::{
     LinkedAccountSummary, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit,
     LoyaltyProgramRow, LoyaltyTransferInput, NewLoyaltyProgram, UpdateLoyaltyProgram,
@@ -81,8 +86,9 @@ pub use schema::{
     CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES,
     LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES,
     PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS,
-    REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES,
-    SEEDED_POLICY_TYPES, SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES,
+    REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_CREDIT_BUREAUS,
+    SEEDED_DOCUMENT_TYPES, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES,
+    SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES,
     SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
 };
 #[cfg(feature = "engine")]

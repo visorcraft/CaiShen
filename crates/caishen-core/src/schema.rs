@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -200,6 +200,18 @@ pub const LOYALTY_ACTIVITY_KINDS: &[&str] = &[
     "adjust",
 ];
 
+/// Seeded identity document types (`SPEC.md` section 17); user-extensible free text in storage.
+pub const SEEDED_DOCUMENT_TYPES: &[&str] = &[
+    "driver_license",
+    "passport",
+    "passport_card",
+    "global_entry",
+    "other",
+];
+
+/// Seeded credit score bureau/model suggestions (`SPEC.md` section 17); user-extensible free text.
+pub const SEEDED_CREDIT_BUREAUS: &[&str] = &["Experian", "Equifax", "TransUnion", "FICO"];
+
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
@@ -209,7 +221,9 @@ pub const REGISTER_NAMES: &[&str] = &[
     "budget_line",
     "contribution_entry",
     "contribution_limit",
+    "credit_score",
     "employment",
+    "identity_document",
     "income_line",
     "institution",
     "login",
@@ -630,6 +644,22 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "counterparty_program_id",
             "notes",
         ],
+        "identity_document" => &[
+            "id",
+            "person_id",
+            "doc_type",
+            "issuing_region",
+            "last4",
+            "license_class",
+            "endorsements",
+            "restrictions",
+            "issued_on",
+            "expires_on",
+            "name_on_document",
+            "notes",
+            "version",
+        ],
+        "credit_score" => &["id", "person_id", "bureau", "score", "recorded_on", "notes", "version"],
         _ => &[],
     }
 }
@@ -656,6 +686,7 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("service", "account_number")
             | ("tax_payment", "confirmation_number")
             | ("tax_payment", "eft_number")
+            | ("identity_document", "document_number")
     )
 }
 
@@ -2745,6 +2776,72 @@ mod engine_schema {
         }
     }
 
+    fn identity_document_table() -> Table {
+        Table {
+            id: 61,
+            name: "identity_document".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "identity_document_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "doc_type", ColumnType::Text),
+                nullable_col(4, "issuing_region", ColumnType::Text),
+                secret_col(5, "document_number", ColumnType::Text, true),
+                nullable_col(6, "last4", ColumnType::Text),
+                nullable_col(7, "license_class", ColumnType::Text),
+                nullable_col(8, "endorsements", ColumnType::Text),
+                nullable_col(9, "restrictions", ColumnType::Text),
+                nullable_col(10, "issued_on", ColumnType::Date),
+                nullable_col(11, "expires_on", ColumnType::Date),
+                nullable_col(12, "name_on_document", ColumnType::Text),
+                nullable_col(13, "notes", ColumnType::Text),
+                with_default(col(14, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![bitmap_index("idx_identity_doc_last4", "last4")],
+            foreign_keys: vec![fk_restrict(
+                "fk_identity_doc_person",
+                "person_id",
+                "person",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("identity_doc_type_nonempty", "doc_type != ''"),
+                check("identity_doc_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn credit_score_table() -> Table {
+        Table {
+            id: 62,
+            name: "credit_score".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "credit_score_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "bureau", ColumnType::Text),
+                col(4, "score", ColumnType::Int64),
+                col(5, "recorded_on", ColumnType::Date),
+                nullable_col(6, "notes", ColumnType::Text),
+                with_default(col(7, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_credit_score_person",
+                "person_id",
+                "person",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("credit_score_bureau_nonempty", "bureau != ''"),
+                check("credit_score_pos", "score > 0"),
+                check("credit_score_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -2808,6 +2905,8 @@ mod engine_schema {
             loyalty_card_link_table(),
             loyalty_observation_table(),
             loyalty_activity_table(),
+            identity_document_table(),
+            credit_score_table(),
         ])
         .expect("valid book schema")
     }
@@ -2831,6 +2930,7 @@ mod engine_schema {
     /// - Version 9: Task 8 Commit 8 contributions and limits tables.
     /// - Version 10: Task 8 Commit 9 tax payments and pinned links tables.
     /// - Version 11: Task 8 Commit 10 loyalty programs, links, observations, and activities tables.
+    /// - Version 12: Task 8 Commit 11 identity documents and credit scores tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -2956,6 +3056,11 @@ mod engine_schema {
                     create_op("loyalty_observation"),
                     create_op("loyalty_activity"),
                 ],
+            },
+            Migration {
+                version: 12,
+                name: "identity_and_credit_scores".to_string(),
+                ops: vec![create_op("identity_document"), create_op("credit_score")],
             },
         ]
     }

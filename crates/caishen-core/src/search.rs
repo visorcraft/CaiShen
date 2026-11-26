@@ -257,6 +257,36 @@ mod engine_search {
             }
         }
 
+        if let Ok(doc_rows) = tx.all_rows("identity_document") {
+            for row in doc_rows {
+                let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let label = row
+                    .values
+                    .get("doc_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                for field in [
+                    "doc_type",
+                    "issuing_region",
+                    "name_on_document",
+                    "notes",
+                    "last4",
+                ] {
+                    if let Some(val) = row.values.get(field).and_then(Value::as_str) {
+                        if val.to_lowercase().contains(&needle) {
+                            hits.push(SearchHit {
+                                table: "identity_document".to_string(),
+                                record_id: id,
+                                field: field.to_string(),
+                                label: label.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         hits.sort_by(|a, b| {
             (&a.table, a.record_id, &a.field).cmp(&(&b.table, b.record_id, &b.field))
         });

@@ -12,8 +12,10 @@ import type {
   CardsViewDto,
   CashAccountsViewDto,
   ContributionsOverviewDto,
+  CreditScoreDto,
   CurrencyDto,
   DeviceSettingsDto,
+  IdentityDocumentDto,
   InvestmentsViewDto,
   LoansViewDto,
   LoyaltyActivityDto,
@@ -43,6 +45,7 @@ import { AddPersonDialog } from "./components/AddPersonDialog";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { ContributionsScreen } from "./components/ContributionsScreen";
+import { IdentityScoresScreen } from "./components/IdentityScoresScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
@@ -164,7 +167,8 @@ type ActiveScreen =
   | "budget"
   | "contributions"
   | "tax"
-  | "loyalty";
+  | "loyalty"
+  | "identity";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -262,6 +266,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [pinnedLinks, setPinnedLinks] = useState<PinnedLinkDto[]>([]);
   const [loyaltyPrograms, setLoyaltyPrograms] = useState<LoyaltyProgramDto[]>([]);
   const [loyaltyActivities, setLoyaltyActivities] = useState<LoyaltyActivityDto[]>([]);
+  const [identityDocuments, setIdentityDocuments] = useState<IdentityDocumentDto[]>([]);
+  const [creditScores, setCreditScores] = useState<CreditScoreDto[]>([]);
+  const [latestCreditScores, setLatestCreditScores] = useState<CreditScoreDto[]>([]);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -342,6 +349,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setPinnedLinks([]);
     setLoyaltyPrograms([]);
     setLoyaltyActivities([]);
+    setIdentityDocuments([]);
+    setCreditScores([]);
+    setLatestCreditScores([]);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -401,6 +411,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         pinnedLinkList,
         loyaltyProgramList,
         loyaltyActivityList,
+        identityDocList,
+        creditScoreList,
+        latestScoreList,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -425,6 +438,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listPinnedLinks(),
         client.listLoyaltyPrograms(),
         client.listLoyaltyActivities(),
+        client.listIdentityDocuments(),
+        client.listCreditScores(),
+        client.listLatestCreditScores(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -457,6 +473,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setPinnedLinks(pinnedLinkList);
       setLoyaltyPrograms(loyaltyProgramList);
       setLoyaltyActivities(loyaltyActivityList);
+      setIdentityDocuments(identityDocList);
+      setCreditScores(creditScoreList);
+      setLatestCreditScores(latestScoreList);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -767,6 +786,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <span>{t("nav-loyalty")}</span>
             <span className="nav-count-pill">{loyaltyPrograms.length}</span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "identity" ? "page" : undefined}
+            onClick={() => setScreen("identity")}
+          >
+            <span>{t("nav-identity")}</span>
+            <span className="nav-count-pill">
+              {identityDocuments.length + latestCreditScores.length}
+            </span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -991,6 +1022,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               people={people}
               accounts={accountsView.rows}
               today={today}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+            />
+          ) : screen === "identity" ? (
+            <IdentityScoresScreen
+              client={client}
+              documents={identityDocuments}
+              creditScores={creditScores}
+              latestCreditScores={latestCreditScores}
+              people={people}
+              today={today}
+              lockEpoch={lockEpoch}
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
             />

@@ -5,6 +5,7 @@ import type {
   AccountsViewDto,
   AddAccountSubtypeReq,
   AddContributionEntryReq,
+  AddCreditScoreReq,
   AddQuoteReq,
   AddTaxInstallmentReq,
   AddTaxPaymentReq,
@@ -35,6 +36,7 @@ import type {
   CreateBookReq,
   CreateBudgetLineReq,
   CreateEmploymentReq,
+  CreateIdentityDocumentReq,
   CreateIncomeLineReq,
   CreateLoyaltyProgramReq,
   CreatePersonReq,
@@ -44,6 +46,7 @@ import type {
   CreateServiceReq,
   CreateTaxYearReq,
   CreateVehicleReq,
+  CreditScoreDto,
   CurrencyDto,
   DeviceSettingsDto,
   EmploymentDto,
@@ -51,6 +54,7 @@ import type {
   ExpectedInflowUpdateDto,
   FooterDto,
   HousingFactDto,
+  IdentityDocumentDto,
   IncomeLineDto,
   InvestmentRowDto,
   InvestmentsViewDto,
@@ -117,7 +121,9 @@ import type {
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
+  UpdateCreditScoreReq,
   UpdateEmploymentReq,
+  UpdateIdentityDocumentReq,
   UpdateIncomeLineReq,
   UpdateLoyaltyProgramReq,
   UpdatePinnedLinkReq,
@@ -525,6 +531,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
   const loyaltyProgramsStore: StoredLoyaltyProgram[] = [];
   const loyaltyActivitiesStore: LoyaltyActivityDto[] = [];
+
+  const identityDocsStore: IdentityDocumentDto[] = [];
+  const creditScoresStore: CreditScoreDto[] = [];
+
+  function deriveDocLast4(docNumber?: string | null): string | null {
+    if (!docNumber) return null;
+    const alnum = docNumber.replace(/[^a-zA-Z0-9]/g, "");
+    if (!alnum) return null;
+    return alnum.length <= 4 ? alnum : alnum.slice(-4);
+  }
 
   function materializeLoyaltyProgram(p: StoredLoyaltyProgram): LoyaltyProgramDto {
     const staleness =
@@ -3781,6 +3797,167 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return loyaltyActivitiesStore
             .filter((a) => pid == null || a.program_id === pid)
             .map((a) => ({ ...a })) as T;
+        }
+
+        case "list_identity_documents": {
+          ensureUnlocked();
+          const pid = args?.person_id as number | null | undefined;
+          return identityDocsStore
+            .filter((d) => pid == null || d.person_id === pid)
+            .map((d) => ({
+              ...d,
+              days_until_expiry: d.expires_on ? civilDaysDiff(d.expires_on, today) : null,
+            })) as T;
+        }
+
+        case "create_identity_document": {
+          ensureUnlocked();
+          const req = args?.req as CreateIdentityDocumentReq;
+          const nextId = identityDocsStore.reduce((m, d) => Math.max(m, d.id), 0) + 1;
+          if (req.document_number) {
+            secrets[`identity_document:${nextId}:document_number`] = req.document_number;
+          }
+          const created: IdentityDocumentDto = {
+            id: nextId,
+            person_id: req.person_id,
+            person_name:
+              people.find((p) => p.id === req.person_id)?.preferred_name ??
+              `person-${req.person_id}`,
+            doc_type: req.doc_type,
+            issuing_region: req.issuing_region ?? null,
+            has_document_number: Boolean(req.document_number),
+            last4: req.last4 ?? deriveDocLast4(req.document_number),
+            license_class: req.license_class ?? null,
+            endorsements: req.endorsements ?? null,
+            restrictions: req.restrictions ?? null,
+            issued_on: req.issued_on ?? null,
+            expires_on: req.expires_on ?? null,
+            days_until_expiry: req.expires_on ? civilDaysDiff(req.expires_on, today) : null,
+            name_on_document: req.name_on_document ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          identityDocsStore.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_identity_document": {
+          ensureUnlocked();
+          const req = args?.req as UpdateIdentityDocumentReq;
+          const existing = identityDocsStore.find((d) => d.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          if (req.clear_document_number) {
+            delete secrets[`identity_document:${req.id}:document_number`];
+            existing.has_document_number = false;
+            existing.last4 = req.last4 ?? null;
+          } else if (req.document_number) {
+            secrets[`identity_document:${req.id}:document_number`] = req.document_number;
+            existing.has_document_number = true;
+            existing.last4 = req.last4 ?? deriveDocLast4(req.document_number);
+          } else if (req.last4 !== undefined) {
+            existing.last4 = req.last4 ?? existing.last4 ?? null;
+          }
+          existing.person_id = req.person_id;
+          existing.person_name =
+            people.find((p) => p.id === req.person_id)?.preferred_name ??
+            `person-${req.person_id}`;
+          existing.doc_type = req.doc_type;
+          existing.issuing_region = req.issuing_region ?? null;
+          existing.license_class = req.license_class ?? null;
+          existing.endorsements = req.endorsements ?? null;
+          existing.restrictions = req.restrictions ?? null;
+          existing.issued_on = req.issued_on ?? null;
+          existing.expires_on = req.expires_on ?? null;
+          existing.days_until_expiry = existing.expires_on
+            ? civilDaysDiff(existing.expires_on, today)
+            : null;
+          existing.name_on_document = req.name_on_document ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_identity_document": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = identityDocsStore.findIndex((d) => d.id === id);
+          if (idx >= 0) identityDocsStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_credit_scores": {
+          ensureUnlocked();
+          const pid = args?.person_id as number | null | undefined;
+          return creditScoresStore
+            .filter((s) => pid == null || s.person_id === pid)
+            .sort((a, b) => b.recorded_on.localeCompare(a.recorded_on) || b.id - a.id)
+            .map((s) => ({ ...s })) as T;
+        }
+
+        case "list_latest_credit_scores": {
+          ensureUnlocked();
+          const pid = args?.person_id as number | null | undefined;
+          const sorted = creditScoresStore
+            .filter((s) => pid == null || s.person_id === pid)
+            .sort((a, b) => b.recorded_on.localeCompare(a.recorded_on) || b.id - a.id);
+          const seen = new Set<string>();
+          const latest: CreditScoreDto[] = [];
+          for (const s of sorted) {
+            const key = `${s.person_id}:${s.bureau.toLowerCase()}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              latest.push({ ...s });
+            }
+          }
+          return latest as T;
+        }
+
+        case "add_credit_score": {
+          ensureUnlocked();
+          const req = args?.req as AddCreditScoreReq;
+          if (!Number.isInteger(req.score) || req.score <= 0) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const nextId = creditScoresStore.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+          const created: CreditScoreDto = {
+            id: nextId,
+            person_id: req.person_id,
+            person_name:
+              people.find((p) => p.id === req.person_id)?.preferred_name ??
+              `person-${req.person_id}`,
+            bureau: req.bureau,
+            score: req.score,
+            recorded_on: req.recorded_on,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          creditScoresStore.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_credit_score": {
+          ensureUnlocked();
+          const req = args?.req as UpdateCreditScoreReq;
+          const existing = creditScoresStore.find((s) => s.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.person_id = req.person_id;
+          existing.person_name =
+            people.find((p) => p.id === req.person_id)?.preferred_name ??
+            `person-${req.person_id}`;
+          existing.bureau = req.bureau;
+          existing.score = req.score;
+          existing.recorded_on = req.recorded_on;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_credit_score": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = creditScoresStore.findIndex((s) => s.id === id);
+          if (idx >= 0) creditScoresStore.splice(idx, 1);
+          return undefined as T;
         }
 
         default:

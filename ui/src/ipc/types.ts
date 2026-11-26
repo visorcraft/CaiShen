@@ -261,7 +261,8 @@ export interface SecretFieldReq {
     | "card_extras"
     | "cash_account_extras"
     | "service"
-    | "tax_payment";
+    | "tax_payment"
+    | "identity_document";
   id: number;
   field: string;
 }
@@ -1755,4 +1756,68 @@ export interface TransferLoyaltyPointsReq {
 export interface LoyaltyTransferResultDto {
   from_program: LoyaltyProgramDto;
   to_program: LoyaltyProgramDto;
+}
+
+export interface IdentityDocumentDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  doc_type: string;
+  issuing_region?: string | null;
+  has_document_number: boolean;
+  last4?: string | null;
+  license_class?: string | null;
+  endorsements?: string | null;
+  restrictions?: string | null;
+  issued_on?: string | null;
+  expires_on?: string | null;
+  days_until_expiry?: number | null;
+  name_on_document?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface CreateIdentityDocumentReq {
+  person_id: number;
+  doc_type: string;
+  issuing_region?: string | null;
+  document_number?: string | null;
+  last4?: string | null;
+  license_class?: string | null;
+  endorsements?: string | null;
+  restrictions?: string | null;
+  issued_on?: string | null;
+  expires_on?: string | null;
+  name_on_document?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateIdentityDocumentReq extends CreateIdentityDocumentReq {
+  id: number;
+  expected_version: number;
+  clear_document_number?: boolean;
+}
+
+export interface CreditScoreDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  bureau: string;
+  score: number;
+  recorded_on: string;
+  notes?: string | null;
+  version: number;
+}
+
+export interface AddCreditScoreReq {
+  person_id: number;
+  bureau: string;
+  score: number;
+  recorded_on: string;
+  notes?: string | null;
+}
+
+export interface UpdateCreditScoreReq extends AddCreditScoreReq {
+  id: number;
+  expected_version: number;
 }

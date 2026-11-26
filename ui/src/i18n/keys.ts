@@ -18,6 +18,7 @@ export interface MessageVariableMap {
   "nav-contributions": undefined;
   "nav-tax": undefined;
   "nav-loyalty": undefined;
+  "nav-identity": undefined;
   "nav-people": undefined;
   "nav-settings": undefined;
   "nav-lock": undefined;
@@ -999,6 +1000,48 @@ export interface MessageVariableMap {
   "cc-card-loyalty-label": { program: string; unit: string };
   "cc-card-loyalty-save": undefined;
   "cc-card-loyalty-saved": { program: string };
+
+  "id-title": undefined;
+  "id-subtitle": undefined;
+  "id-ssn-note": undefined;
+  "id-scores-nw-note": undefined;
+  "id-filter-person-all": undefined;
+  "id-tab-documents": undefined;
+  "id-tab-scores": undefined;
+  "id-docs-empty": undefined;
+  "id-doc-add-title": undefined;
+  "id-doc-edit-title": undefined;
+  "id-doc-person": undefined;
+  "id-doc-type": undefined;
+  "id-doc-type-driver-license": undefined;
+  "id-doc-type-passport": undefined;
+  "id-doc-type-passport-card": undefined;
+  "id-doc-type-global-entry": undefined;
+  "id-doc-type-other": undefined;
+  "id-doc-issuing-region": undefined;
+  "id-doc-name-on-doc": undefined;
+  "id-doc-number": undefined;
+  "id-doc-number-input": undefined;
+  "id-doc-number-clear": undefined;
+  "id-doc-license-class": undefined;
+  "id-doc-endorsements": undefined;
+  "id-doc-restrictions": undefined;
+  "id-doc-issued-on": undefined;
+  "id-doc-expires-on": undefined;
+  "id-doc-created": undefined;
+  "id-doc-updated": undefined;
+  "id-doc-deleted": undefined;
+  "id-scores-latest-title": undefined;
+  "id-scores-history-title": undefined;
+  "id-scores-empty": undefined;
+  "id-score-add-title": undefined;
+  "id-score-edit-title": undefined;
+  "id-score-bureau": undefined;
+  "id-score-value": undefined;
+  "id-score-recorded-on": undefined;
+  "id-score-created": undefined;
+  "id-score-updated": undefined;
+  "id-score-deleted": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -18,6 +18,7 @@ use caishen_desktop::commands_cards::{
 use caishen_desktop::commands_contributions::{
     AddContributionEntryReq, UpsertContributionLimitReq,
 };
+use caishen_desktop::commands_identity::{AddCreditScoreReq, CreateIdentityDocumentReq};
 use caishen_desktop::commands_loyalty::{
     CreateLoyaltyProgramReq, SaveLoyaltyBalanceReq, TransferLoyaltyPointsReq,
 };
@@ -2018,4 +2019,85 @@ fn desktop_loyalty_ipc_loop() {
     assert_eq!(xfer.from_program.balance.as_deref(), Some("40000"));
     assert_eq!(xfer.to_program.balance.as_deref(), Some("20000"));
     assert_eq!(svc.list_loyalty_activities(None).unwrap().len(), 2);
+}
+
+#[test]
+fn desktop_identity_and_scores_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-id-book");
+    let today = Date::from_ymd(2026, 6, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-id-legal".to_string(),
+            preferred_name: "qa-verify-id".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let doc = svc
+        .create_identity_document(CreateIdentityDocumentReq {
+            person_id: p.id,
+            doc_type: "passport".to_string(),
+            issuing_region: Some("US".to_string()),
+            document_number: Some("DOC-IPC-55443322".to_string()),
+            last4: None,
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: Some("2021-07-01".to_string()),
+            expires_on: Some("2026-09-01".to_string()),
+            name_on_document: None,
+            notes: None,
+        })
+        .unwrap();
+    assert!(doc.has_document_number);
+    assert_eq!(doc.last4.as_deref(), Some("3322"));
+    assert_eq!(doc.expires_on.as_deref(), Some("2026-09-01"));
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "identity_document".to_string(),
+            id: doc.id,
+            field: "document_number".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("DOC-IPC-55443322")
+    );
+
+    svc.add_credit_score(AddCreditScoreReq {
+        person_id: p.id,
+        bureau: "FICO".to_string(),
+        score: 780,
+        recorded_on: "2026-01-01".to_string(),
+        notes: None,
+    })
+    .unwrap();
+    svc.add_credit_score(AddCreditScoreReq {
+        person_id: p.id,
+        bureau: "FICO".to_string(),
+        score: 805,
+        recorded_on: "2026-06-01".to_string(),
+        notes: None,
+    })
+    .unwrap();
+    let latest = svc.list_latest_credit_scores(Some(p.id)).unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].score, 805);
+    assert_eq!(svc.net_worth_overview(None).unwrap().live.total_minor, "0");
 }

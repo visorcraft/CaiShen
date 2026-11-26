@@ -2,6 +2,7 @@ pub mod commands;
 pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_contributions;
+pub mod commands_identity;
 pub mod commands_loyalty;
 pub mod commands_policies;
 pub mod commands_tax;
@@ -141,5 +142,14 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_loyalty::record_loyalty_activity,
             commands_loyalty::transfer_loyalty_points,
             commands_loyalty::list_loyalty_activities,
+            commands_identity::list_identity_documents,
+            commands_identity::create_identity_document,
+            commands_identity::update_identity_document,
+            commands_identity::delete_identity_document,
+            commands_identity::list_credit_scores,
+            commands_identity::list_latest_credit_scores,
+            commands_identity::add_credit_score,
+            commands_identity::update_credit_score,
+            commands_identity::delete_credit_score,
         ])
 }

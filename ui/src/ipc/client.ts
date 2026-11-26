@@ -5,6 +5,7 @@ import type {
   AccountsViewDto,
   AddAccountSubtypeReq,
   AddContributionEntryReq,
+  AddCreditScoreReq,
   AddQuoteReq,
   AddTaxInstallmentReq,
   AddTaxPaymentReq,
@@ -31,6 +32,7 @@ import type {
   CreateBookReq,
   CreateBudgetLineReq,
   CreateEmploymentReq,
+  CreateIdentityDocumentReq,
   CreateIncomeLineReq,
   CreateLoyaltyProgramReq,
   CreatePersonReq,
@@ -40,10 +42,12 @@ import type {
   CreateServiceReq,
   CreateTaxYearReq,
   CreateVehicleReq,
+  CreditScoreDto,
   CurrencyDto,
   DeviceSettingsDto,
   EmploymentDto,
   ExpectedInflowUpdateDto,
+  IdentityDocumentDto,
   IncomeLineDto,
   InvestmentsViewDto,
   IpcErrorPayload,
@@ -113,7 +117,9 @@ import type {
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
+  UpdateCreditScoreReq,
   UpdateEmploymentReq,
+  UpdateIdentityDocumentReq,
   UpdateIncomeLineReq,
   UpdateLoyaltyProgramReq,
   UpdatePinnedLinkReq,
@@ -300,6 +306,15 @@ export interface CaiShenClient {
   recordLoyaltyActivity(req: RecordLoyaltyActivityReq): Promise<LoyaltyProgramDto>;
   transferLoyaltyPoints(req: TransferLoyaltyPointsReq): Promise<LoyaltyTransferResultDto>;
   listLoyaltyActivities(programId?: number | null): Promise<LoyaltyActivityDto[]>;
+  listIdentityDocuments(personId?: number | null): Promise<IdentityDocumentDto[]>;
+  createIdentityDocument(req: CreateIdentityDocumentReq): Promise<IdentityDocumentDto>;
+  updateIdentityDocument(req: UpdateIdentityDocumentReq): Promise<IdentityDocumentDto>;
+  deleteIdentityDocument(id: number): Promise<void>;
+  listCreditScores(personId?: number | null): Promise<CreditScoreDto[]>;
+  listLatestCreditScores(personId?: number | null): Promise<CreditScoreDto[]>;
+  addCreditScore(req: AddCreditScoreReq): Promise<CreditScoreDto>;
+  updateCreditScore(req: UpdateCreditScoreReq): Promise<CreditScoreDto>;
+  deleteCreditScore(id: number): Promise<void>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -464,6 +479,20 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<LoyaltyTransferResultDto>("transfer_loyalty_points", { req }),
     listLoyaltyActivities: (programId) =>
       call<LoyaltyActivityDto[]>("list_loyalty_activities", { program_id: programId ?? null }),
+    listIdentityDocuments: (personId) =>
+      call<IdentityDocumentDto[]>("list_identity_documents", { person_id: personId ?? null }),
+    createIdentityDocument: (req) =>
+      call<IdentityDocumentDto>("create_identity_document", { req }),
+    updateIdentityDocument: (req) =>
+      call<IdentityDocumentDto>("update_identity_document", { req }),
+    deleteIdentityDocument: (id) => call<void>("delete_identity_document", { id }),
+    listCreditScores: (personId) =>
+      call<CreditScoreDto[]>("list_credit_scores", { person_id: personId ?? null }),
+    listLatestCreditScores: (personId) =>
+      call<CreditScoreDto[]>("list_latest_credit_scores", { person_id: personId ?? null }),
+    addCreditScore: (req) => call<CreditScoreDto>("add_credit_score", { req }),
+    updateCreditScore: (req) => call<CreditScoreDto>("update_credit_score", { req }),
+    deleteCreditScore: (id) => call<void>("delete_credit_score", { id }),
   };
 }
 
