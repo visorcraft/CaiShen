@@ -23,6 +23,8 @@ import type {
   LoansViewDto,
   MinorUnitsString,
   NeedsReviewDto,
+  NetWorthFilterDto,
+  NetWorthOverviewDto,
   OpenBookReq,
   PassphraseValidationDto,
   PersonDto,
@@ -46,6 +48,7 @@ import type {
   SetLoanDetailReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
+  SnapshotDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdatePropertyReq,
@@ -149,6 +152,11 @@ export interface CaiShenClient {
   createProperty(req: CreatePropertyReq): Promise<PropertyRowDto>;
   updateProperty(req: UpdatePropertyReq): Promise<PropertyRowDto>;
   savePropertyValue(req: SavePropertyValueReq): Promise<SavePropertyValueResponseDto>;
+  netWorthOverview(filter?: NetWorthFilterDto): Promise<NetWorthOverviewDto>;
+  snapshotNow(): Promise<SnapshotDto>;
+  deleteSnapshot(snapshotId: number): Promise<void>;
+  reviseSnapshot(asOf: string): Promise<SnapshotDto>;
+  setIncludeEntities(include: boolean): Promise<boolean>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -220,6 +228,12 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     updateProperty: (req) => call<PropertyRowDto>("update_property", { req }),
     savePropertyValue: (req) =>
       call<SavePropertyValueResponseDto>("save_property_value", { req }),
+    netWorthOverview: (filter) =>
+      call<NetWorthOverviewDto>("net_worth_overview", { filter }),
+    snapshotNow: () => call<SnapshotDto>("snapshot_now"),
+    deleteSnapshot: (snapshotId) => call<void>("delete_snapshot", { snapshot_id: snapshotId }),
+    reviseSnapshot: (asOf) => call<SnapshotDto>("revise_snapshot", { as_of: asOf }),
+    setIncludeEntities: (include) => call<boolean>("set_include_entities", { include }),
   };
 }
 

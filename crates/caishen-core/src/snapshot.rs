@@ -122,6 +122,19 @@ pub struct SnapshotDetail {
     pub quotes: Vec<SnapshotQuoteRow>,
 }
 
+/// Live net-worth calculation under the active person and `include_entities` view filters.
+///
+/// Never mutates stored household snapshots (`SPEC.md` section 10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveNetWorth {
+    pub as_of: Date,
+    pub person_id: Option<i64>,
+    pub include_entities: bool,
+    pub buckets: Vec<(String, i64)>,
+    pub total_minor: i64,
+    pub gaps: Vec<SnapshotGapRow>,
+}
+
 /// Returns `true` for debt account kinds whose balance always reduces net worth and cannot be
 /// excluded by a switch.
 pub fn is_debt_kind(kind: &str) -> bool {
@@ -220,15 +233,15 @@ mod engine_snapshot {
     use mongreldb_kit::{Row, Transaction};
     use serde_json::{Map, Value};
 
-    use crate::book::map_kit_err;
-    use crate::money::{convert_minor, minor_ratio, MoneyError};
+    use crate::book::{load_settings_in_txn, map_kit_err, Book};
+    use crate::money::{convert_minor, minor_ratio, split_joint, MoneyError};
     use crate::time::Date;
     use crate::BookError;
 
     use super::{
         contributor_status, imported_unallocated, is_debt_kind, signed_bucket_contribution,
-        snapshot_write_action, Bucket, ContributorInput, ContributorStatus, SnapshotDetail,
-        SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
+        snapshot_write_action, Bucket, ContributorInput, ContributorStatus, LiveNetWorth,
+        SnapshotDetail, SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
     };
 
     #[derive(Debug, Clone)]
@@ -593,6 +606,10 @@ mod engine_snapshot {
             .as_ref()
             .and_then(|row| row.values.get("origin").and_then(Value::as_str))
             .and_then(SnapshotOrigin::from_str_name);
+        let existing_revised = existing_snap
+            .as_ref()
+            .and_then(|row| row.values.get("revised").and_then(Value::as_bool))
+            .unwrap_or(false);
 
         let revised = match snapshot_write_action(
             existing_origin,
@@ -602,7 +619,7 @@ mod engine_snapshot {
             explicit_revise,
         ) {
             SnapshotWriteAction::KeepFrozen => return Ok(None),
-            SnapshotWriteAction::ReplaceComputed { revised } => revised,
+            SnapshotWriteAction::ReplaceComputed { revised } => revised || existing_revised,
         };
 
         let settings = tx
@@ -996,6 +1013,499 @@ mod engine_snapshot {
             gaps: Vec::new(),
             quotes: Vec::new(),
         })
+    }
+
+    struct OwnerShareEntry {
+        position: i64,
+        person_id: i64,
+        share_weight: i64,
+    }
+
+    fn load_owner_shares(
+        tx: &Transaction<'_>,
+        table: &str,
+        fk_col: &str,
+    ) -> Result<HashMap<i64, Vec<OwnerShareEntry>>, BookError> {
+        let rows = match tx.all_rows(table) {
+            Ok(rows) => rows,
+            Err(_) => return Ok(HashMap::new()),
+        };
+        let mut map: HashMap<i64, Vec<OwnerShareEntry>> = HashMap::new();
+        for row in rows {
+            let (Some(parent_id), Some(person_id)) = (
+                row.values.get(fk_col).and_then(Value::as_i64),
+                row.values.get("person_id").and_then(Value::as_i64),
+            ) else {
+                continue;
+            };
+            map.entry(parent_id).or_default().push(OwnerShareEntry {
+                position: row.values.get("position").and_then(Value::as_i64).unwrap_or(0),
+                person_id,
+                share_weight: row
+                    .values
+                    .get("share_weight")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1),
+            });
+        }
+        for owners in map.values_mut() {
+            owners.sort_by_key(|o| (o.position, o.person_id));
+        }
+        Ok(map)
+    }
+
+    impl Book {
+        /// Writes today's household snapshot (`SPEC.md` section 10).
+        ///
+        /// If today already holds an imported snapshot, "Snapshot now" triggers an explicit revise
+        /// (`origin = computed`, `revised = true`, `unallocated = 0`, buckets computed from
+        /// accounts and properties). Stored snapshots are always household snapshots.
+        pub fn snapshot_now(&mut self) -> Result<SnapshotDetail, BookError> {
+            let today = self.today()?;
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let settings = load_settings_in_txn(&tx)?;
+
+            let today_str = today.to_string();
+            let existing_is_imported = tx
+                .all_rows("snapshot")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .find(|row| {
+                    row.values.get("as_of").and_then(Value::as_str) == Some(today_str.as_str())
+                })
+                .and_then(|row| row.values.get("origin").and_then(Value::as_str).map(str::to_owned))
+                .as_deref()
+                == Some(SnapshotOrigin::Imported.as_str());
+
+            let detail = replace_snapshot_in_txn(
+                &mut tx,
+                today,
+                settings.include_entities,
+                existing_is_imported,
+                today,
+                today,
+            )?
+            .ok_or_else(|| BookError::Other("snapshot_now unexpectedly kept frozen".to_string()))?;
+
+            tx.commit().map_err(map_kit_err)?;
+            Ok(detail)
+        }
+
+        /// Deletes a stored snapshot and its child bucket, gap, and quote rows atomically.
+        pub fn delete_snapshot(&mut self, snapshot_id: i64) -> Result<(), BookError> {
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("snapshot", &Value::from(snapshot_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("snapshot {snapshot_id} not found")));
+            }
+
+            for child_table in ["snapshot_bucket", "snapshot_gap", "snapshot_quote"] {
+                let ids: Vec<i64> = tx
+                    .all_rows(child_table)
+                    .map_err(map_kit_err)?
+                    .into_iter()
+                    .filter(|r| {
+                        r.values.get("snapshot_id").and_then(Value::as_i64) == Some(snapshot_id)
+                    })
+                    .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                    .collect();
+                for cid in ids {
+                    tx.delete(child_table, &Value::from(cid))
+                        .map_err(map_kit_err)?;
+                }
+            }
+
+            tx.delete("snapshot", &Value::from(snapshot_id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
+        }
+
+        /// Lists all stored household snapshots sorted chronologically ascending by `as_of`.
+        pub fn list_snapshots(&self) -> Result<Vec<SnapshotDetail>, BookError> {
+            let db = self.db_ref()?;
+            let tx = db.begin().map_err(map_kit_err)?;
+
+            let mut buckets_by_snap: HashMap<i64, Vec<(String, i64)>> = HashMap::new();
+            for row in tx.all_rows("snapshot_bucket").map_err(map_kit_err)? {
+                if let Some(sid) = row.values.get("snapshot_id").and_then(Value::as_i64) {
+                    let name = row
+                        .values
+                        .get("bucket")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let amount = row.values.get("amount").and_then(Value::as_i64).unwrap_or(0);
+                    buckets_by_snap.entry(sid).or_default().push((name, amount));
+                }
+            }
+
+            let mut gaps_by_snap: HashMap<i64, Vec<SnapshotGapRow>> = HashMap::new();
+            for row in tx.all_rows("snapshot_gap").map_err(map_kit_err)? {
+                if let Some(sid) = row.values.get("snapshot_id").and_then(Value::as_i64) {
+                    gaps_by_snap.entry(sid).or_default().push(SnapshotGapRow {
+                        account_id: row.values.get("account_id").and_then(Value::as_i64),
+                        property_id: row.values.get("property_id").and_then(Value::as_i64),
+                        reason: row
+                            .values
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    });
+                }
+            }
+
+            let mut quotes_by_snap: HashMap<i64, Vec<SnapshotQuoteRow>> = HashMap::new();
+            for row in tx.all_rows("snapshot_quote").map_err(map_kit_err)? {
+                let Some(sid) = row.values.get("snapshot_id").and_then(Value::as_i64) else {
+                    continue;
+                };
+                let quote_as_of = parse_row_date(&row, "quote_as_of")?.ok_or_else(|| {
+                    BookError::Other("snapshot_quote.quote_as_of missing".to_string())
+                })?;
+                quotes_by_snap
+                    .entry(sid)
+                    .or_default()
+                    .push(SnapshotQuoteRow {
+                        base_code: row
+                            .values
+                            .get("base_code")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        quote_currency: row
+                            .values
+                            .get("quote_currency")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        numerator: row
+                            .values
+                            .get("numerator")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0),
+                        denominator: row
+                            .values
+                            .get("denominator")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(1),
+                        quote_as_of,
+                    });
+            }
+
+            let mut out = Vec::new();
+            for row in tx.all_rows("snapshot").map_err(map_kit_err)? {
+                let id = row
+                    .values
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
+                let as_of = parse_row_date(&row, "as_of")?
+                    .ok_or_else(|| BookError::Other("snapshot.as_of missing".to_string()))?;
+                let origin_str = row
+                    .values
+                    .get("origin")
+                    .and_then(Value::as_str)
+                    .unwrap_or("computed");
+                let origin = SnapshotOrigin::from_str_name(origin_str)
+                    .ok_or_else(|| BookError::Other(format!("invalid snapshot.origin: {origin_str}")))?;
+                let revised = row
+                    .values
+                    .get("revised")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let include_entities = row
+                    .values
+                    .get("include_entities")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let unallocated = row
+                    .values
+                    .get("unallocated")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+
+                let mut buckets = buckets_by_snap.remove(&id).unwrap_or_default();
+                buckets.sort_by(|a, b| a.0.cmp(&b.0));
+
+                let mut total_minor = unallocated;
+                for (_, amt) in &buckets {
+                    total_minor = total_minor.checked_add(*amt).ok_or(MoneyError::Overflow)?;
+                }
+
+                let mut gaps = gaps_by_snap.remove(&id).unwrap_or_default();
+                gaps.sort_by(|a, b| {
+                    (a.account_id, a.property_id, &a.reason)
+                        .cmp(&(b.account_id, b.property_id, &b.reason))
+                });
+
+                let mut quotes = quotes_by_snap.remove(&id).unwrap_or_default();
+                quotes.sort_by(|a, b| {
+                    (&a.base_code, &a.quote_currency).cmp(&(&b.base_code, &b.quote_currency))
+                });
+
+                out.push(SnapshotDetail {
+                    id,
+                    as_of,
+                    origin,
+                    revised,
+                    include_entities,
+                    unallocated,
+                    buckets,
+                    total_minor,
+                    gaps,
+                    quotes,
+                });
+            }
+
+            out.sort_by_key(|s| (s.as_of, s.id));
+            Ok(out)
+        }
+
+        /// Computes the live net-worth breakdown as of `today` under optional `person_id`
+        /// (ownership shares via [`split_joint`]) and `include_entities` (`business` flag).
+        ///
+        /// Does not mutate stored household snapshots (`SPEC.md` section 10).
+        pub fn live_net_worth(
+            &self,
+            person_id: Option<i64>,
+            include_entities: bool,
+        ) -> Result<LiveNetWorth, BookError> {
+            let as_of = self.today()?;
+            let db = self.db_ref()?;
+            let tx = db.begin().map_err(map_kit_err)?;
+
+            let settings = load_settings_in_txn(&tx)?;
+            let scales = load_currency_scales(&tx)?;
+            let observations = load_observations(&tx)?;
+            let quotes = load_quotes(&tx)?;
+            let received_inflows = crate::quotes::load_received_inflow_ids(&tx, as_of)?;
+            let acc_owners = load_owner_shares(&tx, "account_owner", "account_id")?;
+            let prop_owners = load_owner_shares(&tx, "property_owner", "property_id")?;
+
+            let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
+            let mut gaps: Vec<SnapshotGapRow> = Vec::new();
+
+            for acc in tx.all_rows("account").map_err(map_kit_err)? {
+                let acc_id = acc
+                    .values
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
+                let owners = acc_owners.get(&acc_id).map(Vec::as_slice).unwrap_or(&[]);
+                if let Some(pid) = person_id {
+                    if !owners.iter().any(|o| o.person_id == pid) {
+                        continue;
+                    }
+                }
+
+                let kind = acc
+                    .values
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let currency = acc
+                    .values
+                    .get("currency")
+                    .and_then(Value::as_str)
+                    .unwrap_or("USD");
+                let bucket_str = acc
+                    .values
+                    .get("bucket")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cash");
+                let debt = is_debt_kind(kind);
+                let bucket = if debt {
+                    Bucket::Liability
+                } else {
+                    Bucket::from_str_name(bucket_str)
+                        .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?
+                };
+                let opened_on = parse_row_date(&acc, "opened_on")?;
+                let closed_on = parse_row_date(&acc, "closed_on")?;
+                let raw_counts = acc
+                    .values
+                    .get("counts_toward_net_worth")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let counts_toward_net_worth =
+                    raw_counts && !(kind == "expected_inflow" && received_inflows.contains(&acc_id));
+                let business = acc
+                    .values
+                    .get("business")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let balance_minor = latest_balance_as_of(&observations, acc_id, as_of);
+
+                let status = contributor_status(
+                    ContributorInput {
+                        opened_on,
+                        closed_on,
+                        is_debt: debt,
+                        counts_toward_net_worth,
+                        business,
+                        balance_minor,
+                    },
+                    as_of,
+                    include_entities,
+                );
+                match status {
+                    ContributorStatus::Excluded => continue,
+                    ContributorStatus::GapUnknownBalance => {
+                        gaps.push(SnapshotGapRow {
+                            account_id: Some(acc_id),
+                            property_id: None,
+                            reason: "unknown_balance".to_string(),
+                        });
+                    }
+                    ContributorStatus::Included => {
+                        let native_minor = balance_minor.expect("included contributor has balance");
+                        match convert_to_reporting(
+                            native_minor,
+                            currency,
+                            &settings.reporting_currency,
+                            &scales,
+                            &quotes,
+                            as_of,
+                        )? {
+                            None => {
+                                gaps.push(SnapshotGapRow {
+                                    account_id: Some(acc_id),
+                                    property_id: None,
+                                    reason: "missing_quote".to_string(),
+                                });
+                            }
+                            Some((converted, _)) => {
+                                let share = if let Some(pid) = person_id {
+                                    let weights: Vec<i64> =
+                                        owners.iter().map(|o| o.share_weight).collect();
+                                    let parts = split_joint(converted, &weights)?;
+                                    let idx = owners
+                                        .iter()
+                                        .position(|o| o.person_id == pid)
+                                        .expect("filtered owner present");
+                                    parts[idx]
+                                } else {
+                                    converted
+                                };
+                                let signed = signed_bucket_contribution(bucket, share)?;
+                                let entry = bucket_totals
+                                    .entry(bucket.as_str().to_string())
+                                    .or_insert(0);
+                                *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Ok(properties) = tx.all_rows("property") {
+                let prop_obs = crate::property::load_property_observations(&tx)?;
+                for prop in properties {
+                    let prop_id = prop
+                        .values
+                        .get("id")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| BookError::Other("property.id missing".to_string()))?;
+                    let owners = prop_owners.get(&prop_id).map(Vec::as_slice).unwrap_or(&[]);
+                    if let Some(pid) = person_id {
+                        if !owners.iter().any(|o| o.person_id == pid) {
+                            continue;
+                        }
+                    }
+
+                    let acquired_on = parse_row_date(&prop, "acquired_on")?;
+                    let closed_on = parse_row_date(&prop, "closed_on")?;
+                    let bucket_str = prop
+                        .values
+                        .get("bucket")
+                        .and_then(Value::as_str)
+                        .unwrap_or("real_estate");
+                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                        BookError::Other(format!("invalid property bucket: {bucket_str}"))
+                    })?;
+                    let counts_toward_net_worth = prop
+                        .values
+                        .get("counts_toward_net_worth")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let business = prop
+                        .values
+                        .get("business")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let (value_minor, _) =
+                        crate::property::latest_property_value_as_of(&prop_obs, prop_id, as_of);
+
+                    let status = contributor_status(
+                        ContributorInput {
+                            opened_on: acquired_on,
+                            closed_on,
+                            is_debt: false,
+                            counts_toward_net_worth,
+                            business,
+                            balance_minor: value_minor,
+                        },
+                        as_of,
+                        include_entities,
+                    );
+                    match status {
+                        ContributorStatus::Excluded => continue,
+                        ContributorStatus::GapUnknownBalance => {
+                            gaps.push(SnapshotGapRow {
+                                account_id: None,
+                                property_id: Some(prop_id),
+                                reason: "unknown_balance".to_string(),
+                            });
+                        }
+                        ContributorStatus::Included => {
+                            let val = value_minor.expect("included property has value");
+                            let share = if let Some(pid) = person_id {
+                                let weights: Vec<i64> =
+                                    owners.iter().map(|o| o.share_weight).collect();
+                                let parts = split_joint(val, &weights)?;
+                                let idx = owners
+                                    .iter()
+                                    .position(|o| o.person_id == pid)
+                                    .expect("filtered property owner present");
+                                parts[idx]
+                            } else {
+                                val
+                            };
+                            let signed = signed_bucket_contribution(bucket, share)?;
+                            let entry = bucket_totals
+                                .entry(bucket.as_str().to_string())
+                                .or_insert(0);
+                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                        }
+                    }
+                }
+            }
+
+            gaps.sort_by(|a, b| {
+                (a.account_id, a.property_id, &a.reason)
+                    .cmp(&(b.account_id, b.property_id, &b.reason))
+            });
+            let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
+            let mut total_minor = 0i64;
+            for (_, amt) in &buckets {
+                total_minor = total_minor.checked_add(*amt).ok_or(MoneyError::Overflow)?;
+            }
+
+            Ok(LiveNetWorth {
+                as_of,
+                person_id,
+                include_entities,
+                buckets,
+                total_minor,
+                gaps,
+            })
+        }
     }
 }
 

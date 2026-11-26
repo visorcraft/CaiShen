@@ -63,8 +63,8 @@ pub use snapshot::{
 };
 pub use snapshot::{
     contributor_status, imported_unallocated, is_debt_kind, signed_bucket_contribution,
-    snapshot_write_action, Bucket, ContributorInput, ContributorStatus, SnapshotDetail,
-    SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
+    snapshot_write_action, Bucket, ContributorInput, ContributorStatus, LiveNetWorth,
+    SnapshotDetail, SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
 };
 pub use staleness::{staleness, Staleness};
 pub use tax::{allocate_unlinked, year_credit, Installment};

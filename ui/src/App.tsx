@@ -13,6 +13,8 @@ import type {
   InvestmentsViewDto,
   LoansViewDto,
   NeedsReviewDto,
+  NetWorthFilterDto,
+  NetWorthOverviewDto,
   PersonDto,
   PropertiesViewDto,
   QuoteDto,
@@ -32,6 +34,7 @@ import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { LockCurtain } from "./components/LockCurtain";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
+import { NetWorthScreen } from "./components/NetWorthScreen";
 import { REGISTER_TABS, RegisterGrid, type RegisterTabId } from "./components/RegisterGrid";
 import { RetirementEducationScreen } from "./components/RetirementEducationScreen";
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
@@ -68,7 +71,26 @@ const EMPTY_PROPERTY_FOOTER = {
   household_excluded_count: 0,
 };
 
-type ActiveScreen = "needs-review" | "register" | "investments" | "retirement" | "loans-property";
+const EMPTY_NET_WORTH: NetWorthOverviewDto = {
+  live: {
+    as_of: "",
+    person_id: null,
+    include_entities: true,
+    buckets: [],
+    total_minor: "0",
+    gaps: [],
+  },
+  snapshots: [],
+  default_include_entities: true,
+};
+
+type ActiveScreen =
+  | "needs-review"
+  | "register"
+  | "net-worth"
+  | "investments"
+  | "retirement"
+  | "loans-property";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -131,6 +153,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     footer: EMPTY_PROPERTY_FOOTER,
     snapshot: null,
   });
+  const [netWorthFilter, setNetWorthFilter] = useState<NetWorthFilterDto>({});
+  const [netWorthOverview, setNetWorthOverview] =
+    useState<NetWorthOverviewDto>(EMPTY_NET_WORTH);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -189,6 +214,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       footer: EMPTY_PROPERTY_FOOTER,
       snapshot: null,
     });
+    setNetWorthOverview(EMPTY_NET_WORTH);
+    setNetWorthFilter({});
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -237,6 +264,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         benefitsList,
         loans,
         properties,
+        netWorth,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -250,6 +278,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listBenefitsRecords(),
         client.listLoans(),
         client.listProperties(),
+        client.netWorthOverview(netWorthFilter),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -271,6 +300,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setBenefits(benefitsList);
       setLoansView(loans);
       setPropertiesView(properties);
+      setNetWorthOverview(netWorth);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -280,7 +310,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       }
       setGlobalError(formatError(ipcErr.code));
     }
-  }, [client, effectiveFilter, formatError, handleLockedError, purgeBookMemory]);
+  }, [client, effectiveFilter, netWorthFilter, formatError, handleLockedError, purgeBookMemory]);
 
   // Initial status probe.
   useEffect(() => {
@@ -467,6 +497,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           <button
             type="button"
             className="nav-item"
+            aria-current={screen === "net-worth" ? "page" : undefined}
+            onClick={() => setScreen("net-worth")}
+          >
+            <span>{t("nav-net-worth")}</span>
+            <span className="nav-count-pill">{netWorthOverview.snapshots.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className="nav-item"
             aria-current={screen === "investments" ? "page" : undefined}
             onClick={() => setScreen("investments")}
           >
@@ -580,6 +620,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
+          ) : screen === "net-worth" ? (
+            <NetWorthScreen
+              client={client}
+              overview={netWorthOverview}
+              people={people}
+              filter={netWorthFilter}
+              onFilterChange={setNetWorthFilter}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
             />
           ) : screen === "investments" ? (
             <InvestmentsQuotesScreen

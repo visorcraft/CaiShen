@@ -96,6 +96,16 @@
   --match-tint-strong: rgba(255, 199, 46, 0.58);
   --match-underline: #E5A100;
 
+  /* ---- Net-Worth Chart Series Tokens (theme-adapted & high-contrast safe) ---- */
+  --chart-cash: #2DC97B;
+  --chart-invested: #3B82F6;
+  --chart-retirement: #A855F7;
+  --chart-real-estate: #F59E0B;
+  --chart-other-asset: #14B8A6;
+  --chart-liability: #EF4444;
+  --chart-unallocated: #94A3B8;
+  --chart-total-line: var(--text-primary);
+
   /* ---- Separators & Elevation ---- */
   --separator: color-mix(in srgb, var(--text-primary) 14%, transparent);
   --separator-strong: color-mix(in srgb, var(--text-primary) 26%, transparent);

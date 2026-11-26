@@ -161,6 +161,7 @@ export interface SnapshotGapDto {
   account_id?: number | null;
   property_id?: number | null;
   reason: string;
+  label?: string | null;
 }
 
 export interface SnapshotDto {
@@ -608,4 +609,24 @@ export interface SavePropertyValueResponseDto {
   row: PropertyRowDto;
   footer: PropertyFooterDto;
   snapshot?: SnapshotDto | null;
+}
+
+export interface NetWorthFilterDto {
+  person_id?: number | null;
+  include_entities?: boolean | null;
+}
+
+export interface LiveNetWorthDto {
+  as_of: string;
+  person_id?: number | null;
+  include_entities: boolean;
+  buckets: SnapshotBucketDto[];
+  total_minor: MinorUnitsString;
+  gaps: SnapshotGapDto[];
+}
+
+export interface NetWorthOverviewDto {
+  live: LiveNetWorthDto;
+  snapshots: SnapshotDto[];
+  default_include_entities: boolean;
 }

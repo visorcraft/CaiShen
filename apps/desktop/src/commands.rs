@@ -6,10 +6,10 @@ use caishen_core::{
     book_schema, format_minor_units, is_investment_kind, is_retirement_or_education_kind,
     parse_minor_units, passphrase_accepted, AccountRow, AccountSubtypeRecord, BalanceEdit,
     BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, Book, BookError, Bucket, CurrencyRecord,
-    Date, ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LoanDetailInput,
-    LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty, NewQuote,
-    PassphraseReject, PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry,
-    ReceivableDetail, RegisterFilter, RetirementEducationDetailInput,
+    Date, ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth,
+    LoanDetailInput, LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty,
+    NewQuote, PassphraseReject, PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit,
+    QuoteEntry, ReceivableDetail, RegisterFilter, RetirementEducationDetailInput,
     RetirementEducationDetailRecord, RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit,
     Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome,
     UpdateBenefitsRecord, UpdateProperty, Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
@@ -360,6 +360,8 @@ pub struct SnapshotGapDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub property_id: Option<i64>,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +405,7 @@ impl From<SnapshotDetail> for SnapshotDto {
                     account_id: g.account_id,
                     property_id: g.property_id,
                     reason: g.reason,
+                    label: None,
                 })
                 .collect(),
         }
@@ -1226,6 +1229,61 @@ pub struct SavePropertyValueResponseDto {
     pub footer: PropertyFooterDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetWorthFilterDto {
+    #[serde(default)]
+    pub person_id: Option<i64>,
+    #[serde(default)]
+    pub include_entities: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveNetWorthDto {
+    pub as_of: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person_id: Option<i64>,
+    pub include_entities: bool,
+    pub buckets: Vec<SnapshotBucketDto>,
+    pub total_minor: String,
+    pub gaps: Vec<SnapshotGapDto>,
+}
+
+impl From<LiveNetWorth> for LiveNetWorthDto {
+    fn from(l: LiveNetWorth) -> Self {
+        Self {
+            as_of: l.as_of.to_string(),
+            person_id: l.person_id,
+            include_entities: l.include_entities,
+            buckets: l
+                .buckets
+                .into_iter()
+                .map(|(bucket, amount)| SnapshotBucketDto {
+                    bucket,
+                    total_minor: amount.to_string(),
+                })
+                .collect(),
+            total_minor: l.total_minor.to_string(),
+            gaps: l
+                .gaps
+                .into_iter()
+                .map(|g| SnapshotGapDto {
+                    account_id: g.account_id,
+                    property_id: g.property_id,
+                    reason: g.reason,
+                    label: None,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetWorthOverviewDto {
+    pub live: LiveNetWorthDto,
+    pub snapshots: Vec<SnapshotDto>,
+    pub default_include_entities: bool,
 }
 
 fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
@@ -2229,6 +2287,96 @@ impl DesktopService {
             snapshot,
         })
     }
+
+    pub fn net_worth_overview(
+        &self,
+        filter: Option<NetWorthFilterDto>,
+    ) -> Result<NetWorthOverviewDto, IpcError> {
+        let f = filter.unwrap_or_default();
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let settings = book.settings().map_err(map_book_error)?;
+        let include_entities = f.include_entities.unwrap_or(settings.include_entities);
+
+        let mut live = LiveNetWorthDto::from(
+            book.live_net_worth(f.person_id, include_entities)
+                .map_err(map_book_error)?,
+        );
+        let mut snapshots: Vec<SnapshotDto> = book
+            .list_snapshots()
+            .map_err(map_book_error)?
+            .into_iter()
+            .map(SnapshotDto::from)
+            .collect();
+
+        // Enrich gap rows with account/property names for readable UI display.
+        let mut acc_names = std::collections::HashMap::new();
+        for acc in book
+            .list_accounts(RegisterFilter {
+                include_closed: true,
+                include_entities: Some(true),
+                ..Default::default()
+            })
+            .map_err(map_book_error)?
+        {
+            acc_names.insert(acc.id, acc.name);
+        }
+        let mut prop_names = std::collections::HashMap::new();
+        let (props, _) = book
+            .list_properties(None, true, Some(true))
+            .map_err(map_book_error)?;
+        for prop in props {
+            prop_names.insert(prop.id, prop.nickname);
+        }
+        let label_gap = |gap: &mut SnapshotGapDto| {
+            gap.label = gap
+                .account_id
+                .and_then(|id| acc_names.get(&id).cloned())
+                .or_else(|| gap.property_id.and_then(|id| prop_names.get(&id).cloned()));
+        };
+        for gap in &mut live.gaps {
+            label_gap(gap);
+        }
+        for snap in &mut snapshots {
+            for gap in &mut snap.gaps {
+                label_gap(gap);
+            }
+        }
+
+        Ok(NetWorthOverviewDto {
+            live,
+            snapshots,
+            default_include_entities: settings.include_entities,
+        })
+    }
+
+    pub fn snapshot_now(&self) -> Result<SnapshotDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let snap = book.snapshot_now().map_err(map_book_error)?;
+        Ok(SnapshotDto::from(snap))
+    }
+
+    pub fn delete_snapshot(&self, snapshot_id: i64) -> Result<(), IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        book.delete_snapshot(snapshot_id).map_err(map_book_error)
+    }
+
+    pub fn revise_snapshot(&self, as_of: &str) -> Result<SnapshotDto, IpcError> {
+        let date = Date::parse_iso(as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let snap = book.revise_snapshot(date).map_err(map_book_error)?;
+        Ok(SnapshotDto::from(snap))
+    }
+
+    pub fn set_include_entities(&self, include: bool) -> Result<bool, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        book.set_include_entities(include).map_err(map_book_error)?;
+        Ok(include)
+    }
 }
 
 fn parse_optional_date(raw: Option<&str>) -> Result<Option<Date>, IpcError> {
@@ -2592,4 +2740,41 @@ pub fn save_property_value(
     req: SavePropertyValueReq,
 ) -> Result<SavePropertyValueResponseDto, IpcError> {
     state.save_property_value(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn net_worth_overview(
+    state: State<'_, DesktopService>,
+    filter: Option<NetWorthFilterDto>,
+) -> Result<NetWorthOverviewDto, IpcError> {
+    state.net_worth_overview(filter)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn snapshot_now(state: State<'_, DesktopService>) -> Result<SnapshotDto, IpcError> {
+    state.snapshot_now()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_snapshot(
+    state: State<'_, DesktopService>,
+    snapshot_id: i64,
+) -> Result<(), IpcError> {
+    state.delete_snapshot(snapshot_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn revise_snapshot(
+    state: State<'_, DesktopService>,
+    as_of: String,
+) -> Result<SnapshotDto, IpcError> {
+    state.revise_snapshot(&as_of)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_include_entities(
+    state: State<'_, DesktopService>,
+    include: bool,
+) -> Result<bool, IpcError> {
+    state.set_include_entities(include)
 }

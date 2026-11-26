@@ -62,5 +62,10 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::create_property,
             commands::update_property,
             commands::save_property_value,
+            commands::net_worth_overview,
+            commands::snapshot_now,
+            commands::delete_snapshot,
+            commands::revise_snapshot,
+            commands::set_include_entities,
         ])
 }

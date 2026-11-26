@@ -2,10 +2,10 @@ use caishen_core::{Date, Uuid};
 use caishen_desktop::commands::{
     validate_external_url, AddAccountSubtypeReq, AddQuoteReq, BalanceEditDto, BeneficiaryInputDto,
     CreateAccountReq, CreateBenefitsRecordReq, CreateBookReq, CreatePersonReq, CreatePropertyReq,
-    DesktopService, OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq,
-    SavePropertyValueReq, SetAccountBeneficiariesReq, SetExpectedInflowDetailReq, SetLoanDetailReq,
-    SetReceivableDetailReq, SetRetirementEducationDetailReq, UpdateBenefitsRecordReq,
-    UpsertCurrencyReq,
+    DesktopService, NetWorthFilterDto, OpenBookReq, RegisterFilterDto, RevealSecretReq,
+    SaveBalanceReq, SavePropertyValueReq, SetAccountBeneficiariesReq, SetExpectedInflowDetailReq,
+    SetLoanDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
+    UpdateBenefitsRecordReq, UpsertCurrencyReq,
 };
 use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
 use serde_json::json;
@@ -846,4 +846,177 @@ fn desktop_loans_and_property_ipc_loop() {
         Some("qa-verify-home")
     );
     assert_eq!(loans.footer.visible_total_minor, "30000000");
+}
+
+#[test]
+fn desktop_net_worth_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-nw-book");
+    let day1 = Date::from_ymd(2026, 3, 15);
+    let day2 = Date::from_ymd(2026, 3, 20);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(day1));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let p1 = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-nw-p1-legal".to_string(),
+            preferred_name: "qa-verify-nw-p1".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+    let p2 = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-nw-p2-legal".to_string(),
+            preferred_name: "qa-verify-nw-p2".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let llc = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-nw-llc-legal".to_string(),
+            preferred_name: "qa-verify-nw-llc".to_string(),
+            kind: "entity".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    // Joint checking ($1.00 = 100) -> 50/50 split; LLC checking ($500 = 50_000); unknown savings (gap).
+    let joint = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-joint".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: p1.id,
+            additional_owner_ids: vec![p2.id],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let biz = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-biz".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: llc.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let _unknown = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-gap-acc".to_string(),
+            kind: "savings".to_string(),
+            subtype: None,
+            primary_owner_id: p1.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    svc.save_balance(SaveBalanceReq {
+        account_id: joint.id,
+        expected_version: joint.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("100".to_string()),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: biz.id,
+        expected_version: biz.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("50000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+
+    // Live view with include_entities=true vs false, and person filter using shares.
+    let hh_on = svc.net_worth_overview(None).unwrap();
+    assert_eq!(hh_on.live.total_minor, "50100");
+    assert_eq!(hh_on.live.gaps.len(), 1);
+    assert_eq!(
+        hh_on.live.gaps[0].label.as_deref(),
+        Some("qa-verify-gap-acc")
+    );
+    assert_eq!(hh_on.snapshots.len(), 1);
+
+    let hh_off = svc
+        .net_worth_overview(Some(NetWorthFilterDto {
+            person_id: None,
+            include_entities: Some(false),
+        }))
+        .unwrap();
+    assert_eq!(hh_off.live.total_minor, "100");
+
+    let p1_view = svc
+        .net_worth_overview(Some(NetWorthFilterDto {
+            person_id: Some(p1.id),
+            include_entities: Some(true),
+        }))
+        .unwrap();
+    assert_eq!(p1_view.live.total_minor, "50");
+
+    // Snapshot now on day2 creates a second household snapshot; delete removes it.
+    svc.set_today_override(Some(day2));
+    let snap2 = svc.snapshot_now().unwrap();
+    assert_eq!(snap2.as_of, "2026-03-20");
+    assert_eq!(snap2.total_minor, "50100");
+    assert_eq!(svc.net_worth_overview(None).unwrap().snapshots.len(), 2);
+
+    let revised = svc.revise_snapshot("2026-03-15").unwrap();
+    assert!(revised.revised);
+
+    svc.delete_snapshot(snap2.id).unwrap();
+    assert_eq!(svc.net_worth_overview(None).unwrap().snapshots.len(), 1);
 }

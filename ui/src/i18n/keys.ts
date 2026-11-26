@@ -8,6 +8,7 @@ export interface MessageVariableMap {
   "app-about-origin": undefined;
   "nav-needs-review": undefined;
   "nav-register": undefined;
+  "nav-net-worth": undefined;
   "nav-investments": undefined;
   "nav-retirement": undefined;
   "nav-loans-property": undefined;
@@ -433,6 +434,39 @@ export interface MessageVariableMap {
   "lp-prop-footer-equity": undefined;
   "lp-prop-footer-household-value": undefined;
   "lp-prop-edit-btn": undefined;
+
+  "nw-title": undefined;
+  "nw-subtitle": undefined;
+  "nw-filter-household": undefined;
+  "nw-filter-note": undefined;
+  "nw-include-entities": undefined;
+  "nw-save-entities-default": undefined;
+  "nw-entities-default-saved": undefined;
+  "nw-snapshot-now": undefined;
+  "nw-snapshot-created": { date: string };
+  "nw-snapshot-revised": { date: string };
+  "nw-snapshot-deleted": { date: string };
+  "nw-live-heading": { date: string };
+  "nw-live-scope-household": undefined;
+  "nw-live-scope-person": { person: string };
+  "nw-chart-title": undefined;
+  "nw-chart-empty": undefined;
+  "nw-chart-total-series": undefined;
+  "nw-history-title": undefined;
+  "nw-history-empty": undefined;
+  "nw-origin-computed": undefined;
+  "nw-origin-imported": undefined;
+  "nw-badge-revised": undefined;
+  "nw-badge-entities-on": undefined;
+  "nw-badge-entities-off": undefined;
+  "nw-action-revise": undefined;
+  "nw-action-delete": undefined;
+  "nw-gaps-title": undefined;
+  "nw-gaps-empty": undefined;
+  "nw-gap-reason-unknown": undefined;
+  "nw-gap-reason-missing-quote": undefined;
+  "nw-gap-item-account": { id: number };
+  "nw-gap-item-property": { id: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

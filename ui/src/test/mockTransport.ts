@@ -24,6 +24,8 @@ import type {
   LoanRowDto,
   LoansViewDto,
   NeedsReviewDto,
+  NetWorthFilterDto,
+  NetWorthOverviewDto,
   OpenBookReq,
   PersonDto,
   PropertiesViewDto,
@@ -73,6 +75,8 @@ export interface MockBackendOptions {
   subtypes?: AccountSubtypeDto[];
   benefits?: BenefitsRecordDto[];
   properties?: PropertyRowDto[];
+  snapshots?: SnapshotDto[];
+  defaultIncludeEntities?: boolean;
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
 }
@@ -253,6 +257,107 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const properties: PropertyRowDto[] = opts.properties
     ? opts.properties.map((p) => ({ ...p }))
     : [];
+  let defaultIncludeEntities = opts.defaultIncludeEntities ?? true;
+  const storedSnapshots: SnapshotDto[] = opts.snapshots
+    ? opts.snapshots.map((s) => ({
+        ...s,
+        buckets: s.buckets.map((b) => ({ ...b })),
+        gaps: s.gaps.map((g) => ({ ...g })),
+      }))
+    : [];
+
+  function computeLiveNetWorth(personId?: number | null, includeEntities?: boolean | null) {
+    const incEnt = includeEntities ?? defaultIncludeEntities;
+    const bucketTotals = new Map<string, bigint>();
+    const gaps: SnapshotDto["gaps"] = [];
+    let total = 0n;
+
+    const addBucket = (bucket: string, delta: bigint) => {
+      bucketTotals.set(bucket, (bucketTotals.get(bucket) ?? 0n) + delta);
+      total += delta;
+    };
+
+    const splitShare = (signed: bigint, ownerIds: number[]): bigint => {
+      if (personId == null) return signed;
+      if (!ownerIds.includes(personId)) return 0n;
+      const count = BigInt(Math.max(1, ownerIds.length));
+      const base = signed / count;
+      const leftover = signed - base * count;
+      return ownerIds[0] === personId ? base + leftover : base;
+    };
+
+    for (const r of accounts) {
+      if (r.business && !incEnt) continue;
+      if (personId != null && !r.owner_ids.includes(personId)) continue;
+      if (isReceivedInflow(r)) continue;
+      if (r.balance_minor == null) {
+        gaps.push({ account_id: r.id, property_id: null, reason: "unknown_balance", label: r.name });
+        continue;
+      }
+      const { converted, missingQuote } = resolveConvertedMinor(r);
+      if (missingQuote || converted == null) {
+        gaps.push({ account_id: r.id, property_id: null, reason: "missing_quote", label: r.name });
+        continue;
+      }
+      const signed = r.bucket === "liability" ? -BigInt(converted) : BigInt(converted);
+      addBucket(r.bucket, splitShare(signed, r.owner_ids));
+    }
+
+    for (const p of properties) {
+      if (!p.counts_toward_net_worth) continue;
+      if (p.business && !incEnt) continue;
+      if (personId != null && !p.owner_ids.includes(personId)) continue;
+      if (p.value_minor == null) {
+        gaps.push({
+          account_id: null,
+          property_id: p.id,
+          reason: "unknown_balance",
+          label: p.nickname,
+        });
+        continue;
+      }
+      addBucket(p.bucket, splitShare(BigInt(p.value_minor), p.owner_ids));
+    }
+
+    return {
+      as_of: today,
+      person_id: personId ?? null,
+      include_entities: incEnt,
+      buckets: Array.from(bucketTotals.entries()).map(([bucket, amt]) => ({
+        bucket,
+        total_minor: amt.toString(),
+      })),
+      total_minor: total.toString(),
+      gaps,
+    };
+  }
+
+  function upsertComputedSnapshot(asOf: string, explicitRevise: boolean): SnapshotDto {
+    const live = computeLiveNetWorth(null, defaultIncludeEntities);
+    const existingIdx = storedSnapshots.findIndex((s) => s.as_of === asOf);
+    const id =
+      existingIdx >= 0
+        ? storedSnapshots[existingIdx]!.id
+        : storedSnapshots.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+    const wasImportedOrExisting = existingIdx >= 0 && explicitRevise;
+    const snap: SnapshotDto = {
+      id,
+      as_of: asOf,
+      origin: "computed",
+      revised: wasImportedOrExisting,
+      include_entities: defaultIncludeEntities,
+      unallocated_minor: "0",
+      buckets: live.buckets,
+      total_minor: live.total_minor,
+      gaps: live.gaps,
+    };
+    if (existingIdx >= 0) {
+      storedSnapshots[existingIdx] = snap;
+    } else {
+      storedSnapshots.push(snap);
+    }
+    return snap;
+  }
 
   function enrichProperty(p: PropertyRowDto): PropertyRowDto {
     const linkedLoan = p.linked_loan_id != null
@@ -1196,6 +1301,48 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             footer,
             snapshot,
           } satisfies SavePropertyValueResponseDto as T;
+        }
+
+        case "net_worth_overview": {
+          ensureUnlocked();
+          const filter = (args?.filter ?? {}) as NetWorthFilterDto;
+          const live = computeLiveNetWorth(filter.person_id, filter.include_entities);
+          return {
+            live,
+            snapshots: storedSnapshots.map((s) => ({
+              ...s,
+              buckets: s.buckets.map((b) => ({ ...b })),
+              gaps: s.gaps.map((g) => ({ ...g })),
+            })),
+            default_include_entities: defaultIncludeEntities,
+          } satisfies NetWorthOverviewDto as T;
+        }
+
+        case "snapshot_now": {
+          ensureUnlocked();
+          return upsertComputedSnapshot(today, true) as T;
+        }
+
+        case "delete_snapshot": {
+          ensureUnlocked();
+          const id = Number(args?.snapshot_id);
+          const idx = storedSnapshots.findIndex((s) => s.id === id);
+          if (idx >= 0) {
+            storedSnapshots.splice(idx, 1);
+          }
+          return undefined as T;
+        }
+
+        case "revise_snapshot": {
+          ensureUnlocked();
+          const asOf = String(args?.as_of ?? today);
+          return upsertComputedSnapshot(asOf, true) as T;
+        }
+
+        case "set_include_entities": {
+          ensureUnlocked();
+          defaultIncludeEntities = Boolean(args?.include);
+          return defaultIncludeEntities as T;
         }
 
         default:
