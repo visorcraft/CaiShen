@@ -3,6 +3,7 @@ pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_contributions;
 pub mod commands_policies;
+pub mod commands_tax;
 pub mod settings;
 
 use tauri::Manager;
@@ -117,5 +118,19 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_contributions::add_contribution_entry,
             commands_contributions::update_contribution_entry,
             commands_contributions::delete_contribution_entry,
+            commands_tax::list_tax_years,
+            commands_tax::get_tax_year,
+            commands_tax::create_tax_year,
+            commands_tax::delete_tax_year,
+            commands_tax::add_tax_installment,
+            commands_tax::update_tax_installment,
+            commands_tax::delete_tax_installment,
+            commands_tax::add_tax_payment,
+            commands_tax::update_tax_payment,
+            commands_tax::delete_tax_payment,
+            commands_tax::list_pinned_links,
+            commands_tax::create_pinned_link,
+            commands_tax::update_pinned_link,
+            commands_tax::delete_pinned_link,
         ])
 }

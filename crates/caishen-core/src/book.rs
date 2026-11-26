@@ -1588,6 +1588,8 @@ impl Book {
             ("cash_account_extras", "account_number") => ("cash_account_extras", "account_number"),
             ("cash_account_extras", "member_number") => ("cash_account_extras", "member_number"),
             ("service", "account_number") => ("service", "account_number"),
+            ("tax_payment", "confirmation_number") => ("tax_payment", "confirmation_number"),
+            ("tax_payment", "eft_number") => ("tax_payment", "eft_number"),
             _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
         };
 

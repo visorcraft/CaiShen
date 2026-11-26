@@ -20,6 +20,7 @@ import type {
   NetWorthFilterDto,
   NetWorthOverviewDto,
   PersonDto,
+  PinnedLinkDto,
   PolicyRowDto,
   PropertiesViewDto,
   QuoteDto,
@@ -27,6 +28,7 @@ import type {
   RegisterLayoutDto,
   RetirementEducationViewDto,
   SearchHitDto,
+  TaxYearDto,
   VehicleRowDto,
 } from "@/ipc/types";
 import {
@@ -50,6 +52,7 @@ import { RetirementEducationScreen } from "./components/RetirementEducationScree
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
 import { SearchBar } from "./components/SearchBar";
 import { SettingsModal } from "./components/SettingsModal";
+import { TaxScreen } from "./components/TaxScreen";
 import { UnlockScreen } from "./components/UnlockScreen";
 
 const DEFAULT_SETTINGS: DeviceSettingsDto = {
@@ -156,7 +159,8 @@ type ActiveScreen =
   | "insurance-vehicles"
   | "cards-cash"
   | "budget"
-  | "contributions";
+  | "contributions"
+  | "tax";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -250,6 +254,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [contributionsOverview, setContributionsOverview] = useState<ContributionsOverviewDto>(() =>
     emptyContributionsOverview(new Date().getUTCFullYear()),
   );
+  const [taxYears, setTaxYears] = useState<TaxYearDto[]>([]);
+  const [pinnedLinks, setPinnedLinks] = useState<PinnedLinkDto[]>([]);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -326,6 +332,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setBudgetView(emptyBudgetView(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1));
     setContributionTaxYear(null);
     setContributionsOverview(emptyContributionsOverview(new Date().getUTCFullYear()));
+    setTaxYears([]);
+    setPinnedLinks([]);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -381,6 +389,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         cashAccounts,
         budget,
         contributions,
+        taxYearList,
+        pinnedLinkList,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -401,6 +411,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listCashAccounts(),
         client.getBudgetView(effectiveBudgetYm.year, effectiveBudgetYm.month),
         client.getContributionsOverview(effectiveContributionYear),
+        client.listTaxYears(),
+        client.listPinnedLinks(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -429,6 +441,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setCashView(cashAccounts);
       setBudgetView(budget);
       setContributionsOverview(contributions);
+      setTaxYears(taxYearList);
+      setPinnedLinks(pinnedLinkList);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -719,6 +733,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <span>{t("nav-contributions")}</span>
             <span className="nav-count-pill">{contributionsOverview.entries.length}</span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "tax" ? "page" : undefined}
+            onClick={() => setScreen("tax")}
+          >
+            <span>{t("nav-tax")}</span>
+            <span className="nav-count-pill">{taxYears.length}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -916,6 +940,20 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               accounts={accountsView.rows}
               subtypes={subtypes}
               today={today}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+            />
+          ) : screen === "tax" ? (
+            <TaxScreen
+              client={client}
+              taxYears={taxYears}
+              pinnedLinks={pinnedLinks}
+              people={people}
+              accounts={accountsView.rows}
+              today={today}
+              lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
               onDataUpdated={refreshBookData}

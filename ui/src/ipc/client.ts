@@ -6,6 +6,8 @@ import type {
   AddAccountSubtypeReq,
   AddContributionEntryReq,
   AddQuoteReq,
+  AddTaxInstallmentReq,
+  AddTaxPaymentReq,
   AddVehicleOdometerReq,
   BeneficiaryDto,
   BenefitsRecordDto,
@@ -31,9 +33,11 @@ import type {
   CreateEmploymentReq,
   CreateIncomeLineReq,
   CreatePersonReq,
+  CreatePinnedLinkReq,
   CreatePolicyReq,
   CreatePropertyReq,
   CreateServiceReq,
+  CreateTaxYearReq,
   CreateVehicleReq,
   CurrencyDto,
   DeviceSettingsDto,
@@ -52,6 +56,7 @@ import type {
   PassphraseValidationDto,
   PayrollSplitDto,
   PersonDto,
+  PinnedLinkDto,
   PolicyBeneficiaryDto,
   PolicyCoverageDto,
   PolicyRowDto,
@@ -94,15 +99,21 @@ import type {
   SetVehicleWarrantiesReq,
   SnapshotDto,
   StatedAnnualIncomeDto,
+  TaxInstallmentDto,
+  TaxPaymentDto,
+  TaxYearDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateEmploymentReq,
   UpdateIncomeLineReq,
+  UpdatePinnedLinkReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
   UpdateServiceReq,
+  UpdateTaxInstallmentReq,
+  UpdateTaxPaymentReq,
   UpdateVehicleReq,
   UpsertContributionLimitReq,
   UpsertCurrencyReq,
@@ -259,6 +270,20 @@ export interface CaiShenClient {
   addContributionEntry(req: AddContributionEntryReq): Promise<ContributionEntryDto>;
   updateContributionEntry(req: UpdateContributionEntryReq): Promise<ContributionEntryDto>;
   deleteContributionEntry(id: number): Promise<void>;
+  listTaxYears(): Promise<TaxYearDto[]>;
+  getTaxYear(id: number): Promise<TaxYearDto>;
+  createTaxYear(req: CreateTaxYearReq): Promise<TaxYearDto>;
+  deleteTaxYear(id: number): Promise<void>;
+  addTaxInstallment(req: AddTaxInstallmentReq): Promise<TaxInstallmentDto>;
+  updateTaxInstallment(req: UpdateTaxInstallmentReq): Promise<TaxInstallmentDto>;
+  deleteTaxInstallment(id: number): Promise<void>;
+  addTaxPayment(req: AddTaxPaymentReq): Promise<TaxPaymentDto>;
+  updateTaxPayment(req: UpdateTaxPaymentReq): Promise<TaxPaymentDto>;
+  deleteTaxPayment(id: number): Promise<void>;
+  listPinnedLinks(taxYearId?: number | null): Promise<PinnedLinkDto[]>;
+  createPinnedLink(req: CreatePinnedLinkReq): Promise<PinnedLinkDto>;
+  updatePinnedLink(req: UpdatePinnedLinkReq): Promise<PinnedLinkDto>;
+  deletePinnedLink(id: number): Promise<void>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -398,6 +423,21 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     updateContributionEntry: (req) =>
       call<ContributionEntryDto>("update_contribution_entry", { req }),
     deleteContributionEntry: (id) => call<void>("delete_contribution_entry", { id }),
+    listTaxYears: () => call<TaxYearDto[]>("list_tax_years"),
+    getTaxYear: (id) => call<TaxYearDto>("get_tax_year", { id }),
+    createTaxYear: (req) => call<TaxYearDto>("create_tax_year", { req }),
+    deleteTaxYear: (id) => call<void>("delete_tax_year", { id }),
+    addTaxInstallment: (req) => call<TaxInstallmentDto>("add_tax_installment", { req }),
+    updateTaxInstallment: (req) => call<TaxInstallmentDto>("update_tax_installment", { req }),
+    deleteTaxInstallment: (id) => call<void>("delete_tax_installment", { id }),
+    addTaxPayment: (req) => call<TaxPaymentDto>("add_tax_payment", { req }),
+    updateTaxPayment: (req) => call<TaxPaymentDto>("update_tax_payment", { req }),
+    deleteTaxPayment: (id) => call<void>("delete_tax_payment", { id }),
+    listPinnedLinks: (taxYearId) =>
+      call<PinnedLinkDto[]>("list_pinned_links", { tax_year_id: taxYearId ?? null }),
+    createPinnedLink: (req) => call<PinnedLinkDto>("create_pinned_link", { req }),
+    updatePinnedLink: (req) => call<PinnedLinkDto>("update_pinned_link", { req }),
+    deletePinnedLink: (id) => call<void>("delete_pinned_link", { id }),
   };
 }
 

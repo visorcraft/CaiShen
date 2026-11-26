@@ -260,7 +260,8 @@ export interface SecretFieldReq {
     | "vehicle"
     | "card_extras"
     | "cash_account_extras"
-    | "service";
+    | "service"
+    | "tax_payment";
   id: number;
   field: string;
 }
@@ -1170,6 +1171,8 @@ export interface BudgetLineDto {
   linked_service_started_on?: string | null;
   linked_service_rate_text?: string | null;
   linked_service_rate_lock_ends_on?: string | null;
+  tax_remaining_due_minor?: MinorUnitsString | null;
+  tax_months_left?: number | null;
   notes?: string | null;
   version: number;
 }
@@ -1495,4 +1498,145 @@ export interface ContributionsOverviewDto {
 export interface SeedStarterLimitsDto {
   tax_year: number;
   inserted_count: number;
+}
+
+export interface TaxInstallmentDto {
+  id: number;
+  tax_year_id: number;
+  period_label: string;
+  due_date: string;
+  amount_due_minor?: MinorUnitsString | null;
+  linked_net_minor: MinorUnitsString;
+  unlinked_applied_minor: MinorUnitsString;
+  allocated_net_minor: MinorUnitsString;
+  remainder_minor?: MinorUnitsString | null;
+  settled: boolean;
+  notes?: string | null;
+  version: number;
+}
+
+export interface TaxPaymentDto {
+  id: number;
+  tax_year_id: number;
+  installment_id?: number | null;
+  installment_label?: string | null;
+  paid_on: string;
+  amount_minor: MinorUnitsString;
+  processor_fee_minor: MinorUnitsString;
+  net_minor: MinorUnitsString;
+  method_account_id?: number | null;
+  method_account_name?: string | null;
+  processor_name?: string | null;
+  site_url?: string | null;
+  has_confirmation_number: boolean;
+  has_eft_number: boolean;
+  notes?: string | null;
+  version: number;
+}
+
+export interface PinnedLinkDto {
+  id: number;
+  label: string;
+  url: string;
+  tax_year_id?: number | null;
+  person_id?: number | null;
+  person_name?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface TaxYearDto {
+  id: number;
+  year: number;
+  person_id?: number | null;
+  person_name?: string | null;
+  label?: string | null;
+  notes?: string | null;
+  version: number;
+  known_due_minor: MinorUnitsString;
+  total_due_minor?: MinorUnitsString | null;
+  has_unknown_installments: boolean;
+  total_gross_paid_minor: MinorUnitsString;
+  total_fees_minor: MinorUnitsString;
+  total_net_paid_minor: MinorUnitsString;
+  remaining_due_minor?: MinorUnitsString | null;
+  year_credit_minor: MinorUnitsString;
+  months_left: number;
+  installments: TaxInstallmentDto[];
+  payments: TaxPaymentDto[];
+  pinned_links: PinnedLinkDto[];
+}
+
+export interface CreateTaxYearReq {
+  year: number;
+  person_id?: number | null;
+  label?: string | null;
+  seed_us_quarterly?: boolean;
+  notes?: string | null;
+}
+
+export interface AddTaxInstallmentReq {
+  tax_year_id: number;
+  period_label: string;
+  due_date: string;
+  amount_due_minor?: MinorUnitsString | null;
+  notes?: string | null;
+}
+
+export interface UpdateTaxInstallmentReq {
+  id: number;
+  expected_version: number;
+  period_label: string;
+  due_date: string;
+  amount_due_minor?: MinorUnitsString | null;
+  notes?: string | null;
+}
+
+export interface AddTaxPaymentReq {
+  tax_year_id: number;
+  installment_id?: number | null;
+  paid_on: string;
+  amount_minor: MinorUnitsString;
+  processor_fee_minor?: MinorUnitsString | null;
+  method_account_id?: number | null;
+  processor_name?: string | null;
+  site_url?: string | null;
+  confirmation_number?: string | null;
+  eft_number?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateTaxPaymentReq {
+  id: number;
+  expected_version: number;
+  installment_id?: number | null;
+  paid_on: string;
+  amount_minor: MinorUnitsString;
+  processor_fee_minor?: MinorUnitsString | null;
+  method_account_id?: number | null;
+  processor_name?: string | null;
+  site_url?: string | null;
+  confirmation_number?: string | null;
+  clear_confirmation_number?: boolean;
+  eft_number?: string | null;
+  clear_eft_number?: boolean;
+  notes?: string | null;
+}
+
+export interface CreatePinnedLinkReq {
+  label: string;
+  url: string;
+  tax_year_id?: number | null;
+  person_id?: number | null;
+  notes?: string | null;
+}
+
+export interface UpdatePinnedLinkReq {
+  id: number;
+  expected_version: number;
+  label: string;
+  url: string;
+  tax_year_id?: number | null;
+  person_id?: number | null;
+  notes?: string | null;
 }

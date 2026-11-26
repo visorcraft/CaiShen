@@ -1621,6 +1621,23 @@ export function BudgetScreen({
                         </span>
                       </div>
                     )}
+                    {line.link_kind === "tax_year" && line.tax_months_left != null && (
+                      <div data-testid={`budget-line-tax-summary-${line.id}`}>
+                        <span className="status-badge status-badge--unknown">
+                          {t("bgt-line-tax-summary", {
+                            remaining:
+                              line.tax_remaining_due_minor != null
+                                ? formatMoney(
+                                    line.tax_remaining_due_minor,
+                                    reportingCurrency,
+                                    reportingScale,
+                                  )
+                                : t("tax-unknown"),
+                            months: line.tax_months_left,
+                          })}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {(line.linked_service_started_on ||

@@ -248,6 +248,10 @@ pub struct BudgetLineDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked_service_rate_lock_ends_on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tax_remaining_due_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tax_months_left: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     pub version: i64,
 }
@@ -293,6 +297,8 @@ impl From<BudgetLineRow> for BudgetLineDto {
             linked_service_rate_lock_ends_on: r
                 .linked_service_rate_lock_ends_on
                 .map(|d| d.to_string()),
+            tax_remaining_due_minor: r.tax_remaining_due_minor.map(|v| v.to_string()),
+            tax_months_left: r.tax_months_left,
             notes: r.notes,
             version: r.version,
         }

@@ -23,6 +23,9 @@ use caishen_desktop::commands_policies::{
     SavePolicyCashValueReq, SaveVehicleValueReq, SetPolicyCoveragesReq, SetVehicleWarrantiesReq,
     VehicleWarrantyInputDto,
 };
+use caishen_desktop::commands_tax::{
+    AddTaxPaymentReq, CreatePinnedLinkReq, CreateTaxYearReq, UpdateTaxInstallmentReq,
+};
 use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
 use serde_json::json;
 
@@ -1762,4 +1765,133 @@ fn desktop_contributions_ipc_loop() {
         .unwrap();
     assert!(bf.over_limit);
     assert_eq!(bf.shared_remaining_room_minor.as_deref(), Some("-100000"));
+}
+
+#[test]
+fn desktop_tax_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-tax-book");
+    let today = Date::from_ymd(2026, 6, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-tax-legal".to_string(),
+            preferred_name: "qa-verify-tax".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let checking = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-tax-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let ty = svc
+        .create_tax_year(CreateTaxYearReq {
+            year: 2026,
+            person_id: None,
+            label: Some("qa-verify-2026-fed".to_string()),
+            seed_us_quarterly: true,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(ty.installments.len(), 4);
+    assert!(ty.has_unknown_installments);
+    assert_eq!(ty.remaining_due_minor, None);
+
+    for inst in &ty.installments {
+        svc.update_tax_installment(UpdateTaxInstallmentReq {
+            id: inst.id,
+            expected_version: inst.version,
+            period_label: inst.period_label.clone(),
+            due_date: inst.due_date.clone(),
+            amount_due_minor: Some("100000".to_string()),
+            notes: None,
+        })
+        .unwrap();
+    }
+
+    let pay = svc
+        .add_tax_payment(AddTaxPaymentReq {
+            tax_year_id: ty.id,
+            installment_id: None,
+            paid_on: "2026-04-10".to_string(),
+            amount_minor: "452000".to_string(),
+            processor_fee_minor: Some("2000".to_string()),
+            method_account_id: Some(checking.id),
+            processor_name: Some("qa-verify-pay1040".to_string()),
+            site_url: Some("https://pay1040.example.invalid".to_string()),
+            confirmation_number: Some("CONF-IPC-9999".to_string()),
+            eft_number: Some("EFT-IPC-8888".to_string()),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(pay.net_minor, "450000");
+    assert!(pay.has_confirmation_number);
+    assert!(pay.has_eft_number);
+
+    let refreshed = svc.get_tax_year(ty.id).unwrap();
+    assert_eq!(refreshed.total_fees_minor, "2000");
+    assert_eq!(refreshed.year_credit_minor, "50000");
+    assert_eq!(refreshed.remaining_due_minor.as_deref(), Some("0"));
+    assert_eq!(
+        refreshed.installments[3].remainder_minor.as_deref(),
+        Some("0")
+    );
+
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "tax_payment".to_string(),
+            id: pay.id,
+            field: "confirmation_number".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("CONF-IPC-9999")
+    );
+
+    svc.create_pinned_link(CreatePinnedLinkReq {
+        label: "qa-verify-1098t".to_string(),
+        url: "https://1098t.example.invalid".to_string(),
+        tax_year_id: Some(ty.id),
+        person_id: Some(p.id),
+        notes: None,
+    })
+    .unwrap();
+    let bgt = svc.get_budget_view(2026, 6).unwrap();
+    assert!(bgt
+        .links
+        .iter()
+        .any(|l| l.url == "https://1098t.example.invalid"));
 }

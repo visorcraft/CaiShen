@@ -93,7 +93,11 @@ pub use snapshot::{
     SnapshotDetail, SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
 };
 pub use staleness::{staleness, Staleness};
-pub use tax::{allocate_unlinked, year_credit, Installment};
+pub use tax::{
+    allocate_unlinked, starter_us_tax_installments, tax_months_left, year_credit, Installment,
+    NewPinnedLink, NewTaxInstallment, NewTaxPayment, NewTaxYear, PinnedLinkRow, TaxInstallmentRow,
+    TaxPaymentRow, TaxYearRow, UpdatePinnedLink, UpdateTaxInstallment, UpdateTaxPayment,
+};
 #[cfg(feature = "engine")]
 pub use time::today_in_time_zone;
 pub use time::Date;

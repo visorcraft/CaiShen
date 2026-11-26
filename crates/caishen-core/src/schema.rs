@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -201,11 +201,15 @@ pub const REGISTER_NAMES: &[&str] = &[
     "institution",
     "login",
     "person",
+    "pinned_link",
     "policy",
     "property",
     "quote",
     "service",
     "snapshot",
+    "tax_installment",
+    "tax_payment",
+    "tax_year",
     "vehicle",
 ];
 
@@ -562,6 +566,30 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "version",
         ],
         "contribution_starter_notice" => &["tax_year", "acknowledged"],
+        "tax_year" => &["id", "year", "person_id", "label", "notes", "version"],
+        "tax_installment" => &[
+            "id",
+            "tax_year_id",
+            "period_label",
+            "due_date",
+            "amount_due",
+            "notes",
+            "version",
+        ],
+        "tax_payment" => &[
+            "id",
+            "tax_year_id",
+            "installment_id",
+            "paid_on",
+            "amount",
+            "processor_fee",
+            "method_account_id",
+            "processor_name",
+            "site_url",
+            "notes",
+            "version",
+        ],
+        "pinned_link" => &["id", "label", "url", "tax_year_id", "person_id", "notes", "version"],
         _ => &[],
     }
 }
@@ -586,6 +614,8 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("cash_account_extras", "account_number")
             | ("cash_account_extras", "member_number")
             | ("service", "account_number")
+            | ("tax_payment", "confirmation_number")
+            | ("tax_payment", "eft_number")
     )
 }
 
@@ -2394,6 +2424,137 @@ mod engine_schema {
         }
     }
 
+    fn tax_year_table() -> Table {
+        Table {
+            id: 52,
+            name: "tax_year".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "tax_year_id"),
+                col(2, "year", ColumnType::Int64),
+                nullable_col(3, "person_id", ColumnType::Int64),
+                nullable_col(4, "label", ColumnType::Text),
+                nullable_col(5, "notes", ColumnType::Text),
+                with_default(col(6, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_tax_year_person",
+                "person_id",
+                "person",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("tax_year_range", "year >= 1900 AND year <= 2200"),
+                check("tax_year_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn tax_installment_table() -> Table {
+        Table {
+            id: 53,
+            name: "tax_installment".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "tax_installment_id"),
+                col(2, "tax_year_id", ColumnType::Int64),
+                col(3, "period_label", ColumnType::Text),
+                col(4, "due_date", ColumnType::Date),
+                nullable_col(5, "amount_due", ColumnType::Int64),
+                nullable_col(6, "notes", ColumnType::Text),
+                with_default(col(7, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_tax_installment_year",
+                "tax_year_id",
+                "tax_year",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("tax_inst_label_nonempty", "period_label != ''"),
+                check("tax_inst_due_nonneg", "amount_due >= 0"),
+                check("tax_inst_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn tax_payment_table() -> Table {
+        Table {
+            id: 54,
+            name: "tax_payment".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "tax_payment_id"),
+                col(2, "tax_year_id", ColumnType::Int64),
+                nullable_col(3, "installment_id", ColumnType::Int64),
+                col(4, "paid_on", ColumnType::Date),
+                col(5, "amount", ColumnType::Int64),
+                with_default(col(6, "processor_fee", ColumnType::Int64), Value::from(0)),
+                nullable_col(7, "method_account_id", ColumnType::Int64),
+                nullable_col(8, "processor_name", ColumnType::Text),
+                nullable_col(9, "site_url", ColumnType::Text),
+                secret_col(10, "confirmation_number", ColumnType::Text, true),
+                secret_col(11, "eft_number", ColumnType::Text, true),
+                nullable_col(12, "notes", ColumnType::Text),
+                with_default(col(13, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_tax_payment_year", "tax_year_id", "tax_year", "id"),
+                fk_restrict(
+                    "fk_tax_payment_installment",
+                    "installment_id",
+                    "tax_installment",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_tax_payment_account",
+                    "method_account_id",
+                    "account",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("tax_pay_amount_pos", "amount > 0"),
+                check("tax_pay_fee_nonneg", "processor_fee >= 0"),
+                check("tax_pay_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn pinned_link_table() -> Table {
+        Table {
+            id: 55,
+            name: "pinned_link".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "pinned_link_id"),
+                col(2, "label", ColumnType::Text),
+                col(3, "url", ColumnType::Text),
+                nullable_col(4, "tax_year_id", ColumnType::Int64),
+                nullable_col(5, "person_id", ColumnType::Int64),
+                nullable_col(6, "notes", ColumnType::Text),
+                with_default(col(7, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_pinned_link_tax_year", "tax_year_id", "tax_year", "id"),
+                fk_restrict("fk_pinned_link_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("pinned_link_label_nonempty", "label != ''"),
+                check("pinned_link_url_nonempty", "url != ''"),
+                check("pinned_link_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -2448,6 +2609,10 @@ mod engine_schema {
             contribution_limit_table(),
             contribution_entry_table(),
             contribution_starter_notice_table(),
+            tax_year_table(),
+            tax_installment_table(),
+            tax_payment_table(),
+            pinned_link_table(),
         ])
         .expect("valid book schema")
     }
@@ -2469,6 +2634,7 @@ mod engine_schema {
     /// - Version 7: Task 8 Commit 6 card extras and cash account extras tables.
     /// - Version 8: Task 8 Commit 7 budget, employment, income lines, and services tables.
     /// - Version 9: Task 8 Commit 8 contributions and limits tables.
+    /// - Version 10: Task 8 Commit 9 tax payments and pinned links tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -2572,6 +2738,16 @@ mod engine_schema {
                     create_op("contribution_limit"),
                     create_op("contribution_entry"),
                     create_op("contribution_starter_notice"),
+                ],
+            },
+            Migration {
+                version: 10,
+                name: "tax_payments_and_links".to_string(),
+                ops: vec![
+                    create_op("tax_year"),
+                    create_op("tax_installment"),
+                    create_op("tax_payment"),
+                    create_op("pinned_link"),
                 ],
             },
         ]

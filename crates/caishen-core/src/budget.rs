@@ -235,6 +235,8 @@ pub struct BudgetLineRow {
     pub linked_service_started_on: Option<Date>,
     pub linked_service_rate_text: Option<String>,
     pub linked_service_rate_lock_ends_on: Option<Date>,
+    pub tax_remaining_due_minor: Option<i64>,
+    pub tax_months_left: Option<i64>,
     pub notes: Option<String>,
     pub version: i64,
 }
@@ -468,7 +470,7 @@ mod engine_budget {
 
     use crate::accounts::{is_card_kind, is_cash_kind, is_retirement_or_education_kind};
     use crate::book::map_kit_err;
-    use crate::money::MoneyError;
+    use crate::money::{round_half_away, MoneyError};
     use crate::schema::{
         BUDGET_AMOUNT_KINDS, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS,
         PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
@@ -973,6 +975,8 @@ mod engine_budget {
         service_started_on: Option<Date>,
         service_rate_text: Option<String>,
         service_rate_lock_ends_on: Option<Date>,
+        tax_remaining_due_minor: Option<i64>,
+        tax_months_left: Option<i64>,
     }
 
     impl ResolvedSource {
@@ -987,11 +991,16 @@ mod engine_budget {
                 service_started_on: None,
                 service_rate_text: None,
                 service_rate_lock_ends_on: None,
+                tax_remaining_due_minor: None,
+                tax_months_left: None,
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_linked_source(
+        tx: &Transaction<'_>,
+        month_end: Date,
         link_kind: Option<&str>,
         linked_account_id: Option<i64>,
         linked_property_id: Option<i64>,
@@ -1119,6 +1128,27 @@ mod engine_budget {
             "tax_year" => {
                 if let Some(ty) = linked_tax_year {
                     out.label = Some(format!("Tax year {ty}"));
+                    if let Some(summary) = crate::tax::tax_year_budget_summary_in_txn(
+                        tx,
+                        ty,
+                        month_end.year(),
+                        month_end.month(),
+                    )? {
+                        out.label = Some(summary.label);
+                        out.tax_remaining_due_minor = summary.remaining_due_minor;
+                        out.tax_months_left = Some(summary.months_left);
+                        if let Some(rem) = summary.remaining_due_minor {
+                            if summary.months_left > 0 {
+                                let monthly = round_half_away(
+                                    rem as i128,
+                                    summary.months_left as i128,
+                                )?;
+                                out.amount_minor = Some(monthly);
+                                out.cadence = Some("monthly".to_string());
+                                out.monthly_minor = Some(monthly);
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -1128,6 +1158,7 @@ mod engine_budget {
     }
 
     fn build_budget_line_row(
+        tx: &Transaction<'_>,
         row: &Row,
         ctx: &BudgetContext,
         month_end: Date,
@@ -1148,6 +1179,8 @@ mod engine_budget {
         let linked_tax_year = get_i64(row, "linked_tax_year").map(|v| v as i32);
 
         let src = resolve_linked_source(
+            tx,
+            month_end,
             link_kind.as_deref(),
             linked_account_id,
             linked_property_id,
@@ -1211,6 +1244,8 @@ mod engine_budget {
             linked_service_started_on: src.service_started_on,
             linked_service_rate_text: src.service_rate_text,
             linked_service_rate_lock_ends_on: src.service_rate_lock_ends_on,
+            tax_remaining_due_minor: src.tax_remaining_due_minor,
+            tax_months_left: src.tax_months_left,
             notes: get_str(row, "notes"),
             version: get_i64(row, "version").unwrap_or(1),
         })
@@ -1595,6 +1630,7 @@ mod engine_budget {
     }
 
     fn build_links_panel(
+        tx: &Transaction<'_>,
         ctx: &BudgetContext,
         lines: &[BudgetLineRow],
         employments: &[EmploymentRow],
@@ -1682,6 +1718,26 @@ mod engine_budget {
                 }
             }
         }
+        if let Ok(pinned_rows) = tx.all_rows("pinned_link") {
+            for row in pinned_rows {
+                if let (Some(id), Some(label), Some(url)) = (
+                    get_i64(&row, "id"),
+                    get_str(&row, "label"),
+                    get_str(&row, "url"),
+                ) {
+                    push_link("pinned_link", id, label, &url);
+                }
+            }
+        }
+        if let Ok(pay_rows) = tx.all_rows("tax_payment") {
+            for row in pay_rows {
+                if let (Some(id), Some(url)) = (get_i64(&row, "id"), get_str(&row, "site_url")) {
+                    let label = get_str(&row, "processor_name")
+                        .unwrap_or_else(|| "Tax payment portal".to_string());
+                    push_link("tax_payment", id, label, &url);
+                }
+            }
+        }
 
         links.sort_by(|a, b| {
             (&a.label, &a.source_kind, a.source_id, &a.url).cmp(&(
@@ -1718,7 +1774,7 @@ mod engine_budget {
             let mut bills_sum: i128 = 0;
             let mut spending_sum: i128 = 0;
             for row in tx.all_rows("budget_line").map_err(map_kit_err)? {
-                let line = build_budget_line_row(&row, &ctx, month_end)?;
+                let line = build_budget_line_row(&tx, &row, &ctx, month_end)?;
                 bills_sum += line.effective_monthly_minor as i128;
                 let excluded_from_spending = matches!(
                     line.tag.as_deref(),
@@ -1759,7 +1815,7 @@ mod engine_budget {
 
             let housing_facts = build_housing_facts(&ctx)?;
             let contribution_facts = build_contribution_facts(&tx, year, &ctx, &lines)?;
-            let links = build_links_panel(&ctx, &lines, &employments, &services);
+            let links = build_links_panel(&tx, &ctx, &lines, &employments, &services);
 
             let income_monthly_minor = checked_i64(income_sum)?;
             let bills_monthly_minor = checked_i64(bills_sum)?;
@@ -1951,7 +2007,7 @@ mod engine_budget {
             }
 
             let ctx = load_budget_context(&tx)?;
-            let row = build_budget_line_row(&inserted, &ctx, month_end)?;
+            let row = build_budget_line_row(&tx, &inserted, &ctx, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2080,7 +2136,7 @@ mod engine_budget {
             )?;
 
             let ctx = load_budget_context(&tx)?;
-            let row = build_budget_line_row(&updated, &ctx, month_end)?;
+            let row = build_budget_line_row(&tx, &updated, &ctx, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2120,7 +2176,7 @@ mod engine_budget {
             }
 
             let ctx = load_budget_context(&tx)?;
-            let current_row = build_budget_line_row(&existing, &ctx, month_end)?;
+            let current_row = build_budget_line_row(&tx, &existing, &ctx, month_end)?;
             let (new_amount, new_cadence) =
                 match (current_row.source_amount_minor, current_row.source_cadence) {
                     (Some(amt), Some(cad)) => (amt, cad),
@@ -2141,7 +2197,7 @@ mod engine_budget {
             let updated = tx
                 .update("budget_line", &Value::from(id), patch)
                 .map_err(map_kit_err)?;
-            let refreshed = build_budget_line_row(&updated, &ctx, month_end)?;
+            let refreshed = build_budget_line_row(&tx, &updated, &ctx, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(refreshed)
         }

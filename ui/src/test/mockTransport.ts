@@ -6,6 +6,8 @@ import type {
   AddAccountSubtypeReq,
   AddContributionEntryReq,
   AddQuoteReq,
+  AddTaxInstallmentReq,
+  AddTaxPaymentReq,
   AddVehicleOdometerReq,
   BeneficiaryDto,
   BenefitsRecordDto,
@@ -35,9 +37,11 @@ import type {
   CreateEmploymentReq,
   CreateIncomeLineReq,
   CreatePersonReq,
+  CreatePinnedLinkReq,
   CreatePolicyReq,
   CreatePropertyReq,
   CreateServiceReq,
+  CreateTaxYearReq,
   CreateVehicleReq,
   CurrencyDto,
   DeviceSettingsDto,
@@ -57,6 +61,7 @@ import type {
   OpenBookReq,
   PayrollSplitDto,
   PersonDto,
+  PinnedLinkDto,
   PolicyBeneficiaryDto,
   PolicyCoverageDto,
   PolicyRowDto,
@@ -98,15 +103,21 @@ import type {
   SetVehicleWarrantiesReq,
   SnapshotDto,
   StatedAnnualIncomeDto,
+  TaxInstallmentDto,
+  TaxPaymentDto,
+  TaxYearDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateEmploymentReq,
   UpdateIncomeLineReq,
+  UpdatePinnedLinkReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
   UpdateServiceReq,
+  UpdateTaxInstallmentReq,
+  UpdateTaxPaymentReq,
   UpdateVehicleReq,
   UpsertContributionLimitReq,
   UpsertCurrencyReq,
@@ -437,6 +448,213 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const contributionEntries: StoredContributionEntry[] = [];
   const starterNoticeVisibleByYear = new Map<number, boolean>();
 
+  interface StoredTaxYear {
+    id: number;
+    year: number;
+    person_id: number | null;
+    label: string | null;
+    notes: string | null;
+    version: number;
+  }
+
+  interface StoredTaxInstallment {
+    id: number;
+    tax_year_id: number;
+    period_label: string;
+    due_date: string;
+    amount_due_minor: string | null;
+    notes: string | null;
+    version: number;
+  }
+
+  interface StoredTaxPayment {
+    id: number;
+    tax_year_id: number;
+    installment_id: number | null;
+    paid_on: string;
+    amount_minor: string;
+    processor_fee_minor: string;
+    method_account_id: number | null;
+    processor_name: string | null;
+    site_url: string | null;
+    notes: string | null;
+    version: number;
+  }
+
+  interface StoredPinnedLink {
+    id: number;
+    label: string;
+    url: string;
+    tax_year_id: number | null;
+    person_id: number | null;
+    notes: string | null;
+    version: number;
+  }
+
+  const taxYearsStore: StoredTaxYear[] = [];
+  const taxInstallmentsStore: StoredTaxInstallment[] = [];
+  const taxPaymentsStore: StoredTaxPayment[] = [];
+  const pinnedLinksStore: StoredPinnedLink[] = [];
+
+  function materializePinnedLink(lk: StoredPinnedLink): PinnedLinkDto {
+    return {
+      id: lk.id,
+      label: lk.label,
+      url: lk.url,
+      tax_year_id: lk.tax_year_id,
+      person_id: lk.person_id,
+      person_name:
+        lk.person_id != null
+          ? (people.find((p) => p.id === lk.person_id)?.preferred_name ?? null)
+          : null,
+      notes: lk.notes,
+      version: lk.version,
+    };
+  }
+
+  function materializeTaxYear(ty: StoredTaxYear): TaxYearDto {
+    const insts = taxInstallmentsStore
+      .filter((i) => i.tax_year_id === ty.id)
+      .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+    const pays = taxPaymentsStore
+      .filter((p) => p.tax_year_id === ty.id)
+      .sort((a, b) => a.paid_on.localeCompare(b.paid_on) || a.id - b.id);
+
+    const linkedByInst = new Map<number, bigint>();
+    let unlinkedPool = 0n;
+    let totalGross = 0n;
+    let totalFees = 0n;
+    let totalNet = 0n;
+
+    for (const p of pays) {
+      const gross = BigInt(p.amount_minor);
+      const fee = BigInt(p.processor_fee_minor);
+      const net = gross - fee;
+      totalGross += gross;
+      totalFees += fee;
+      totalNet += net;
+      if (p.installment_id != null) {
+        linkedByInst.set(p.installment_id, (linkedByInst.get(p.installment_id) ?? 0n) + net);
+      } else {
+        unlinkedPool += net;
+      }
+    }
+
+    let knownDue = 0n;
+    let hasUnknown = false;
+    let poolLeft = unlinkedPool;
+    const instDtos: TaxInstallmentDto[] = insts.map((inst) => {
+      const linked = linkedByInst.get(inst.id) ?? 0n;
+      if (inst.amount_due_minor == null) {
+        hasUnknown = true;
+        return {
+          id: inst.id,
+          tax_year_id: inst.tax_year_id,
+          period_label: inst.period_label,
+          due_date: inst.due_date,
+          amount_due_minor: null,
+          linked_net_minor: linked.toString(),
+          unlinked_applied_minor: "0",
+          allocated_net_minor: linked.toString(),
+          remainder_minor: null,
+          settled: false,
+          notes: inst.notes,
+          version: inst.version,
+        };
+      }
+      const due = BigInt(inst.amount_due_minor);
+      knownDue += due;
+      const needAfterLinked = due > linked ? due - linked : 0n;
+      const applied = poolLeft < needAfterLinked ? poolLeft : needAfterLinked;
+      poolLeft -= applied;
+      const allocated = linked + applied;
+      const remainder = due > allocated ? due - allocated : 0n;
+      return {
+        id: inst.id,
+        tax_year_id: inst.tax_year_id,
+        period_label: inst.period_label,
+        due_date: inst.due_date,
+        amount_due_minor: inst.amount_due_minor,
+        linked_net_minor: linked.toString(),
+        unlinked_applied_minor: applied.toString(),
+        allocated_net_minor: allocated.toString(),
+        remainder_minor: remainder.toString(),
+        settled: remainder === 0n,
+        notes: inst.notes,
+        version: inst.version,
+      };
+    });
+
+    const totalDue = hasUnknown ? null : knownDue.toString();
+    const remainingDue = hasUnknown
+      ? null
+      : (knownDue > totalNet ? knownDue - totalNet : 0n).toString();
+    const yearCredit = totalNet > knownDue ? totalNet - knownDue : 0n;
+
+    // Months left until final installment (or Jan next year)
+    const todayYear = Number(today.slice(0, 4)) || ty.year;
+    const todayMonth = Number(today.slice(5, 7)) || 1;
+    const endYear = ty.year + 1;
+    const endMonth = 1;
+    const monthsLeft = Math.max(0, (endYear - todayYear) * 12 + (endMonth - todayMonth));
+
+    const payDtos: TaxPaymentDto[] = pays.map((p) => {
+      const gross = BigInt(p.amount_minor);
+      const fee = BigInt(p.processor_fee_minor);
+      return {
+        id: p.id,
+        tax_year_id: p.tax_year_id,
+        installment_id: p.installment_id,
+        installment_label:
+          p.installment_id != null
+            ? (insts.find((i) => i.id === p.installment_id)?.period_label ?? null)
+            : null,
+        paid_on: p.paid_on,
+        amount_minor: p.amount_minor,
+        processor_fee_minor: p.processor_fee_minor,
+        net_minor: (gross - fee).toString(),
+        method_account_id: p.method_account_id,
+        method_account_name:
+          p.method_account_id != null
+            ? (accounts.find((a) => a.id === p.method_account_id)?.name ?? null)
+            : null,
+        processor_name: p.processor_name,
+        site_url: p.site_url,
+        has_confirmation_number: Boolean(secrets[`tax_payment:${p.id}:confirmation_number`]),
+        has_eft_number: Boolean(secrets[`tax_payment:${p.id}:eft_number`]),
+        notes: p.notes,
+        version: p.version,
+      };
+    });
+
+    return {
+      id: ty.id,
+      year: ty.year,
+      person_id: ty.person_id,
+      person_name:
+        ty.person_id != null
+          ? (people.find((p) => p.id === ty.person_id)?.preferred_name ?? null)
+          : null,
+      label: ty.label,
+      notes: ty.notes,
+      version: ty.version,
+      known_due_minor: knownDue.toString(),
+      total_due_minor: totalDue,
+      has_unknown_installments: hasUnknown,
+      total_gross_paid_minor: totalGross.toString(),
+      total_fees_minor: totalFees.toString(),
+      total_net_paid_minor: totalNet.toString(),
+      remaining_due_minor: remainingDue,
+      year_credit_minor: yearCredit.toString(),
+      months_left: monthsLeft,
+      installments: instDtos,
+      payments: payDtos,
+      pinned_links: pinnedLinksStore
+        .filter((lk) => lk.tax_year_id === ty.id)
+        .map(materializePinnedLink),
+    };
+  }
+
   function accountSubtypeRecord(acct: AccountRowDto): AccountSubtypeDto | undefined {
     if (!acct.subtype) return undefined;
     return subtypes.find((s) => s.account_kind === acct.kind && s.code === acct.subtype);
@@ -689,6 +907,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     const sourceDiffers = Boolean(
       src.monthlyMinor != null && BigInt(src.monthlyMinor) !== share,
     );
+    let taxRemainingDue: string | null = null;
+    let taxMonthsLeft: number | null = null;
+    if (line.link_kind === "tax_year" && line.linked_tax_year != null) {
+      const matchedTy = taxYearsStore.find((ty) => ty.year === line.linked_tax_year);
+      if (matchedTy) {
+        const mat = materializeTaxYear(matchedTy);
+        taxRemainingDue = mat.remaining_due_minor ?? null;
+        taxMonthsLeft = mat.months_left;
+      }
+    }
     return {
       id: line.id,
       name: line.name,
@@ -729,6 +957,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       linked_service_started_on: src.svc?.started_on ?? null,
       linked_service_rate_text: src.svc?.rate_text ?? null,
       linked_service_rate_lock_ends_on: src.svc?.rate_lock_ends_on ?? null,
+      tax_remaining_due_minor: taxRemainingDue,
+      tax_months_left: taxMonthsLeft,
       notes: line.notes,
       version: line.version,
     };
@@ -2526,6 +2756,14 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
               });
             }
           }
+          for (const lk of pinnedLinksStore) {
+            links.push({
+              source_kind: "pinned_link",
+              source_id: lk.id,
+              label: lk.label,
+              url: lk.url,
+            });
+          }
 
           return {
             year: yr,
@@ -3078,6 +3316,230 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const id = Number(args?.id);
           const idx = contributionEntries.findIndex((e) => e.id === id);
           if (idx >= 0) contributionEntries.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_tax_years":
+          ensureUnlocked();
+          return taxYearsStore.map(materializeTaxYear) as T;
+
+        case "get_tax_year": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const found = taxYearsStore.find((y) => y.id === id);
+          if (!found) throw new IpcClientError("not_found");
+          return materializeTaxYear(found) as T;
+        }
+
+        case "create_tax_year": {
+          ensureUnlocked();
+          const req = args?.req as CreateTaxYearReq;
+          const nextId = taxYearsStore.reduce((m, y) => Math.max(m, y.id), 0) + 1;
+          const created: StoredTaxYear = {
+            id: nextId,
+            year: req.year,
+            person_id: req.person_id ?? null,
+            label: req.label ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          taxYearsStore.push(created);
+          if (req.seed_us_quarterly !== false) {
+            const quarters: Array<[string, string]> = [
+              ["Q1", `${req.year}-04-15`],
+              ["Q2", `${req.year}-06-15`],
+              ["Q3", `${req.year}-09-15`],
+              ["Q4", `${req.year + 1}-01-15`],
+            ];
+            for (const [label, dueDate] of quarters) {
+              const instId = taxInstallmentsStore.reduce((m, i) => Math.max(m, i.id), 0) + 1;
+              taxInstallmentsStore.push({
+                id: instId,
+                tax_year_id: nextId,
+                period_label: label,
+                due_date: dueDate,
+                amount_due_minor: null,
+                notes: null,
+                version: 1,
+              });
+            }
+          }
+          return materializeTaxYear(created) as T;
+        }
+
+        case "delete_tax_year": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = taxYearsStore.findIndex((y) => y.id === id);
+          if (idx >= 0) taxYearsStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "add_tax_installment": {
+          ensureUnlocked();
+          const req = args?.req as AddTaxInstallmentReq;
+          const nextId = taxInstallmentsStore.reduce((m, i) => Math.max(m, i.id), 0) + 1;
+          taxInstallmentsStore.push({
+            id: nextId,
+            tax_year_id: req.tax_year_id,
+            period_label: req.period_label,
+            due_date: req.due_date,
+            amount_due_minor: req.amount_due_minor ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          });
+          const ty = taxYearsStore.find((y) => y.id === req.tax_year_id);
+          if (!ty) throw new IpcClientError("not_found");
+          const inst = materializeTaxYear(ty).installments.find((i) => i.id === nextId);
+          return inst as T;
+        }
+
+        case "update_tax_installment": {
+          ensureUnlocked();
+          const req = args?.req as UpdateTaxInstallmentReq;
+          const existing = taxInstallmentsStore.find((i) => i.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.period_label = req.period_label;
+          existing.due_date = req.due_date;
+          existing.amount_due_minor = req.amount_due_minor ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          const ty = taxYearsStore.find((y) => y.id === existing.tax_year_id);
+          if (!ty) throw new IpcClientError("not_found");
+          return materializeTaxYear(ty).installments.find((i) => i.id === req.id) as T;
+        }
+
+        case "delete_tax_installment": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = taxInstallmentsStore.findIndex((i) => i.id === id);
+          if (idx >= 0) taxInstallmentsStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "add_tax_payment": {
+          ensureUnlocked();
+          const req = args?.req as AddTaxPaymentReq;
+          if (req.method_account_id != null) {
+            const mAcct = accounts.find((a) => a.id === req.method_account_id);
+            const allowed = new Set([
+              "checking",
+              "savings",
+              "cash",
+              "gift_card",
+              "credit_card",
+              "debit_card",
+            ]);
+            if (!mAcct || !allowed.has(mAcct.kind)) {
+              throw new IpcClientError("invalid_constraint");
+            }
+          }
+          const nextId = taxPaymentsStore.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+          if (req.confirmation_number) {
+            secrets[`tax_payment:${nextId}:confirmation_number`] = req.confirmation_number;
+          }
+          if (req.eft_number) {
+            secrets[`tax_payment:${nextId}:eft_number`] = req.eft_number;
+          }
+          taxPaymentsStore.push({
+            id: nextId,
+            tax_year_id: req.tax_year_id,
+            installment_id: req.installment_id ?? null,
+            paid_on: req.paid_on,
+            amount_minor: req.amount_minor,
+            processor_fee_minor: req.processor_fee_minor ?? "0",
+            method_account_id: req.method_account_id ?? null,
+            processor_name: req.processor_name ?? null,
+            site_url: req.site_url ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          });
+          const ty = taxYearsStore.find((y) => y.id === req.tax_year_id);
+          if (!ty) throw new IpcClientError("not_found");
+          return materializeTaxYear(ty).payments.find((p) => p.id === nextId) as T;
+        }
+
+        case "update_tax_payment": {
+          ensureUnlocked();
+          const req = args?.req as UpdateTaxPaymentReq;
+          const existing = taxPaymentsStore.find((p) => p.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          if (req.clear_confirmation_number) {
+            delete secrets[`tax_payment:${req.id}:confirmation_number`];
+          } else if (req.confirmation_number) {
+            secrets[`tax_payment:${req.id}:confirmation_number`] = req.confirmation_number;
+          }
+          if (req.clear_eft_number) {
+            delete secrets[`tax_payment:${req.id}:eft_number`];
+          } else if (req.eft_number) {
+            secrets[`tax_payment:${req.id}:eft_number`] = req.eft_number;
+          }
+          existing.installment_id = req.installment_id ?? null;
+          existing.paid_on = req.paid_on;
+          existing.amount_minor = req.amount_minor;
+          existing.processor_fee_minor = req.processor_fee_minor ?? "0";
+          existing.method_account_id = req.method_account_id ?? null;
+          existing.processor_name = req.processor_name ?? null;
+          existing.site_url = req.site_url ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          const ty = taxYearsStore.find((y) => y.id === existing.tax_year_id);
+          if (!ty) throw new IpcClientError("not_found");
+          return materializeTaxYear(ty).payments.find((p) => p.id === req.id) as T;
+        }
+
+        case "delete_tax_payment": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = taxPaymentsStore.findIndex((p) => p.id === id);
+          if (idx >= 0) taxPaymentsStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_pinned_links": {
+          ensureUnlocked();
+          const tyId = args?.tax_year_id as number | null | undefined;
+          return pinnedLinksStore
+            .filter((lk) => tyId == null || lk.tax_year_id === tyId)
+            .map(materializePinnedLink) as T;
+        }
+
+        case "create_pinned_link": {
+          ensureUnlocked();
+          const req = args?.req as CreatePinnedLinkReq;
+          const nextId = pinnedLinksStore.reduce((m, lk) => Math.max(m, lk.id), 0) + 1;
+          const created: StoredPinnedLink = {
+            id: nextId,
+            label: req.label,
+            url: req.url,
+            tax_year_id: req.tax_year_id ?? null,
+            person_id: req.person_id ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          pinnedLinksStore.push(created);
+          return materializePinnedLink(created) as T;
+        }
+
+        case "update_pinned_link": {
+          ensureUnlocked();
+          const req = args?.req as UpdatePinnedLinkReq;
+          const existing = pinnedLinksStore.find((lk) => lk.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.label = req.label;
+          existing.url = req.url;
+          existing.tax_year_id = req.tax_year_id ?? null;
+          existing.person_id = req.person_id ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return materializePinnedLink(existing) as T;
+        }
+
+        case "delete_pinned_link": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = pinnedLinksStore.findIndex((lk) => lk.id === id);
+          if (idx >= 0) pinnedLinksStore.splice(idx, 1);
           return undefined as T;
         }
 
