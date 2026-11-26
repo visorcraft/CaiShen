@@ -6,6 +6,8 @@ import type {
   AccountRowDto,
   AccountSubtypeDto,
   AccountsViewDto,
+  AgendaSettingsDto,
+  AgendaViewDto,
   BenefitsRecordDto,
   BookStatusDto,
   BudgetViewDto,
@@ -23,6 +25,7 @@ import type {
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
+  NotificationSyncDto,
   PersonDto,
   PinnedLinkDto,
   PolicyRowDto,
@@ -42,6 +45,7 @@ import {
 } from "@/themes/themes";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
+import { AgendaScreen } from "./components/AgendaScreen";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { ContributionsScreen } from "./components/ContributionsScreen";
@@ -103,6 +107,27 @@ const EMPTY_NET_WORTH: NetWorthOverviewDto = {
   default_include_entities: true,
 };
 
+const DEFAULT_AGENDA_SETTINGS: AgendaSettingsDto = {
+  document_expiry_days: 180,
+  policy_renewal_days: 45,
+  warranty_days: 60,
+  warranty_miles: 1000,
+  promo_rate_days: 45,
+  signup_bonus_days: 45,
+  annual_fee_days: 45,
+  tax_installment_days: 21,
+  rate_lock_days: 60,
+  manual_premium_days: 21,
+  notifications_enabled: true,
+  version: 1,
+};
+
+const EMPTY_AGENDA_VIEW: AgendaViewDto = {
+  as_of: "",
+  settings: DEFAULT_AGENDA_SETTINGS,
+  items: [],
+};
+
 function parseYearMonth(iso?: string | null): { year: number; month: number } {
   if (iso) {
     const match = /^(\d{4})-(\d{2})/.exec(iso.trim());
@@ -157,6 +182,7 @@ function emptyContributionsOverview(taxYear: number): ContributionsOverviewDto {
 
 type ActiveScreen =
   | "needs-review"
+  | "agenda"
   | "register"
   | "net-worth"
   | "investments"
@@ -269,6 +295,10 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [identityDocuments, setIdentityDocuments] = useState<IdentityDocumentDto[]>([]);
   const [creditScores, setCreditScores] = useState<CreditScoreDto[]>([]);
   const [latestCreditScores, setLatestCreditScores] = useState<CreditScoreDto[]>([]);
+  const [agendaView, setAgendaView] = useState<AgendaViewDto>(EMPTY_AGENDA_VIEW);
+  const [lastNotificationSync, setLastNotificationSync] = useState<NotificationSyncDto | null>(
+    null,
+  );
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -352,6 +382,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setIdentityDocuments([]);
     setCreditScores([]);
     setLatestCreditScores([]);
+    setAgendaView(EMPTY_AGENDA_VIEW);
+    setLastNotificationSync(null);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -414,6 +446,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         identityDocList,
         creditScoreList,
         latestScoreList,
+        agendaData,
+        notifSync,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -441,6 +475,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listIdentityDocuments(),
         client.listCreditScores(),
         client.listLatestCreditScores(),
+        client.getAgenda(),
+        client.syncAgendaNotifications(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -476,6 +512,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setIdentityDocuments(identityDocList);
       setCreditScores(creditScoreList);
       setLatestCreditScores(latestScoreList);
+      setAgendaView(agendaData);
+      setLastNotificationSync(notifSync);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -671,6 +709,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           >
             <span>{t("nav-needs-review")}</span>
             <span className="nav-count-pill">{reviewData.rows.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "agenda" ? "page" : undefined}
+            onClick={() => setScreen("agenda")}
+          >
+            <span>{t("nav-agenda")}</span>
+            <span className="nav-count-pill">{agendaView.items.length}</span>
           </button>
 
           <button
@@ -883,6 +931,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
+          ) : screen === "agenda" ? (
+            <AgendaScreen
+              client={client}
+              view={agendaView}
+              people={people}
+              lastNotificationSync={lastNotificationSync}
+              onNotificationSynced={setLastNotificationSync}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
             />
           ) : screen === "net-worth" ? (
             <NetWorthScreen

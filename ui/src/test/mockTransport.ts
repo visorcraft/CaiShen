@@ -10,6 +10,9 @@ import type {
   AddTaxInstallmentReq,
   AddTaxPaymentReq,
   AddVehicleOdometerReq,
+  AgendaItemDto,
+  AgendaSettingsDto,
+  AgendaViewDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -66,6 +69,7 @@ import type {
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
+  NotificationSyncDto,
   OpenBookReq,
   PayrollSplitDto,
   PersonDto,
@@ -118,6 +122,7 @@ import type {
   TaxYearDto,
   TransferLoyaltyPointsReq,
   UndoResponseDto,
+  UpdateAgendaSettingsReq,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
@@ -534,6 +539,21 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
   const identityDocsStore: IdentityDocumentDto[] = [];
   const creditScoresStore: CreditScoreDto[] = [];
+  let agendaSettings: AgendaSettingsDto = {
+    document_expiry_days: 180,
+    policy_renewal_days: 45,
+    warranty_days: 60,
+    warranty_miles: 1000,
+    promo_rate_days: 45,
+    signup_bonus_days: 45,
+    annual_fee_days: 45,
+    tax_installment_days: 21,
+    rate_lock_days: 60,
+    manual_premium_days: 21,
+    notifications_enabled: true,
+    version: 1,
+  };
+  const dispatchedAgendaKeys = new Set<string>();
 
   function deriveDocLast4(docNumber?: string | null): string | null {
     if (!docNumber) return null;
@@ -1130,6 +1150,416 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     return t !== null && b !== null ? t - b : null;
   }
 
+  function nextAnnualFeeAnniversary(openedOn: string, asOfDate: string): string | null {
+    const om = /^(\d{4})-(\d{2})-(\d{2})$/.exec(openedOn);
+    const tm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(asOfDate);
+    if (!om || !tm) return null;
+    const openedYear = Number(om[1]);
+    const openedMonth = Number(om[2]);
+    const openedDay = Number(om[3]);
+    let year = Math.max(Number(tm[1]), openedYear);
+    for (let i = 0; i < 4; i += 1) {
+      const lastDay = new Date(Date.UTC(year, openedMonth, 0)).getUTCDate();
+      const day = Math.min(openedDay, lastDay);
+      const cand = `${year}-${String(openedMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      if (cand >= asOfDate && cand > openedOn) {
+        return cand;
+      }
+      year += 1;
+    }
+    return null;
+  }
+
+  function evaluateAgendaItems(asOfDate: string): AgendaItemDto[] {
+    const items: AgendaItemDto[] = [];
+    const reportingCurrency = "USD";
+
+    // 1. Document expiration
+    for (const doc of identityDocsStore) {
+      if (doc.expires_on) {
+        const days = civilDaysDiff(doc.expires_on, asOfDate);
+        if (days !== null && days <= agendaSettings.document_expiry_days) {
+          items.push({
+            item_key: `document_expiration:${doc.id}`,
+            kind: "document_expiration",
+            title: doc.person_name,
+            subtitle: doc.issuing_region ? `${doc.doc_type} (${doc.issuing_region})` : doc.doc_type,
+            source_table: "identity_document",
+            source_id: doc.id,
+            person_id: doc.person_id,
+            person_name: doc.person_name,
+            owner_ids: [doc.person_id],
+            due_on: doc.expires_on,
+            days_remaining: days,
+            remaining_miles: null,
+            mileage_cap: null,
+            current_odometer_miles: null,
+            percent_used_bps: null,
+            amount_minor: null,
+            currency: null,
+            overdue: days < 0,
+          });
+        }
+      }
+    }
+
+    // 2. Policy renewal & manual premium (no_autopay_warning + non-empty next_premium_on)
+    for (const policy of policies) {
+      const primaryOwnerId = policy.owner_ids[0] ?? null;
+      const primaryOwnerName = policy.owner_names[0] ?? null;
+      if (policy.renewal_date) {
+        const days = civilDaysDiff(policy.renewal_date, asOfDate);
+        if (days !== null && days <= agendaSettings.policy_renewal_days) {
+          items.push({
+            item_key: `policy_renewal:${policy.id}`,
+            kind: "policy_renewal",
+            title: policy.carrier_name,
+            subtitle: policy.policy_type,
+            source_table: "policy",
+            source_id: policy.id,
+            person_id: primaryOwnerId,
+            person_name: primaryOwnerName,
+            owner_ids: [...policy.owner_ids],
+            due_on: policy.renewal_date,
+            days_remaining: days,
+            remaining_miles: null,
+            mileage_cap: null,
+            current_odometer_miles: null,
+            percent_used_bps: null,
+            amount_minor: policy.premium_amount_minor ?? null,
+            currency: policy.premium_amount_minor ? reportingCurrency : null,
+            overdue: days < 0,
+          });
+        }
+      }
+      if (policy.no_autopay_warning && policy.next_premium_on) {
+        const days = civilDaysDiff(policy.next_premium_on, asOfDate);
+        if (days !== null && days <= agendaSettings.manual_premium_days) {
+          items.push({
+            item_key: `manual_premium_due:${policy.id}`,
+            kind: "manual_premium_due",
+            title: policy.carrier_name,
+            subtitle: policy.policy_type,
+            source_table: "policy",
+            source_id: policy.id,
+            person_id: primaryOwnerId,
+            person_name: primaryOwnerName,
+            owner_ids: [...policy.owner_ids],
+            due_on: policy.next_premium_on,
+            days_remaining: days,
+            remaining_miles: null,
+            mileage_cap: null,
+            current_odometer_miles: null,
+            percent_used_bps: null,
+            amount_minor: policy.premium_amount_minor ?? null,
+            currency: policy.premium_amount_minor ? reportingCurrency : null,
+            overdue: days < 0,
+          });
+        }
+      }
+    }
+
+    // 3. Vehicle warranty date & mileage
+    for (const vehicle of vehicles) {
+      for (const w of vehicle.warranties) {
+        if (w.end_date) {
+          const days = civilDaysDiff(w.end_date, asOfDate);
+          if (days !== null && days <= agendaSettings.warranty_days) {
+            items.push({
+              item_key: `warranty_date:${w.id}`,
+              kind: "warranty_date",
+              title: vehicle.nickname,
+              subtitle: w.name,
+              source_table: "vehicle_warranty",
+              source_id: w.id,
+              person_id: vehicle.owner_person_id,
+              person_name: vehicle.owner_name,
+              owner_ids: [vehicle.owner_person_id],
+              due_on: w.end_date,
+              days_remaining: days,
+              remaining_miles: w.remaining_miles ?? null,
+              mileage_cap: w.mileage_cap ?? null,
+              current_odometer_miles: vehicle.current_odometer_miles ?? null,
+              percent_used_bps: null,
+              amount_minor: null,
+              currency: null,
+              overdue: days < 0,
+            });
+          }
+        }
+        if (w.remaining_miles != null && w.remaining_miles < agendaSettings.warranty_miles) {
+          items.push({
+            item_key: `warranty_mileage:${w.id}`,
+            kind: "warranty_mileage",
+            title: vehicle.nickname,
+            subtitle: w.name,
+            source_table: "vehicle_warranty",
+            source_id: w.id,
+            person_id: vehicle.owner_person_id,
+            person_name: vehicle.owner_name,
+            owner_ids: [vehicle.owner_person_id],
+            due_on: w.end_date ?? null,
+            days_remaining: w.end_date ? civilDaysDiff(w.end_date, asOfDate) : null,
+            remaining_miles: w.remaining_miles,
+            mileage_cap: w.mileage_cap ?? null,
+            current_odometer_miles: vehicle.current_odometer_miles ?? null,
+            percent_used_bps: null,
+            amount_minor: null,
+            currency: null,
+            overdue: w.remaining_miles <= 0,
+          });
+        }
+      }
+    }
+
+    // 4. Cards: promo APR end, signup bonus deadline (in_progress), annual fee due
+    for (const acct of accounts) {
+      if (acct.closed_on && acct.closed_on <= asOfDate) continue;
+      if (acct.kind === "credit_card") {
+        const card = buildCardRow(acct);
+        const primaryOwnerId = acct.owner_ids[0] ?? null;
+        const primaryOwnerName = acct.owner_names[0] ?? null;
+        if (card.promo_apr_ends_on) {
+          const days = civilDaysDiff(card.promo_apr_ends_on, asOfDate);
+          if (days !== null && days <= agendaSettings.promo_rate_days) {
+            items.push({
+              item_key: `promo_rate_end:${acct.id}`,
+              kind: "promo_rate_end",
+              title: acct.name,
+              subtitle: card.network ?? card.product ?? null,
+              source_table: "account",
+              source_id: acct.id,
+              person_id: primaryOwnerId,
+              person_name: primaryOwnerName,
+              owner_ids: [...acct.owner_ids],
+              due_on: card.promo_apr_ends_on,
+              days_remaining: days,
+              remaining_miles: null,
+              mileage_cap: null,
+              current_odometer_miles: null,
+              percent_used_bps: null,
+              amount_minor: null,
+              currency: acct.currency,
+              overdue: days < 0,
+            });
+          }
+        }
+        if (card.signup_bonus_status === "in_progress" && card.signup_bonus_deadline) {
+          const days = civilDaysDiff(card.signup_bonus_deadline, asOfDate);
+          if (days !== null && days <= agendaSettings.signup_bonus_days) {
+            items.push({
+              item_key: `signup_bonus_deadline:${acct.id}`,
+              kind: "signup_bonus_deadline",
+              title: acct.name,
+              subtitle: card.signup_bonus_reward_text ?? null,
+              source_table: "account",
+              source_id: acct.id,
+              person_id: primaryOwnerId,
+              person_name: primaryOwnerName,
+              owner_ids: [...acct.owner_ids],
+              due_on: card.signup_bonus_deadline,
+              days_remaining: days,
+              remaining_miles: null,
+              mileage_cap: null,
+              current_odometer_miles: null,
+              percent_used_bps: null,
+              amount_minor: card.signup_bonus_spend_required_minor ?? null,
+              currency: acct.currency,
+              overdue: days < 0,
+            });
+          }
+        }
+        const feeDate =
+          card.annual_fee_due_on ??
+          (acct.annual_fee_minor && BigInt(acct.annual_fee_minor) > 0n && acct.opened_on
+            ? nextAnnualFeeAnniversary(acct.opened_on, asOfDate)
+            : null);
+        if (feeDate) {
+          const days = civilDaysDiff(feeDate, asOfDate);
+          if (days !== null && days <= agendaSettings.annual_fee_days) {
+            items.push({
+              item_key: `annual_fee_due:${acct.id}`,
+              kind: "annual_fee_due",
+              title: acct.name,
+              subtitle: card.product ?? card.network ?? null,
+              source_table: "account",
+              source_id: acct.id,
+              person_id: primaryOwnerId,
+              person_name: primaryOwnerName,
+              owner_ids: [...acct.owner_ids],
+              due_on: feeDate,
+              days_remaining: days,
+              remaining_miles: null,
+              mileage_cap: null,
+              current_odometer_miles: null,
+              percent_used_bps: null,
+              amount_minor: acct.annual_fee_minor ?? null,
+              currency: acct.currency,
+              overdue: days < 0,
+            });
+          }
+        }
+      }
+
+      // 5. Cash accounts: promo_ends_on
+      if (
+        acct.kind === "checking" ||
+        acct.kind === "savings" ||
+        acct.kind === "cash" ||
+        acct.kind === "gift_card"
+      ) {
+        const cash = buildCashRow(acct);
+        if (cash.promo_ends_on) {
+          const days = civilDaysDiff(cash.promo_ends_on, asOfDate);
+          if (days !== null && days <= agendaSettings.promo_rate_days) {
+            items.push({
+              item_key: `promo_rate_end:${acct.id}`,
+              kind: "promo_rate_end",
+              title: acct.name,
+              subtitle: cash.promo_text ?? null,
+              source_table: "account",
+              source_id: acct.id,
+              person_id: acct.owner_ids[0] ?? null,
+              person_name: acct.owner_names[0] ?? null,
+              owner_ids: [...acct.owner_ids],
+              due_on: cash.promo_ends_on,
+              days_remaining: days,
+              remaining_miles: null,
+              mileage_cap: null,
+              current_odometer_miles: null,
+              percent_used_bps: null,
+              amount_minor: null,
+              currency: acct.currency,
+              overdue: days < 0,
+            });
+          }
+        }
+      }
+    }
+
+    // 6. Tax installments (unsettled)
+    for (const storedTy of taxYearsStore) {
+      const ty = materializeTaxYear(storedTy);
+      const ownerIds = ty.person_id != null ? [ty.person_id] : [];
+      for (const inst of ty.installments) {
+        if (inst.settled) continue;
+        const days = civilDaysDiff(inst.due_date, asOfDate);
+        if (days !== null && days <= agendaSettings.tax_installment_days) {
+          items.push({
+            item_key: `tax_installment_due:${inst.id}`,
+            kind: "tax_installment_due",
+            title: ty.label ? `${ty.year} ${ty.label}` : String(ty.year),
+            subtitle: inst.period_label,
+            source_table: "tax_installment",
+            source_id: inst.id,
+            person_id: ty.person_id ?? null,
+            person_name: ty.person_name ?? null,
+            owner_ids: ownerIds,
+            due_on: inst.due_date,
+            days_remaining: days,
+            remaining_miles: null,
+            mileage_cap: null,
+            current_odometer_miles: null,
+            percent_used_bps: null,
+            amount_minor: inst.remainder_minor ?? null,
+            currency: reportingCurrency,
+            overdue: days < 0,
+          });
+        }
+      }
+    }
+
+    // 7. Utility service rate-lock end
+    for (const svc of services) {
+      if (svc.rate_lock_ends_on) {
+        const days = civilDaysDiff(svc.rate_lock_ends_on, asOfDate);
+        if (days !== null && days <= agendaSettings.rate_lock_days) {
+          items.push({
+            item_key: `rate_lock_end:${svc.id}`,
+            kind: "rate_lock_end",
+            title: svc.name,
+            subtitle: svc.provider_name,
+            source_table: "service",
+            source_id: svc.id,
+            person_id: null,
+            person_name: null,
+            owner_ids: [],
+            due_on: svc.rate_lock_ends_on,
+            days_remaining: days,
+            remaining_miles: null,
+            mileage_cap: null,
+            current_odometer_miles: null,
+            percent_used_bps: null,
+            amount_minor: null,
+            currency: null,
+            overdue: days < 0,
+          });
+        }
+      }
+    }
+
+    // 8. Contribution room at 90% and 100% for asOfDate year
+    const asOfYear = Number(asOfDate.slice(0, 4)) || 2026;
+    const roomKeys = new Set<string>();
+    for (const lim of contributionLimits) {
+      if (lim.tax_year === asOfYear) {
+        roomKeys.add(`${lim.person_id}:${lim.subtype_id}`);
+      }
+    }
+    for (const key of roomKeys) {
+      const [pidStr, stIdStr] = key.split(":");
+      const pid = Number(pidStr);
+      const stId = Number(stIdStr);
+      const stats = computeSharedRoomStats(pid, stId, asOfYear);
+      if (!stats.limit || BigInt(stats.limit.limit_amount_minor) <= 0n) continue;
+      const kind = stats.at100
+        ? "contribution_room_100"
+        : stats.at90
+          ? "contribution_room_90"
+          : null;
+      if (!kind) continue;
+      const personName = people.find((p) => p.id === pid)?.preferred_name ?? `person-${pid}`;
+      const stLabel = subtypes.find((s) => s.id === stId)?.label ?? `subtype-${stId}`;
+      items.push({
+        item_key: `${kind}:${pid}:${stId}:${asOfYear}`,
+        kind,
+        title: personName,
+        subtitle: `${stLabel} (${asOfYear})`,
+        source_table: "contribution_limit",
+        source_id: stats.limit.id,
+        person_id: pid,
+        person_name: personName,
+        owner_ids: [pid],
+        due_on: null,
+        days_remaining: null,
+        remaining_miles: null,
+        mileage_cap: null,
+        current_odometer_miles: null,
+        percent_used_bps: stats.percentUsedBps,
+        amount_minor: stats.remainingMinor !== null ? stats.remainingMinor.toString() : null,
+        currency: reportingCurrency,
+        overdue: stats.overLimit,
+      });
+    }
+
+    // Strictly excludes stale/unknown balances, loyalty expirations, and prose notes.
+    items.sort((a, b) => {
+      const aNoDate = a.due_on == null ? 1 : 0;
+      const bNoDate = b.due_on == null ? 1 : 0;
+      if (aNoDate !== bNoDate) return aNoDate - bNoDate;
+      const aDays = a.days_remaining ?? Number.MAX_SAFE_INTEGER;
+      const bDays = b.days_remaining ?? Number.MAX_SAFE_INTEGER;
+      if (aDays !== bDays) return aDays - bDays;
+      const aMiles = a.remaining_miles ?? Number.MAX_SAFE_INTEGER;
+      const bMiles = b.remaining_miles ?? Number.MAX_SAFE_INTEGER;
+      if (aMiles !== bMiles) return aMiles - bMiles;
+      if (a.kind !== b.kind) return a.kind.localeCompare(b.kind);
+      return a.item_key.localeCompare(b.item_key);
+    });
+
+    return items;
+  }
+
   function buildCardRow(a: AccountRowDto): CardRowDto {
     const ex = cardExtrasByAccount[a.id];
     const status = ex?.signup_bonus_status ?? "not_applicable";
@@ -1582,6 +2012,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "lock_book":
           unlocked = false;
+          dispatchedAgendaKeys.clear();
           return undefined as T;
 
         case "book_status":
@@ -3958,6 +4389,93 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const idx = creditScoresStore.findIndex((s) => s.id === id);
           if (idx >= 0) creditScoresStore.splice(idx, 1);
           return undefined as T;
+        }
+
+        case "get_agenda": {
+          ensureUnlocked();
+          const asOfDate = (args?.as_of as string | null | undefined) || today;
+          const personId = args?.person_id as number | null | undefined;
+          let items = evaluateAgendaItems(asOfDate);
+          if (personId != null) {
+            items = items.filter(
+              (item) => item.person_id === personId || item.owner_ids.includes(personId),
+            );
+          }
+          return {
+            as_of: asOfDate,
+            settings: { ...agendaSettings },
+            items,
+          } satisfies AgendaViewDto as T;
+        }
+
+        case "get_agenda_settings": {
+          ensureUnlocked();
+          return { ...agendaSettings } satisfies AgendaSettingsDto as T;
+        }
+
+        case "update_agenda_settings": {
+          ensureUnlocked();
+          const req = args?.req as UpdateAgendaSettingsReq;
+          const vals = [
+            req.document_expiry_days,
+            req.policy_renewal_days,
+            req.warranty_days,
+            req.warranty_miles,
+            req.promo_rate_days,
+            req.signup_bonus_days,
+            req.annual_fee_days,
+            req.tax_installment_days,
+            req.rate_lock_days,
+            req.manual_premium_days,
+          ];
+          if (vals.some((v) => !Number.isInteger(v) || v < 0)) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          if (req.expected_version !== agendaSettings.version) {
+            throw new IpcClientError("conflict");
+          }
+          agendaSettings = {
+            document_expiry_days: req.document_expiry_days,
+            policy_renewal_days: req.policy_renewal_days,
+            warranty_days: req.warranty_days,
+            warranty_miles: req.warranty_miles,
+            promo_rate_days: req.promo_rate_days,
+            signup_bonus_days: req.signup_bonus_days,
+            annual_fee_days: req.annual_fee_days,
+            tax_installment_days: req.tax_installment_days,
+            rate_lock_days: req.rate_lock_days,
+            manual_premium_days: req.manual_premium_days,
+            notifications_enabled: Boolean(req.notifications_enabled),
+            version: agendaSettings.version + 1,
+          };
+          dispatchedAgendaKeys.clear();
+          return { ...agendaSettings } satisfies AgendaSettingsDto as T;
+        }
+
+        case "sync_agenda_notifications": {
+          ensureUnlocked();
+          const asOfDate = (args?.as_of as string | null | undefined) || today;
+          const items = evaluateAgendaItems(asOfDate);
+          if (!agendaSettings.notifications_enabled) {
+            return {
+              notifications_enabled: false,
+              evaluated_count: items.length,
+              dispatched_count: 0,
+              dispatched_keys: [],
+            } satisfies NotificationSyncDto as T;
+          }
+          const dispatchedKeys: string[] = [];
+          for (const item of items) {
+            if (dispatchedAgendaKeys.has(item.item_key)) continue;
+            dispatchedAgendaKeys.add(item.item_key);
+            dispatchedKeys.push(item.item_key);
+          }
+          return {
+            notifications_enabled: true,
+            evaluated_count: items.length,
+            dispatched_count: dispatchedKeys.length,
+            dispatched_keys: dispatchedKeys,
+          } satisfies NotificationSyncDto as T;
         }
 
         default:

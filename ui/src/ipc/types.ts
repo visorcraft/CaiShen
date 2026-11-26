@@ -1821,3 +1821,81 @@ export interface UpdateCreditScoreReq extends AddCreditScoreReq {
   id: number;
   expected_version: number;
 }
+
+export type AgendaKind =
+  | "document_expiration"
+  | "policy_renewal"
+  | "warranty_date"
+  | "warranty_mileage"
+  | "promo_rate_end"
+  | "signup_bonus_deadline"
+  | "annual_fee_due"
+  | "tax_installment_due"
+  | "rate_lock_end"
+  | "manual_premium_due"
+  | "contribution_room_90"
+  | "contribution_room_100";
+
+export interface AgendaSettingsDto {
+  document_expiry_days: number;
+  policy_renewal_days: number;
+  warranty_days: number;
+  warranty_miles: number;
+  promo_rate_days: number;
+  signup_bonus_days: number;
+  annual_fee_days: number;
+  tax_installment_days: number;
+  rate_lock_days: number;
+  manual_premium_days: number;
+  notifications_enabled: boolean;
+  version: number;
+}
+
+export interface UpdateAgendaSettingsReq {
+  expected_version: number;
+  document_expiry_days: number;
+  policy_renewal_days: number;
+  warranty_days: number;
+  warranty_miles: number;
+  promo_rate_days: number;
+  signup_bonus_days: number;
+  annual_fee_days: number;
+  tax_installment_days: number;
+  rate_lock_days: number;
+  manual_premium_days: number;
+  notifications_enabled: boolean;
+}
+
+export interface AgendaItemDto {
+  item_key: string;
+  kind: AgendaKind | string;
+  title: string;
+  subtitle?: string | null;
+  source_table: string;
+  source_id: number;
+  person_id?: number | null;
+  person_name?: string | null;
+  owner_ids: number[];
+  due_on?: string | null;
+  days_remaining?: number | null;
+  remaining_miles?: number | null;
+  mileage_cap?: number | null;
+  current_odometer_miles?: number | null;
+  percent_used_bps?: number | null;
+  amount_minor?: MinorUnitsString | null;
+  currency?: string | null;
+  overdue: boolean;
+}
+
+export interface AgendaViewDto {
+  as_of: string;
+  settings: AgendaSettingsDto;
+  items: AgendaItemDto[];
+}
+
+export interface NotificationSyncDto {
+  notifications_enabled: boolean;
+  evaluated_count: number;
+  dispatched_count: number;
+  dispatched_keys: string[];
+}

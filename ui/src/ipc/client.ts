@@ -10,6 +10,8 @@ import type {
   AddTaxInstallmentReq,
   AddTaxPaymentReq,
   AddVehicleOdometerReq,
+  AgendaSettingsDto,
+  AgendaViewDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -60,6 +62,7 @@ import type {
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
+  NotificationSyncDto,
   OpenBookReq,
   PassphraseValidationDto,
   PayrollSplitDto,
@@ -114,6 +117,7 @@ import type {
   TaxYearDto,
   TransferLoyaltyPointsReq,
   UndoResponseDto,
+  UpdateAgendaSettingsReq,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
@@ -315,6 +319,10 @@ export interface CaiShenClient {
   addCreditScore(req: AddCreditScoreReq): Promise<CreditScoreDto>;
   updateCreditScore(req: UpdateCreditScoreReq): Promise<CreditScoreDto>;
   deleteCreditScore(id: number): Promise<void>;
+  getAgenda(asOf?: string | null, personId?: number | null): Promise<AgendaViewDto>;
+  getAgendaSettings(): Promise<AgendaSettingsDto>;
+  updateAgendaSettings(req: UpdateAgendaSettingsReq): Promise<AgendaSettingsDto>;
+  syncAgendaNotifications(asOf?: string | null): Promise<NotificationSyncDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -493,6 +501,15 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     addCreditScore: (req) => call<CreditScoreDto>("add_credit_score", { req }),
     updateCreditScore: (req) => call<CreditScoreDto>("update_credit_score", { req }),
     deleteCreditScore: (id) => call<void>("delete_credit_score", { id }),
+    getAgenda: (asOf, personId) =>
+      call<AgendaViewDto>("get_agenda", {
+        as_of: asOf ?? null,
+        person_id: personId ?? null,
+      }),
+    getAgendaSettings: () => call<AgendaSettingsDto>("get_agenda_settings"),
+    updateAgendaSettings: (req) => call<AgendaSettingsDto>("update_agenda_settings", { req }),
+    syncAgendaNotifications: (asOf) =>
+      call<NotificationSyncDto>("sync_agenda_notifications", { as_of: asOf ?? null }),
   };
 }
 

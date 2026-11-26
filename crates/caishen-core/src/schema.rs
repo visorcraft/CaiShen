@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -2842,6 +2842,72 @@ mod engine_schema {
         }
     }
 
+    fn agenda_settings_table() -> Table {
+        let mut id = col(1, "id", ColumnType::Int64);
+        id.primary_key = true;
+        Table {
+            id: 63,
+            name: "agenda_settings".to_string(),
+            columns: vec![
+                id,
+                with_default(
+                    col(2, "document_expiry_days", ColumnType::Int64),
+                    Value::from(180),
+                ),
+                with_default(
+                    col(3, "policy_renewal_days", ColumnType::Int64),
+                    Value::from(45),
+                ),
+                with_default(col(4, "warranty_days", ColumnType::Int64), Value::from(60)),
+                with_default(
+                    col(5, "warranty_miles", ColumnType::Int64),
+                    Value::from(1000),
+                ),
+                with_default(
+                    col(6, "promo_rate_days", ColumnType::Int64),
+                    Value::from(45),
+                ),
+                with_default(
+                    col(7, "signup_bonus_days", ColumnType::Int64),
+                    Value::from(45),
+                ),
+                with_default(
+                    col(8, "annual_fee_days", ColumnType::Int64),
+                    Value::from(45),
+                ),
+                with_default(
+                    col(9, "tax_installment_days", ColumnType::Int64),
+                    Value::from(21),
+                ),
+                with_default(
+                    col(10, "rate_lock_days", ColumnType::Int64),
+                    Value::from(60),
+                ),
+                with_default(
+                    col(11, "manual_premium_days", ColumnType::Int64),
+                    Value::from(21),
+                ),
+                with_default(
+                    col(12, "notifications_enabled", ColumnType::Bool),
+                    Value::from(true),
+                ),
+                with_default(col(13, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("agenda_settings_singleton", "id = 1"),
+                check(
+                    "agenda_settings_lead_times_nonneg",
+                    "document_expiry_days >= 0 AND policy_renewal_days >= 0 AND warranty_days >= 0 AND warranty_miles >= 0 AND promo_rate_days >= 0 AND signup_bonus_days >= 0 AND annual_fee_days >= 0 AND tax_installment_days >= 0 AND rate_lock_days >= 0 AND manual_premium_days >= 0",
+                ),
+                check("agenda_settings_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -2907,6 +2973,7 @@ mod engine_schema {
             loyalty_activity_table(),
             identity_document_table(),
             credit_score_table(),
+            agenda_settings_table(),
         ])
         .expect("valid book schema")
     }
@@ -2931,6 +2998,7 @@ mod engine_schema {
     /// - Version 10: Task 8 Commit 9 tax payments and pinned links tables.
     /// - Version 11: Task 8 Commit 10 loyalty programs, links, observations, and activities tables.
     /// - Version 12: Task 8 Commit 11 identity documents and credit scores tables.
+    /// - Version 13: Task 8 Commit 12 agenda lead-time and notification settings table.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3061,6 +3129,11 @@ mod engine_schema {
                 version: 12,
                 name: "identity_and_credit_scores".to_string(),
                 ops: vec![create_op("identity_document"), create_op("credit_score")],
+            },
+            Migration {
+                version: 13,
+                name: "agenda_settings".to_string(),
+                ops: vec![create_op("agenda_settings")],
             },
         ]
     }

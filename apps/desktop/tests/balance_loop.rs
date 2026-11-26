@@ -2101,3 +2101,143 @@ fn desktop_identity_and_scores_ipc_loop() {
     assert_eq!(latest[0].score, 805);
     assert_eq!(svc.net_worth_overview(None).unwrap().live.total_minor, "0");
 }
+
+#[test]
+fn desktop_agenda_and_notifications_ipc_loop() {
+    use std::sync::Arc;
+
+    use caishen_desktop::commands_agenda::{
+        RecordingNotificationDispatcher, UpdateAgendaSettingsReq,
+    };
+    use caishen_desktop::commands_identity::CreateIdentityDocumentReq;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("qa-verify-agenda-book");
+    let settings_file = tmp.path().join("settings.json");
+    let notifier = Arc::new(RecordingNotificationDispatcher::new());
+    let svc = DesktopService::new_with_notifier(settings_file, notifier.clone());
+
+    let today = Date::from_ymd(2026, 4, 1);
+    svc.set_today_override(Some(today));
+
+    svc.create_book(CreateBookReq {
+        path: book_dir.to_string_lossy().to_string(),
+        passphrase: "qa-verify-passphrase-1234".to_string(),
+        confirmed: "qa-verify-passphrase-1234".to_string(),
+        acknowledged_loss: true,
+        time_zone: "UTC".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-agenda-person".to_string(),
+            preferred_name: "qa-verify-agenda".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2563eb".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+
+    // Create a deeply stale card account (MUST appear in needs_review, NEVER in agenda or notifications).
+    svc.set_today_override(Some(Date::from_ymd(2025, 1, 1)));
+    let stale_acc = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-stale-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: Some("promo ends 2026-04-10 prose only".to_string()),
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: stale_acc.id,
+        expected_version: stale_acc.version,
+        idempotency_key: uuid::Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("100000".to_string()),
+            as_of: "2025-01-01".to_string(),
+        },
+    })
+    .unwrap();
+    svc.set_today_override(Some(today));
+
+    // Create an expiring passport (+90d <= 180d default).
+    let doc = svc
+        .create_identity_document(CreateIdentityDocumentReq {
+            person_id: p.id,
+            doc_type: "passport".to_string(),
+            issuing_region: Some("US".to_string()),
+            document_number: Some("QA-DOC-9999".to_string()),
+            last4: None,
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: Some("2016-07-01".to_string()),
+            expires_on: Some("2026-06-30".to_string()),
+            name_on_document: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // Verify stale account IS in needs_review, yet agenda contains ONLY the passport.
+    let review = svc.needs_review().unwrap();
+    assert!(review.rows.iter().any(|r| r.id == stale_acc.id));
+
+    let agenda = svc.get_agenda(None, Some(p.id)).unwrap();
+    assert!(agenda.settings.notifications_enabled);
+    assert_eq!(agenda.items.len(), 1);
+    assert_eq!(agenda.items[0].kind, "document_expiration");
+    assert_eq!(agenda.items[0].source_id, doc.id);
+
+    // Sync OS notifications: mirrors the 1 agenda item, NEVER stale balances, never secrets!
+    let sync1 = svc.sync_agenda_notifications(None).unwrap();
+    assert!(sync1.notifications_enabled);
+    assert_eq!(sync1.evaluated_count, 1);
+    assert_eq!(sync1.dispatched_count, 1);
+    let sent = notifier.snapshot();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].item_key, format!("document_expiration:{}", doc.id));
+    assert!(!sent[0].body.contains("QA-DOC-9999"));
+    assert!(!sent[0].title.contains("stale"));
+
+    // Second sync deduplicates in-session.
+    let sync2 = svc.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync2.dispatched_count, 0);
+    assert_eq!(notifier.snapshot().len(), 1);
+
+    // Disable notifications and shrink document lead time to 30d.
+    let s1 = svc
+        .update_agenda_settings(UpdateAgendaSettingsReq {
+            expected_version: agenda.settings.version,
+            document_expiry_days: 30,
+            policy_renewal_days: 45,
+            warranty_days: 60,
+            warranty_miles: 1000,
+            promo_rate_days: 45,
+            signup_bonus_days: 45,
+            annual_fee_days: 45,
+            tax_installment_days: 21,
+            rate_lock_days: 60,
+            manual_premium_days: 21,
+            notifications_enabled: false,
+        })
+        .unwrap();
+    assert!(!s1.notifications_enabled);
+    assert_eq!(svc.get_agenda(None, None).unwrap().items.len(), 0);
+    let sync3 = svc.sync_agenda_notifications(None).unwrap();
+    assert!(!sync3.notifications_enabled);
+    assert_eq!(sync3.dispatched_count, 0);
+}

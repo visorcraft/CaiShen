@@ -14,6 +14,7 @@ caishen-core = { path = "../../crates/caishen-core", features = ["engine"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 arboard = "3"
+notify-rust = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }

@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod commands_agenda;
 pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_contributions;
@@ -151,5 +152,9 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_identity::add_credit_score,
             commands_identity::update_credit_score,
             commands_identity::delete_credit_score,
+            commands_agenda::get_agenda,
+            commands_agenda::get_agenda_settings,
+            commands_agenda::update_agenda_settings,
+            commands_agenda::sync_agenda_notifications,
         ])
 }

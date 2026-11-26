@@ -702,6 +702,63 @@ impl Book {
                 .map_err(map_kit_err)?;
         }
 
+        if tx
+            .get_by_pk("agenda_settings", &Value::from(1))
+            .map_err(map_kit_err)?
+            .is_none()
+        {
+            let defaults = crate::agenda::AgendaSettings::default();
+            let mut asettings = Map::new();
+            asettings.insert("id".to_string(), Value::from(1));
+            asettings.insert(
+                "document_expiry_days".to_string(),
+                Value::from(defaults.document_expiry_days),
+            );
+            asettings.insert(
+                "policy_renewal_days".to_string(),
+                Value::from(defaults.policy_renewal_days),
+            );
+            asettings.insert(
+                "warranty_days".to_string(),
+                Value::from(defaults.warranty_days),
+            );
+            asettings.insert(
+                "warranty_miles".to_string(),
+                Value::from(defaults.warranty_miles),
+            );
+            asettings.insert(
+                "promo_rate_days".to_string(),
+                Value::from(defaults.promo_rate_days),
+            );
+            asettings.insert(
+                "signup_bonus_days".to_string(),
+                Value::from(defaults.signup_bonus_days),
+            );
+            asettings.insert(
+                "annual_fee_days".to_string(),
+                Value::from(defaults.annual_fee_days),
+            );
+            asettings.insert(
+                "tax_installment_days".to_string(),
+                Value::from(defaults.tax_installment_days),
+            );
+            asettings.insert(
+                "rate_lock_days".to_string(),
+                Value::from(defaults.rate_lock_days),
+            );
+            asettings.insert(
+                "manual_premium_days".to_string(),
+                Value::from(defaults.manual_premium_days),
+            );
+            asettings.insert(
+                "notifications_enabled".to_string(),
+                Value::from(defaults.notifications_enabled),
+            );
+            asettings.insert("version".to_string(), Value::from(1));
+            tx.insert("agenda_settings", asettings)
+                .map_err(map_kit_err)?;
+        }
+
         tx.commit().map_err(map_kit_err)
     }
 

@@ -1328,6 +1328,7 @@ pub(crate) struct DesktopState {
     pub(crate) book_path: Option<PathBuf>,
     pub(crate) session: Session,
     pub(crate) today_override: Option<Date>,
+    pub(crate) dispatched_agenda_keys: std::collections::HashSet<String>,
 }
 
 impl Default for DesktopState {
@@ -1337,6 +1338,7 @@ impl Default for DesktopState {
             book_path: None,
             session: Session::new(),
             today_override: None,
+            dispatched_agenda_keys: std::collections::HashSet::new(),
         }
     }
 }
@@ -1345,13 +1347,25 @@ impl Default for DesktopState {
 pub struct DesktopService {
     pub(crate) state: Mutex<DesktopState>,
     settings_path: PathBuf,
+    pub(crate) notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
 }
 
 impl DesktopService {
     pub fn new(settings_path: PathBuf) -> Self {
+        Self::new_with_notifier(
+            settings_path,
+            std::sync::Arc::new(crate::commands_agenda::OsNotificationDispatcher),
+        )
+    }
+
+    pub fn new_with_notifier(
+        settings_path: PathBuf,
+        notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+    ) -> Self {
         Self {
             state: Mutex::new(DesktopState::default()),
             settings_path,
+            notifier,
         }
     }
 
@@ -1420,6 +1434,7 @@ impl DesktopService {
         guard.book = Some(book);
         guard.book_path = Some(path);
         guard.session = Session::new();
+        guard.dispatched_agenda_keys.clear();
 
         build_status(&guard)
     }
@@ -1441,6 +1456,7 @@ impl DesktopService {
         guard.book = Some(book);
         guard.book_path = Some(path);
         guard.session = Session::new();
+        guard.dispatched_agenda_keys.clear();
 
         build_status(&guard)
     }
@@ -1451,6 +1467,7 @@ impl DesktopService {
             book.lock();
         }
         guard.session = Session::new();
+        guard.dispatched_agenda_keys.clear();
     }
 
     pub fn book_status(&self) -> Result<BookStatusDto, IpcError> {

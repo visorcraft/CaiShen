@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
 pub mod accounts;
+pub mod agenda;
 #[cfg(feature = "engine")]
 pub mod book;
 pub mod budget;
@@ -33,6 +34,10 @@ pub use accounts::{
     CardRow, CashAccountRow, CashExtrasInput, NewBenefitsRecord, RetirementEducationDetailInput,
     RetirementEducationDetailRecord, RetirementEducationRow, UpdateBenefitsRecord,
     SIGNUP_BONUS_HIGHLIGHT_DAYS,
+};
+pub use agenda::{
+    next_annual_fee_anniversary, AgendaItem, AgendaKind, AgendaSettings, AgendaView,
+    UpdateAgendaSettings,
 };
 #[cfg(feature = "engine")]
 pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBalanceEdit, Book};
