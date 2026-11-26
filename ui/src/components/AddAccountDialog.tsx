@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
-import type { AccountKind, AccountRowDto, BucketCode, PersonDto } from "@/ipc/types";
+import type {
+  AccountKind,
+  AccountRowDto,
+  BucketCode,
+  CurrencyDto,
+  PersonDto,
+} from "@/ipc/types";
 import { localizeBucket, localizeKind } from "./StalenessBadge";
 
 const ACCOUNT_KINDS: readonly AccountKind[] = [
@@ -51,6 +57,7 @@ export interface AddAccountDialogProps {
   open: boolean;
   client: CaiShenClient;
   people: PersonDto[];
+  currencies?: CurrencyDto[];
   defaultCurrency: string;
   onClose: () => void;
   onCreated: (row: AccountRowDto) => void;
@@ -61,6 +68,7 @@ export function AddAccountDialog({
   open,
   client,
   people,
+  currencies = [],
   defaultCurrency,
   onClose,
   onCreated,
@@ -85,14 +93,33 @@ export function AddAccountDialog({
   const [notes, setNotes] = useState("");
   const [secretNote, setSecretNote] = useState("");
   const [business, setBusiness] = useState(false);
+  const [businessTouched, setBusinessTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setBusinessTouched(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (open && activePeople.length > 0 && !activePeople.some((p) => p.id === primaryOwnerId)) {
       setPrimaryOwnerId(activePeople[0]!.id);
     }
   }, [open, activePeople, primaryOwnerId]);
+
+  // SPEC.md section 8: Business defaults ON when any selected owner is an entity, unless manually overridden.
+  useEffect(() => {
+    if (!open || businessTouched) {
+      return;
+    }
+    const selectedIds = [primaryOwnerId, ...additionalOwnerIds];
+    const hasEntityOwner = selectedIds.some(
+      (id) => activePeople.find((p) => p.id === id)?.kind === "entity",
+    );
+    setBusiness(hasEntityOwner);
+  }, [open, primaryOwnerId, additionalOwnerIds, activePeople, businessTouched]);
 
   if (!open) {
     return null;
@@ -278,9 +305,15 @@ export function AddAccountDialog({
                 <input
                   id="acct-currency"
                   type="text"
+                  list="acct-registered-currencies"
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
                 />
+                <datalist id="acct-registered-currencies">
+                  {currencies.map((c) => (
+                    <option key={c.code} value={c.code} />
+                  ))}
+                </datalist>
               </div>
             </div>
 
@@ -425,7 +458,10 @@ export function AddAccountDialog({
               <input
                 type="checkbox"
                 checked={business}
-                onChange={(e) => setBusiness(e.target.checked)}
+                onChange={(e) => {
+                  setBusinessTouched(true);
+                  setBusiness(e.target.checked);
+                }}
               />
               <span>{t("dialog-account-business")}</span>
             </label>

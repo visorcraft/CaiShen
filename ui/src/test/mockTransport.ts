@@ -2,23 +2,34 @@ import { createClient, IpcClientError, type CaiShenClient, type IpcTransport } f
 import type {
   AccountRowDto,
   AccountsViewDto,
+  AddQuoteReq,
   BookStatusDto,
   CopySecretDto,
   CreateAccountReq,
   CreateBookReq,
   CreatePersonReq,
+  CurrencyDto,
   DeviceSettingsDto,
+  ExpectedInflowDetailDto,
+  ExpectedInflowUpdateDto,
   FooterDto,
+  InvestmentRowDto,
+  InvestmentsViewDto,
   NeedsReviewDto,
   OpenBookReq,
   PersonDto,
+  QuoteDto,
+  ReceivableDetailDto,
   RegisterFilterDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  SetExpectedInflowDetailReq,
+  SetReceivableDetailReq,
   SnapshotDto,
   UndoResponseDto,
+  UpsertCurrencyReq,
 } from "@/ipc/types";
 import { defaultCurrencyScale } from "@/i18n/format";
 
@@ -34,6 +45,10 @@ export interface MockBackendOptions {
   autoClearSupported?: boolean;
   people?: PersonDto[];
   accounts?: AccountRowDto[];
+  currencies?: CurrencyDto[];
+  quotes?: QuoteDto[];
+  receivables?: Record<number, string>;
+  inflows?: Record<number, ExpectedInflowDetailDto>;
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
 }
@@ -181,6 +196,58 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
   const undoStack: AccountRowDto[] = [];
 
+  const currencies: CurrencyDto[] = opts.currencies
+    ? opts.currencies.map((c) => ({ ...c }))
+    : [
+        { code: "USD", scale: 2 },
+        { code: "THB", scale: 2 },
+      ];
+
+  const quotes: QuoteDto[] = opts.quotes ? opts.quotes.map((q) => ({ ...q })) : [];
+  const receivables: Record<number, string> = { ...(opts.receivables ?? {}) };
+  const inflows: Record<number, ExpectedInflowDetailDto> = { ...(opts.inflows ?? {}) };
+
+  const INVESTMENT_KIND_SET = new Set([
+    "brokerage",
+    "crypto_exchange",
+    "crypto_wallet",
+    "receivable",
+    "expected_inflow",
+    "other_asset",
+  ]);
+
+  function latestQuoteFor(baseCode: string): QuoteDto | null {
+    const matching = quotes
+      .filter((q) => q.base_code === baseCode && q.quote_currency === "USD" && q.as_of <= today)
+      .sort((a, b) => (b.as_of === a.as_of ? b.id - a.id : b.as_of.localeCompare(a.as_of)));
+    return matching[0] ?? null;
+  }
+
+  function resolveConvertedMinor(r: AccountRowDto): { converted: string | null; missingQuote: boolean } {
+    if (r.balance_minor === null || r.balance_minor === undefined) {
+      return { converted: null, missingQuote: false };
+    }
+    if (r.currency === "USD") {
+      return { converted: r.balance_minor, missingQuote: false };
+    }
+    const q = latestQuoteFor(r.currency);
+    if (!q) {
+      return { converted: null, missingQuote: true };
+    }
+    const baseScale = currencies.find((c) => c.code === r.currency)?.scale ?? r.currency_scale ?? 2;
+    const quoteScale = 2;
+    const nativeVal = BigInt(r.balance_minor);
+    const num = BigInt(q.numerator) * 10n ** BigInt(quoteScale);
+    const den = BigInt(q.denominator) * 10n ** BigInt(baseScale);
+    const converted = (nativeVal * num) / den;
+    return { converted: converted.toString(), missingQuote: false };
+  }
+
+  function isReceivedInflow(r: AccountRowDto): boolean {
+    if (r.kind !== "expected_inflow") return false;
+    return inflows[r.id]?.status === "received";
+  }
+
   function computeFooterAndSnapshot(rows: AccountRowDto[], personId?: number | null): {
     footer: FooterDto;
     snapshot: SnapshotDto;
@@ -197,11 +264,19 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (r.pending_amount_minor) pending += BigInt(r.pending_amount_minor);
           if (r.annual_fee_minor) fee += BigInt(r.annual_fee_minor);
         }
+        if (isReceivedInflow(r)) {
+          continue;
+        }
         if (r.balance_minor === null || r.balance_minor === undefined) {
           excluded += 1;
           continue;
         }
-        const amt = BigInt(r.balance_minor);
+        const { converted, missingQuote } = resolveConvertedMinor(r);
+        if (missingQuote || converted === null) {
+          excluded += 1;
+          continue;
+        }
+        const amt = BigInt(converted);
         total += r.bucket === "liability" ? -amt : amt;
       }
       return { total, excluded, cardLimit, pending, fee };
@@ -228,11 +303,19 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     const bucketTotals = new Map<string, bigint>();
     const gaps: SnapshotDto["gaps"] = [];
     for (const r of accounts) {
+      if (isReceivedInflow(r)) {
+        continue;
+      }
       if (r.balance_minor === null || r.balance_minor === undefined) {
         gaps.push({ account_id: r.id, property_id: null, reason: "unknown_balance" });
         continue;
       }
-      const amt = BigInt(r.balance_minor);
+      const { converted, missingQuote } = resolveConvertedMinor(r);
+      if (missingQuote || converted === null) {
+        gaps.push({ account_id: r.id, property_id: null, reason: "missing_quote" });
+        continue;
+      }
+      const amt = BigInt(converted);
       const signed = r.bucket === "liability" ? -amt : amt;
       bucketTotals.set(r.bucket, (bucketTotals.get(r.bucket) ?? 0n) + signed);
     }
@@ -575,6 +658,108 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             throw new IpcClientError("invalid_url");
           }
           return undefined as T;
+        }
+
+        case "list_currencies":
+          ensureUnlocked();
+          return currencies.map((c) => ({ ...c })) as T;
+
+        case "upsert_currency": {
+          ensureUnlocked();
+          const req = args?.req as UpsertCurrencyReq;
+          const code = req.code.trim().toUpperCase();
+          const existing = currencies.find((c) => c.code === code);
+          if (existing) {
+            existing.scale = req.scale;
+            return { ...existing } as T;
+          }
+          const created: CurrencyDto = { code, scale: req.scale };
+          currencies.push(created);
+          return { ...created } as T;
+        }
+
+        case "list_quotes":
+          ensureUnlocked();
+          return quotes.map((q) => ({ ...q })) as T;
+
+        case "add_quote": {
+          ensureUnlocked();
+          const req = args?.req as AddQuoteReq;
+          const nextId = quotes.reduce((m, q) => Math.max(m, q.id), 0) + 1;
+          const created: QuoteDto = {
+            id: nextId,
+            base_code: req.base_code.trim().toUpperCase(),
+            quote_currency: req.quote_currency.trim().toUpperCase(),
+            numerator: req.numerator,
+            denominator: req.denominator,
+            as_of: req.as_of,
+          };
+          quotes.push(created);
+          return { ...created } as T;
+        }
+
+        case "delete_quote": {
+          ensureUnlocked();
+          const id = Number(args?.quote_id);
+          const idx = quotes.findIndex((q) => q.id === id);
+          if (idx >= 0) {
+            quotes.splice(idx, 1);
+          }
+          return undefined as T;
+        }
+
+        case "list_investments": {
+          ensureUnlocked();
+          const invAccounts = accounts.filter(
+            (a) => !a.closed_on && INVESTMENT_KIND_SET.has(a.kind),
+          );
+          const rows: InvestmentRowDto[] = invAccounts.map((a) => {
+            const { converted, missingQuote } = resolveConvertedMinor(a);
+            const inflow = inflows[a.id];
+            return {
+              account: {
+                ...a,
+                converted_balance_minor: converted,
+              },
+              counterparty_name: receivables[a.id] ?? null,
+              inflow_reason: inflow?.reason ?? null,
+              inflow_tax_year: inflow?.tax_year ?? null,
+              inflow_status:
+                a.kind === "expected_inflow" ? (inflow?.status ?? "open") : null,
+              inflow_received_on: inflow?.received_on ?? null,
+              missing_quote: missingQuote,
+            };
+          });
+          const { footer, snapshot } = computeFooterAndSnapshot(invAccounts);
+          return { rows, footer, snapshot } satisfies InvestmentsViewDto as T;
+        }
+
+        case "set_receivable_detail": {
+          ensureUnlocked();
+          const req = args?.req as SetReceivableDetailReq;
+          receivables[req.account_id] = req.counterparty_name;
+          return {
+            account_id: req.account_id,
+            counterparty_name: req.counterparty_name,
+          } satisfies ReceivableDetailDto as T;
+        }
+
+        case "set_expected_inflow_detail": {
+          ensureUnlocked();
+          const req = args?.req as SetExpectedInflowDetailReq;
+          const detail: ExpectedInflowDetailDto = {
+            account_id: req.account_id,
+            reason: req.reason ?? null,
+            tax_year: req.tax_year ?? null,
+            status: req.status,
+            received_on: req.received_on ?? null,
+          };
+          inflows[req.account_id] = detail;
+          const invAccounts = accounts.filter(
+            (a) => !a.closed_on && INVESTMENT_KIND_SET.has(a.kind),
+          );
+          const { footer, snapshot } = computeFooterAndSnapshot(invAccounts);
+          return { detail, footer, snapshot } satisfies ExpectedInflowUpdateDto as T;
         }
 
         default:

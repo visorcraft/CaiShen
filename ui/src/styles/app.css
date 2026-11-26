@@ -1029,3 +1029,93 @@ input[type="checkbox"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- Investments & Quotes Screen ---- */
+.investments-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  gap: var(--space-l);
+  overflow: hidden;
+}
+
+.investments-list,
+.quotes-panel {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.inv-card {
+  background: var(--surface-0);
+  border: 1px solid var(--separator-strong);
+  border-left: var(--owner-bar-width) solid var(--row-owner-accent, var(--color-joint-accent));
+  border-radius: var(--radius-card);
+  padding: var(--space-m) var(--space-l);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.inv-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.inv-amounts-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xl);
+  flex-wrap: wrap;
+}
+
+.inv-detail-editor {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding-top: var(--space-s);
+  border-top: 1px solid var(--separator);
+}
+
+.quotes-form-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.quotes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quote-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  padding: 6px 8px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-card);
+}
+
+@media (max-width: 980px) {
+  .investments-layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+
+  .investments-list,
+  .quotes-panel {
+    overflow-y: visible;
+  }
+}

@@ -619,6 +619,7 @@ mod engine_snapshot {
         let scales = load_currency_scales(tx)?;
         let observations = load_observations(tx)?;
         let quotes = load_quotes(tx)?;
+        let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
 
         let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
@@ -655,11 +656,13 @@ mod engine_snapshot {
             };
             let opened_on = parse_row_date(&acc, "opened_on")?;
             let closed_on = parse_row_date(&acc, "closed_on")?;
-            let counts_toward_net_worth = acc
+            let raw_counts_toward_net_worth = acc
                 .values
                 .get("counts_toward_net_worth")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let counts_toward_net_worth = raw_counts_toward_net_worth
+                && !(kind == "expected_inflow" && received_inflows.contains(&acc_id));
             let business = acc
                 .values
                 .get("business")

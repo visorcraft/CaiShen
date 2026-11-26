@@ -1,7 +1,8 @@
 use caishen_core::{Date, Uuid};
 use caishen_desktop::commands::{
-    validate_external_url, BalanceEditDto, CreateAccountReq, CreateBookReq, CreatePersonReq,
-    DesktopService, OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq,
+    validate_external_url, AddQuoteReq, BalanceEditDto, CreateAccountReq, CreateBookReq,
+    CreatePersonReq, DesktopService, OpenBookReq, RegisterFilterDto, RevealSecretReq,
+    SaveBalanceReq, SetExpectedInflowDetailReq, SetReceivableDetailReq, UpsertCurrencyReq,
 };
 use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
 use serde_json::json;
@@ -368,4 +369,203 @@ fn device_settings_persist_all_13_grexa_themes_i18n_and_layouts_outside_book() {
         "invalid_url"
     );
     assert_eq!(validate_external_url("").unwrap_err().code, "invalid_url");
+}
+
+#[test]
+fn desktop_investments_and_quotes_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-inv-book");
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-inv-legal".to_string(),
+            preferred_name: "qa-verify-inv".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+
+    // Register BTC (scale 8) and create a BTC crypto_wallet + USD expected_inflow + USD receivable.
+    let btc = svc
+        .upsert_currency(UpsertCurrencyReq {
+            code: "BTC".to_string(),
+            scale: 8,
+        })
+        .unwrap();
+    assert_eq!(btc.code, "BTC");
+    assert_eq!(btc.scale, 8);
+    assert!(svc.list_currencies().unwrap().iter().any(|c| c.code == "BTC"));
+
+    let wallet = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-btc".to_string(),
+            kind: "crypto_wallet".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "BTC".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let inflow = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-refund".to_string(),
+            kind: "expected_inflow".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let receivable = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-receivable".to_string(),
+            kind: "receivable".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    svc.set_receivable_detail(SetReceivableDetailReq {
+        account_id: receivable.id,
+        counterparty_name: "qa-verify-friend".to_string(),
+    })
+    .unwrap();
+    svc.set_expected_inflow_detail(SetExpectedInflowDetailReq {
+        account_id: inflow.id,
+        reason: Some("qa-verify-tax-refund".to_string()),
+        tax_year: Some(2025),
+        status: "open".to_string(),
+        received_on: None,
+    })
+    .unwrap();
+
+    // Save balances: 2.00000000 BTC (missing quote), $3,000 inflow, $1,000 receivable.
+    let btc_minor = svc.parse_money_input("2.00000000", "BTC").unwrap();
+    assert_eq!(btc_minor, "200000000");
+    svc.save_balance(SaveBalanceReq {
+        account_id: wallet.id,
+        expected_version: wallet.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some(btc_minor),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: inflow.id,
+        expected_version: inflow.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("300000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: receivable.id,
+        expected_version: receivable.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("100000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+
+    let view = svc.list_investments(None).unwrap();
+    assert_eq!(view.rows.len(), 3);
+    assert_eq!(view.footer.visible_total_minor, "400000");
+    assert_eq!(view.footer.visible_excluded_count, 1);
+    let btc_row = view.rows.iter().find(|r| r.account.id == wallet.id).unwrap();
+    assert!(btc_row.missing_quote);
+    assert_eq!(btc_row.account.balance_minor.as_deref(), Some("200000000"));
+
+    // Mark inflow received -> footer drops to $1,000 (receivable only) and BTC still excluded.
+    let updated = svc
+        .set_expected_inflow_detail(SetExpectedInflowDetailReq {
+            account_id: inflow.id,
+            reason: Some("qa-verify-tax-refund".to_string()),
+            tax_year: Some(2025),
+            status: "received".to_string(),
+            received_on: Some("2026-03-15".to_string()),
+        })
+        .unwrap();
+    assert_eq!(updated.detail.status, "received");
+    assert_eq!(updated.footer.visible_total_minor, "100000");
+    assert_eq!(updated.snapshot.unwrap().total_minor, "100000");
+
+    // Add BTC -> USD quote (50000 / 1) and verify list_quotes + delete_quote work.
+    let q = svc
+        .add_quote(AddQuoteReq {
+            base_code: "BTC".to_string(),
+            quote_currency: "USD".to_string(),
+            numerator: "50000".to_string(),
+            denominator: "1".to_string(),
+            as_of: "2026-03-15".to_string(),
+        })
+        .unwrap();
+    assert_eq!(svc.list_quotes().unwrap().len(), 1);
+    let view_with_quote = svc.list_investments(None).unwrap();
+    let btc_after = view_with_quote
+        .rows
+        .iter()
+        .find(|r| r.account.id == wallet.id)
+        .unwrap();
+    assert!(!btc_after.missing_quote);
+    assert_eq!(
+        btc_after.account.converted_balance_minor.as_deref(),
+        Some("10000000") // 2 BTC * $50,000 = $100,000.00
+    );
+    svc.delete_quote(q.id).unwrap();
+    assert!(svc.list_quotes().unwrap().is_empty());
 }

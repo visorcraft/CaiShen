@@ -39,5 +39,13 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::reveal_secret,
             commands::copy_secret_to_clipboard,
             commands::open_login_url,
+            commands::list_currencies,
+            commands::upsert_currency,
+            commands::list_quotes,
+            commands::add_quote,
+            commands::delete_quote,
+            commands::list_investments,
+            commands::set_receivable_detail,
+            commands::set_expected_inflow_detail,
         ])
 }

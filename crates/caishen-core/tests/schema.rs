@@ -24,7 +24,10 @@ fn migrate_rejects_negative_limit_restricts_person_delete_and_hides_kit_tables()
     .unwrap();
     book.migrate().unwrap();
 
-    assert_eq!(book.applied_migration_versions().unwrap(), vec![1, 2]);
+    assert_eq!(
+        book.applied_migration_versions().unwrap(),
+        (1..=SCHEMA_VERSION).collect::<Vec<_>>()
+    );
     assert_eq!(book.time_zone(), "America/Chicago");
 
     // Verify USD currency and default book_settings were seeded.
@@ -244,7 +247,10 @@ fn upgrade_from_task_2_proof_book_adds_v2_tables_and_is_idempotent() {
     assert!(upgraded.register_names().unwrap().is_empty());
 
     upgraded.migrate().unwrap();
-    assert_eq!(upgraded.applied_migration_versions().unwrap(), vec![1, 2]);
+    assert_eq!(
+        upgraded.applied_migration_versions().unwrap(),
+        (1..=SCHEMA_VERSION).collect::<Vec<_>>()
+    );
     assert_eq!(upgraded.proof_note().unwrap(), "qa-verify-upgrade-note");
 
     // Confirm v2 tables exist and work, and USD + book_settings are seeded.
@@ -270,13 +276,19 @@ fn upgrade_from_task_2_proof_book_adds_v2_tables_and_is_idempotent() {
 
     // Step 3: calling migrate() again is idempotent.
     upgraded.migrate().unwrap();
-    assert_eq!(upgraded.applied_migration_versions().unwrap(), vec![1, 2]);
+    assert_eq!(
+        upgraded.applied_migration_versions().unwrap(),
+        (1..=SCHEMA_VERSION).collect::<Vec<_>>()
+    );
     assert_eq!(upgraded.proof_note().unwrap(), "qa-verify-upgrade-note");
     upgraded.close().unwrap();
 
     // Step 4: reopen after upgrade and verify persisted schema + rows.
     let reopened = Book::open(&path, "correct-horse").unwrap();
-    assert_eq!(reopened.applied_migration_versions().unwrap(), vec![1, 2]);
+    assert_eq!(
+        reopened.applied_migration_versions().unwrap(),
+        (1..=SCHEMA_VERSION).collect::<Vec<_>>()
+    );
     assert_eq!(reopened.proof_note().unwrap(), "qa-verify-upgrade-note");
     let registers = reopened.register_names().unwrap();
     assert!(registers.iter().any(|name| name == "account"));

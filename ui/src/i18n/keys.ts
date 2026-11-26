@@ -8,6 +8,7 @@ export interface MessageVariableMap {
   "app-about-origin": undefined;
   "nav-needs-review": undefined;
   "nav-register": undefined;
+  "nav-investments": undefined;
   "nav-people": undefined;
   "nav-settings": undefined;
   "nav-lock": undefined;
@@ -275,6 +276,44 @@ export interface MessageVariableMap {
   "error-migration": undefined;
   "error-internal": undefined;
   "error-unknown": { code: string };
+
+  "inv-title": undefined;
+  "inv-subtitle": undefined;
+  "inv-empty": undefined;
+  "inv-col-native-balance": undefined;
+  "inv-col-converted-balance": { currency: string };
+  "inv-col-detail": undefined;
+  "inv-missing-quote": undefined;
+  "inv-inflow-status-open": undefined;
+  "inv-inflow-status-received": undefined;
+  "inv-counterparty-label": undefined;
+  "inv-counterparty-placeholder": undefined;
+  "inv-counterparty-save": undefined;
+  "inv-counterparty-saved": { name: string };
+  "inv-inflow-reason": undefined;
+  "inv-inflow-tax-year": undefined;
+  "inv-inflow-status": undefined;
+  "inv-inflow-received-on": undefined;
+  "inv-inflow-save": undefined;
+  "inv-inflow-saved": { name: string };
+  "inv-currencies-title": undefined;
+  "inv-currency-code": undefined;
+  "inv-currency-scale": undefined;
+  "inv-currency-save": undefined;
+  "inv-currency-saved": { code: string; scale: number };
+  "inv-quotes-title": undefined;
+  "inv-quotes-subtitle": undefined;
+  "inv-quotes-empty": undefined;
+  "inv-quote-base": undefined;
+  "inv-quote-currency": undefined;
+  "inv-quote-rate": undefined;
+  "inv-quote-as-of": undefined;
+  "inv-quote-add": undefined;
+  "inv-quote-delete": undefined;
+  "inv-quote-added": { base: string; quote: string; rate: string; date: string };
+  "inv-quote-deleted": undefined;
+  "inv-quote-rate-invalid": undefined;
+  "inv-fx-checking-note": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -36,3 +36,7 @@ required-features = ["engine"]
 [[test]]
 name = "lock_search"
 required-features = ["engine"]
+
+[[test]]
+name = "quotes"
+required-features = ["engine"]

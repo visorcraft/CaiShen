@@ -3,10 +3,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use caishen_core::{
-    book_schema, format_minor_units, parse_minor_units, passphrase_accepted, AccountRow,
-    BalanceEdit, Book, BookError, Bucket, Date, Footer, MoneyError, NewAccount, NewPerson,
-    PassphraseReject, PersonRecord, RegisterFilter, SaveBalance, SaveOutcome, SearchHit, Session,
-    SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome, Uuid,
+    book_schema, format_minor_units, is_investment_kind, parse_minor_units, passphrase_accepted,
+    AccountRow, BalanceEdit, Book, BookError, Bucket, CurrencyRecord, Date, ExpectedInflowDetail,
+    ExpectedInflowStatus, Footer, InvestmentRow, MoneyError, NewAccount, NewPerson, NewQuote,
+    PassphraseReject, PersonRecord, QuoteEntry, ReceivableDetail, RegisterFilter, SaveBalance,
+    SaveOutcome, SearchHit, Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness,
+    UndoOutcome, Uuid, INVESTMENT_KINDS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -540,6 +542,162 @@ pub struct CopySecretDto {
     pub clear_after_seconds: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CurrencyDto {
+    pub code: String,
+    pub scale: u32,
+}
+
+impl From<CurrencyRecord> for CurrencyDto {
+    fn from(c: CurrencyRecord) -> Self {
+        Self {
+            code: c.code,
+            scale: c.scale,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpsertCurrencyReq {
+    pub code: String,
+    pub scale: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuoteDto {
+    pub id: i64,
+    pub base_code: String,
+    pub quote_currency: String,
+    pub numerator: String,
+    pub denominator: String,
+    pub as_of: String,
+}
+
+impl From<QuoteEntry> for QuoteDto {
+    fn from(q: QuoteEntry) -> Self {
+        Self {
+            id: q.id,
+            base_code: q.base_code,
+            quote_currency: q.quote_currency,
+            numerator: q.numerator.to_string(),
+            denominator: q.denominator.to_string(),
+            as_of: q.as_of.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddQuoteReq {
+    pub base_code: String,
+    pub quote_currency: String,
+    pub numerator: String,
+    pub denominator: String,
+    pub as_of: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvestmentRowDto {
+    pub account: AccountRowDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counterparty_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inflow_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inflow_tax_year: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inflow_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inflow_received_on: Option<String>,
+    pub missing_quote: bool,
+}
+
+impl From<InvestmentRow> for InvestmentRowDto {
+    fn from(r: InvestmentRow) -> Self {
+        Self {
+            account: AccountRowDto::from(r.account),
+            counterparty_name: r.counterparty_name,
+            inflow_reason: r.inflow_reason,
+            inflow_tax_year: r.inflow_tax_year,
+            inflow_status: r.inflow_status.map(|s| s.as_str().to_string()),
+            inflow_received_on: r.inflow_received_on.map(|d| d.to_string()),
+            missing_quote: r.missing_quote,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvestmentsViewDto {
+    pub rows: Vec<InvestmentRowDto>,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetReceivableDetailReq {
+    pub account_id: i64,
+    pub counterparty_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceivableDetailDto {
+    pub account_id: i64,
+    pub counterparty_name: String,
+}
+
+impl From<ReceivableDetail> for ReceivableDetailDto {
+    fn from(d: ReceivableDetail) -> Self {
+        Self {
+            account_id: d.account_id,
+            counterparty_name: d.counterparty_name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetExpectedInflowDetailReq {
+    pub account_id: i64,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub tax_year: Option<i64>,
+    pub status: String,
+    #[serde(default)]
+    pub received_on: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpectedInflowDetailDto {
+    pub account_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tax_year: Option<i64>,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received_on: Option<String>,
+}
+
+impl From<ExpectedInflowDetail> for ExpectedInflowDetailDto {
+    fn from(d: ExpectedInflowDetail) -> Self {
+        Self {
+            account_id: d.account_id,
+            reason: d.reason,
+            tax_year: d.tax_year,
+            status: d.status.as_str().to_string(),
+            received_on: d.received_on.map(|date| date.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExpectedInflowUpdateDto {
+    pub detail: ExpectedInflowDetailDto,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
 fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
     match raw {
         None => Ok(None),
@@ -1047,6 +1205,148 @@ impl DesktopService {
             clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
         })
     }
+
+    pub fn list_currencies(&self) -> Result<Vec<CurrencyDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let list = book.list_currencies().map_err(map_book_error)?;
+        Ok(list.into_iter().map(CurrencyDto::from).collect())
+    }
+
+    pub fn upsert_currency(&self, req: UpsertCurrencyReq) -> Result<CurrencyDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let rec = book
+            .upsert_currency(&req.code, req.scale)
+            .map_err(map_book_error)?;
+        Ok(CurrencyDto::from(rec))
+    }
+
+    pub fn list_quotes(&self) -> Result<Vec<QuoteDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let quotes = book.list_quotes().map_err(map_book_error)?;
+        Ok(quotes.into_iter().map(QuoteDto::from).collect())
+    }
+
+    pub fn add_quote(&self, req: AddQuoteReq) -> Result<QuoteDto, IpcError> {
+        let numerator = req
+            .numerator
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| IpcError::new("bad_ratio"))?;
+        let denominator = req
+            .denominator
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| IpcError::new("bad_ratio"))?;
+        let as_of =
+            Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let created = book
+            .add_quote(NewQuote {
+                base_code: req.base_code,
+                quote_currency: req.quote_currency,
+                numerator,
+                denominator,
+                as_of,
+            })
+            .map_err(map_book_error)?;
+        Ok(QuoteDto::from(created))
+    }
+
+    pub fn delete_quote(&self, quote_id: i64) -> Result<(), IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        book.delete_quote(quote_id).map_err(map_book_error)
+    }
+
+    pub fn list_investments(
+        &self,
+        filter: Option<RegisterFilterDto>,
+    ) -> Result<InvestmentsViewDto, IpcError> {
+        let mut core_filter = match filter {
+            Some(dto) => dto.to_core()?,
+            None => RegisterFilter::default(),
+        };
+        let effective_kinds: Vec<String> = match core_filter.kinds.take() {
+            None => INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect(),
+            Some(kinds) => kinds
+                .into_iter()
+                .filter(|k| is_investment_kind(k))
+                .collect(),
+        };
+        core_filter.kinds = Some(effective_kinds);
+
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+        let rows = book
+            .list_investments(core_filter.clone())
+            .map_err(map_book_error)?;
+        let footer = book.footer(core_filter).map_err(map_book_error)?;
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        Ok(InvestmentsViewDto {
+            rows: rows.into_iter().map(InvestmentRowDto::from).collect(),
+            footer: FooterDto::from(footer),
+            snapshot,
+        })
+    }
+
+    pub fn set_receivable_detail(
+        &self,
+        req: SetReceivableDetailReq,
+    ) -> Result<ReceivableDetailDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let detail = book
+            .set_receivable_detail(req.account_id, &req.counterparty_name)
+            .map_err(map_book_error)?;
+        Ok(ReceivableDetailDto::from(detail))
+    }
+
+    pub fn set_expected_inflow_detail(
+        &self,
+        req: SetExpectedInflowDetailReq,
+    ) -> Result<ExpectedInflowUpdateDto, IpcError> {
+        let status = ExpectedInflowStatus::from_str_name(&req.status)
+            .ok_or_else(|| IpcError::new("invalid_constraint"))?;
+        let received_on = match req.received_on.as_deref() {
+            None | Some("") => None,
+            Some(s) => Some(Date::parse_iso(s).ok_or_else(|| IpcError::new("invalid_constraint"))?),
+        };
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+        let detail = book
+            .set_expected_inflow_detail(ExpectedInflowDetail {
+                account_id: req.account_id,
+                reason: req.reason,
+                tax_year: req.tax_year,
+                status,
+                received_on,
+            })
+            .map_err(map_book_error)?;
+        let inv_filter = RegisterFilter {
+            kinds: Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect()),
+            ..Default::default()
+        };
+        let footer = FooterDto::from(book.footer(inv_filter).map_err(map_book_error)?);
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        Ok(ExpectedInflowUpdateDto {
+            detail: ExpectedInflowDetailDto::from(detail),
+            footer,
+            snapshot,
+        })
+    }
 }
 
 fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
@@ -1220,4 +1520,59 @@ pub fn open_login_url(app: AppHandle, url: String) -> Result<(), IpcError> {
     app.opener()
         .open_url(validated, None::<&str>)
         .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_currencies(state: State<'_, DesktopService>) -> Result<Vec<CurrencyDto>, IpcError> {
+    state.list_currencies()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn upsert_currency(
+    state: State<'_, DesktopService>,
+    req: UpsertCurrencyReq,
+) -> Result<CurrencyDto, IpcError> {
+    state.upsert_currency(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_quotes(state: State<'_, DesktopService>) -> Result<Vec<QuoteDto>, IpcError> {
+    state.list_quotes()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn add_quote(
+    state: State<'_, DesktopService>,
+    req: AddQuoteReq,
+) -> Result<QuoteDto, IpcError> {
+    state.add_quote(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_quote(state: State<'_, DesktopService>, quote_id: i64) -> Result<(), IpcError> {
+    state.delete_quote(quote_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_investments(
+    state: State<'_, DesktopService>,
+    filter: Option<RegisterFilterDto>,
+) -> Result<InvestmentsViewDto, IpcError> {
+    state.list_investments(filter)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_receivable_detail(
+    state: State<'_, DesktopService>,
+    req: SetReceivableDetailReq,
+) -> Result<ReceivableDetailDto, IpcError> {
+    state.set_receivable_detail(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_expected_inflow_detail(
+    state: State<'_, DesktopService>,
+    req: SetExpectedInflowDetailReq,
+) -> Result<ExpectedInflowUpdateDto, IpcError> {
+    state.set_expected_inflow_detail(req)
 }

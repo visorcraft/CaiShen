@@ -2,25 +2,34 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AccountRowDto,
   AccountsViewDto,
+  AddQuoteReq,
   BookStatusDto,
   CopySecretDto,
   CreateAccountReq,
   CreateBookReq,
   CreatePersonReq,
+  CurrencyDto,
   DeviceSettingsDto,
+  ExpectedInflowUpdateDto,
+  InvestmentsViewDto,
   IpcErrorPayload,
   MinorUnitsString,
   NeedsReviewDto,
   OpenBookReq,
   PassphraseValidationDto,
   PersonDto,
+  QuoteDto,
+  ReceivableDetailDto,
   RegisterFilterDto,
   RevealSecretDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  SetExpectedInflowDetailReq,
+  SetReceivableDetailReq,
   UndoResponseDto,
+  UpsertCurrencyReq,
 } from "./types";
 
 export class IpcClientError extends Error {
@@ -95,6 +104,14 @@ export interface CaiShenClient {
   revealSecret(req: SecretFieldReq): Promise<RevealSecretDto>;
   copySecretToClipboard(req: SecretFieldReq): Promise<CopySecretDto>;
   openLoginUrl(url: string): Promise<void>;
+  listCurrencies(): Promise<CurrencyDto[]>;
+  upsertCurrency(req: UpsertCurrencyReq): Promise<CurrencyDto>;
+  listQuotes(): Promise<QuoteDto[]>;
+  addQuote(req: AddQuoteReq): Promise<QuoteDto>;
+  deleteQuote(quoteId: number): Promise<void>;
+  listInvestments(filter?: RegisterFilterDto): Promise<InvestmentsViewDto>;
+  setReceivableDetail(req: SetReceivableDetailReq): Promise<ReceivableDetailDto>;
+  setExpectedInflowDetail(req: SetExpectedInflowDetailReq): Promise<ExpectedInflowUpdateDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -132,6 +149,15 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     copySecretToClipboard: (req) =>
       call<CopySecretDto>("copy_secret_to_clipboard", { req }),
     openLoginUrl: (url) => call<void>("open_login_url", { url }),
+    listCurrencies: () => call<CurrencyDto[]>("list_currencies"),
+    upsertCurrency: (req) => call<CurrencyDto>("upsert_currency", { req }),
+    listQuotes: () => call<QuoteDto[]>("list_quotes"),
+    addQuote: (req) => call<QuoteDto>("add_quote", { req }),
+    deleteQuote: (quoteId) => call<void>("delete_quote", { quote_id: quoteId }),
+    listInvestments: (filter) => call<InvestmentsViewDto>("list_investments", { filter }),
+    setReceivableDetail: (req) => call<ReceivableDetailDto>("set_receivable_detail", { req }),
+    setExpectedInflowDetail: (req) =>
+      call<ExpectedInflowUpdateDto>("set_expected_inflow_detail", { req }),
   };
 }
 

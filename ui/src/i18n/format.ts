@@ -274,3 +274,83 @@ export function computeUtilizationRatio(
     return null;
   }
 }
+
+function gcdBigInt(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const r = x % y;
+    x = y;
+    y = r;
+  }
+  return x === 0n ? 1n : x;
+}
+
+/**
+ * Parses a positive decimal quote rate string (e.g. "0.03", "60000", "1.25")
+ * into reduced positive integer strings `{ numerator, denominator }` using BigInt only.
+ */
+export function decimalRateToRationalStrings(
+  raw: string,
+): { numerator: string; denominator: string } | null {
+  const cleaned = raw.trim().replaceAll(",", "");
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (!match) {
+    return null;
+  }
+  const intPart = match[1] ?? "0";
+  const fracPart = match[2] ?? "";
+  const den = 10n ** BigInt(fracPart.length);
+  const num = BigInt(intPart) * den + BigInt(fracPart || "0");
+  if (num <= 0n || den <= 0n) {
+    return null;
+  }
+  const g = gcdBigInt(num, den);
+  return {
+    numerator: (num / g).toString(),
+    denominator: (den / g).toString(),
+  };
+}
+
+/**
+ * Formats an exact integer ratio (`numerator / denominator`) without binary floats.
+ * If the reduced denominator has only factors of 2 and 5, formats as exact decimal;
+ * otherwise renders `numerator / denominator`.
+ */
+export function formatRationalRate(numerator: string, denominator: string): string {
+  try {
+    const num = BigInt(numerator.trim());
+    const den = BigInt(denominator.trim());
+    if (den <= 0n) {
+      return `${numerator}/${denominator}`;
+    }
+    const g = gcdBigInt(num, den);
+    const rNum = num / g;
+    const rDen = den / g;
+    if (rDen === 1n) {
+      return rNum.toString();
+    }
+    let tmp = rDen;
+    let twos = 0;
+    let fives = 0;
+    while (tmp % 2n === 0n) {
+      tmp /= 2n;
+      twos += 1;
+    }
+    while (tmp % 5n === 0n) {
+      tmp /= 5n;
+      fives += 1;
+    }
+    if (tmp !== 1n) {
+      return `${rNum.toString()}/${rDen.toString()}`;
+    }
+    const scale = Math.max(twos, fives);
+    const mult = (2n ** BigInt(scale - twos)) * (5n ** BigInt(scale - fives));
+    const scaled = (rNum * mult).toString().padStart(scale + 1, "0");
+    const whole = scaled.slice(0, scaled.length - scale);
+    const frac = scaled.slice(scaled.length - scale).replace(/0+$/, "");
+    return frac ? `${whole}.${frac}` : whole;
+  } catch {
+    return `${numerator}/${denominator}`;
+  }
+}

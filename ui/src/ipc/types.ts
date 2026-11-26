@@ -269,3 +269,80 @@ export interface IpcErrorPayload {
   code: string;
   details?: Record<string, unknown>;
 }
+
+export interface CurrencyDto {
+  code: string;
+  scale: number;
+}
+
+export interface UpsertCurrencyReq {
+  code: string;
+  scale: number;
+}
+
+export interface QuoteDto {
+  id: number;
+  base_code: string;
+  quote_currency: string;
+  numerator: string;
+  denominator: string;
+  as_of: string;
+}
+
+export interface AddQuoteReq {
+  base_code: string;
+  quote_currency: string;
+  numerator: string;
+  denominator: string;
+  as_of: string;
+}
+
+export type ExpectedInflowStatus = "open" | "received";
+
+export interface InvestmentRowDto {
+  account: AccountRowDto;
+  counterparty_name?: string | null;
+  inflow_reason?: string | null;
+  inflow_tax_year?: number | null;
+  inflow_status?: ExpectedInflowStatus | string | null;
+  inflow_received_on?: string | null;
+  missing_quote: boolean;
+}
+
+export interface InvestmentsViewDto {
+  rows: InvestmentRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface SetReceivableDetailReq {
+  account_id: number;
+  counterparty_name: string;
+}
+
+export interface ReceivableDetailDto {
+  account_id: number;
+  counterparty_name: string;
+}
+
+export interface SetExpectedInflowDetailReq {
+  account_id: number;
+  reason?: string | null;
+  tax_year?: number | null;
+  status: ExpectedInflowStatus;
+  received_on?: string | null;
+}
+
+export interface ExpectedInflowDetailDto {
+  account_id: number;
+  reason?: string | null;
+  tax_year?: number | null;
+  status: ExpectedInflowStatus | string;
+  received_on?: string | null;
+}
+
+export interface ExpectedInflowUpdateDto {
+  detail: ExpectedInflowDetailDto;
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}

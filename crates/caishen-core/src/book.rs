@@ -53,16 +53,16 @@ fn map_open_err(err: KitError) -> BookError {
     }
 }
 
-struct BookSettings {
-    reporting_currency: String,
-    time_zone: String,
-    fresh_days: i64,
-    aging_days: i64,
-    idle_minutes: i64,
-    include_entities: bool,
+pub(crate) struct BookSettings {
+    pub(crate) reporting_currency: String,
+    pub(crate) time_zone: String,
+    pub(crate) fresh_days: i64,
+    pub(crate) aging_days: i64,
+    pub(crate) idle_minutes: i64,
+    pub(crate) include_entities: bool,
 }
 
-fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings, BookError> {
+pub(crate) fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings, BookError> {
     let row = tx
         .get_by_pk("book_settings", &Value::from(1))
         .map_err(map_kit_err)?
@@ -960,6 +960,7 @@ impl Book {
         let as_of = filter.as_of.unwrap_or(today);
         let tx = db.begin().map_err(map_kit_err)?;
         let ctx = load_row_context(&tx)?;
+        let received_inflows = crate::quotes::load_received_inflow_ids(&tx, as_of)?;
         let include_entities = filter
             .include_entities
             .unwrap_or(ctx.settings.include_entities);
@@ -987,6 +988,9 @@ impl Book {
                 continue;
             }
             if row.business && !include_entities {
+                continue;
+            }
+            if row.kind == "expected_inflow" && received_inflows.contains(&row.id) {
                 continue;
             }
             if let Some(ref kinds) = filter.kinds {
@@ -1799,6 +1803,15 @@ impl Book {
     /// Returns the civil time zone identifier configured for this book session.
     pub fn time_zone(&self) -> &str {
         &self.time_zone
+    }
+
+    pub(crate) fn db_ref(&self) -> Result<&Database, BookError> {
+        self.db.as_ref().ok_or(BookError::Locked)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn db_mut(&mut self) -> Result<&mut Database, BookError> {
+        self.db.as_mut().ok_or(BookError::Locked)
     }
 
     /// Inserts a note row into the Task 2 proof table.

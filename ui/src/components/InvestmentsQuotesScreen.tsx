@@ -1,0 +1,691 @@
+import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import {
+  decimalRateToRationalStrings,
+  defaultCurrencyScale,
+  formatRationalRate,
+} from "@/i18n/format";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  CurrencyDto,
+  ExpectedInflowStatus,
+  InvestmentRowDto,
+  InvestmentsViewDto,
+  QuoteDto,
+} from "@/ipc/types";
+import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { StalenessBadge, localizeKind } from "./StalenessBadge";
+
+export interface InvestmentsQuotesScreenProps {
+  client: CaiShenClient;
+  view: InvestmentsViewDto;
+  currencies: CurrencyDto[];
+  quotes: QuoteDto[];
+  today: string;
+  reportingCurrency: string;
+  reportingScale: number;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onSelectRow: (row: AccountRowDto) => void;
+}
+
+interface InflowDraft {
+  reason: string;
+  tax_year: string;
+  status: ExpectedInflowStatus;
+  received_on: string;
+}
+
+export function InvestmentsQuotesScreen({
+  client,
+  view,
+  currencies,
+  quotes,
+  today,
+  reportingCurrency,
+  reportingScale,
+  onDataUpdated,
+  onLockedError,
+  onSelectRow,
+}: InvestmentsQuotesScreenProps) {
+  const { t, formatMoney, formatDate, formatError } = useI18n();
+
+  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
+    null,
+  );
+  const [counterpartyDrafts, setCounterpartyDrafts] = useState<Record<number, string>>({});
+  const [inflowDrafts, setInflowDrafts] = useState<Record<number, InflowDraft>>({});
+  const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
+
+  // Currency form state
+  const [currencyCode, setCurrencyCode] = useState("");
+  const [currencyScale, setCurrencyScale] = useState("2");
+  const [currencyBusy, setCurrencyBusy] = useState(false);
+
+  // Quote form state
+  const [quoteBase, setQuoteBase] = useState("");
+  const [quoteCurrency, setQuoteCurrency] = useState(reportingCurrency || "USD");
+  const [quoteRate, setQuoteRate] = useState("");
+  const [quoteAsOf, setQuoteAsOf] = useState(today);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+
+  useEffect(() => {
+    setQuoteAsOf((prev) => prev || today);
+  }, [today]);
+
+  useEffect(() => {
+    setQuoteCurrency(reportingCurrency || "USD");
+  }, [reportingCurrency]);
+
+  useEffect(() => {
+    setCounterpartyDrafts((prev) => {
+      const next: Record<number, string> = {};
+      for (const item of view.rows) {
+        if (item.account.kind === "receivable") {
+          next[item.account.id] =
+            item.account.id in prev
+              ? (prev[item.account.id] ?? "")
+              : (item.counterparty_name ?? "");
+        }
+      }
+      return next;
+    });
+
+    setInflowDrafts((prev) => {
+      const next: Record<number, InflowDraft> = {};
+      for (const item of view.rows) {
+        if (item.account.kind === "expected_inflow") {
+          next[item.account.id] =
+            item.account.id in prev
+              ? prev[item.account.id]!
+              : {
+                  reason: item.inflow_reason ?? "",
+                  tax_year: item.inflow_tax_year != null ? String(item.inflow_tax_year) : "",
+                  status: item.inflow_status === "received" ? "received" : "open",
+                  received_on: item.inflow_received_on ?? "",
+                };
+        }
+      }
+      return next;
+    });
+  }, [view.rows]);
+
+  const handleSaveCounterparty = async (row: InvestmentRowDto) => {
+    const counterparty = (counterpartyDrafts[row.account.id] ?? "").trim();
+    setBusyAccountId(row.account.id);
+    setBanner(null);
+    try {
+      await client.setReceivableDetail({
+        account_id: row.account.id,
+        counterparty_name: counterparty,
+      });
+      setBanner({
+        kind: "success",
+        text: t("inv-counterparty-saved", { name: row.account.name }),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      setBusyAccountId(null);
+    }
+  };
+
+  const handleSaveInflow = async (row: InvestmentRowDto) => {
+    const draft = inflowDrafts[row.account.id] ?? {
+      reason: row.inflow_reason ?? "",
+      tax_year: row.inflow_tax_year != null ? String(row.inflow_tax_year) : "",
+      status: row.inflow_status === "received" ? "received" : "open",
+      received_on: row.inflow_received_on ?? "",
+    };
+    setBusyAccountId(row.account.id);
+    setBanner(null);
+    try {
+      await client.setExpectedInflowDetail({
+        account_id: row.account.id,
+        reason: draft.reason.trim() || null,
+        tax_year: draft.tax_year.trim() ? Number(draft.tax_year.trim()) : null,
+        status: draft.status,
+        received_on: draft.received_on.trim() || null,
+      });
+      setBanner({
+        kind: "success",
+        text: t("inv-inflow-saved", { name: row.account.name }),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      setBusyAccountId(null);
+    }
+  };
+
+  const handleUpsertCurrency = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = currencyCode.trim().toUpperCase();
+    const scaleNum = Number(currencyScale);
+    if (!code || !Number.isInteger(scaleNum) || scaleNum < 0 || scaleNum > 12) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setCurrencyBusy(true);
+    setBanner(null);
+    try {
+      const saved = await client.upsertCurrency({ code, scale: scaleNum });
+      setCurrencyCode("");
+      setCurrencyScale("2");
+      setBanner({
+        kind: "success",
+        text: t("inv-currency-saved", { code: saved.code, scale: saved.scale }),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      setCurrencyBusy(false);
+    }
+  };
+
+  const handleAddQuote = async (e: FormEvent) => {
+    e.preventDefault();
+    const base = quoteBase.trim().toUpperCase();
+    const quote = quoteCurrency.trim().toUpperCase();
+    const rational = decimalRateToRationalStrings(quoteRate);
+    if (!rational) {
+      setBanner({ kind: "error", text: t("inv-quote-rate-invalid") });
+      return;
+    }
+    if (!base || !quote || !quoteAsOf.trim()) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setQuoteBusy(true);
+    setBanner(null);
+    try {
+      const added = await client.addQuote({
+        base_code: base,
+        quote_currency: quote,
+        numerator: rational.numerator,
+        denominator: rational.denominator,
+        as_of: quoteAsOf.trim(),
+      });
+      setQuoteRate("");
+      setBanner({
+        kind: "success",
+        text: t("inv-quote-added", {
+          base: added.base_code,
+          quote: added.quote_currency,
+          rate: formatRationalRate(added.numerator, added.denominator),
+          date: formatDate(added.as_of),
+        }),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      setQuoteBusy(false);
+    }
+  };
+
+  const handleDeleteQuote = async (quoteId: number) => {
+    setBanner(null);
+    try {
+      await client.deleteQuote(quoteId);
+      setBanner({ kind: "success", text: t("inv-quote-deleted") });
+      await onDataUpdated();
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    }
+  };
+
+  const handleOpenLogin = async (url: string) => {
+    try {
+      await client.openLoginUrl(url);
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    }
+  };
+
+  const accountRows = view.rows.map((r) => r.account);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+        <div>
+          <h2 style={{ margin: 0 }}>{t("inv-title")}</h2>
+          <div className="field-hint">{t("inv-subtitle")}</div>
+        </div>
+        <span className="tag-badge" data-testid="inv-row-count">
+          {t("register-row-count", { count: view.rows.length })}
+        </span>
+      </div>
+
+      {banner && (
+        <div className={`banner banner--${banner.kind}`} role="status" data-testid="inv-banner">
+          <span>{banner.text}</span>
+          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
+            {t("settings-close")}
+          </button>
+        </div>
+      )}
+
+      <div className="investments-layout">
+        {/* Left/Top: Investment Rows */}
+        <section className="investments-list" aria-label={t("inv-title")} data-testid="investments-list">
+          {view.rows.length === 0 ? (
+            <div className="banner">{t("inv-empty")}</div>
+          ) : (
+            view.rows.map((item) => {
+              const acct = item.account;
+              const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
+              const accentColor = acct.is_joint
+                ? "var(--color-joint-accent)"
+                : acct.primary_owner_color || "var(--accent)";
+              const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
+              const isBusy = busyAccountId === acct.id;
+              const inflowDraft = inflowDrafts[acct.id];
+
+              return (
+                <article
+                  key={acct.id}
+                  className="inv-card"
+                  style={cardStyle}
+                  data-testid={`inv-row-${acct.id}`}
+                >
+                  <div className="inv-card-header">
+                    <div className="review-card-title-row">
+                      {!acct.is_joint && acct.primary_owner_color && (
+                        <span
+                          className="owner-dot"
+                          style={{ background: acct.primary_owner_color }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <strong>{acct.name}</strong>
+                      <span className="tag-badge">{localizeKind(acct.kind, t)}</span>
+                      <StalenessBadge staleness={acct.staleness} />
+                      {acct.is_joint && (
+                        <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                      )}
+                      {item.missing_quote && (
+                        <span
+                          className="status-badge status-badge--aging"
+                          data-testid={`inv-missing-quote-${acct.id}`}
+                        >
+                          {t("inv-missing-quote")}
+                        </span>
+                      )}
+                      {acct.kind === "expected_inflow" && (
+                        <span
+                          className={`status-badge ${
+                            item.inflow_status === "received"
+                              ? "status-badge--unknown"
+                              : "status-badge--fresh"
+                          }`}
+                          data-testid={`inv-inflow-badge-${acct.id}`}
+                        >
+                          {item.inflow_status === "received"
+                            ? t("inv-inflow-status-received")
+                            : t("inv-inflow-status-open")}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      {acct.login_url && (
+                        <button
+                          type="button"
+                          className="btn-sm btn-subtle"
+                          onClick={() => void handleOpenLogin(acct.login_url!)}
+                        >
+                          {t("register-open-login")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-sm btn-subtle"
+                        onClick={() => onSelectRow(acct)}
+                      >
+                        {t("register-inspect-row")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="inv-amounts-row">
+                    <div className="metric-item" data-testid={`inv-native-${acct.id}`}>
+                      <span className="metric-label">
+                        {t("inv-col-native-balance")} ({acct.currency})
+                      </span>
+                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                        {formatMoney(acct.balance_minor, acct.currency, scale)}
+                      </span>
+                    </div>
+
+                    <div className="metric-item" data-testid={`inv-converted-${acct.id}`}>
+                      <span className="metric-label">
+                        {t("inv-col-converted-balance", { currency: reportingCurrency })}
+                      </span>
+                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                        {item.missing_quote
+                          ? t("balance-unknown-dash")
+                          : formatMoney(
+                              acct.converted_balance_minor,
+                              reportingCurrency,
+                              reportingScale,
+                            )}
+                      </span>
+                    </div>
+
+                    <div className="metric-item">
+                      <span className="metric-label">{t("col-owners")}</span>
+                      <span>{acct.owner_names.join(", ")}</span>
+                    </div>
+
+                    <div className="metric-item">
+                      <span className="metric-label">{t("col-last-checked")}</span>
+                      <span className="mono-num">{formatDate(acct.last_checked)}</span>
+                    </div>
+                  </div>
+
+                  {/* Receivable Counterparty Editor */}
+                  {acct.kind === "receivable" && (
+                    <div className="inv-detail-editor">
+                      <label className="field" style={{ flex: 1 }}>
+                        <span className="field-label">{t("inv-counterparty-label")}</span>
+                        <input
+                          type="text"
+                          aria-label={`${acct.name} ${t("inv-counterparty-label")}`}
+                          placeholder={t("inv-counterparty-placeholder")}
+                          value={counterpartyDrafts[acct.id] ?? ""}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            setCounterpartyDrafts((prev) => ({
+                              ...prev,
+                              [acct.id]: e.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        disabled={isBusy}
+                        onClick={() => void handleSaveCounterparty(item)}
+                      >
+                        {t("inv-counterparty-save")}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Expected Inflow Status & Metadata Editor */}
+                  {acct.kind === "expected_inflow" && inflowDraft && (
+                    <div className="inv-detail-editor">
+                      <label className="field">
+                        <span className="field-label">{t("inv-inflow-status")}</span>
+                        <select
+                          aria-label={`${acct.name} ${t("inv-inflow-status")}`}
+                          value={inflowDraft.status}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            setInflowDrafts((prev) => ({
+                              ...prev,
+                              [acct.id]: {
+                                ...inflowDraft,
+                                status: e.target.value as ExpectedInflowStatus,
+                              },
+                            }))
+                          }
+                        >
+                          <option value="open">{t("inv-inflow-status-open")}</option>
+                          <option value="received">{t("inv-inflow-status-received")}</option>
+                        </select>
+                      </label>
+
+                      <label className="field" style={{ flex: 1 }}>
+                        <span className="field-label">{t("inv-inflow-reason")}</span>
+                        <input
+                          type="text"
+                          aria-label={`${acct.name} ${t("inv-inflow-reason")}`}
+                          value={inflowDraft.reason}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            setInflowDrafts((prev) => ({
+                              ...prev,
+                              [acct.id]: { ...inflowDraft, reason: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <label className="field" style={{ width: "92px" }}>
+                        <span className="field-label">{t("inv-inflow-tax-year")}</span>
+                        <input
+                          type="number"
+                          aria-label={`${acct.name} ${t("inv-inflow-tax-year")}`}
+                          value={inflowDraft.tax_year}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            setInflowDrafts((prev) => ({
+                              ...prev,
+                              [acct.id]: { ...inflowDraft, tax_year: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <label className="field" style={{ width: "140px" }}>
+                        <span className="field-label">{t("inv-inflow-received-on")}</span>
+                        <input
+                          type="text"
+                          className="mono-num"
+                          aria-label={`${acct.name} ${t("inv-inflow-received-on")}`}
+                          placeholder="YYYY-MM-DD"
+                          value={inflowDraft.received_on}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            setInflowDrafts((prev) => ({
+                              ...prev,
+                              [acct.id]: { ...inflowDraft, received_on: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        disabled={isBusy}
+                        onClick={() => void handleSaveInflow(item)}
+                      >
+                        {t("inv-inflow-save")}
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
+        </section>
+
+        {/* Right/Bottom: Currencies & Manual Quotes Panel */}
+        <aside className="quotes-panel" aria-label={t("inv-quotes-title")} data-testid="quotes-panel">
+          <div className="field-hint">{t("inv-fx-checking-note")}</div>
+
+          {/* Currencies / Units */}
+          <section className="secret-box">
+            <strong>{t("inv-currencies-title")}</strong>
+            <div className="chip-group" data-testid="currency-list">
+              {currencies.map((cur) => (
+                <span key={cur.code} className="tag-badge mono-num">
+                  {cur.code} (10^{cur.scale})
+                </span>
+              ))}
+            </div>
+            <form
+              className="quotes-form-inline"
+              onSubmit={(e) => void handleUpsertCurrency(e)}
+            >
+              <input
+                type="text"
+                aria-label={t("inv-currency-code")}
+                placeholder={t("inv-currency-code")}
+                value={currencyCode}
+                onChange={(e) => setCurrencyCode(e.target.value)}
+                style={{ width: "120px" }}
+              />
+              <input
+                type="number"
+                min={0}
+                max={12}
+                aria-label={t("inv-currency-scale")}
+                value={currencyScale}
+                onChange={(e) => setCurrencyScale(e.target.value)}
+                style={{ width: "74px" }}
+              />
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={currencyBusy || !currencyCode.trim()}
+              >
+                {t("inv-currency-save")}
+              </button>
+            </form>
+          </section>
+
+          {/* Manual Quotes */}
+          <section className="secret-box">
+            <div>
+              <strong>{t("inv-quotes-title")}</strong>
+              <div className="field-hint">{t("inv-quotes-subtitle")}</div>
+            </div>
+
+            <form className="form-grid" onSubmit={(e) => void handleAddQuote(e)}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                <label className="field">
+                  <span className="field-label">{t("inv-quote-base")}</span>
+                  <input
+                    type="text"
+                    list="inv-currency-codes"
+                    aria-label={t("inv-quote-base")}
+                    value={quoteBase}
+                    onChange={(e) => setQuoteBase(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">{t("inv-quote-currency")}</span>
+                  <input
+                    type="text"
+                    list="inv-currency-codes"
+                    aria-label={t("inv-quote-currency")}
+                    value={quoteCurrency}
+                    onChange={(e) => setQuoteCurrency(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <datalist id="inv-currency-codes">
+                {currencies.map((c) => (
+                  <option key={c.code} value={c.code} />
+                ))}
+              </datalist>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                <label className="field">
+                  <span className="field-label">{t("inv-quote-rate")}</span>
+                  <input
+                    type="text"
+                    className="mono-num"
+                    aria-label={t("inv-quote-rate")}
+                    placeholder="0.03"
+                    value={quoteRate}
+                    onChange={(e) => setQuoteRate(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">{t("inv-quote-as-of")}</span>
+                  <input
+                    type="text"
+                    className="mono-num"
+                    aria-label={t("inv-quote-as-of")}
+                    placeholder="YYYY-MM-DD"
+                    value={quoteAsOf}
+                    onChange={(e) => setQuoteAsOf(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={quoteBusy || !quoteBase.trim() || !quoteRate.trim()}
+              >
+                {t("inv-quote-add")}
+              </button>
+            </form>
+
+            {quotes.length === 0 ? (
+              <div className="field-hint">{t("inv-quotes-empty")}</div>
+            ) : (
+              <div className="quotes-list" data-testid="quotes-list">
+                {quotes.map((q) => (
+                  <div key={q.id} className="quote-row" data-testid={`quote-row-${q.id}`}>
+                    <div className="mono-num">
+                      <strong>
+                        1 {q.base_code} = {formatRationalRate(q.numerator, q.denominator)}{" "}
+                        {q.quote_currency}
+                      </strong>
+                      <div className="field-hint">{formatDate(q.as_of)}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-sm btn-danger"
+                      onClick={() => void handleDeleteQuote(q.id)}
+                    >
+                      {t("inv-quote-delete")}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </aside>
+      </div>
+
+      <FooterAndSnapshot
+        footer={view.footer}
+        snapshot={view.snapshot}
+        rows={accountRows}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        isFiltered={true}
+      />
+    </div>
+  );
+}

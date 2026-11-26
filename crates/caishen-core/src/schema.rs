@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -61,6 +61,19 @@ pub const SNAPSHOT_ORIGINS: &[&str] = &["computed", "imported"];
 
 /// Snapshot gap reasons from `SPEC.md` section 10.
 pub const SNAPSHOT_GAP_REASONS: &[&str] = &["unknown_balance", "missing_quote"];
+
+/// Investment account kinds from `SPEC.md` section 8.
+pub const INVESTMENT_KINDS: &[&str] = &[
+    "brokerage",
+    "crypto_exchange",
+    "crypto_wallet",
+    "receivable",
+    "expected_inflow",
+    "other_asset",
+];
+
+/// Expected-inflow status values from `SPEC.md` section 8.
+pub const EXPECTED_INFLOW_STATUSES: &[&str] = &["open", "received"];
 
 /// Product registers exposed by migration v2 (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
@@ -145,6 +158,14 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "include_entities",
             "unallocated",
         ],
+        "expected_inflow_detail" => &[
+            "account_id",
+            "reason",
+            "tax_year",
+            "status",
+            "received_on",
+        ],
+        "receivable_detail" => &["account_id", "counterparty_name"],
         _ => &[],
     }
 }
@@ -171,8 +192,9 @@ mod engine_schema {
     use serde_json::Value;
 
     use super::{
-        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE,
-        SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES,
+        PERSON_KINDS, PROOF_TABLE, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
+        TAX_ID_KINDS,
     };
 
     /// MongrelDB Kit schema type used when creating or migrating a book.
@@ -679,7 +701,68 @@ mod engine_schema {
         }
     }
 
-    /// Builds the full v1 + v2 schema in topological parent-before-child order.
+    fn expected_inflow_detail_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 17,
+            name: "expected_inflow_detail".to_string(),
+            columns: vec![
+                account_id,
+                nullable_col(2, "reason", ColumnType::Text),
+                nullable_col(3, "tax_year", ColumnType::Int64),
+                with_enum(
+                    with_default(col(4, "status", ColumnType::Text), Value::from("open")),
+                    EXPECTED_INFLOW_STATUSES,
+                ),
+                nullable_col(5, "received_on", ColumnType::Date),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_expected_inflow_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("expected_inflow_account_pos", "account_id > 0"),
+                check(
+                    "expected_inflow_tax_year_range",
+                    "tax_year >= 1900 AND tax_year <= 9999",
+                ),
+            ],
+        }
+    }
+
+    fn receivable_detail_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 18,
+            name: "receivable_detail".to_string(),
+            columns: vec![
+                account_id,
+                col(2, "counterparty_name", ColumnType::Text),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_receivable_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("receivable_account_pos", "account_id > 0"),
+                check("receivable_counterparty_nonempty", "counterparty_name != ''"),
+            ],
+        }
+    }
+
+    /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
             proof_table(),
@@ -698,8 +781,10 @@ mod engine_schema {
             snapshot_gap_table(),
             snapshot_quote_table(),
             idempotency_key_table(),
+            expected_inflow_detail_table(),
+            receivable_detail_table(),
         ])
-        .expect("valid v1+v2 book schema")
+        .expect("valid book schema")
     }
 
     fn create_op(name: &str) -> MigrationOp {
@@ -712,6 +797,7 @@ mod engine_schema {
     ///
     /// - Version 1: Task 2 `proof_note` table.
     /// - Version 2: Task 3 balance-check loop tables.
+    /// - Version 3: Task 8 Commit 1 investments detail tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -738,6 +824,14 @@ mod engine_schema {
                     create_op("snapshot_gap"),
                     create_op("snapshot_quote"),
                     create_op("idempotency_key"),
+                ],
+            },
+            Migration {
+                version: 3,
+                name: "investments_and_quotes".to_string(),
+                ops: vec![
+                    create_op("expected_inflow_detail"),
+                    create_op("receivable_detail"),
                 ],
             },
         ]

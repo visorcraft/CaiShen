@@ -6,9 +6,12 @@ import type {
   AccountRowDto,
   AccountsViewDto,
   BookStatusDto,
+  CurrencyDto,
   DeviceSettingsDto,
+  InvestmentsViewDto,
   NeedsReviewDto,
   PersonDto,
+  QuoteDto,
   RegisterFilterDto,
   RegisterLayoutDto,
   SearchHitDto,
@@ -20,6 +23,7 @@ import {
 } from "@/themes/themes";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
+import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LockCurtain } from "./components/LockCurtain";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { REGISTER_TABS, RegisterGrid, type RegisterTabId } from "./components/RegisterGrid";
@@ -48,7 +52,7 @@ const EMPTY_FOOTER = {
   annual_fee_total_minor: "0",
 };
 
-type ActiveScreen = "needs-review" | "register";
+type ActiveScreen = "needs-review" | "register" | "investments";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -87,6 +91,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     snapshot: null,
     filterable_fields: [],
   });
+  const [investmentsView, setInvestmentsView] = useState<InvestmentsViewDto>({
+    rows: [],
+    footer: EMPTY_FOOTER,
+    snapshot: null,
+  });
+  const [currencies, setCurrencies] = useState<CurrencyDto[]>([]);
+  const [quotes, setQuotes] = useState<QuoteDto[]>([]);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -121,6 +132,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       snapshot: null,
       filterable_fields: [],
     });
+    setInvestmentsView({
+      rows: [],
+      footer: EMPTY_FOOTER,
+      snapshot: null,
+    });
+    setCurrencies([]);
+    setQuotes([]);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -156,12 +174,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
 
   const refreshBookData = useCallback(async () => {
     try {
-      const [status, peopleList, review, accounts] = await Promise.all([
-        client.bookStatus(),
-        client.listPeople(),
-        client.needsReview(),
-        client.listAccounts(effectiveFilter),
-      ]);
+      const [status, peopleList, review, accounts, investments, currencyList, quoteList] =
+        await Promise.all([
+          client.bookStatus(),
+          client.listPeople(),
+          client.needsReview(),
+          client.listAccounts(effectiveFilter),
+          client.listInvestments(),
+          client.listCurrencies(),
+          client.listQuotes(),
+        ]);
       if (!status.unlocked) {
         purgeBookMemory();
         setBookStatus(status);
@@ -174,6 +196,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setPeople(peopleList);
       setReviewData(review);
       setAccountsView(accounts);
+      setInvestmentsView(investments);
+      setCurrencies(currencyList);
+      setQuotes(quoteList);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -262,9 +287,10 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     return (
       accountsView.rows.find((r) => r.id === selectedRowId) ??
       reviewData.rows.find((r) => r.id === selectedRowId) ??
+      investmentsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
       null
     );
-  }, [selectedRowId, accountsView.rows, reviewData.rows]);
+  }, [selectedRowId, accountsView.rows, reviewData.rows, investmentsView.rows]);
 
   const handleSaveRegisterLayout = useCallback(
     (registerKey: string, layout: RegisterLayoutDto) => {
@@ -356,6 +382,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <span>{t("nav-register")}</span>
             <span className="nav-count-pill">{accountsView.rows.length}</span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "investments" ? "page" : undefined}
+            onClick={() => setScreen("investments")}
+          >
+            <span>{t("nav-investments")}</span>
+            <span className="nav-count-pill">{investmentsView.rows.length}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -442,6 +478,19 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
             />
+          ) : screen === "investments" ? (
+            <InvestmentsQuotesScreen
+              client={client}
+              view={investmentsView}
+              currencies={currencies}
+              quotes={quotes}
+              today={today}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+              onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
           ) : (
             <RegisterGrid
               client={client}
@@ -495,6 +544,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         open={addAccountOpen}
         client={client}
         people={people}
+        currencies={currencies}
         defaultCurrency={reportingCurrency}
         onClose={() => setAddAccountOpen(false)}
         onCreated={() => {
