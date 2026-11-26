@@ -20,3 +20,7 @@ tempfile = "3"
 [[test]]
 name = "book"
 required-features = ["engine"]
+
+[[test]]
+name = "schema"
+required-features = ["engine"]

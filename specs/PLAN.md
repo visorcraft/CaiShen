@@ -416,24 +416,24 @@ Tables and the columns the loop reads:
 
 Secret columns set `encrypted: true` and `encrypted_indexable: false`. `last4` is a separate non-secret text column with an ordinary index, on account, login where a number exists, and later on policy and document. Person delete is `restrict` while any row names them. Negative credit limit and negative premium are check constraints. `counts_toward_net_worth` defaults on for receivables and expected inflows, and off for a vehicle value. Debt kinds have no such column to turn off. `business` defaults on when any owner is an entity. The include-entities view reads that flag and nothing else.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create a book, migrate, insert a person and a card, and assert a negative limit is rejected, a person delete is restricted while the account exists, and `__kit_schema_migrations` is not returned by `Book::register_names()`.
 
-- [ ] **Step 2: Run it and confirm failure**
+- [x] **Step 2: Run it and confirm failure**
 
 Run: `cargo test -p caishen-core --test schema`
 
-- [ ] **Step 3: Implement the migration**
+- [x] **Step 3: Implement the migration**
 
 Migration version 1 is the proof table from Task 2. Version 2 adds the product tables. `Book::create` passes the schema that contains every table those versions create. `Book::migrate` records versions that are not yet applied. A test opens a book created by Task 2 and asserts version 2 adds the product tables. Column ids start at 1 inside each table and only grow. A later task appends version 3, 4, and so on. It does not edit version 2.
 
-- [ ] **Step 4: Run it**
+- [x] **Step 4: Run it**
 
 Run: `cargo test -p caishen-core --test schema`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/caishen-core

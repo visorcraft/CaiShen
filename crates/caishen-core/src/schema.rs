@@ -1,0 +1,748 @@
+/// Current schema migration version implemented by `caishen-core`.
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// Table name used by the Task 2 encryption proof and migration v1.
+pub const PROOF_TABLE: &str = "proof_note";
+
+/// Full set of account kinds from `SPEC.md` section 8.
+pub const ACCOUNT_KINDS: &[&str] = &[
+    "checking",
+    "savings",
+    "cash",
+    "gift_card",
+    "credit_card",
+    "debit_card",
+    "brokerage",
+    "crypto_exchange",
+    "crypto_wallet",
+    "receivable",
+    "expected_inflow",
+    "other_asset",
+    "retirement",
+    "education",
+    "loan",
+];
+
+/// Account net-worth bucket names from `SPEC.md` sections 8 and 10.
+pub const BUCKET_NAMES: &[&str] = &[
+    "cash",
+    "invested",
+    "retirement",
+    "real_estate",
+    "other_asset",
+    "liability",
+];
+
+/// Snapshot bucket names including `unallocated` for imported historical snapshots.
+pub const SNAPSHOT_BUCKET_NAMES: &[&str] = &[
+    "cash",
+    "invested",
+    "retirement",
+    "real_estate",
+    "other_asset",
+    "liability",
+    "unallocated",
+];
+
+/// Person kinds from `SPEC.md` section 4.
+pub const PERSON_KINDS: &[&str] = &["adult", "minor", "entity"];
+
+/// Tax identifier kinds from `SPEC.md` section 4.
+pub const TAX_ID_KINDS: &[&str] = &["ssn", "itin"];
+
+/// Credit-card autopay kinds from `SPEC.md` section 8.
+pub const AUTOPAY_KINDS: &[&str] = &["minimum", "statement", "fixed", "none"];
+
+/// Balance observation sources from `SPEC.md` section 8.
+pub const OBSERVATION_SOURCES: &[&str] = &["manual"];
+
+/// Snapshot origins from `SPEC.md` section 10.
+pub const SNAPSHOT_ORIGINS: &[&str] = &["computed", "imported"];
+
+/// Snapshot gap reasons from `SPEC.md` section 10.
+pub const SNAPSHOT_GAP_REASONS: &[&str] = &["unknown_balance", "missing_quote"];
+
+/// Product registers exposed by migration v2 (excludes `__kit_*`, `proof_note`, `idempotency_key`,
+/// and internal settings/join tables).
+pub const REGISTER_NAMES: &[&str] = &[
+    "account",
+    "balance_observation",
+    "institution",
+    "login",
+    "person",
+    "quote",
+    "snapshot",
+];
+
+/// Non-secret filterable and sortable column names for a register/table.
+///
+/// Explicitly omits every `encrypted` column and `secret_note` per `SPEC.md` sections 5, 6, 17.
+pub fn filterable_columns(table: &str) -> &'static [&'static str] {
+    match table {
+        "person" => &[
+            "id",
+            "legal_name",
+            "preferred_name",
+            "kind",
+            "color",
+            "relationship",
+            "phone",
+            "email",
+            "address",
+            "tax_id_kind",
+            "archived",
+        ],
+        "institution" => &["id", "name"],
+        "login" => &["id", "institution_id", "person_id", "username", "url", "last4"],
+        "login_secret" => &["id", "login_id", "label"],
+        "account" => &[
+            "id",
+            "name",
+            "kind",
+            "subtype",
+            "institution_id",
+            "login_id",
+            "currency",
+            "opened_on",
+            "closed_on",
+            "last_checked",
+            "counts_toward_net_worth",
+            "bucket",
+            "business",
+            "notes",
+            "version",
+            "last4",
+            "due_day",
+            "statement_close_day",
+            "credit_limit",
+            "pending_amount",
+            "annual_fee",
+            "autopay_kind",
+            "pay_from_account_id",
+        ],
+        "balance_observation" => &[
+            "id",
+            "account_id",
+            "amount",
+            "as_of",
+            "recorded_at",
+            "source",
+            "correction_of",
+        ],
+        "quote" => &[
+            "id",
+            "base_code",
+            "quote_currency",
+            "numerator",
+            "denominator",
+            "as_of",
+        ],
+        "snapshot" => &[
+            "id",
+            "as_of",
+            "origin",
+            "revised",
+            "include_entities",
+            "unallocated",
+        ],
+        _ => &[],
+    }
+}
+
+/// Returns `true` if `(table, column)` holds secret data (`encrypted: true`, never indexed,
+/// never filtered, never sorted, never included in search or default CSV).
+pub fn is_secret_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        ("person", "dob")
+            | ("person", "tax_id")
+            | ("login", "password")
+            | ("login_secret", "secret")
+            | ("account", "secret_note")
+    )
+}
+
+#[cfg(feature = "engine")]
+mod engine_schema {
+    use mongreldb_kit::{
+        CheckConstraint, Column, ColumnType, DefaultKind, ForeignKey, ForeignKeyAction, Index,
+        IndexKind, Migration, MigrationOp, Schema, Table, UniqueConstraint,
+    };
+    use serde_json::Value;
+
+    use super::{
+        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE,
+        SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+    };
+
+    /// MongrelDB Kit schema type used when creating or migrating a book.
+    pub type KitSchema = Schema;
+
+    fn strs(values: &[&str]) -> Vec<String> {
+        values.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    fn pk_seq_col(id: u32, name: &str, seq: &str) -> Column {
+        let mut c = Column::new(id, name, ColumnType::Int64);
+        c.primary_key = true;
+        c.nullable = false;
+        c.default = Some(DefaultKind::Sequence(seq.to_string()));
+        c
+    }
+
+    fn col(id: u32, name: &str, ty: ColumnType) -> Column {
+        Column::new(id, name, ty)
+    }
+
+    fn nullable_col(id: u32, name: &str, ty: ColumnType) -> Column {
+        let mut c = Column::new(id, name, ty);
+        c.nullable = true;
+        c
+    }
+
+    fn secret_col(id: u32, name: &str, ty: ColumnType, nullable: bool) -> Column {
+        let mut c = Column::new(id, name, ty);
+        c.nullable = nullable;
+        c.encrypted = true;
+        c.encrypted_indexable = false;
+        c
+    }
+
+    fn with_default(mut c: Column, val: Value) -> Column {
+        c.default = Some(DefaultKind::Static(val));
+        c
+    }
+
+    fn with_enum(mut c: Column, values: &[&str]) -> Column {
+        c.enum_values = Some(strs(values));
+        c
+    }
+
+    fn fk_restrict(name: &str, col_name: &str, ref_table: &str, ref_col: &str) -> ForeignKey {
+        ForeignKey {
+            name: name.to_string(),
+            columns: vec![col_name.to_string()],
+            references_table: ref_table.to_string(),
+            references_columns: vec![ref_col.to_string()],
+            on_delete: ForeignKeyAction::Restrict,
+        }
+    }
+
+    fn check(name: &str, expr: &str) -> CheckConstraint {
+        CheckConstraint {
+            name: name.to_string(),
+            expr: expr.to_string(),
+        }
+    }
+
+    fn unique(name: &str, cols: &[&str]) -> UniqueConstraint {
+        UniqueConstraint {
+            name: name.to_string(),
+            columns: strs(cols),
+        }
+    }
+
+    fn bitmap_index(name: &str, col_name: &str) -> Index {
+        Index {
+            name: name.to_string(),
+            columns: vec![col_name.to_string()],
+            unique: false,
+            kind: IndexKind::Bitmap,
+            ..Default::default()
+        }
+    }
+
+    /// Migration v1 table: minimal encrypted-book round-trip proof table.
+    pub fn proof_table() -> Table {
+        Table {
+            id: 1,
+            name: PROOF_TABLE.to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "proof_note_id"),
+                col(2, "note", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
+    }
+
+    /// Builds the minimal schema for the Task 2 encrypted-book proof (migration v1).
+    pub fn proof_schema() -> KitSchema {
+        Schema::new(vec![proof_table()]).expect("valid proof schema")
+    }
+
+    fn currency_table() -> Table {
+        let mut code = col(1, "code", ColumnType::Text);
+        code.primary_key = true;
+        Table {
+            id: 2,
+            name: "currency".to_string(),
+            columns: vec![code, col(2, "scale", ColumnType::Int64)],
+            primary_key: vec!["code".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("currency_scale_nonneg", "scale >= 0")],
+        }
+    }
+
+    fn book_settings_table() -> Table {
+        let mut id = with_default(col(1, "id", ColumnType::Int64), Value::from(1));
+        id.primary_key = true;
+        Table {
+            id: 3,
+            name: "book_settings".to_string(),
+            columns: vec![
+                id,
+                with_default(
+                    col(2, "reporting_currency", ColumnType::Text),
+                    Value::from("USD"),
+                ),
+                with_default(col(3, "time_zone", ColumnType::Text), Value::from("UTC")),
+                with_default(col(4, "fresh_days", ColumnType::Int64), Value::from(14)),
+                with_default(col(5, "aging_days", ColumnType::Int64), Value::from(30)),
+                with_default(col(6, "idle_minutes", ColumnType::Int64), Value::from(5)),
+                with_default(
+                    col(7, "include_entities", ColumnType::Bool),
+                    Value::from(true),
+                ),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_book_settings_reporting_currency",
+                "reporting_currency",
+                "currency",
+                "code",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check(
+                "book_settings_nonneg",
+                "fresh_days >= 0 AND aging_days >= 0 AND idle_minutes >= 0",
+            )],
+        }
+    }
+
+    fn person_table() -> Table {
+        Table {
+            id: 4,
+            name: "person".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "person_id"),
+                col(2, "legal_name", ColumnType::Text),
+                col(3, "preferred_name", ColumnType::Text),
+                with_enum(col(4, "kind", ColumnType::Text), PERSON_KINDS),
+                nullable_col(5, "color", ColumnType::Text),
+                nullable_col(6, "relationship", ColumnType::Text),
+                secret_col(7, "dob", ColumnType::Date, true),
+                nullable_col(8, "phone", ColumnType::Text),
+                nullable_col(9, "email", ColumnType::Text),
+                nullable_col(10, "address", ColumnType::Text),
+                // One nullable encrypted tax_id column per person guarantees at most one tax id
+                // per person without placing a searchable bitmap index on the secret.
+                secret_col(11, "tax_id", ColumnType::Text, true),
+                with_enum(nullable_col(12, "tax_id_kind", ColumnType::Text), TAX_ID_KINDS),
+                with_default(col(13, "archived", ColumnType::Bool), Value::from(false)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn institution_table() -> Table {
+        Table {
+            id: 5,
+            name: "institution".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "institution_id"),
+                col(2, "name", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn login_table() -> Table {
+        Table {
+            id: 6,
+            name: "login".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "login_id"),
+                col(2, "institution_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                col(4, "username", ColumnType::Text),
+                secret_col(5, "password", ColumnType::Text, true),
+                nullable_col(6, "url", ColumnType::Text),
+                nullable_col(7, "last4", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![bitmap_index("idx_login_last4", "last4")],
+            foreign_keys: vec![
+                fk_restrict("fk_login_institution", "institution_id", "institution", "id"),
+                fk_restrict("fk_login_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn login_secret_table() -> Table {
+        Table {
+            id: 7,
+            name: "login_secret".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "login_secret_id"),
+                col(2, "login_id", ColumnType::Int64),
+                col(3, "label", ColumnType::Text),
+                secret_col(4, "secret", ColumnType::Text, false),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_login_secret_login",
+                "login_id",
+                "login",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("login_secret_label_nonempty", "label != ''")],
+        }
+    }
+
+    fn account_table() -> Table {
+        Table {
+            id: 8,
+            name: "account".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "account_id"),
+                col(2, "name", ColumnType::Text),
+                with_enum(col(3, "kind", ColumnType::Text), ACCOUNT_KINDS),
+                nullable_col(4, "subtype", ColumnType::Text),
+                nullable_col(5, "institution_id", ColumnType::Int64),
+                nullable_col(6, "login_id", ColumnType::Int64),
+                with_default(col(7, "currency", ColumnType::Text), Value::from("USD")),
+                nullable_col(8, "opened_on", ColumnType::Date),
+                nullable_col(9, "closed_on", ColumnType::Date),
+                nullable_col(10, "last_checked", ColumnType::Date),
+                with_default(
+                    col(11, "counts_toward_net_worth", ColumnType::Bool),
+                    Value::from(true),
+                ),
+                with_enum(col(12, "bucket", ColumnType::Text), BUCKET_NAMES),
+                with_default(col(13, "business", ColumnType::Bool), Value::from(false)),
+                nullable_col(14, "notes", ColumnType::Text),
+                secret_col(15, "secret_note", ColumnType::Text, true),
+                with_default(col(16, "version", ColumnType::Int64), Value::from(1)),
+                nullable_col(17, "last4", ColumnType::Text),
+                nullable_col(18, "due_day", ColumnType::Int64),
+                nullable_col(19, "statement_close_day", ColumnType::Int64),
+                nullable_col(20, "credit_limit", ColumnType::Int64),
+                nullable_col(21, "pending_amount", ColumnType::Int64),
+                nullable_col(22, "annual_fee", ColumnType::Int64),
+                with_enum(
+                    nullable_col(23, "autopay_kind", ColumnType::Text),
+                    AUTOPAY_KINDS,
+                ),
+                nullable_col(24, "pay_from_account_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![bitmap_index("idx_account_last4", "last4")],
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_account_institution",
+                    "institution_id",
+                    "institution",
+                    "id",
+                ),
+                fk_restrict("fk_account_login", "login_id", "login", "id"),
+                fk_restrict("fk_account_currency", "currency", "currency", "code"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("account_credit_limit_nonneg", "credit_limit >= 0"),
+                check("account_annual_fee_nonneg", "annual_fee >= 0"),
+                check("account_pending_nonneg", "pending_amount >= 0"),
+                check("account_due_day_range", "due_day >= 1 AND due_day <= 31"),
+                check(
+                    "account_close_day_range",
+                    "statement_close_day >= 1 AND statement_close_day <= 31",
+                ),
+                check("account_version_positive", "version >= 1"),
+            ],
+        }
+    }
+
+    fn account_owner_table() -> Table {
+        Table {
+            id: 9,
+            name: "account_owner".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "account_owner_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                col(4, "position", ColumnType::Int64),
+                with_default(col(5, "share_weight", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_account_owner_account", "account_id", "account", "id"),
+                fk_restrict("fk_account_owner_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_account_owner_account_person",
+                &["account_id", "person_id"],
+            )],
+            check_constraints: vec![
+                check("account_owner_position_nonneg", "position >= 0"),
+                check("account_owner_weight_positive", "share_weight > 0"),
+            ],
+        }
+    }
+
+    fn balance_observation_table() -> Table {
+        Table {
+            id: 10,
+            name: "balance_observation".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "balance_observation_id"),
+                col(2, "account_id", ColumnType::Int64),
+                nullable_col(3, "amount", ColumnType::Int64),
+                col(4, "as_of", ColumnType::Date),
+                col(5, "recorded_at", ColumnType::Int64),
+                with_enum(
+                    with_default(col(6, "source", ColumnType::Text), Value::from("manual")),
+                    OBSERVATION_SOURCES,
+                ),
+                nullable_col(7, "correction_of", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_balance_observation_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check(
+                "balance_observation_recorded_at_nonneg",
+                "recorded_at >= 0",
+            )],
+        }
+    }
+
+    fn quote_table() -> Table {
+        Table {
+            id: 11,
+            name: "quote".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "quote_id"),
+                col(2, "base_code", ColumnType::Text),
+                col(3, "quote_currency", ColumnType::Text),
+                col(4, "numerator", ColumnType::Int64),
+                col(5, "denominator", ColumnType::Int64),
+                col(6, "as_of", ColumnType::Date),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check(
+                "quote_ratio_valid",
+                "numerator >= 0 AND denominator > 0",
+            )],
+        }
+    }
+
+    fn snapshot_table() -> Table {
+        Table {
+            id: 12,
+            name: "snapshot".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "snapshot_id"),
+                col(2, "as_of", ColumnType::Date),
+                with_enum(col(3, "origin", ColumnType::Text), SNAPSHOT_ORIGINS),
+                with_default(col(4, "revised", ColumnType::Bool), Value::from(false)),
+                with_default(
+                    col(5, "include_entities", ColumnType::Bool),
+                    Value::from(true),
+                ),
+                with_default(col(6, "unallocated", ColumnType::Int64), Value::from(0)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: vec![unique("uq_snapshot_as_of", &["as_of"])],
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn snapshot_bucket_table() -> Table {
+        Table {
+            id: 13,
+            name: "snapshot_bucket".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "snapshot_bucket_id"),
+                col(2, "snapshot_id", ColumnType::Int64),
+                with_enum(col(3, "bucket", ColumnType::Text), SNAPSHOT_BUCKET_NAMES),
+                col(4, "amount", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_snapshot_bucket_snapshot",
+                "snapshot_id",
+                "snapshot",
+                "id",
+            )],
+            unique_constraints: vec![unique(
+                "uq_snapshot_bucket_pair",
+                &["snapshot_id", "bucket"],
+            )],
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn snapshot_gap_table() -> Table {
+        Table {
+            id: 14,
+            name: "snapshot_gap".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "snapshot_gap_id"),
+                col(2, "snapshot_id", ColumnType::Int64),
+                nullable_col(3, "account_id", ColumnType::Int64),
+                nullable_col(4, "property_id", ColumnType::Int64),
+                with_enum(col(5, "reason", ColumnType::Text), SNAPSHOT_GAP_REASONS),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_snapshot_gap_snapshot", "snapshot_id", "snapshot", "id"),
+                fk_restrict("fk_snapshot_gap_account", "account_id", "account", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("snapshot_gap_snapshot_pos", "snapshot_id > 0")],
+        }
+    }
+
+    fn snapshot_quote_table() -> Table {
+        Table {
+            id: 15,
+            name: "snapshot_quote".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "snapshot_quote_id"),
+                col(2, "snapshot_id", ColumnType::Int64),
+                col(3, "base_code", ColumnType::Text),
+                col(4, "quote_currency", ColumnType::Text),
+                col(5, "numerator", ColumnType::Int64),
+                col(6, "denominator", ColumnType::Int64),
+                col(7, "quote_as_of", ColumnType::Date),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_snapshot_quote_snapshot",
+                "snapshot_id",
+                "snapshot",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check(
+                "snapshot_quote_ratio_valid",
+                "numerator >= 0 AND denominator > 0",
+            )],
+        }
+    }
+
+    fn idempotency_key_table() -> Table {
+        let mut key = col(1, "key", ColumnType::Text);
+        key.primary_key = true;
+        Table {
+            id: 16,
+            name: "idempotency_key".to_string(),
+            columns: vec![key, col(2, "result_json", ColumnType::Text)],
+            primary_key: vec!["key".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("idempotency_key_nonempty", "key != ''")],
+        }
+    }
+
+    /// Builds the full v1 + v2 schema in topological parent-before-child order.
+    pub fn book_schema() -> KitSchema {
+        Schema::new(vec![
+            proof_table(),
+            currency_table(),
+            book_settings_table(),
+            person_table(),
+            institution_table(),
+            login_table(),
+            login_secret_table(),
+            account_table(),
+            account_owner_table(),
+            balance_observation_table(),
+            quote_table(),
+            snapshot_table(),
+            snapshot_bucket_table(),
+            snapshot_gap_table(),
+            snapshot_quote_table(),
+            idempotency_key_table(),
+        ])
+        .expect("valid v1+v2 book schema")
+    }
+
+    fn create_op(name: &str) -> MigrationOp {
+        MigrationOp::CreateTable {
+            name: name.to_string(),
+        }
+    }
+
+    /// Ordered append-only Kit migrations for Cai Shen.
+    ///
+    /// - Version 1: Task 2 `proof_note` table.
+    /// - Version 2: Task 3 balance-check loop tables.
+    pub fn migrations() -> Vec<Migration> {
+        vec![
+            Migration {
+                version: 1,
+                name: "proof_note".to_string(),
+                ops: vec![create_op(PROOF_TABLE)],
+            },
+            Migration {
+                version: 2,
+                name: "balance_check_loop".to_string(),
+                ops: vec![
+                    create_op("currency"),
+                    create_op("book_settings"),
+                    create_op("person"),
+                    create_op("institution"),
+                    create_op("login"),
+                    create_op("login_secret"),
+                    create_op("account"),
+                    create_op("account_owner"),
+                    create_op("balance_observation"),
+                    create_op("quote"),
+                    create_op("snapshot"),
+                    create_op("snapshot_bucket"),
+                    create_op("snapshot_gap"),
+                    create_op("snapshot_quote"),
+                    create_op("idempotency_key"),
+                ],
+            },
+        ]
+    }
+}
+
+#[cfg(feature = "engine")]
+pub use engine_schema::{book_schema, migrations, proof_schema, proof_table, KitSchema};
