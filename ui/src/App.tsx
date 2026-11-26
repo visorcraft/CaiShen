@@ -1,0 +1,600 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
+import { defaultCurrencyScale } from "@/i18n/format";
+import { defaultClient, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  AccountsViewDto,
+  BookStatusDto,
+  DeviceSettingsDto,
+  NeedsReviewDto,
+  PersonDto,
+  RegisterFilterDto,
+  RegisterLayoutDto,
+  SearchHitDto,
+} from "@/ipc/types";
+import {
+  applyVisualPreferences,
+  normalizeDensity,
+  normalizeThemeId,
+} from "@/themes/themes";
+import { AddAccountDialog } from "./components/AddAccountDialog";
+import { AddPersonDialog } from "./components/AddPersonDialog";
+import { LockCurtain } from "./components/LockCurtain";
+import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
+import { REGISTER_TABS, RegisterGrid, type RegisterTabId } from "./components/RegisterGrid";
+import { RowDetailDrawer } from "./components/RowDetailDrawer";
+import { SearchBar } from "./components/SearchBar";
+import { SettingsModal } from "./components/SettingsModal";
+import { UnlockScreen } from "./components/UnlockScreen";
+
+const DEFAULT_SETTINGS: DeviceSettingsDto = {
+  theme: "system",
+  language: "en",
+  high_contrast: false,
+  reduced_motion: false,
+  density: "normal",
+  register_layouts: {},
+};
+
+const EMPTY_FOOTER = {
+  visible_total_minor: "0",
+  person_share_minor: null,
+  household_total_minor: "0",
+  visible_excluded_count: 0,
+  household_excluded_count: 0,
+  credit_limit_total_minor: "0",
+  pending_total_minor: "0",
+  annual_fee_total_minor: "0",
+};
+
+type ActiveScreen = "needs-review" | "register";
+
+interface AppInnerProps {
+  client: CaiShenClient;
+  settings: DeviceSettingsDto;
+  onUpdateSettings: (next: DeviceSettingsDto) => void;
+}
+
+function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
+  const { t, formatDate, formatError } = useI18n();
+
+  const [bookStatus, setBookStatus] = useState<BookStatusDto>({
+    unlocked: false,
+    idle_minutes: 5,
+    reporting_currency: "USD",
+  });
+  const [lastPath, setLastPath] = useState<string | null>(null);
+  const [screen, setScreen] = useState<ActiveScreen>("needs-review");
+  const [registerTab, setRegisterTab] = useState<RegisterTabId>("all");
+  const [filter, setFilter] = useState<RegisterFilterDto>({
+    include_closed: false,
+    include_entities: true,
+    sort_by: "name",
+    sort_desc: false,
+  });
+
+  const [people, setPeople] = useState<PersonDto[]>([]);
+  const [reviewData, setReviewData] = useState<NeedsReviewDto>({
+    rows: [],
+    footer: EMPTY_FOOTER,
+    snapshot: null,
+    today: "",
+  });
+  const [accountsView, setAccountsView] = useState<AccountsViewDto>({
+    rows: [],
+    footer: EMPTY_FOOTER,
+    snapshot: null,
+    filterable_fields: [],
+  });
+
+  const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
+  const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [addPersonOpen, setAddPersonOpen] = useState(false);
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [lockCurtain, setLockCurtain] = useState<{ reason: "idle" | "manual" } | null>(null);
+  const [lockEpoch, setLockEpoch] = useState(0);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+
+  const idleTimerRef = useRef<number | null>(null);
+
+  const effectiveFilter = useMemo<RegisterFilterDto>(() => {
+    const tabSpec = REGISTER_TABS.find((tb) => tb.id === registerTab);
+    return {
+      ...filter,
+      kinds: tabSpec?.kinds ? [...tabSpec.kinds] : null,
+    };
+  }, [filter, registerTab]);
+
+  const purgeBookMemory = useCallback(() => {
+    setPeople([]);
+    setReviewData({
+      rows: [],
+      footer: EMPTY_FOOTER,
+      snapshot: null,
+      today: "",
+    });
+    setAccountsView({
+      rows: [],
+      footer: EMPTY_FOOTER,
+      snapshot: null,
+      filterable_fields: [],
+    });
+    setSelectedRowId(null);
+    setHighlightedRowId(null);
+    setAddPersonOpen(false);
+    setAddAccountOpen(false);
+    setGlobalError(null);
+    setLockEpoch((n) => n + 1);
+  }, []);
+
+  const performLock = useCallback(
+    async (reason: "idle" | "manual") => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      try {
+        await client.lockBook();
+      } catch {
+        // Always lock UI and purge secrets even if backend is already locked.
+      }
+      purgeBookMemory();
+      setBookStatus((prev) => ({
+        ...prev,
+        unlocked: false,
+      }));
+      setLockCurtain({ reason });
+    },
+    [client, purgeBookMemory],
+  );
+
+  const handleLockedError = useCallback(() => {
+    void performLock("manual");
+  }, [performLock]);
+
+  const refreshBookData = useCallback(async () => {
+    try {
+      const [status, peopleList, review, accounts] = await Promise.all([
+        client.bookStatus(),
+        client.listPeople(),
+        client.needsReview(),
+        client.listAccounts(effectiveFilter),
+      ]);
+      if (!status.unlocked) {
+        purgeBookMemory();
+        setBookStatus(status);
+        return;
+      }
+      setBookStatus(status);
+      if (status.path) {
+        setLastPath(status.path);
+      }
+      setPeople(peopleList);
+      setReviewData(review);
+      setAccountsView(accounts);
+      setGlobalError(null);
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        handleLockedError();
+        return;
+      }
+      setGlobalError(formatError(ipcErr.code));
+    }
+  }, [client, effectiveFilter, formatError, handleLockedError, purgeBookMemory]);
+
+  // Initial status probe.
+  useEffect(() => {
+    let cancelled = false;
+    void client
+      .bookStatus()
+      .then((status) => {
+        if (cancelled) {
+          return;
+        }
+        setBookStatus(status);
+        if (status.path) {
+          setLastPath(status.path);
+        }
+      })
+      .catch(() => {
+        // Remain on unlock screen if status cannot be read.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client]);
+
+  // Load book data when unlocked or filter changes.
+  useEffect(() => {
+    if (!bookStatus.unlocked) {
+      return;
+    }
+    void refreshBookData();
+  }, [bookStatus.unlocked, refreshBookData]);
+
+  // Idle auto-lock timer (`SPEC.md` sec 5, `PLAN.md` Task 7 Step 4).
+  useEffect(() => {
+    if (!bookStatus.unlocked) {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      return;
+    }
+
+    const minutes = bookStatus.idle_minutes > 0 ? bookStatus.idle_minutes : 5;
+    const timeoutMs = minutes * 60 * 1000;
+
+    const resetTimer = () => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+      idleTimerRef.current = window.setTimeout(() => {
+        void performLock("idle");
+      }, timeoutMs);
+    };
+
+    const events = ["mousemove", "mousedown", "keydown", "touchstart", "focus"] as const;
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [bookStatus.unlocked, bookStatus.idle_minutes, performLock]);
+
+  const reportingCurrency = bookStatus.reporting_currency || "USD";
+  const reportingScale =
+    bookStatus.reporting_scale ?? defaultCurrencyScale(reportingCurrency);
+  const today = reviewData.today || bookStatus.today || "";
+
+  const selectedRow = useMemo<AccountRowDto | null>(() => {
+    if (selectedRowId === null) {
+      return null;
+    }
+    return (
+      accountsView.rows.find((r) => r.id === selectedRowId) ??
+      reviewData.rows.find((r) => r.id === selectedRowId) ??
+      null
+    );
+  }, [selectedRowId, accountsView.rows, reviewData.rows]);
+
+  const handleSaveRegisterLayout = useCallback(
+    (registerKey: string, layout: RegisterLayoutDto) => {
+      onUpdateSettings({
+        ...settings,
+        register_layouts: {
+          ...settings.register_layouts,
+          [registerKey]: layout,
+        },
+      });
+    },
+    [onUpdateSettings, settings],
+  );
+
+  const handleSearchHitSelect = (hit: SearchHitDto) => {
+    if (hit.table === "account") {
+      setScreen("register");
+      setRegisterTab("all");
+      setHighlightedRowId(hit.record_id);
+      setSelectedRowId(hit.record_id);
+    } else if (hit.table === "person") {
+      setScreen("register");
+      setFilter((prev) => ({ ...prev, person_id: hit.record_id }));
+    }
+  };
+
+  if (lockCurtain) {
+    return (
+      <LockCurtain
+        reason={lockCurtain.reason}
+        idleMinutes={bookStatus.idle_minutes || 5}
+        onProceedToUnlock={() => setLockCurtain(null)}
+      />
+    );
+  }
+
+  if (!bookStatus.unlocked) {
+    return (
+      <>
+        <UnlockScreen
+          client={client}
+          initialPath={lastPath}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onUnlocked={(status) => {
+            setBookStatus(status);
+            if (status.path) {
+              setLastPath(status.path);
+            }
+            setScreen("needs-review");
+          }}
+        />
+        <SettingsModal
+          open={settingsOpen}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand-block">
+          <h1 className="brand-title">{t("app-name")}</h1>
+          <p className="brand-tagline">{t("app-tagline")}</p>
+        </div>
+
+        <nav className="nav-list" aria-label={t("app-name")}>
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "needs-review" ? "page" : undefined}
+            onClick={() => setScreen("needs-review")}
+          >
+            <span>{t("nav-needs-review")}</span>
+            <span className="nav-count-pill">{reviewData.rows.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "register" ? "page" : undefined}
+            onClick={() => setScreen("register")}
+          >
+            <span>{t("nav-register")}</span>
+            <span className="nav-count-pill">{accountsView.rows.length}</span>
+          </button>
+        </nav>
+
+        <div className="sidebar-section">
+          <button type="button" onClick={() => setAddPersonOpen(true)}>
+            {t("nav-add-person")}
+          </button>
+          <button type="button" onClick={() => setAddAccountOpen(true)}>
+            {t("nav-add-account")}
+          </button>
+        </div>
+
+        <div className="sidebar-section">
+          {bookStatus.path && (
+            <div className="sidebar-meta">
+              {t("book-status-unlocked", { path: bookStatus.path })}
+            </div>
+          )}
+          {today && bookStatus.time_zone && (
+            <div className="sidebar-meta">
+              {t("book-status-today", {
+                date: formatDate(today),
+                timeZone: bookStatus.time_zone,
+              })}
+            </div>
+          )}
+          <div className="sidebar-meta">
+            {t("book-status-reporting", { currency: reportingCurrency })}
+          </div>
+          <div className="sidebar-meta">
+            {t("book-status-idle", { minutes: bookStatus.idle_minutes || 5 })}
+          </div>
+        </div>
+
+        <div className="sidebar-footer">
+          <button type="button" onClick={() => setSettingsOpen(true)}>
+            {t("nav-settings")}
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={() => void performLock("manual")}
+          >
+            {t("nav-lock")}
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-pane">
+        <header className="topbar">
+          <SearchBar
+            client={client}
+            lockEpoch={lockEpoch}
+            onSelectHit={handleSearchHitSelect}
+            onLockedError={handleLockedError}
+          />
+          <div className="topbar-actions">
+            <button type="button" className="btn-sm" onClick={() => void refreshBookData()}>
+              {t("nav-refresh")}
+            </button>
+          </div>
+        </header>
+
+        <main className="content-area">
+          {globalError && (
+            <div className="banner banner--error" role="alert">
+              <span>{globalError}</span>
+              <button
+                type="button"
+                className="btn-sm btn-subtle"
+                onClick={() => setGlobalError(null)}
+              >
+                {t("settings-close")}
+              </button>
+            </div>
+          )}
+
+          {screen === "needs-review" ? (
+            <NeedsReviewScreen
+              client={client}
+              data={reviewData}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+              onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
+          ) : (
+            <RegisterGrid
+              client={client}
+              registerTab={registerTab}
+              onRegisterTabChange={setRegisterTab}
+              view={accountsView}
+              people={people}
+              filter={filter}
+              onFilterChange={setFilter}
+              today={today}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              density={settings.density}
+              savedLayout={settings.register_layouts[`register:${registerTab}`]}
+              onSaveLayout={handleSaveRegisterLayout}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+              onSelectRow={(row) => setSelectedRowId(row.id)}
+              highlightedRowId={highlightedRowId}
+            />
+          )}
+        </main>
+      </div>
+
+      <RowDetailDrawer
+        client={client}
+        row={selectedRow}
+        lockEpoch={lockEpoch}
+        onClose={() => setSelectedRowId(null)}
+        onLockedError={handleLockedError}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      <AddPersonDialog
+        open={addPersonOpen}
+        client={client}
+        onClose={() => setAddPersonOpen(false)}
+        onCreated={() => {
+          void refreshBookData();
+        }}
+        onLockedError={handleLockedError}
+      />
+
+      <AddAccountDialog
+        open={addAccountOpen}
+        client={client}
+        people={people}
+        defaultCurrency={reportingCurrency}
+        onClose={() => setAddAccountOpen(false)}
+        onCreated={() => {
+          void refreshBookData();
+        }}
+        onLockedError={handleLockedError}
+      />
+    </div>
+  );
+}
+
+export interface AppProps {
+  client?: CaiShenClient;
+}
+
+export function App({ client = defaultClient }: AppProps) {
+  const [settings, setSettings] = useState<DeviceSettingsDto>(DEFAULT_SETTINGS);
+  const [localeReady, setLocaleReady] = useState<string>("en");
+
+  useEffect(() => {
+    let cancelled = false;
+    void client
+      .getDeviceSettings()
+      .then((loaded) => {
+        if (cancelled) {
+          return;
+        }
+        const normalized: DeviceSettingsDto = {
+          theme: normalizeThemeId(loaded.theme),
+          language: resolveLocale(loaded.language),
+          high_contrast: Boolean(loaded.high_contrast),
+          reduced_motion: Boolean(loaded.reduced_motion),
+          density: normalizeDensity(loaded.density),
+          register_layouts: loaded.register_layouts ?? {},
+        };
+        setSettings(normalized);
+        setLocaleReady(normalized.language);
+        applyVisualPreferences({
+          theme: normalized.theme,
+          highContrast: normalized.high_contrast,
+          reducedMotion: normalized.reduced_motion,
+          density: normalized.density,
+        });
+      })
+      .catch(() => {
+        applyVisualPreferences({
+          theme: DEFAULT_SETTINGS.theme,
+          highContrast: DEFAULT_SETTINGS.high_contrast,
+          reducedMotion: DEFAULT_SETTINGS.reduced_motion,
+          density: DEFAULT_SETTINGS.density,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [client]);
+
+  const handleUpdateSettings = useCallback(
+    (next: DeviceSettingsDto) => {
+      const normalized: DeviceSettingsDto = {
+        theme: normalizeThemeId(next.theme),
+        language: resolveLocale(next.language),
+        high_contrast: Boolean(next.high_contrast),
+        reduced_motion: Boolean(next.reduced_motion),
+        density: normalizeDensity(next.density),
+        register_layouts: next.register_layouts ?? {},
+      };
+      setSettings(normalized);
+      setLocaleReady(normalized.language);
+      applyVisualPreferences({
+        theme: normalized.theme,
+        highContrast: normalized.high_contrast,
+        reducedMotion: normalized.reduced_motion,
+        density: normalized.density,
+      });
+      void client.saveDeviceSettings(normalized).catch(() => {
+        // Settings apply live in DOM even if persistence fails in an isolated test.
+      });
+    },
+    [client],
+  );
+
+  return (
+    <I18nProvider initialLocale={localeReady}>
+      <SettingsLocaleSync language={settings.language} />
+      <AppInner client={client} settings={settings} onUpdateSettings={handleUpdateSettings} />
+    </I18nProvider>
+  );
+}
+
+function SettingsLocaleSync({ language }: { language: string }) {
+  const { locale, setLocale } = useI18n();
+  useEffect(() => {
+    const resolved = resolveLocale(language);
+    if (resolved !== locale) {
+      setLocale(resolved);
+    }
+  }, [language, locale, setLocale]);
+  return null;
+}
+
+export default App;

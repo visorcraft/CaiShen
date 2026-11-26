@@ -1,0 +1,175 @@
+import { useState, type FormEvent } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { PersonDto, PersonKind } from "@/ipc/types";
+import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
+
+export interface AddPersonDialogProps {
+  open: boolean;
+  client: CaiShenClient;
+  onClose: () => void;
+  onCreated: (person: PersonDto) => void;
+  onLockedError: () => void;
+}
+
+export function AddPersonDialog({
+  open,
+  client,
+  onClose,
+  onCreated,
+  onLockedError,
+}: AddPersonDialogProps) {
+  const { t, formatError } = useI18n();
+  const [legalName, setLegalName] = useState("");
+  const [preferredName, setPreferredName] = useState("");
+  const [kind, setKind] = useState<PersonKind>("adult");
+  const [relationship, setRelationship] = useState("");
+  const [color, setColor] = useState<string>(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  if (!open) {
+    return null;
+  }
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!legalName.trim() || !preferredName.trim()) {
+      return;
+    }
+    setSubmitting(true);
+    setErrorText(null);
+    try {
+      const created = await client.createPerson({
+        legal_name: legalName.trim(),
+        preferred_name: preferredName.trim(),
+        kind,
+        color,
+        relationship: relationship.trim() || null,
+      });
+      setLegalName("");
+      setPreferredName("");
+      setRelationship("");
+      onCreated(created);
+      onClose();
+    } catch (err) {
+      const ipcErr = normalizeIpcError(err);
+      if (ipcErr.code === "locked") {
+        onLockedError();
+        return;
+      }
+      setErrorText(formatError(ipcErr.code));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-person-title"
+    >
+      <div className="modal-card">
+        <div className="modal-header">
+          <h2 id="add-person-title">{t("dialog-person-title")}</h2>
+          <button type="button" onClick={onClose}>
+            {t("dialog-cancel")}
+          </button>
+        </div>
+
+        {errorText && (
+          <div className="banner banner--error" role="alert">
+            <span>{errorText}</span>
+          </div>
+        )}
+
+        <form className="form-grid" onSubmit={(e) => void handleSubmit(e)}>
+          <div className="field">
+            <label className="field-label" htmlFor="person-legal-name">
+              {t("dialog-person-legal-name")}
+            </label>
+            <input
+              id="person-legal-name"
+              type="text"
+              required
+              value={legalName}
+              onChange={(e) => setLegalName(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="person-preferred-name">
+              {t("dialog-person-preferred-name")}
+            </label>
+            <input
+              id="person-preferred-name"
+              type="text"
+              required
+              value={preferredName}
+              onChange={(e) => setPreferredName(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="person-kind">
+              {t("dialog-person-kind")}
+            </label>
+            <select
+              id="person-kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as PersonKind)}
+            >
+              <option value="adult">{t("person-kind-adult")}</option>
+              <option value="minor">{t("person-kind-minor")}</option>
+              <option value="entity">{t("person-kind-entity")}</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="person-relationship">
+              {t("dialog-person-relationship")}
+            </label>
+            <input
+              id="person-relationship"
+              type="text"
+              value={relationship}
+              onChange={(e) => setRelationship(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <span className="field-label">{t("dialog-person-color")}</span>
+            <div className="color-swatch-row">
+              {OWNER_COLOR_SWATCHES.map((swatch) => (
+                <button
+                  key={swatch}
+                  type="button"
+                  className="color-swatch-btn"
+                  aria-label={swatch}
+                  aria-pressed={color === swatch}
+                  style={{ background: swatch }}
+                  onClick={() => setColor(swatch)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button type="button" onClick={onClose}>
+              {t("dialog-cancel")}
+            </button>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={submitting || !legalName.trim() || !preferredName.trim()}
+            >
+              {t("dialog-save")}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

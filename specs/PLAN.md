@@ -589,27 +589,27 @@ git commit -m "docs: choose the UI shell"
 
 This task is the embedded desktop. It opens the directory. Hosted desktop mode is Task 12. That mode uses these same screens and does not open the directory.
 
-- [ ] **Step 1: Create-book screen**
+- [x] **Step 1: Create-book screen**
 
 Two passphrase fields, a loss acknowledgement checkbox, and a time zone. The create button stays disabled until `passphrase_accepted` would succeed and the box is checked. The screen says a lost passphrase is a lost book.
 
-- [ ] **Step 2: Needs-review list**
+- [x] **Step 2: Needs-review list**
 
 Rows with `Staleness::Stale` or `Unknown`. Each row has a balance field and save. Save calls `save_balance` with `BalanceEdit::Set` and `as_of` equal to the book zone's today. "Confirm unchanged" sends `BalanceEdit::ConfirmUnchanged` and no amount.
 
-- [ ] **Step 3: Register grid**
+- [x] **Step 3: Register grid**
 
 Frozen name column. Reorder, resize, show, and hide are stored per register per device, outside the book. Sort is one column, name as the tie-break. Invalid money stays in the cell. Undo calls `undo_last`. A conflict refreshes the row. Paste strips a currency symbol and thousands separators before parse. Arrow keys, Enter, Tab, and type-to-edit work. A shortcut opens the login URL in the system browser. The row accent is the primary owner's color. A joint row uses a neutral accent and shows the names. Revealing a secret and copying it asks the OS to clear the clipboard after 30 seconds. If the OS cannot, the screen says so.
 
-- [ ] **Step 4: Lock**
+- [x] **Step 4: Lock**
 
 Idle default 5 minutes, from `book_settings`. Lock calls `Book::lock`, clears revealed secrets, and masks the window including the app-switcher image. Unlock prompts for the passphrase. There is no keychain checkbox in this task.
 
-- [ ] **Step 5: Verify the loop by hand**
+- [x] **Step 5: Verify the loop by hand**
 
 Create a book, add a person and a card, enter 1000.00 owed, confirm the footer and today's snapshot. Clear the balance and confirm the total drops the card and the excluded count rises. Lock and confirm a query does not run.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/desktop

@@ -1,0 +1,93 @@
+import { useI18n } from "@/i18n/I18nProvider";
+import type { StaticMessageId } from "@/i18n/keys";
+import type { StalenessCode } from "@/ipc/types";
+
+export function normalizeStaleness(value: string): StalenessCode {
+  const lower = value.trim().toLowerCase();
+  if (lower === "fresh" || lower === "aging" || lower === "stale" || lower === "unknown") {
+    return lower;
+  }
+  return "unknown";
+}
+
+export function StalenessBadge({ staleness }: { staleness: string }) {
+  const { t } = useI18n();
+  const code = normalizeStaleness(staleness);
+
+  const labelKey: StaticMessageId =
+    code === "fresh"
+      ? "staleness-fresh"
+      : code === "aging"
+        ? "staleness-aging"
+        : code === "stale"
+          ? "staleness-stale"
+          : "staleness-unknown";
+
+  return (
+    <span className={`status-badge status-badge--${code}`} data-staleness={code}>
+      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        {code === "fresh" && <circle cx="5" cy="5" r="4" fill="currentColor" />}
+        {code === "aging" && (
+          <path d="M5 1 A4 4 0 1 1 5 9 Z" fill="currentColor" stroke="currentColor" strokeWidth="1" />
+        )}
+        {code === "stale" && <polygon points="5,1 9,9 1,9" fill="currentColor" />}
+        {code === "unknown" && (
+          <rect x="2" y="2" width="6" height="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        )}
+      </svg>
+      <span>{t(labelKey)}</span>
+    </span>
+  );
+}
+
+const KIND_MESSAGE_MAP: Record<string, StaticMessageId> = {
+  checking: "kind-checking",
+  savings: "kind-savings",
+  cash: "kind-cash",
+  gift_card: "kind-gift-card",
+  credit_card: "kind-credit-card",
+  debit_card: "kind-debit-card",
+  brokerage: "kind-brokerage",
+  crypto_exchange: "kind-crypto-exchange",
+  crypto_wallet: "kind-crypto-wallet",
+  receivable: "kind-receivable",
+  expected_inflow: "kind-expected-inflow",
+  other_asset: "kind-other-asset",
+  retirement: "kind-retirement",
+  education: "kind-education",
+  loan: "kind-loan",
+};
+
+const BUCKET_MESSAGE_MAP: Record<string, StaticMessageId> = {
+  cash: "bucket-cash",
+  invested: "bucket-invested",
+  retirement: "bucket-retirement",
+  real_estate: "bucket-real-estate",
+  other_asset: "bucket-other-asset",
+  liability: "bucket-liability",
+};
+
+const SNAPSHOT_BUCKET_MESSAGE_MAP: Record<string, StaticMessageId> = {
+  cash: "snapshot-bucket-cash",
+  invested: "snapshot-bucket-invested",
+  retirement: "snapshot-bucket-retirement",
+  real_estate: "snapshot-bucket-real-estate",
+  other_asset: "snapshot-bucket-other-asset",
+  liability: "snapshot-bucket-liability",
+  unallocated: "snapshot-bucket-unallocated",
+};
+
+export function localizeKind(kind: string, t: ReturnType<typeof useI18n>["t"]): string {
+  const key = KIND_MESSAGE_MAP[kind.toLowerCase()];
+  return key ? t(key) : kind;
+}
+
+export function localizeBucket(bucket: string, t: ReturnType<typeof useI18n>["t"]): string {
+  const key = BUCKET_MESSAGE_MAP[bucket.toLowerCase()];
+  return key ? t(key) : bucket;
+}
+
+export function localizeSnapshotBucket(bucket: string, t: ReturnType<typeof useI18n>["t"]): string {
+  const key = SNAPSHOT_BUCKET_MESSAGE_MAP[bucket.toLowerCase()];
+  return key ? t(key) : bucket;
+}

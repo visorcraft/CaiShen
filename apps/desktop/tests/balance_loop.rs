@@ -1,0 +1,371 @@
+use caishen_core::{Date, Uuid};
+use caishen_desktop::commands::{
+    validate_external_url, BalanceEditDto, CreateAccountReq, CreateBookReq, CreatePersonReq,
+    DesktopService, OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq,
+};
+use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
+use serde_json::json;
+
+#[test]
+fn desktop_balance_check_loop_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("config").join("settings.json");
+    let book_path = dir.path().join("qa-verify-desktop-book");
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+
+    // 1. Passphrase validation gate and loss acknowledgement check.
+    assert_eq!(svc.validate_passphrase("", "").error.as_deref(), Some("empty"));
+    assert_eq!(
+        svc.validate_passphrase("short-pass", "short-pass")
+            .error
+            .as_deref(),
+        Some("too_short")
+    );
+    assert_eq!(
+        svc.validate_passphrase("correct-horse", "other-horse-1")
+            .error
+            .as_deref(),
+        Some("mismatch")
+    );
+    assert!(svc.validate_passphrase("correct-horse", "correct-horse").ok);
+
+    let unack = svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: false,
+        time_zone: "America/Chicago".to_string(),
+    });
+    assert_eq!(unack.unwrap_err().code, "loss_not_acknowledged");
+
+    let status = svc
+        .create_book(CreateBookReq {
+            path: book_path.to_string_lossy().into_owned(),
+            passphrase: "correct-horse".to_string(),
+            confirmed: "correct-horse".to_string(),
+            acknowledged_loss: true,
+            time_zone: "America/Chicago".to_string(),
+        })
+        .unwrap();
+    assert!(status.unlocked);
+    assert_eq!(status.idle_minutes, 5);
+    assert_eq!(status.reporting_currency, "USD");
+    assert_eq!(status.today.as_deref(), Some("2026-03-15"));
+
+    // 2. Add person and credit card (plus optional secret note and login URL).
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-adult-legal".to_string(),
+            preferred_name: "qa-verify-adult".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+    assert_eq!(svc.list_people().unwrap().len(), 1);
+
+    let card = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: Some("500000".to_string()),
+            annual_fee_minor: Some("10000".to_string()),
+            due_day: Some(15),
+            statement_close_day: Some(20),
+            login_url: Some("https://bank.invalid/login".to_string()),
+            login_username: Some("qa-verify-user".to_string()),
+            notes: Some("qa-verify-card-note".to_string()),
+            secret_note: Some("qa-verify-secret-memo".to_string()),
+            last4: Some("4242".to_string()),
+            business: None,
+        })
+        .unwrap();
+    assert_eq!(card.bucket, "liability");
+    assert_eq!(card.staleness, "unknown");
+    assert!(card.has_secret_note);
+    assert_eq!(card.login_url.as_deref(), Some("https://bank.invalid/login"));
+
+    // Card starts in needs-review as Unknown.
+    let review = svc.needs_review().unwrap();
+    assert_eq!(review.rows.len(), 1);
+    assert_eq!(review.rows[0].staleness, "unknown");
+
+    // 3. Parse 1000.00 -> "100000" minor units and save on the card.
+    let minor_str = svc.parse_money_input("1000.00", "USD").unwrap();
+    assert_eq!(minor_str, "100000");
+
+    let saved = svc
+        .save_balance(SaveBalanceReq {
+            account_id: card.id,
+            expected_version: card.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::Set {
+                amount_minor: Some(minor_str),
+                as_of: "2026-03-15".to_string(),
+            },
+        })
+        .unwrap();
+    assert_eq!(saved.outcome, "applied");
+    assert_eq!(saved.row.balance_minor.as_deref(), Some("100000"));
+    assert_eq!(saved.row.staleness, "fresh");
+    assert_eq!(saved.row.utilization, Some(0.2));
+    assert_eq!(saved.footer.visible_total_minor, "100000");
+    assert_eq!(saved.footer.visible_excluded_count, 0);
+    // Today's net-worth snapshot subtracts card debt: -100000.
+    let snap = saved.snapshot.expect("today snapshot");
+    assert_eq!(snap.total_minor, "-100000");
+
+    // 4. Confirm unchanged stamps last_checked without appending an observation or changing total.
+    let confirmed = svc
+        .save_balance(SaveBalanceReq {
+            account_id: card.id,
+            expected_version: saved.row.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::ConfirmUnchanged,
+        })
+        .unwrap();
+    assert_eq!(confirmed.outcome, "confirmed");
+    assert_eq!(confirmed.row.balance_minor.as_deref(), Some("100000"));
+
+    // 5. Clear balance (None) -> total drops the card, excluded count rises to 1, snapshot has gap.
+    let cleared = svc
+        .save_balance(SaveBalanceReq {
+            account_id: card.id,
+            expected_version: confirmed.row.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::Set {
+                amount_minor: None,
+                as_of: "2026-03-15".to_string(),
+            },
+        })
+        .unwrap();
+    assert_eq!(cleared.outcome, "applied");
+    assert_eq!(cleared.row.balance_minor, None);
+    assert_eq!(cleared.row.staleness, "unknown");
+    assert_eq!(cleared.footer.visible_total_minor, "0");
+    assert_eq!(cleared.footer.visible_excluded_count, 1);
+    let cleared_snap = cleared.snapshot.expect("today snapshot after clear");
+    assert_eq!(cleared_snap.total_minor, "0");
+    assert_eq!(cleared_snap.gaps.len(), 1);
+    assert_eq!(cleared_snap.gaps[0].reason, "unknown_balance");
+
+    // Undo restores the 1000.00 balance and snapshot cleanly.
+    let undone = svc.undo_last().unwrap();
+    assert_eq!(undone.status, "undone");
+    assert_eq!(
+        undone.row.as_ref().and_then(|r| r.balance_minor.as_deref()),
+        Some("100000")
+    );
+    assert_eq!(
+        undone.snapshot.as_ref().map(|s| s.total_minor.as_str()),
+        Some("-100000")
+    );
+
+    // Add cash 10000.00 + house 100000.00 alongside card 1000.00 -> net worth 109000.00 ("10900000").
+    let cash = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-cash".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: Some("cash".to_string()),
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let house = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-house".to_string(),
+            kind: "other_asset".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: Some("real_estate".to_string()),
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: cash.id,
+        expected_version: cash.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some(svc.parse_money_input("10000.00", "USD").unwrap()),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+    let nw_res = svc
+        .save_balance(SaveBalanceReq {
+            account_id: house.id,
+            expected_version: house.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::Set {
+                amount_minor: Some(svc.parse_money_input("100000.00", "USD").unwrap()),
+                as_of: "2026-03-15".to_string(),
+            },
+        })
+        .unwrap();
+    assert_eq!(nw_res.snapshot.unwrap().total_minor, "10900000");
+
+    // Column filter narrows visible_total_minor while keeping household_total_minor unfiltered (SPEC.md:177).
+    let unfiltered = svc.list_accounts(None).unwrap();
+    assert_eq!(unfiltered.rows.len(), 3);
+    assert_eq!(unfiltered.footer.visible_total_minor, "11100000");
+    assert_eq!(unfiltered.footer.household_total_minor, "11100000");
+
+    let filtered = svc
+        .list_accounts(Some(RegisterFilterDto {
+            filter_field: Some("name".to_string()),
+            filter_value: Some("qa-verify-cash".to_string()),
+            ..Default::default()
+        }))
+        .unwrap();
+    assert_eq!(filtered.rows.len(), 1);
+    assert_eq!(filtered.rows[0].name, "qa-verify-cash");
+    assert_eq!(filtered.footer.visible_total_minor, "1000000");
+    assert_eq!(
+        filtered.footer.household_total_minor,
+        unfiltered.footer.household_total_minor
+    );
+
+    // Secret note is NOT in search, and IS revealed only via explicit reveal_secret.
+    assert!(svc.search_book("qa-verify-secret-memo").unwrap().is_empty());
+    assert!(!svc.search_book("qa-verify-card-note").unwrap().is_empty());
+    let revealed = svc
+        .reveal_secret(RevealSecretReq {
+            entity: "account".to_string(),
+            id: card.id,
+            field: "secret_note".to_string(),
+        })
+        .unwrap();
+    assert_eq!(revealed.value.as_deref(), Some("qa-verify-secret-memo"));
+
+    // Filtering by secret column is refused with structured error code.
+    let bad_filter = svc.list_accounts(Some(RegisterFilterDto {
+        filter_field: Some("secret_note".to_string()),
+        ..Default::default()
+    }));
+    assert_eq!(bad_filter.unwrap_err().code, "secret_field_not_filterable");
+
+    // 6. Lock closes handle and rejects all subsequent queries with "locked".
+    svc.lock_book();
+    assert!(!svc.book_status().unwrap().unlocked);
+    assert_eq!(svc.list_accounts(None).unwrap_err().code, "locked");
+    assert_eq!(svc.needs_review().unwrap_err().code, "locked");
+    assert_eq!(svc.search_book("qa-verify").unwrap_err().code, "locked");
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "account".to_string(),
+            id: card.id,
+            field: "secret_note".to_string(),
+        })
+        .unwrap_err()
+        .code,
+        "locked"
+    );
+
+    // Wrong passphrase fails closed; correct passphrase unlocks again.
+    let wrong = svc.open_book(OpenBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "wrong-passphrase-value".to_string(),
+    });
+    assert_eq!(wrong.unwrap_err().code, "wrong_passphrase");
+
+    let reopened = svc
+        .open_book(OpenBookReq {
+            path: book_path.to_string_lossy().into_owned(),
+            passphrase: "correct-horse".to_string(),
+        })
+        .unwrap();
+    assert!(reopened.unlocked);
+    assert_eq!(svc.list_accounts(None).unwrap().rows.len(), 3);
+}
+
+#[test]
+fn device_settings_persist_all_13_grexa_themes_i18n_and_layouts_outside_book() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let svc = DesktopService::new(settings_path.clone());
+
+    // Defaults load before file exists.
+    let defaults = svc.get_device_settings().unwrap();
+    assert_eq!(defaults.theme, "system");
+    assert_eq!(defaults.language, "en");
+    assert_eq!(defaults.density, "normal");
+
+    // Every one of the 13 Grexa themes persists and reloads cleanly.
+    assert_eq!(GREXA_THEMES.len(), 13);
+    for &theme in GREXA_THEMES {
+        let mut s = DeviceSettings {
+            theme: theme.to_string(),
+            language: "th".to_string(),
+            high_contrast: true,
+            reduced_motion: true,
+            density: "compact".to_string(),
+            ..Default::default()
+        };
+        s.register_layouts.insert(
+            "accounts".to_string(),
+            json!({
+                "order": ["name", "balance", "staleness"],
+                "hidden": ["last4"],
+                "widths": { "name": 220, "balance": 140 }
+            }),
+        );
+        svc.save_device_settings(s.clone()).unwrap();
+        let reloaded = svc.get_device_settings().unwrap();
+        assert_eq!(reloaded, s);
+    }
+    assert!(settings_path.exists());
+
+    // Invalid theme is rejected cleanly.
+    let bad = DeviceSettings {
+        theme: "nonexistent-theme".to_string(),
+        ..Default::default()
+    };
+    assert_eq!(
+        svc.save_device_settings(bad).unwrap_err().code,
+        "invalid_constraint"
+    );
+
+    // URL validation accepts http/https and rejects javascript/file/empty.
+    assert!(validate_external_url("https://bank.invalid/login").is_ok());
+    assert!(validate_external_url("http://localhost:8080").is_ok());
+    assert_eq!(
+        validate_external_url("javascript:alert(1)").unwrap_err().code,
+        "invalid_url"
+    );
+    assert_eq!(
+        validate_external_url("file:///etc/passwd").unwrap_err().code,
+        "invalid_url"
+    );
+    assert_eq!(validate_external_url("").unwrap_err().code, "invalid_url");
+}

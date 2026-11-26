@@ -215,3 +215,112 @@ pub fn credit_utilization(
     }
     Some(balance as f64 / limit as f64)
 }
+
+/// Parses a normalized ASCII decimal string into exact `i64` minor units for `scale` decimal
+/// places using checked integer arithmetic (never binary floats).
+///
+/// Accepts optional leading/trailing ASCII whitespace and an optional `+` or `-` sign.
+/// Rejects empty strings, non-digit characters, multiple decimal points, more than `scale`
+/// fractional digits (`MoneyError::BadRatio`), or values outside `i64::MIN..=i64::MAX`
+/// (`MoneyError::Overflow`).
+pub fn parse_minor_units(input: &str, scale: u32) -> Result<i64, MoneyError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(MoneyError::BadRatio);
+    }
+
+    let (negative, rest) = if let Some(stripped) = trimmed.strip_prefix('-') {
+        (true, stripped)
+    } else if let Some(stripped) = trimmed.strip_prefix('+') {
+        (false, stripped)
+    } else {
+        (false, trimmed)
+    };
+
+    if rest.is_empty() {
+        return Err(MoneyError::BadRatio);
+    }
+
+    let mut parts = rest.split('.');
+    let whole_str = parts.next().unwrap_or("");
+    let frac_str = parts.next();
+    if parts.next().is_some() {
+        return Err(MoneyError::BadRatio);
+    }
+
+    let frac = frac_str.unwrap_or("");
+    if whole_str.is_empty() && frac.is_empty() {
+        return Err(MoneyError::BadRatio);
+    }
+    if !whole_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(MoneyError::BadRatio);
+    }
+    if frac.len() > scale as usize {
+        return Err(MoneyError::BadRatio);
+    }
+
+    let mut whole: u128 = 0;
+    for b in whole_str.bytes() {
+        let digit = (b - b'0') as u128;
+        whole = whole
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(digit))
+            .ok_or(MoneyError::Overflow)?;
+    }
+
+    let mut mag: u128 = whole;
+    if scale > 0 {
+        let mut frac_val: u128 = 0;
+        for b in frac.bytes() {
+            let digit = (b - b'0') as u128;
+            frac_val = frac_val
+                .checked_mul(10)
+                .and_then(|v| v.checked_add(digit))
+                .ok_or(MoneyError::Overflow)?;
+        }
+        let pad = (scale as usize) - frac.len();
+        for _ in 0..pad {
+            frac_val = frac_val.checked_mul(10).ok_or(MoneyError::Overflow)?;
+        }
+        if mag > 0 {
+            let pow10 = 10u128.checked_pow(scale).ok_or(MoneyError::Overflow)?;
+            mag = mag.checked_mul(pow10).ok_or(MoneyError::Overflow)?;
+        }
+        mag = mag.checked_add(frac_val).ok_or(MoneyError::Overflow)?;
+    }
+
+    if negative {
+        if mag == 0 {
+            Ok(0)
+        } else if mag == i64::MIN.unsigned_abs() as u128 {
+            Ok(i64::MIN)
+        } else if mag <= i64::MAX as u128 {
+            Ok(-(mag as i64))
+        } else {
+            Err(MoneyError::Overflow)
+        }
+    } else {
+        i64::try_from(mag).map_err(|_| MoneyError::Overflow)
+    }
+}
+
+/// Formats exact `i64` minor units as a canonical ASCII decimal string with `scale` fractional
+/// digits, without using binary floats.
+pub fn format_minor_units(amount: i64, scale: u32) -> String {
+    if scale == 0 {
+        return amount.to_string();
+    }
+    let sign = if amount < 0 { "-" } else { "" };
+    let digits = amount.unsigned_abs().to_string();
+    let scale_usize = scale as usize;
+    if digits.len() <= scale_usize {
+        let zeros = "0".repeat(scale_usize - digits.len());
+        format!("{sign}0.{zeros}{digits}")
+    } else {
+        let split_at = digits.len() - scale_usize;
+        let (whole, frac) = digits.split_at(split_at);
+        format!("{sign}{whole}.{frac}")
+    }
+}

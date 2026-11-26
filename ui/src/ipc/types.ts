@@ -1,0 +1,271 @@
+import type { DensityMode, ThemeId } from "@/themes/themes";
+
+/** Decimal integer string representing signed i64 minor units (never JS number). */
+export type MinorUnitsString = string;
+
+export type StalenessCode = "unknown" | "fresh" | "aging" | "stale";
+
+export type BucketCode =
+  | "cash"
+  | "invested"
+  | "retirement"
+  | "real_estate"
+  | "other_asset"
+  | "liability";
+
+export type PersonKind = "adult" | "minor" | "entity";
+
+export type AccountKind =
+  | "checking"
+  | "savings"
+  | "cash"
+  | "gift_card"
+  | "credit_card"
+  | "debit_card"
+  | "brokerage"
+  | "crypto_exchange"
+  | "crypto_wallet"
+  | "receivable"
+  | "expected_inflow"
+  | "other_asset"
+  | "retirement"
+  | "education"
+  | "loan";
+
+export interface RegisterLayoutDto {
+  order: string[];
+  hidden: string[];
+  widths: Record<string, number>;
+}
+
+export interface DeviceSettingsDto {
+  theme: ThemeId;
+  language: string;
+  high_contrast: boolean;
+  reduced_motion: boolean;
+  density: DensityMode;
+  register_layouts: Record<string, RegisterLayoutDto>;
+}
+
+export interface PassphraseValidationDto {
+  ok: boolean;
+  error?: "empty" | "too_short" | "mismatch" | null;
+}
+
+export interface CreateBookReq {
+  path: string;
+  passphrase: string;
+  confirmed: string;
+  acknowledged_loss: boolean;
+  time_zone: string;
+}
+
+export interface OpenBookReq {
+  path: string;
+  passphrase: string;
+}
+
+export interface BookStatusDto {
+  unlocked: boolean;
+  path?: string | null;
+  time_zone?: string | null;
+  idle_minutes: number;
+  reporting_currency: string;
+  reporting_scale?: number | null;
+  today?: string | null;
+}
+
+export interface PersonDto {
+  id: number;
+  legal_name: string;
+  preferred_name: string;
+  kind: PersonKind;
+  color: string;
+  relationship?: string | null;
+  archived: boolean;
+}
+
+export interface CreatePersonReq {
+  legal_name: string;
+  preferred_name: string;
+  kind: PersonKind;
+  color: string;
+  relationship?: string | null;
+}
+
+export interface RegisterFilterDto {
+  person_id?: number | null;
+  include_closed?: boolean;
+  include_entities?: boolean | null;
+  kinds?: string[] | null;
+  bucket?: BucketCode | null;
+  as_of?: string | null;
+  filter_field?: string | null;
+  filter_value?: string | null;
+  sort_by?: string | null;
+  sort_desc?: boolean;
+}
+
+export interface AccountRowDto {
+  id: number;
+  name: string;
+  kind: AccountKind | string;
+  subtype?: string | null;
+  currency: string;
+  currency_scale: number;
+  bucket: BucketCode | string;
+  business: boolean;
+  counts_toward_net_worth: boolean;
+  opened_on?: string | null;
+  closed_on?: string | null;
+  last_checked?: string | null;
+  balance_minor?: MinorUnitsString | null;
+  converted_balance_minor?: MinorUnitsString | null;
+  staleness: StalenessCode;
+  version: number;
+  last4?: string | null;
+  credit_limit_minor?: MinorUnitsString | null;
+  pending_amount_minor?: MinorUnitsString | null;
+  annual_fee_minor?: MinorUnitsString | null;
+  utilization?: number | null;
+  due_day?: number | null;
+  statement_close_day?: number | null;
+  login_id?: number | null;
+  login_url?: string | null;
+  login_username?: string | null;
+  notes?: string | null;
+  has_secret_note: boolean;
+  owner_ids: number[];
+  owner_names: string[];
+  primary_owner_color?: string | null;
+  is_joint: boolean;
+}
+
+export interface FooterDto {
+  visible_total_minor: MinorUnitsString;
+  person_share_minor?: MinorUnitsString | null;
+  household_total_minor: MinorUnitsString;
+  visible_excluded_count: number;
+  household_excluded_count: number;
+  credit_limit_total_minor: MinorUnitsString;
+  pending_total_minor: MinorUnitsString;
+  annual_fee_total_minor: MinorUnitsString;
+}
+
+export interface SnapshotBucketDto {
+  bucket: string;
+  total_minor: MinorUnitsString;
+}
+
+export interface SnapshotGapDto {
+  account_id?: number | null;
+  property_id?: number | null;
+  reason: string;
+}
+
+export interface SnapshotDto {
+  id: number;
+  as_of: string;
+  origin: "computed" | "imported" | string;
+  revised: boolean;
+  include_entities: boolean;
+  unallocated_minor: MinorUnitsString;
+  buckets: SnapshotBucketDto[];
+  total_minor: MinorUnitsString;
+  gaps: SnapshotGapDto[];
+}
+
+export interface AccountsViewDto {
+  rows: AccountRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+  filterable_fields: string[];
+}
+
+export interface CreateAccountReq {
+  name: string;
+  kind: AccountKind | string;
+  subtype?: string | null;
+  primary_owner_id: number;
+  additional_owner_ids: number[];
+  currency: string;
+  bucket?: BucketCode | null;
+  credit_limit_minor?: MinorUnitsString | null;
+  annual_fee_minor?: MinorUnitsString | null;
+  due_day?: number | null;
+  statement_close_day?: number | null;
+  login_url?: string | null;
+  login_username?: string | null;
+  notes?: string | null;
+  secret_note?: string | null;
+  last4?: string | null;
+  business?: boolean | null;
+}
+
+export interface NeedsReviewDto {
+  rows: AccountRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+  today: string;
+}
+
+export type BalanceEditDto =
+  | {
+      kind: "set";
+      amount_minor: MinorUnitsString | null;
+      as_of: string;
+    }
+  | {
+      kind: "confirm_unchanged";
+    };
+
+export interface SaveBalanceReq {
+  account_id: number;
+  expected_version: number;
+  idempotency_key: string;
+  edit: BalanceEditDto;
+}
+
+export interface SaveBalanceResponseDto {
+  outcome: "applied" | "confirmed" | "replay" | "conflict";
+  current_version?: number | null;
+  row: AccountRowDto;
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface UndoResponseDto {
+  status: "undone" | "refused";
+  reason?: "empty" | "version_mismatch" | null;
+  row?: AccountRowDto | null;
+  footer?: FooterDto | null;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface SearchHitDto {
+  table: string;
+  record_id: number;
+  field: string;
+  label: string;
+}
+
+export interface SecretFieldReq {
+  entity: "account" | "login" | "person";
+  id: number;
+  field: string;
+}
+
+export interface RevealSecretDto {
+  value: string | null;
+}
+
+export interface CopySecretDto {
+  copied: boolean;
+  auto_clear_supported: boolean;
+  clear_after_seconds: number;
+}
+
+export interface IpcErrorPayload {
+  code: string;
+  details?: Record<string, unknown>;
+}

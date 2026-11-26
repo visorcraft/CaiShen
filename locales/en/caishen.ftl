@@ -1,0 +1,306 @@
+# Cai Shen — Canonical English Fluent Catalog
+# All other locales under locales/<bcp47>/caishen.ftl must match these exact
+# message IDs and $variable sets (verified by scripts/check_locale_sync.py).
+
+## App & Navigation
+app-name = Cai Shen
+app-tagline = Local encrypted household ledger
+app-about-origin = Cai Shen ("cash in") is the Chinese god of wealth — in Thai, ไฉ่ซิงเอี๊ย (Chai Sing Ia), เทพเจ้าแห่งโชคลาภ, the god of fortune.
+nav-needs-review = Needs review
+nav-register = Register
+nav-people = People
+nav-settings = Settings
+nav-lock = Lock book
+nav-add-person = Add person
+nav-add-account = Add account
+nav-undo = Undo
+nav-refresh = Refresh
+book-status-unlocked = Unlocked: { $path }
+book-status-today = Today: { $date } ({ $timeZone })
+book-status-idle = Auto-lock: { $minutes } min
+book-status-reporting = Reporting: { $currency }
+
+## Unlock & Create Book Screen
+auth-tab-unlock = Unlock book
+auth-tab-create = Create new book
+auth-book-path = Book directory path
+auth-book-path-placeholder = /path/to/household.caishen
+auth-passphrase = Passphrase
+auth-passphrase-confirm = Confirm passphrase
+auth-passphrase-hint = At least 12 characters. Never written to the book.
+auth-time-zone = Book time zone
+auth-loss-warning = A lost passphrase is a lost book. There is no plaintext mode and no recovery path.
+auth-loss-acknowledge = I understand that a lost passphrase is a lost book and cannot be recovered.
+auth-create-submit = Create encrypted book
+auth-unlock-submit = Unlock book
+auth-unlock-notice = Enter your passphrase to unlock this encrypted book.
+auth-creating = Creating book…
+auth-unlocking = Unlocking…
+
+## Lock & Privacy Curtain
+lock-curtain-title = Book locked
+lock-curtain-subtitle = Revealed secrets were cleared from memory and the ledger is hidden.
+lock-curtain-idle-reason = Locked automatically after { $minutes } minutes of inactivity.
+lock-curtain-manual-reason = Locked on demand.
+lock-curtain-unlock-action = Enter passphrase to unlock
+
+## Themes (all 13 Grexa themes in selector order)
+theme-system = Follow system
+theme-light = Light
+theme-dark = Dark
+theme-oled-black = OLED Black
+theme-gentle-gecko = Gentle Gecko
+theme-black-knight = Black Knight
+theme-diamond = Diamond
+theme-dreams = Dreams
+theme-paranoid = Paranoid
+theme-red-velvet = Red Velvet
+theme-subspace = Subspace
+theme-tiefling = Tiefling
+theme-vibes = Vibes
+
+## Device Settings
+settings-title = Display & language settings
+settings-subtitle = Saved per device outside the encrypted book.
+settings-theme = Theme
+settings-language = Language
+settings-language-en = English
+settings-language-th = ไทย (Thai)
+settings-high-contrast = High contrast
+settings-high-contrast-help = Raises text contrast and strengthens grid borders across all themes.
+settings-reduced-motion = Reduced motion
+settings-reduced-motion-help = Disables animations and transitions immediately.
+settings-density = Row density
+settings-density-compact = Compact
+settings-density-normal = Normal
+settings-density-spacious = Spacious
+settings-close = Close
+settings-saved = Saved on this device.
+
+## Staleness & Status Badges
+staleness-fresh = Fresh
+staleness-aging = Aging
+staleness-stale = Stale
+staleness-unknown = Unknown
+balance-unknown-dash = —
+badge-joint = Joint
+badge-closed = Closed
+badge-business = Business
+badge-debt = Debt
+
+## Needs-Review Screen
+review-title = Needs review
+review-subtitle = Stale or unknown balances as of { $today }.
+review-empty = All balances are up to date.
+review-count = { $count ->
+    [one] { $count } account needs review
+   *[other] { $count } accounts need review
+  }
+review-balance-label = Balance ({ $currency })
+review-balance-placeholder = Blank clears to unknown
+review-save = Save
+review-confirm-unchanged = Confirm unchanged
+review-clear-balance = Clear to unknown
+review-last-checked = Last checked: { $date }
+review-never-checked = Never checked
+review-saved-applied = Updated balance for { $name }.
+review-saved-confirmed = Confirmed unchanged for { $name }.
+review-saved-cleared = Cleared balance to unknown for { $name }.
+review-saved-replay = Duplicate submission ignored; preserved balance for { $name }.
+
+## Register Grid & Controls
+register-title = Accounts register
+register-all-accounts = All accounts
+register-cards = Credit cards
+register-cash = Cash
+register-investments = Investments
+register-retirement = Retirement & education
+register-loans = Loans
+register-show-closed = Show closed
+register-include-entities = Include business entities
+register-person-all = Everyone
+register-filter-field = Filter column
+register-filter-none = No column filter
+register-filter-value = Filter value
+register-filter-value-placeholder = Filter rows…
+register-filter-clear = Clear filters
+register-columns-button = Columns
+register-columns-title = Column layout (saved per device)
+register-columns-move-left = Move left
+register-columns-move-right = Move right
+register-columns-reset = Reset layout
+register-columns-width = Width (px)
+register-empty = No accounts match the current view.
+register-row-count = { $count ->
+    [one] { $count } row
+   *[other] { $count } rows
+  }
+register-sort-asc = Sorted ascending
+register-sort-desc = Sorted descending
+register-keyboard-hint = Arrows move · Enter edits · Tab moves · Esc cancels · Ctrl+Shift+O opens login · Ctrl+Z undoes
+register-open-login = Open login
+register-inspect-row = Details
+register-invalid-money = Invalid money value. Kept in cell without writing.
+register-conflict-banner = Conflict on { $name }: row changed to version { $version }. Refreshed with latest data.
+register-undo-success = Undid last edit on { $name }.
+register-undo-empty = Nothing to undo in this session.
+register-undo-mismatch = Undo refused: { $name } changed since your edit. Row refreshed.
+
+## Register Column Headers
+col-name = Account
+col-owners = Owner
+col-kind = Kind
+col-bucket = Bucket
+col-balance = Balance
+col-staleness = Status
+col-last-checked = Last checked
+col-credit-limit = Limit
+col-utilization = Utilization
+col-pending = Pending
+col-annual-fee = Annual fee
+col-due-day = Due day
+col-close-day = Close day
+col-last4 = Last 4
+col-login = Login
+col-notes = Notes
+
+## Footer & Net-Worth Snapshot
+footer-visible-total = Visible total
+footer-household-total = Household total (unfiltered)
+footer-person-share = { $person } attributed share
+footer-excluded = { $count ->
+    [one] { $count } excluded (unknown or missing quote)
+   *[other] { $count } excluded (unknown or missing quote)
+  }
+footer-card-limit = Card limit total
+footer-card-pending = Pending total
+footer-card-annual-fee = Annual fee total
+footer-card-utilization = Card utilization
+snapshot-title = Today's net worth
+snapshot-as-of = As of { $date }
+snapshot-total = Net worth
+snapshot-gaps = { $count ->
+    [one] { $count } incomplete account
+   *[other] { $count } incomplete accounts
+  }
+snapshot-none = No snapshot recorded yet.
+snapshot-bucket-cash = Cash
+snapshot-bucket-invested = Invested
+snapshot-bucket-retirement = Retirement
+snapshot-bucket-real-estate = Real estate
+snapshot-bucket-other-asset = Other assets
+snapshot-bucket-liability = Liabilities
+snapshot-bucket-unallocated = Unallocated
+
+## Row Detail Drawer & Secrets
+detail-title = Account details
+detail-close = Close details
+detail-owners = Owners
+detail-currency = Currency
+detail-version = Version
+detail-login-section = Login & credentials
+detail-login-url = Login URL
+detail-login-username = Username
+detail-login-password = Password
+detail-notes-section = Ordinary notes (searchable)
+detail-notes-empty = No ordinary notes.
+detail-secret-note-section = Secret note (excluded from search)
+detail-secret-note-present = Secret note stored on this account.
+detail-secret-note-empty = No secret note.
+secret-masked = ••••••••
+secret-reveal = Reveal
+secret-hide = Hide
+secret-copy = Copy
+secret-copied-auto-clear = Secret copied. Clipboard will clear automatically in { $seconds } seconds.
+secret-copied-manual-clear = Secret copied. This system cannot clear the clipboard automatically after { $seconds } seconds — please clear it manually.
+secret-copy-failed = Could not copy secret to the clipboard.
+
+## Search Bar
+search-placeholder = Search names, institutions, notes, or last 4…
+search-label = Search book (non-secret fields only)
+search-clear = Clear search
+search-no-results = No non-secret matches for "{ $query }".
+search-result-count = { $count ->
+    [one] { $count } match
+   *[other] { $count } matches
+  }
+search-table-person = Person
+search-table-institution = Institution
+search-table-account = Account
+search-table-login = Login
+
+## Dialogs: Add Person & Add Account
+dialog-cancel = Cancel
+dialog-save = Save
+dialog-person-title = Add person
+dialog-person-legal-name = Legal name
+dialog-person-preferred-name = Preferred name
+dialog-person-kind = Kind
+dialog-person-relationship = Relationship (optional)
+dialog-person-color = Owner accent color
+person-kind-adult = Adult
+person-kind-minor = Minor
+person-kind-entity = Entity
+dialog-account-title = Add account or card
+dialog-account-name = Account name
+dialog-account-kind = Kind
+dialog-account-subtype = Subtype (optional)
+dialog-account-primary-owner = Primary owner
+dialog-account-additional-owners = Joint owners (optional)
+dialog-account-currency = Currency
+dialog-account-bucket = Bucket
+dialog-account-credit-limit = Credit limit (optional)
+dialog-account-annual-fee = Annual fee (optional)
+dialog-account-due-day = Payment due day (1–31)
+dialog-account-close-day = Statement close day (1–31)
+dialog-account-last4 = Last 4 digits (non-secret)
+dialog-account-login-url = Login URL (https://...)
+dialog-account-login-username = Login username
+dialog-account-notes = Ordinary notes (searchable)
+dialog-account-secret-note = Secret note (excluded from search)
+dialog-account-business = Business account
+dialog-account-need-person = Add a person before creating an account.
+
+## Canonical Account Kinds & Buckets
+kind-checking = Checking
+kind-savings = Savings
+kind-cash = Cash
+kind-gift-card = Gift card
+kind-credit-card = Credit card
+kind-debit-card = Debit card
+kind-brokerage = Brokerage
+kind-crypto-exchange = Crypto exchange
+kind-crypto-wallet = Crypto wallet
+kind-receivable = Receivable
+kind-expected-inflow = Expected inflow
+kind-other-asset = Other asset
+kind-retirement = Retirement
+kind-education = Education
+kind-loan = Loan
+bucket-cash = Cash
+bucket-invested = Invested
+bucket-retirement = Retirement
+bucket-real-estate = Real estate
+bucket-other-asset = Other asset
+bucket-liability = Liability
+
+## Structured IPC Errors
+error-empty = Passphrase cannot be empty.
+error-too-short = Passphrase must be at least 12 characters.
+error-mismatch = Passphrase entries do not match.
+error-loss-not-acknowledged = You must acknowledge that a lost passphrase is a lost book.
+error-wrong-passphrase = Passphrase rejected or the book could not be decrypted.
+error-locked = The book is locked. Unlock it to continue.
+error-book-busy = This book directory is already open in another process.
+error-conflict = This record changed before your save. Review the refreshed row and retry.
+error-person-in-use = This person cannot be deleted while records still reference them.
+error-secret-field-not-filterable = Secret columns cannot be filtered or sorted.
+error-invalid-constraint = One or more field values failed validation.
+error-invalid-money = Enter a valid monetary amount.
+error-money-overflow = Amount exceeds the supported integer range.
+error-bad-ratio = Invalid ratio or ownership share weights.
+error-invalid-url = Login URL must start with https:// or http://.
+error-not-found = Requested record was not found.
+error-migration = Book schema migration failed.
+error-internal = An unexpected internal error occurred.
+error-unknown = Operation failed ({ $code }).

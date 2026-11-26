@@ -1,0 +1,156 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AccountRowDto,
+  AccountsViewDto,
+  BookStatusDto,
+  CopySecretDto,
+  CreateAccountReq,
+  CreateBookReq,
+  CreatePersonReq,
+  DeviceSettingsDto,
+  IpcErrorPayload,
+  MinorUnitsString,
+  NeedsReviewDto,
+  OpenBookReq,
+  PassphraseValidationDto,
+  PersonDto,
+  RegisterFilterDto,
+  RevealSecretDto,
+  SaveBalanceReq,
+  SaveBalanceResponseDto,
+  SearchHitDto,
+  SecretFieldReq,
+  UndoResponseDto,
+} from "./types";
+
+export class IpcClientError extends Error {
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: string, details?: Record<string, unknown>) {
+    super(code);
+    this.name = "IpcClientError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function normalizeIpcError(err: unknown): IpcClientError {
+  if (err instanceof IpcClientError) {
+    return err;
+  }
+  if (err && typeof err === "object" && "code" in err && typeof err.code === "string") {
+    const payload = err as IpcErrorPayload;
+    return new IpcClientError(payload.code, payload.details);
+  }
+  if (typeof err === "string") {
+    try {
+      const parsed = JSON.parse(err) as unknown;
+      if (parsed && typeof parsed === "object" && "code" in parsed && typeof parsed.code === "string") {
+        const payload = parsed as IpcErrorPayload;
+        return new IpcClientError(payload.code, payload.details);
+      }
+    } catch {
+      // Fall through to raw string code check.
+    }
+    return new IpcClientError("internal", { message: err });
+  }
+  if (err instanceof Error) {
+    return new IpcClientError("internal", { message: err.message });
+  }
+  return new IpcClientError("internal");
+}
+
+export interface IpcTransport {
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+}
+
+export const tauriTransport: IpcTransport = {
+  async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+    try {
+      return await invoke<T>(command, args);
+    } catch (err) {
+      throw normalizeIpcError(err);
+    }
+  },
+};
+
+export interface CaiShenClient {
+  getDeviceSettings(): Promise<DeviceSettingsDto>;
+  saveDeviceSettings(settings: DeviceSettingsDto): Promise<void>;
+  validatePassphrase(first: string, second: string): Promise<PassphraseValidationDto>;
+  createBook(req: CreateBookReq): Promise<BookStatusDto>;
+  openBook(req: OpenBookReq): Promise<BookStatusDto>;
+  lockBook(): Promise<void>;
+  bookStatus(): Promise<BookStatusDto>;
+  listPeople(): Promise<PersonDto[]>;
+  createPerson(req: CreatePersonReq): Promise<PersonDto>;
+  listAccounts(filter: RegisterFilterDto): Promise<AccountsViewDto>;
+  createAccount(req: CreateAccountReq): Promise<AccountRowDto>;
+  needsReview(): Promise<NeedsReviewDto>;
+  parseMoneyInput(input: string, currencyCode: string): Promise<MinorUnitsString>;
+  saveBalance(req: SaveBalanceReq): Promise<SaveBalanceResponseDto>;
+  undoLast(): Promise<UndoResponseDto>;
+  searchBook(query: string): Promise<SearchHitDto[]>;
+  revealSecret(req: SecretFieldReq): Promise<RevealSecretDto>;
+  copySecretToClipboard(req: SecretFieldReq): Promise<CopySecretDto>;
+  openLoginUrl(url: string): Promise<void>;
+}
+
+export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
+  async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+    try {
+      return await transport.invoke<T>(command, args);
+    } catch (err) {
+      throw normalizeIpcError(err);
+    }
+  }
+
+  return {
+    getDeviceSettings: () => call<DeviceSettingsDto>("get_device_settings"),
+    saveDeviceSettings: (settings) => call<void>("save_device_settings", { settings }),
+    validatePassphrase: (first, second) =>
+      call<PassphraseValidationDto>("validate_passphrase", { first, second }),
+    createBook: (req) => call<BookStatusDto>("create_book", { req }),
+    openBook: (req) => call<BookStatusDto>("open_book", { req }),
+    lockBook: () => call<void>("lock_book"),
+    bookStatus: () => call<BookStatusDto>("book_status"),
+    listPeople: () => call<PersonDto[]>("list_people"),
+    createPerson: (req) => call<PersonDto>("create_person", { req }),
+    listAccounts: (filter) => call<AccountsViewDto>("list_accounts", { filter }),
+    createAccount: (req) => call<AccountRowDto>("create_account", { req }),
+    needsReview: () => call<NeedsReviewDto>("needs_review"),
+    parseMoneyInput: (input, currencyCode) =>
+      call<MinorUnitsString>("parse_money_input", {
+        input,
+        currency_code: currencyCode,
+      }),
+    saveBalance: (req) => call<SaveBalanceResponseDto>("save_balance", { req }),
+    undoLast: () => call<UndoResponseDto>("undo_last"),
+    searchBook: (query) => call<SearchHitDto[]>("search_book", { query }),
+    revealSecret: (req) => call<RevealSecretDto>("reveal_secret", { req }),
+    copySecretToClipboard: (req) =>
+      call<CopySecretDto>("copy_secret_to_clipboard", { req }),
+    openLoginUrl: (url) => call<void>("open_login_url", { url }),
+  };
+}
+
+export function createIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export const defaultClient: CaiShenClient = createClient(tauriTransport);

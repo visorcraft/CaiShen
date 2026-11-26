@@ -1,0 +1,43 @@
+pub mod commands;
+pub mod settings;
+
+use tauri::Manager;
+
+use crate::commands::DesktopService;
+
+/// Constructs the configured Tauri 2 desktop application builder with all Cai Shen commands and
+/// the system-browser opener plugin.
+pub fn build_app() -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let config_dir = app
+                .path()
+                .app_config_dir()
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            let settings_path = config_dir.join("settings.json");
+            app.manage(DesktopService::new(settings_path));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_device_settings,
+            commands::save_device_settings,
+            commands::validate_passphrase,
+            commands::create_book,
+            commands::open_book,
+            commands::lock_book,
+            commands::book_status,
+            commands::list_people,
+            commands::create_person,
+            commands::list_accounts,
+            commands::create_account,
+            commands::needs_review,
+            commands::parse_money_input,
+            commands::save_balance,
+            commands::undo_last,
+            commands::search_book,
+            commands::reveal_secret,
+            commands::copy_secret_to_clipboard,
+            commands::open_login_url,
+        ])
+}

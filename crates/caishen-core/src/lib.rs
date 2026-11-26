@@ -24,8 +24,8 @@ pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBala
 pub use budget::{employment_counts, prepaid_skips_month};
 pub use contributions::{employee_room, Contribution, PersonId, Source, SubtypeId};
 pub use money::{
-    convert_minor, credit_utilization, minor_ratio, monthly_share, round_half_away, split_joint,
-    Cadence, MoneyError,
+    convert_minor, credit_utilization, format_minor_units, minor_ratio, monthly_share,
+    parse_minor_units, round_half_away, split_joint, Cadence, MoneyError,
 };
 pub use passphrase::{passphrase_accepted, PassphraseReject, MIN_PASSPHRASE_CHARS};
 #[cfg(feature = "engine")]
@@ -94,6 +94,15 @@ pub enum SaveOutcome {
     Conflict { current_version: i64 },
 }
 
+/// Sort direction for register queries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortDirection {
+    #[default]
+    Asc,
+    Desc,
+}
+
 /// Filter and sort options for register footers and views.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterFilter {
@@ -104,7 +113,10 @@ pub struct RegisterFilter {
     pub bucket: Option<Bucket>,
     pub as_of: Option<Date>,
     pub filter_field: Option<String>,
+    pub filter_value: Option<String>,
     pub sort_by: Option<String>,
+    #[serde(default)]
+    pub sort_dir: SortDirection,
 }
 
 impl RegisterFilter {
@@ -130,7 +142,9 @@ impl RegisterFilter {
         if is_secret_column(register, field) {
             return Err(BookError::SecretFieldNotFilterable);
         }
-        if !Self::field_names(register).contains(&field) {
+        let is_derived_display =
+            register == "account" && matches!(field, "balance" | "staleness" | "utilization");
+        if !is_derived_display && !Self::field_names(register).contains(&field) {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
         Ok(())
@@ -167,7 +181,74 @@ pub struct Footer {
     pub annual_fee_total_minor: i64,
 }
 
-/// Account row summary returned by `needs_review` and `undo_last`.
+/// Non-secret owner display summary attached to an [`AccountRow`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerSummary {
+    pub person_id: i64,
+    pub preferred_name: String,
+    pub color: Option<String>,
+    pub position: i64,
+    pub share_weight: i64,
+}
+
+/// Non-secret person record returned by [`Book::list_people`](crate::Book::list_people) and
+/// [`Book::create_person`](crate::Book::create_person).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonRecord {
+    pub id: i64,
+    pub legal_name: String,
+    pub preferred_name: String,
+    pub kind: String,
+    pub color: Option<String>,
+    pub relationship: Option<String>,
+    pub archived: bool,
+}
+
+/// Input for creating a person row in a book.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPerson {
+    pub legal_name: String,
+    pub preferred_name: String,
+    pub kind: String,
+    pub color: Option<String>,
+    pub relationship: Option<String>,
+}
+
+/// Input for creating an account or card row in a book.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAccount {
+    pub name: String,
+    pub kind: String,
+    pub subtype: Option<String>,
+    pub primary_owner_id: i64,
+    pub additional_owner_ids: Vec<i64>,
+    pub currency: String,
+    pub bucket: Option<Bucket>,
+    pub credit_limit: Option<i64>,
+    pub annual_fee: Option<i64>,
+    pub due_day: Option<i64>,
+    pub statement_close_day: Option<i64>,
+    pub login_url: Option<String>,
+    pub login_username: Option<String>,
+    pub notes: Option<String>,
+    pub secret_note: Option<String>,
+    pub last4: Option<String>,
+    pub business: Option<bool>,
+}
+
+/// Book-level settings read from `book_settings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookSettingsSummary {
+    pub reporting_currency: String,
+    pub reporting_scale: u32,
+    pub time_zone: String,
+    pub fresh_days: i64,
+    pub aging_days: i64,
+    pub idle_minutes: i64,
+    pub include_entities: bool,
+}
+
+/// Account row summary returned by `list_accounts`, `needs_review`, and `undo_last`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRow {
     pub id: i64,
@@ -175,6 +256,7 @@ pub struct AccountRow {
     pub kind: String,
     pub subtype: Option<String>,
     pub currency: String,
+    pub currency_scale: u32,
     pub bucket: Bucket,
     pub business: bool,
     pub counts_toward_net_worth: bool,
@@ -189,7 +271,16 @@ pub struct AccountRow {
     pub credit_limit: Option<i64>,
     pub pending_amount: Option<i64>,
     pub annual_fee: Option<i64>,
+    pub due_day: Option<i64>,
+    pub statement_close_day: Option<i64>,
+    pub login_id: Option<i64>,
+    pub login_username: Option<String>,
+    pub login_url: Option<String>,
+    pub notes: Option<String>,
+    pub has_secret_note: bool,
+    pub has_login_password: bool,
     pub owner_ids: Vec<i64>,
+    pub owners: Vec<OwnerSummary>,
     pub is_joint: bool,
 }
 

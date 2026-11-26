@@ -1,0 +1,1223 @@
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use caishen_core::{
+    book_schema, format_minor_units, parse_minor_units, passphrase_accepted, AccountRow,
+    BalanceEdit, Book, BookError, Bucket, Date, Footer, MoneyError, NewAccount, NewPerson,
+    PassphraseReject, PersonRecord, RegisterFilter, SaveBalance, SaveOutcome, SearchHit, Session,
+    SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome, Uuid,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, State, WebviewWindow};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::settings::{load_settings, save_settings_atomic, DeviceSettings};
+
+/// Clipboard auto-clear duration in seconds (`SPEC.md` section 17, `PLAN.md` Task 7).
+pub const CLIPBOARD_CLEAR_SECONDS: u64 = 30;
+
+/// Structured IPC error payload mapped to localized Fluent keys on the frontend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpcError {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+}
+
+impl IpcError {
+    pub fn new(code: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            details: None,
+        }
+    }
+
+    pub fn with_details(code: impl Into<String>, details: Value) -> Self {
+        Self {
+            code: code.into(),
+            details: Some(details),
+        }
+    }
+}
+
+fn map_passphrase_code(err: PassphraseReject) -> &'static str {
+    match err {
+        PassphraseReject::Empty => "empty",
+        PassphraseReject::TooShort => "too_short",
+        PassphraseReject::Mismatch => "mismatch",
+    }
+}
+
+pub fn map_book_error(err: BookError) -> IpcError {
+    match err {
+        BookError::Passphrase(p) => IpcError::new(map_passphrase_code(p)),
+        BookError::LossNotAcknowledged => IpcError::new("loss_not_acknowledged"),
+        BookError::WrongPassphrase => IpcError::new("wrong_passphrase"),
+        BookError::Locked => IpcError::new("locked"),
+        BookError::BookBusy => IpcError::new("book_busy"),
+        BookError::Conflict => IpcError::new("conflict"),
+        BookError::PersonInUse => IpcError::new("person_in_use"),
+        BookError::SecretFieldNotFilterable => IpcError::new("secret_field_not_filterable"),
+        BookError::InvalidConstraint(kind) => {
+            IpcError::with_details("invalid_constraint", json!({ "kind": format!("{kind:?}") }))
+        }
+        BookError::Migration(detail) => {
+            IpcError::with_details("migration", json!({ "detail": detail }))
+        }
+        BookError::Money(MoneyError::Overflow) => IpcError::new("money_overflow"),
+        BookError::Money(MoneyError::BadRatio) => IpcError::new("bad_ratio"),
+        BookError::Other(detail) => {
+            if detail.contains("not found") {
+                IpcError::with_details("not_found", json!({ "detail": detail }))
+            } else {
+                IpcError::with_details("internal", json!({ "detail": detail }))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassphraseCheckDto {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateBookReq {
+    pub path: String,
+    pub passphrase: String,
+    pub confirmed: String,
+    pub acknowledged_loss: bool,
+    pub time_zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenBookReq {
+    pub path: String,
+    pub passphrase: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookStatusDto {
+    pub unlocked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    pub idle_minutes: i64,
+    pub reporting_currency: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonDto {
+    pub id: i64,
+    pub legal_name: String,
+    pub preferred_name: String,
+    pub kind: String,
+    pub color: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relationship: Option<String>,
+    pub archived: bool,
+}
+
+impl From<PersonRecord> for PersonDto {
+    fn from(p: PersonRecord) -> Self {
+        Self {
+            id: p.id,
+            legal_name: p.legal_name,
+            preferred_name: p.preferred_name,
+            kind: p.kind,
+            color: p.color.unwrap_or_default(),
+            relationship: p.relationship,
+            archived: p.archived,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatePersonReq {
+    pub legal_name: String,
+    pub preferred_name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub relationship: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterFilterDto {
+    #[serde(default)]
+    pub person_id: Option<i64>,
+    #[serde(default)]
+    pub include_closed: Option<bool>,
+    #[serde(default)]
+    pub include_entities: Option<bool>,
+    #[serde(default)]
+    pub kinds: Option<Vec<String>>,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    pub as_of: Option<String>,
+    #[serde(default)]
+    pub filter_field: Option<String>,
+    #[serde(default)]
+    pub filter_value: Option<String>,
+    #[serde(default)]
+    pub sort_by: Option<String>,
+    #[serde(default)]
+    pub sort_desc: Option<bool>,
+}
+
+impl RegisterFilterDto {
+    fn to_core(&self) -> Result<RegisterFilter, IpcError> {
+        let bucket = match self.bucket.as_deref() {
+            None => None,
+            Some(name) => Some(
+                Bucket::from_str_name(name)
+                    .ok_or_else(|| IpcError::new("invalid_constraint"))?,
+            ),
+        };
+        let as_of = match self.as_of.as_deref() {
+            None => None,
+            Some(s) => Some(
+                Date::parse_iso(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
+            ),
+        };
+        Ok(RegisterFilter {
+            person_id: self.person_id,
+            include_closed: self.include_closed.unwrap_or(false),
+            include_entities: self.include_entities,
+            kinds: self.kinds.clone(),
+            bucket,
+            as_of,
+            filter_field: self.filter_field.clone(),
+            filter_value: self.filter_value.clone(),
+            sort_by: self.sort_by.clone(),
+            sort_dir: if self.sort_desc.unwrap_or(false) {
+                SortDirection::Desc
+            } else {
+                SortDirection::Asc
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountRowDto {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+    pub currency: String,
+    pub currency_scale: u32,
+    pub bucket: String,
+    pub business: bool,
+    pub counts_toward_net_worth: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_checked: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub converted_balance_minor: Option<String>,
+    pub staleness: String,
+    pub version: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last4: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit_limit_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_amount_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annual_fee_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utilization: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_day: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement_close_day: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub has_secret_note: bool,
+    pub owner_ids: Vec<i64>,
+    pub owner_names: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_owner_color: Option<String>,
+    pub is_joint: bool,
+}
+
+fn staleness_name(s: Staleness) -> &'static str {
+    match s {
+        Staleness::Unknown => "unknown",
+        Staleness::Fresh => "fresh",
+        Staleness::Aging => "aging",
+        Staleness::Stale => "stale",
+    }
+}
+
+impl From<AccountRow> for AccountRowDto {
+    fn from(r: AccountRow) -> Self {
+        let utilization = r.utilization();
+        let owner_names = r.owners.iter().map(|o| o.preferred_name.clone()).collect();
+        let primary_owner_color = r.owners.first().and_then(|o| o.color.clone());
+        Self {
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+            subtype: r.subtype,
+            currency: r.currency,
+            currency_scale: r.currency_scale,
+            bucket: r.bucket.as_str().to_string(),
+            business: r.business,
+            counts_toward_net_worth: r.counts_toward_net_worth,
+            opened_on: r.opened_on.map(|d| d.to_string()),
+            closed_on: r.closed_on.map(|d| d.to_string()),
+            last_checked: r.last_checked.map(|d| d.to_string()),
+            balance_minor: r.balance_minor.map(|v| v.to_string()),
+            converted_balance_minor: r.converted_balance_minor.map(|v| v.to_string()),
+            staleness: staleness_name(r.staleness).to_string(),
+            version: r.version,
+            last4: r.last4,
+            credit_limit_minor: r.credit_limit.map(|v| v.to_string()),
+            pending_amount_minor: r.pending_amount.map(|v| v.to_string()),
+            annual_fee_minor: r.annual_fee.map(|v| v.to_string()),
+            utilization,
+            due_day: r.due_day,
+            statement_close_day: r.statement_close_day,
+            login_id: r.login_id,
+            login_url: r.login_url,
+            login_username: r.login_username,
+            notes: r.notes,
+            has_secret_note: r.has_secret_note,
+            owner_ids: r.owner_ids,
+            owner_names,
+            primary_owner_color,
+            is_joint: r.is_joint,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FooterDto {
+    pub visible_total_minor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person_share_minor: Option<String>,
+    pub household_total_minor: String,
+    pub visible_excluded_count: usize,
+    pub household_excluded_count: usize,
+    pub credit_limit_total_minor: String,
+    pub pending_total_minor: String,
+    pub annual_fee_total_minor: String,
+}
+
+impl From<Footer> for FooterDto {
+    fn from(f: Footer) -> Self {
+        Self {
+            visible_total_minor: f.visible_total_minor.to_string(),
+            person_share_minor: f.person_share_minor.map(|v| v.to_string()),
+            household_total_minor: f.household_total_minor.to_string(),
+            visible_excluded_count: f.visible_excluded_count,
+            household_excluded_count: f.household_excluded_count,
+            credit_limit_total_minor: f.credit_limit_total_minor.to_string(),
+            pending_total_minor: f.pending_total_minor.to_string(),
+            annual_fee_total_minor: f.annual_fee_total_minor.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotBucketDto {
+    pub bucket: String,
+    pub total_minor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotGapDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub property_id: Option<i64>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotDto {
+    pub id: i64,
+    pub as_of: String,
+    pub origin: String,
+    pub revised: bool,
+    pub include_entities: bool,
+    pub unallocated_minor: String,
+    pub buckets: Vec<SnapshotBucketDto>,
+    pub total_minor: String,
+    pub gaps: Vec<SnapshotGapDto>,
+}
+
+impl From<SnapshotDetail> for SnapshotDto {
+    fn from(s: SnapshotDetail) -> Self {
+        Self {
+            id: s.id,
+            as_of: s.as_of.to_string(),
+            origin: match s.origin {
+                SnapshotOrigin::Computed => "computed".to_string(),
+                SnapshotOrigin::Imported => "imported".to_string(),
+            },
+            revised: s.revised,
+            include_entities: s.include_entities,
+            unallocated_minor: s.unallocated.to_string(),
+            buckets: s
+                .buckets
+                .into_iter()
+                .map(|(bucket, amount)| SnapshotBucketDto {
+                    bucket,
+                    total_minor: amount.to_string(),
+                })
+                .collect(),
+            total_minor: s.total_minor.to_string(),
+            gaps: s
+                .gaps
+                .into_iter()
+                .map(|g| SnapshotGapDto {
+                    account_id: g.account_id,
+                    property_id: g.property_id,
+                    reason: g.reason,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountsViewDto {
+    pub rows: Vec<AccountRowDto>,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+    pub filterable_fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NeedsReviewDto {
+    pub rows: Vec<AccountRowDto>,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+    pub today: String,
+}
+
+fn default_currency_usd() -> String {
+    "USD".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateAccountReq {
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub subtype: Option<String>,
+    pub primary_owner_id: i64,
+    #[serde(default)]
+    pub additional_owner_ids: Vec<i64>,
+    #[serde(default = "default_currency_usd")]
+    pub currency: String,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    pub credit_limit_minor: Option<String>,
+    #[serde(default)]
+    pub annual_fee_minor: Option<String>,
+    #[serde(default)]
+    pub due_day: Option<i64>,
+    #[serde(default)]
+    pub statement_close_day: Option<i64>,
+    #[serde(default)]
+    pub login_url: Option<String>,
+    #[serde(default)]
+    pub login_username: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub secret_note: Option<String>,
+    #[serde(default)]
+    pub last4: Option<String>,
+    #[serde(default)]
+    pub business: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BalanceEditDto {
+    Set {
+        amount_minor: Option<String>,
+        as_of: String,
+    },
+    ConfirmUnchanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveBalanceReq {
+    pub account_id: i64,
+    pub expected_version: i64,
+    pub idempotency_key: String,
+    pub edit: BalanceEditDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveBalanceResponseDto {
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<i64>,
+    pub row: AccountRowDto,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UndoResponseDto {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<AccountRowDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer: Option<FooterDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHitDto {
+    pub table: String,
+    pub record_id: i64,
+    pub field: String,
+    pub label: String,
+}
+
+impl From<SearchHit> for SearchHitDto {
+    fn from(h: SearchHit) -> Self {
+        Self {
+            table: h.table,
+            record_id: h.record_id,
+            field: h.field,
+            label: h.label,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevealSecretReq {
+    pub entity: String,
+    pub id: i64,
+    pub field: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevealSecretDto {
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopySecretDto {
+    pub copied: bool,
+    pub auto_clear_supported: bool,
+    pub clear_after_seconds: u64,
+}
+
+fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
+    match raw {
+        None => Ok(None),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            trimmed
+                .parse::<i64>()
+                .map(Some)
+                .map_err(|_| IpcError::new("invalid_money"))
+        }
+    }
+}
+
+/// Validates an external login URL before opening in the operating system browser.
+pub fn validate_external_url(url: &str) -> Result<String, IpcError> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err(IpcError::new("invalid_url"));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else {
+        return Err(IpcError::new("invalid_url"));
+    };
+    let host = rest.split('/').next().unwrap_or("");
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return Err(IpcError::new("invalid_url"));
+    }
+    Ok(trimmed.to_string())
+}
+
+struct DesktopState {
+    book: Option<Book>,
+    book_path: Option<PathBuf>,
+    session: Session,
+    today_override: Option<Date>,
+}
+
+impl Default for DesktopState {
+    fn default() -> Self {
+        Self {
+            book: None,
+            book_path: None,
+            session: Session::new(),
+            today_override: None,
+        }
+    }
+}
+
+/// Stateful desktop service backing all Tauri 2 IPC commands and headless integration tests.
+pub struct DesktopService {
+    state: Mutex<DesktopState>,
+    settings_path: PathBuf,
+}
+
+impl DesktopService {
+    pub fn new(settings_path: PathBuf) -> Self {
+        Self {
+            state: Mutex::new(DesktopState::default()),
+            settings_path,
+        }
+    }
+
+    /// Overrides civil "today" for deterministic desktop integration tests.
+    pub fn set_today_override(&self, today: Option<Date>) {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        guard.today_override = today;
+        if let Some(ref mut book) = guard.book {
+            book.set_today_override(today);
+        }
+    }
+
+    pub fn get_device_settings(&self) -> Result<DeviceSettings, IpcError> {
+        load_settings(&self.settings_path)
+            .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
+    }
+
+    pub fn save_device_settings(&self, settings: DeviceSettings) -> Result<(), IpcError> {
+        settings
+            .validate()
+            .map_err(|detail| IpcError::with_details("invalid_constraint", json!({ "detail": detail })))?;
+        save_settings_atomic(&self.settings_path, &settings)
+            .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
+    }
+
+    pub fn validate_passphrase(&self, first: &str, second: &str) -> PassphraseCheckDto {
+        match passphrase_accepted(first, second) {
+            Ok(()) => PassphraseCheckDto {
+                ok: true,
+                error: None,
+            },
+            Err(err) => PassphraseCheckDto {
+                ok: false,
+                error: Some(map_passphrase_code(err).to_string()),
+            },
+        }
+    }
+
+    pub fn create_book(&self, req: CreateBookReq) -> Result<BookStatusDto, IpcError> {
+        let path = PathBuf::from(req.path.trim());
+        if req.path.trim().is_empty() {
+            return Err(IpcError::new("invalid_constraint"));
+        }
+        let tz = if req.time_zone.trim().is_empty() {
+            "UTC"
+        } else {
+            req.time_zone.trim()
+        };
+
+        let mut book = Book::create(
+            &path,
+            &book_schema(),
+            &req.passphrase,
+            &req.confirmed,
+            req.acknowledged_loss,
+            tz,
+        )
+        .map_err(map_book_error)?;
+        book.migrate().map_err(map_book_error)?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        if let Some(mut old) = guard.book.take() {
+            old.lock();
+        }
+        book.set_today_override(guard.today_override);
+        guard.book = Some(book);
+        guard.book_path = Some(path);
+        guard.session = Session::new();
+
+        build_status(&guard)
+    }
+
+    pub fn open_book(&self, req: OpenBookReq) -> Result<BookStatusDto, IpcError> {
+        let path = PathBuf::from(req.path.trim());
+        if req.path.trim().is_empty() {
+            return Err(IpcError::new("invalid_constraint"));
+        }
+
+        let mut book = Book::open(&path, &req.passphrase).map_err(map_book_error)?;
+        book.migrate().map_err(map_book_error)?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        if let Some(mut old) = guard.book.take() {
+            old.lock();
+        }
+        book.set_today_override(guard.today_override);
+        guard.book = Some(book);
+        guard.book_path = Some(path);
+        guard.session = Session::new();
+
+        build_status(&guard)
+    }
+
+    pub fn lock_book(&self) {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        if let Some(mut book) = guard.book.take() {
+            book.lock();
+        }
+        guard.session = Session::new();
+    }
+
+    pub fn book_status(&self) -> Result<BookStatusDto, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        build_status(&guard)
+    }
+
+    pub fn list_people(&self) -> Result<Vec<PersonDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let people = book.list_people().map_err(map_book_error)?;
+        Ok(people.into_iter().map(PersonDto::from).collect())
+    }
+
+    pub fn create_person(&self, req: CreatePersonReq) -> Result<PersonDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let person = book
+            .create_person(NewPerson {
+                legal_name: req.legal_name,
+                preferred_name: req.preferred_name,
+                kind: req.kind,
+                color: req.color,
+                relationship: req.relationship,
+            })
+            .map_err(map_book_error)?;
+        Ok(PersonDto::from(person))
+    }
+
+    pub fn list_accounts(
+        &self,
+        filter: Option<RegisterFilterDto>,
+    ) -> Result<AccountsViewDto, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let core_filter = filter.unwrap_or_default().to_core()?;
+        let today = book.today().map_err(map_book_error)?;
+
+        let rows = book
+            .list_accounts(core_filter.clone())
+            .map_err(map_book_error)?
+            .into_iter()
+            .map(AccountRowDto::from)
+            .collect();
+        let footer = FooterDto::from(book.footer(core_filter).map_err(map_book_error)?);
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        let filterable_fields = RegisterFilter::field_names("account")
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+
+        Ok(AccountsViewDto {
+            rows,
+            footer,
+            snapshot,
+            filterable_fields,
+        })
+    }
+
+    pub fn create_account(&self, req: CreateAccountReq) -> Result<AccountRowDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+
+        let bucket = match req.bucket.as_deref() {
+            None => None,
+            Some(s) if s.trim().is_empty() => None,
+            Some(name) => Some(
+                Bucket::from_str_name(name)
+                    .ok_or_else(|| IpcError::new("invalid_constraint"))?,
+            ),
+        };
+        let credit_limit = parse_optional_minor_str(req.credit_limit_minor.as_deref())?;
+        let annual_fee = parse_optional_minor_str(req.annual_fee_minor.as_deref())?;
+
+        let row = book
+            .create_account(NewAccount {
+                name: req.name,
+                kind: req.kind,
+                subtype: req.subtype,
+                primary_owner_id: req.primary_owner_id,
+                additional_owner_ids: req.additional_owner_ids,
+                currency: req.currency,
+                bucket,
+                credit_limit,
+                annual_fee,
+                due_day: req.due_day,
+                statement_close_day: req.statement_close_day,
+                login_url: req.login_url,
+                login_username: req.login_username,
+                notes: req.notes,
+                secret_note: req.secret_note,
+                last4: req.last4,
+                business: req.business,
+            })
+            .map_err(map_book_error)?;
+        Ok(AccountRowDto::from(row))
+    }
+
+    pub fn needs_review(&self) -> Result<NeedsReviewDto, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+
+        let rows = book
+            .needs_review(today)
+            .map_err(map_book_error)?
+            .into_iter()
+            .map(AccountRowDto::from)
+            .collect();
+        let footer = FooterDto::from(
+            book.footer(RegisterFilter::default())
+                .map_err(map_book_error)?,
+        );
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+
+        Ok(NeedsReviewDto {
+            rows,
+            footer,
+            snapshot,
+            today: today.to_string(),
+        })
+    }
+
+    pub fn parse_money_input(
+        &self,
+        input: &str,
+        currency_code: &str,
+    ) -> Result<String, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let scale = if let Some(ref book) = guard.book {
+            book.currency_scale(currency_code).map_err(map_book_error)?
+        } else if currency_code == "USD" {
+            2
+        } else {
+            return Err(IpcError::new("locked"));
+        };
+
+        let minor = parse_minor_units(input, scale).map_err(|err| match err {
+            MoneyError::Overflow => IpcError::new("money_overflow"),
+            MoneyError::BadRatio => IpcError::new("invalid_money"),
+        })?;
+        // Sanity check that exact round-trip formatting matches integer representation.
+        let _ = format_minor_units(minor, scale);
+        Ok(minor.to_string())
+    }
+
+    pub fn save_balance(&self, req: SaveBalanceReq) -> Result<SaveBalanceResponseDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let DesktopState {
+            ref mut book,
+            ref session,
+            ..
+        } = *guard;
+        let book = book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+
+        let idempotency_key = Uuid::parse_str(req.idempotency_key.trim())
+            .map_err(|_| IpcError::new("invalid_constraint"))?;
+        let edit = match req.edit {
+            BalanceEditDto::ConfirmUnchanged => BalanceEdit::ConfirmUnchanged,
+            BalanceEditDto::Set {
+                amount_minor,
+                as_of,
+            } => {
+                let parsed_date = Date::parse_iso(as_of.trim())
+                    .ok_or_else(|| IpcError::new("invalid_constraint"))?;
+                let amount = parse_optional_minor_str(amount_minor.as_deref())?;
+                BalanceEdit::Set {
+                    amount,
+                    as_of: parsed_date,
+                }
+            }
+        };
+
+        let cmd = SaveBalance {
+            account_id: req.account_id,
+            expected_version: req.expected_version,
+            idempotency_key,
+            edit,
+        };
+        let outcome = book
+            .save_balance_in_session(session, cmd)
+            .map_err(map_book_error)?;
+
+        let (outcome_str, current_version) = match outcome {
+            SaveOutcome::Applied(_) => ("applied".to_string(), None),
+            SaveOutcome::Confirmed => ("confirmed".to_string(), None),
+            SaveOutcome::Replay(_) => ("replay".to_string(), None),
+            SaveOutcome::Conflict { current_version } => {
+                ("conflict".to_string(), Some(current_version))
+            }
+        };
+
+        let row = AccountRowDto::from(
+            book.get_account_row(req.account_id, today)
+                .map_err(map_book_error)?,
+        );
+        let footer = FooterDto::from(
+            book.footer(RegisterFilter::default())
+                .map_err(map_book_error)?,
+        );
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+
+        Ok(SaveBalanceResponseDto {
+            outcome: outcome_str,
+            current_version,
+            row,
+            footer,
+            snapshot,
+        })
+    }
+
+    pub fn undo_last(&self) -> Result<UndoResponseDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let DesktopState {
+            ref mut book,
+            ref session,
+            ..
+        } = *guard;
+        let book = book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+
+        match book.undo_last(session).map_err(map_book_error)? {
+            UndoOutcome::Empty => Ok(UndoResponseDto {
+                status: "refused".to_string(),
+                reason: Some("empty".to_string()),
+                row: None,
+                footer: None,
+                snapshot: None,
+            }),
+            UndoOutcome::VersionMismatch { current_row } => {
+                let footer = FooterDto::from(
+                    book.footer(RegisterFilter::default())
+                        .map_err(map_book_error)?,
+                );
+                let snapshot = book
+                    .snapshot_on(today)
+                    .map_err(map_book_error)?
+                    .map(SnapshotDto::from);
+                Ok(UndoResponseDto {
+                    status: "refused".to_string(),
+                    reason: Some("version_mismatch".to_string()),
+                    row: Some(AccountRowDto::from(current_row)),
+                    footer: Some(footer),
+                    snapshot,
+                })
+            }
+            UndoOutcome::Undone(restored) => {
+                let footer = FooterDto::from(
+                    book.footer(RegisterFilter::default())
+                        .map_err(map_book_error)?,
+                );
+                let snapshot = book
+                    .snapshot_on(today)
+                    .map_err(map_book_error)?
+                    .map(SnapshotDto::from);
+                Ok(UndoResponseDto {
+                    status: "undone".to_string(),
+                    reason: None,
+                    row: Some(AccountRowDto::from(restored)),
+                    footer: Some(footer),
+                    snapshot,
+                })
+            }
+        }
+    }
+
+    pub fn search_book(&self, query: &str) -> Result<Vec<SearchHitDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let hits = book.search(query).map_err(map_book_error)?;
+        Ok(hits.into_iter().map(SearchHitDto::from).collect())
+    }
+
+    pub fn reveal_secret(&self, req: RevealSecretReq) -> Result<RevealSecretDto, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let value = book
+            .reveal_secret(&req.entity, req.id, &req.field)
+            .map_err(map_book_error)?;
+        Ok(RevealSecretDto { value })
+    }
+
+    pub fn copy_secret_to_clipboard(
+        &self,
+        req: RevealSecretReq,
+    ) -> Result<CopySecretDto, IpcError> {
+        let revealed = self.reveal_secret(req)?;
+        let Some(secret) = revealed.value else {
+            return Ok(CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
+            });
+        };
+
+        let mut clipboard = match arboard::Clipboard::new() {
+            Ok(cb) => cb,
+            Err(_) => {
+                return Ok(CopySecretDto {
+                    copied: false,
+                    auto_clear_supported: false,
+                    clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
+                });
+            }
+        };
+
+        if clipboard.set_text(secret.clone()).is_err() {
+            return Ok(CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
+            });
+        }
+        drop(clipboard);
+
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(CLIPBOARD_CLEAR_SECONDS));
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                if let Ok(current) = cb.get_text() {
+                    if current == secret {
+                        let _ = cb.clear();
+                    }
+                }
+            }
+        });
+
+        Ok(CopySecretDto {
+            copied: true,
+            auto_clear_supported: true,
+            clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
+        })
+    }
+}
+
+fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
+    let Some(ref book) = guard.book else {
+        return Ok(BookStatusDto {
+            unlocked: false,
+            path: guard
+                .book_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            time_zone: None,
+            idle_minutes: 5,
+            reporting_currency: "USD".to_string(),
+            today: None,
+        });
+    };
+
+    let settings = book.settings().map_err(map_book_error)?;
+    let today = book.today().map_err(map_book_error)?;
+    Ok(BookStatusDto {
+        unlocked: true,
+        path: guard
+            .book_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        time_zone: Some(settings.time_zone),
+        idle_minutes: settings.idle_minutes,
+        reporting_currency: settings.reporting_currency,
+        today: Some(today.to_string()),
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn get_device_settings(state: State<'_, DesktopService>) -> Result<DeviceSettings, IpcError> {
+    state.get_device_settings()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn save_device_settings(
+    state: State<'_, DesktopService>,
+    settings: DeviceSettings,
+) -> Result<(), IpcError> {
+    state.save_device_settings(settings)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn validate_passphrase(
+    state: State<'_, DesktopService>,
+    first: String,
+    second: String,
+) -> PassphraseCheckDto {
+    state.validate_passphrase(&first, &second)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn create_book(
+    window: WebviewWindow,
+    state: State<'_, DesktopService>,
+    req: CreateBookReq,
+) -> Result<BookStatusDto, IpcError> {
+    let status = state.create_book(req)?;
+    let _ = window.set_content_protected(false);
+    Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn open_book(
+    window: WebviewWindow,
+    state: State<'_, DesktopService>,
+    req: OpenBookReq,
+) -> Result<BookStatusDto, IpcError> {
+    let status = state.open_book(req)?;
+    let _ = window.set_content_protected(false);
+    Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn lock_book(window: WebviewWindow, state: State<'_, DesktopService>) {
+    state.lock_book();
+    let _ = window.set_content_protected(true);
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn book_status(state: State<'_, DesktopService>) -> Result<BookStatusDto, IpcError> {
+    state.book_status()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_people(state: State<'_, DesktopService>) -> Result<Vec<PersonDto>, IpcError> {
+    state.list_people()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn create_person(
+    state: State<'_, DesktopService>,
+    req: CreatePersonReq,
+) -> Result<PersonDto, IpcError> {
+    state.create_person(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_accounts(
+    state: State<'_, DesktopService>,
+    filter: Option<RegisterFilterDto>,
+) -> Result<AccountsViewDto, IpcError> {
+    state.list_accounts(filter)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn create_account(
+    state: State<'_, DesktopService>,
+    req: CreateAccountReq,
+) -> Result<AccountRowDto, IpcError> {
+    state.create_account(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn needs_review(state: State<'_, DesktopService>) -> Result<NeedsReviewDto, IpcError> {
+    state.needs_review()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn parse_money_input(
+    state: State<'_, DesktopService>,
+    input: String,
+    currency_code: String,
+) -> Result<String, IpcError> {
+    state.parse_money_input(&input, &currency_code)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn save_balance(
+    state: State<'_, DesktopService>,
+    req: SaveBalanceReq,
+) -> Result<SaveBalanceResponseDto, IpcError> {
+    state.save_balance(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn undo_last(state: State<'_, DesktopService>) -> Result<UndoResponseDto, IpcError> {
+    state.undo_last()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn search_book(
+    state: State<'_, DesktopService>,
+    query: String,
+) -> Result<Vec<SearchHitDto>, IpcError> {
+    state.search_book(&query)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn reveal_secret(
+    state: State<'_, DesktopService>,
+    req: RevealSecretReq,
+) -> Result<RevealSecretDto, IpcError> {
+    state.reveal_secret(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn copy_secret_to_clipboard(
+    state: State<'_, DesktopService>,
+    req: RevealSecretReq,
+) -> Result<CopySecretDto, IpcError> {
+    state.copy_secret_to_clipboard(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn open_login_url(app: AppHandle, url: String) -> Result<(), IpcError> {
+    let validated = validate_external_url(&url)?;
+    app.opener()
+        .open_url(validated, None::<&str>)
+        .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))
+}

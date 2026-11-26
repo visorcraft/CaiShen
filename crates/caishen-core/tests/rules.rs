@@ -595,3 +595,63 @@ fn snapshot_rules_net_worth_inclusion_and_freeze() {
         SnapshotWriteAction::ReplaceComputed { revised: true }
     );
 }
+
+#[test]
+fn parse_and_format_minor_units_exact_integers_without_floats() {
+    assert_eq!(parse_minor_units("1000.00", 2), Ok(100_000));
+    assert_eq!(parse_minor_units("  1000.5 ", 2), Ok(100_050));
+    assert_eq!(parse_minor_units("-1000.05", 2), Ok(-100_005));
+    assert_eq!(parse_minor_units("+25", 2), Ok(2_500));
+    assert_eq!(parse_minor_units(".50", 2), Ok(50));
+    assert_eq!(parse_minor_units("-.05", 2), Ok(-5));
+    assert_eq!(parse_minor_units("0", 2), Ok(0));
+    assert_eq!(parse_minor_units("-0.00", 2), Ok(0));
+    assert_eq!(parse_minor_units("500", 0), Ok(500));
+    assert_eq!(parse_minor_units("1.00000001", 8), Ok(100_000_001));
+
+    // Exact i64::MIN / i64::MAX round-trips.
+    assert_eq!(
+        parse_minor_units("-9223372036854775808", 0),
+        Ok(i64::MIN)
+    );
+    assert_eq!(parse_minor_units("9223372036854775807", 0), Ok(i64::MAX));
+    assert_eq!(
+        parse_minor_units("-92233720368547758.08", 2),
+        Ok(i64::MIN)
+    );
+    assert_eq!(
+        parse_minor_units("92233720368547758.07", 2),
+        Ok(i64::MAX)
+    );
+    assert_eq!(
+        parse_minor_units("9223372036854775808", 0),
+        Err(MoneyError::Overflow)
+    );
+    assert_eq!(
+        parse_minor_units("-92233720368547758.09", 2),
+        Err(MoneyError::Overflow)
+    );
+
+    // Invalid inputs and excess fractional digits rejected cleanly.
+    assert_eq!(parse_minor_units("", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("   ", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("-", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units(".", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("1.2.3", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("1.234", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("1.5", 0), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("$100.00", 2), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("1,000.00", 2), Err(MoneyError::BadRatio));
+
+    // Exact formatting round-trips.
+    assert_eq!(format_minor_units(100_000, 2), "1000.00");
+    assert_eq!(format_minor_units(-5, 2), "-0.05");
+    assert_eq!(format_minor_units(0, 2), "0.00");
+    assert_eq!(format_minor_units(500, 0), "500");
+    assert_eq!(format_minor_units(i64::MIN, 2), "-92233720368547758.08");
+    assert_eq!(format_minor_units(i64::MAX, 2), "92233720368547758.07");
+    for sample in [i64::MIN, -100_005, -1, 0, 1, 100_000, i64::MAX] {
+        let formatted = format_minor_units(sample, 2);
+        assert_eq!(parse_minor_units(&formatted, 2), Ok(sample));
+    }
+}

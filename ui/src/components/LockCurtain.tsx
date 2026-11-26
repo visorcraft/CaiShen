@@ -1,0 +1,55 @@
+import { useI18n } from "@/i18n/I18nProvider";
+
+export interface LockCurtainProps {
+  reason: "idle" | "manual";
+  idleMinutes: number;
+  onProceedToUnlock: () => void;
+}
+
+export function LockCurtain({
+  reason,
+  idleMinutes,
+  onProceedToUnlock,
+}: LockCurtainProps) {
+  const { t } = useI18n();
+
+  return (
+    <div
+      className="lock-curtain"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lock-curtain-heading"
+      data-testid="lock-privacy-curtain"
+    >
+      <div className="lock-curtain-card">
+        <div aria-hidden="true" style={{ fontSize: "32px" }}>
+          <svg
+            width="42"
+            height="42"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+          >
+            <rect x="4" y="11" width="16" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+        </div>
+        <h1 id="lock-curtain-heading" style={{ margin: 0 }}>
+          {t("lock-curtain-title")}
+        </h1>
+        <p style={{ margin: 0, color: "var(--text-secondary)" }}>
+          {t("lock-curtain-subtitle")}
+        </p>
+        <p style={{ margin: 0, fontSize: "12px", color: "var(--text-muted)" }}>
+          {reason === "idle"
+            ? t("lock-curtain-idle-reason", { minutes: idleMinutes })
+            : t("lock-curtain-manual-reason")}
+        </p>
+        <button type="button" className="btn-primary" onClick={onProceedToUnlock}>
+          {t("lock-curtain-unlock-action")}
+        </button>
+      </div>
+    </div>
+  );
+}

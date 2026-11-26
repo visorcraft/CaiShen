@@ -18,8 +18,9 @@ use crate::snapshot::{
 use crate::staleness::staleness;
 use crate::time::{today_in_time_zone, Date};
 pub use crate::{
-    AccountRow, BalanceEdit, BookError, ConstraintKind, Footer, Observation, RegisterFilter,
-    SaveBalance, SaveOutcome, SearchHit, Session, SessionEdit, UndoOutcome,
+    AccountRow, BalanceEdit, BookError, BookSettingsSummary, ConstraintKind, Footer, NewAccount,
+    NewPerson, Observation, OwnerSummary, PersonRecord, RegisterFilter, SaveBalance, SaveOutcome,
+    SearchHit, Session, SessionEdit, SortDirection, UndoOutcome,
 };
 
 pub(crate) fn map_kit_err(err: KitError) -> BookError {
@@ -54,8 +55,10 @@ fn map_open_err(err: KitError) -> BookError {
 
 struct BookSettings {
     reporting_currency: String,
+    time_zone: String,
     fresh_days: i64,
     aging_days: i64,
+    idle_minutes: i64,
     include_entities: bool,
 }
 
@@ -71,6 +74,12 @@ fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings, BookError>
             .and_then(Value::as_str)
             .unwrap_or("USD")
             .to_string(),
+        time_zone: row
+            .values
+            .get("time_zone")
+            .and_then(Value::as_str)
+            .unwrap_or("UTC")
+            .to_string(),
         fresh_days: row
             .values
             .get("fresh_days")
@@ -81,6 +90,11 @@ fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings, BookError>
             .get("aging_days")
             .and_then(Value::as_i64)
             .unwrap_or(30),
+        idle_minutes: row
+            .values
+            .get("idle_minutes")
+            .and_then(Value::as_i64)
+            .unwrap_or(5),
         include_entities: row
             .values
             .get("include_entities")
@@ -296,13 +310,107 @@ fn load_owners_by_account(tx: &Transaction<'_>) -> Result<OwnersByAccount, BookE
     Ok(map)
 }
 
+struct PersonDisplay {
+    preferred_name: String,
+    color: Option<String>,
+}
+
+struct LoginDisplay {
+    username: String,
+    url: Option<String>,
+    has_password: bool,
+}
+
+struct AccountRowContext {
+    settings: BookSettings,
+    scales: HashMap<String, u32>,
+    observations: Vec<crate::snapshot::ObservationRecord>,
+    quotes: Vec<crate::snapshot::QuoteRecord>,
+    owners_map: OwnersByAccount,
+    people: HashMap<i64, PersonDisplay>,
+    logins: HashMap<i64, LoginDisplay>,
+}
+
+fn load_row_context(tx: &Transaction<'_>) -> Result<AccountRowContext, BookError> {
+    let settings = load_settings_in_txn(tx)?;
+    let scales = load_currency_scales(tx)?;
+    let observations = load_observations(tx)?;
+    let quotes = load_quotes(tx)?;
+    let owners_map = load_owners_by_account(tx)?;
+
+    let mut people = HashMap::new();
+    for row in tx.all_rows("person").map_err(map_kit_err)? {
+        if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
+            people.insert(
+                id,
+                PersonDisplay {
+                    preferred_name: row
+                        .values
+                        .get("preferred_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    color: row
+                        .values
+                        .get("color")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                },
+            );
+        }
+    }
+
+    let mut logins = HashMap::new();
+    for row in tx.all_rows("login").map_err(map_kit_err)? {
+        if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
+            let has_password = row
+                .values
+                .get("password")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
+            logins.insert(
+                id,
+                LoginDisplay {
+                    username: row
+                        .values
+                        .get("username")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    url: row
+                        .values
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    has_password,
+                },
+            );
+        }
+    }
+
+    Ok(AccountRowContext {
+        settings,
+        scales,
+        observations,
+        quotes,
+        owners_map,
+        people,
+        logins,
+    })
+}
+
+fn default_bucket_for_kind(kind: &str) -> Bucket {
+    match kind {
+        "checking" | "savings" | "cash" | "gift_card" | "debit_card" => Bucket::Cash,
+        "credit_card" | "loan" => Bucket::Liability,
+        "retirement" | "education" => Bucket::Retirement,
+        _ => Bucket::Invested,
+    }
+}
+
 fn build_account_row(
     acc: &Row,
-    settings: &BookSettings,
-    scales: &HashMap<String, u32>,
-    observations: &[crate::snapshot::ObservationRecord],
-    quotes: &[crate::snapshot::QuoteRecord],
-    owners_map: &OwnersByAccount,
+    ctx: &AccountRowContext,
     as_of: Date,
 ) -> Result<AccountRow, BookError> {
     let id = acc
@@ -333,6 +441,7 @@ fn build_account_row(
         .and_then(Value::as_str)
         .unwrap_or("USD")
         .to_string();
+    let currency_scale = ctx.scales.get(&currency).copied().unwrap_or(2);
     let bucket_str = acc
         .values
         .get("bucket")
@@ -369,16 +478,33 @@ fn build_account_row(
     let credit_limit = acc.values.get("credit_limit").and_then(Value::as_i64);
     let pending_amount = acc.values.get("pending_amount").and_then(Value::as_i64);
     let annual_fee = acc.values.get("annual_fee").and_then(Value::as_i64);
+    let due_day = acc.values.get("due_day").and_then(Value::as_i64);
+    let statement_close_day = acc.values.get("statement_close_day").and_then(Value::as_i64);
+    let login_id = acc.values.get("login_id").and_then(Value::as_i64);
+    let login_display = login_id.and_then(|lid| ctx.logins.get(&lid));
+    let login_username = login_display.map(|l| l.username.clone());
+    let login_url = login_display.and_then(|l| l.url.clone());
+    let has_login_password = login_display.is_some_and(|l| l.has_password);
+    let notes = acc
+        .values
+        .get("notes")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let has_secret_note = acc
+        .values
+        .get("secret_note")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
 
-    let balance_minor = latest_balance_as_of(observations, id, as_of);
+    let balance_minor = latest_balance_as_of(&ctx.observations, id, as_of);
     let converted_balance_minor = match balance_minor {
         None => None,
         Some(native) => convert_to_reporting(
             native,
             &currency,
-            &settings.reporting_currency,
-            scales,
-            quotes,
+            &ctx.settings.reporting_currency,
+            &ctx.scales,
+            &ctx.quotes,
             as_of,
         )?
         .map(|(converted, _)| converted),
@@ -388,14 +514,25 @@ fn build_account_row(
     let row_staleness = staleness(
         balance_minor.is_some(),
         days_since,
-        settings.fresh_days,
-        settings.aging_days,
+        ctx.settings.fresh_days,
+        ctx.settings.aging_days,
     );
 
-    let owner_ids: Vec<i64> = owners_map
-        .get(&id)
-        .map(|list| list.iter().map(|o| o.person_id).collect())
-        .unwrap_or_default();
+    let owner_entries = ctx.owners_map.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+    let owner_ids: Vec<i64> = owner_entries.iter().map(|o| o.person_id).collect();
+    let owners: Vec<OwnerSummary> = owner_entries
+        .iter()
+        .map(|o| {
+            let p = ctx.people.get(&o.person_id);
+            OwnerSummary {
+                person_id: o.person_id,
+                preferred_name: p.map(|d| d.preferred_name.clone()).unwrap_or_default(),
+                color: p.and_then(|d| d.color.clone()),
+                position: o.position,
+                share_weight: o.share_weight,
+            }
+        })
+        .collect();
     let is_joint = owner_ids.len() > 1;
 
     Ok(AccountRow {
@@ -404,6 +541,7 @@ fn build_account_row(
         kind,
         subtype,
         currency,
+        currency_scale,
         bucket,
         business,
         counts_toward_net_worth,
@@ -418,7 +556,16 @@ fn build_account_row(
         credit_limit,
         pending_amount,
         annual_fee,
+        due_day,
+        statement_close_day,
+        login_id,
+        login_username,
+        login_url,
+        notes,
+        has_secret_note,
+        has_login_password,
         owner_ids,
+        owners,
         is_joint,
     })
 }
@@ -718,19 +865,8 @@ impl Book {
             .ok_or_else(|| BookError::Other("account.version missing".to_string()))?;
 
         if current_version != edit.written_version {
-            let scales = load_currency_scales(&tx)?;
-            let observations = load_observations(&tx)?;
-            let quotes = load_quotes(&tx)?;
-            let owners = load_owners_by_account(&tx)?;
-            let current_row = build_account_row(
-                &acc_row,
-                &settings,
-                &scales,
-                &observations,
-                &quotes,
-                &owners,
-                today,
-            )?;
+            let ctx = load_row_context(&tx)?;
+            let current_row = build_account_row(&acc_row, &ctx, today)?;
             drop(tx);
             return Ok(UndoOutcome::VersionMismatch { current_row });
         }
@@ -767,19 +903,8 @@ impl Book {
             replace_snapshot_in_txn(&mut tx, today, settings.include_entities, false, today, today)?;
         }
 
-        let scales = load_currency_scales(&tx)?;
-        let observations = load_observations(&tx)?;
-        let quotes = load_quotes(&tx)?;
-        let owners = load_owners_by_account(&tx)?;
-        let restored = build_account_row(
-            &updated_acc,
-            &settings,
-            &scales,
-            &observations,
-            &quotes,
-            &owners,
-            today,
-        )?;
+        let ctx = load_row_context(&tx)?;
+        let restored = build_account_row(&updated_acc, &ctx, today)?;
         tx.commit().map_err(map_kit_err)?;
         Ok(UndoOutcome::Undone(restored))
     }
@@ -834,12 +959,10 @@ impl Book {
         let today = self.today()?;
         let as_of = filter.as_of.unwrap_or(today);
         let tx = db.begin().map_err(map_kit_err)?;
-        let settings = load_settings_in_txn(&tx)?;
-        let include_entities = filter.include_entities.unwrap_or(settings.include_entities);
-        let scales = load_currency_scales(&tx)?;
-        let observations = load_observations(&tx)?;
-        let quotes = load_quotes(&tx)?;
-        let owners_map = load_owners_by_account(&tx)?;
+        let ctx = load_row_context(&tx)?;
+        let include_entities = filter
+            .include_entities
+            .unwrap_or(ctx.settings.include_entities);
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
 
         let mut visible_total_minor = 0i64;
@@ -852,15 +975,7 @@ impl Book {
         let mut annual_fee_total_minor = 0i64;
 
         for acc in accounts {
-            let row = build_account_row(
-                &acc,
-                &settings,
-                &scales,
-                &observations,
-                &quotes,
-                &owners_map,
-                as_of,
-            )?;
+            let row = build_account_row(&acc, &ctx, as_of)?;
 
             if let Some(opened_on) = row.opened_on {
                 if opened_on > as_of {
@@ -884,8 +999,8 @@ impl Book {
                     continue;
                 }
             }
-
-            // Unfiltered-by-person household total counts every matching account once.
+            // Unfiltered household total counts every account in this register once
+            // (before person or column filters).
             match row.converted_balance_minor {
                 Some(converted) => {
                     household_total_minor = household_total_minor
@@ -897,7 +1012,14 @@ impl Book {
                 }
             }
 
-            // Apply person filter for visible totals and attributed share.
+            // Apply person and column filters for visible totals and attributed share.
+            if !matches_field_filter(
+                &row,
+                filter.filter_field.as_deref(),
+                filter.filter_value.as_deref(),
+            ) {
+                continue;
+            }
             if let Some(pid) = filter.person_id {
                 if !row.owner_ids.contains(&pid) {
                     continue;
@@ -910,11 +1032,10 @@ impl Book {
                         .checked_add(converted)
                         .ok_or(MoneyError::Overflow)?;
                     if let Some(pid) = filter.person_id {
-                        let owners = owners_map.get(&row.id).expect("filtered owner exists");
+                        let owners = ctx.owners_map.get(&row.id).expect("filtered owner exists");
                         let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
                         let parts = split_joint(converted, &weights)?;
-                        if let Some(idx) = owners.iter().position(|o| o.person_id == pid)
-                        {
+                        if let Some(idx) = owners.iter().position(|o| o.person_id == pid) {
                             person_share_total = person_share_total
                                 .checked_add(parts[idx])
                                 .ok_or(MoneyError::Overflow)?;
@@ -931,9 +1052,9 @@ impl Book {
                     if let Some((converted, _)) = convert_to_reporting(
                         limit,
                         &row.currency,
-                        &settings.reporting_currency,
-                        &scales,
-                        &quotes,
+                        &ctx.settings.reporting_currency,
+                        &ctx.scales,
+                        &ctx.quotes,
                         as_of,
                     )? {
                         credit_limit_total_minor = credit_limit_total_minor
@@ -945,9 +1066,9 @@ impl Book {
                     if let Some((converted, _)) = convert_to_reporting(
                         pending,
                         &row.currency,
-                        &settings.reporting_currency,
-                        &scales,
-                        &quotes,
+                        &ctx.settings.reporting_currency,
+                        &ctx.scales,
+                        &ctx.quotes,
                         as_of,
                     )? {
                         pending_total_minor = pending_total_minor
@@ -959,9 +1080,9 @@ impl Book {
                     if let Some((converted, _)) = convert_to_reporting(
                         fee,
                         &row.currency,
-                        &settings.reporting_currency,
-                        &scales,
-                        &quotes,
+                        &ctx.settings.reporting_currency,
+                        &ctx.scales,
+                        &ctx.quotes,
                         as_of,
                     )? {
                         annual_fee_total_minor = annual_fee_total_minor
@@ -989,24 +1110,12 @@ impl Book {
     pub fn needs_review(&self, today: Date) -> Result<Vec<AccountRow>, BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let tx = db.begin().map_err(map_kit_err)?;
-        let settings = load_settings_in_txn(&tx)?;
-        let scales = load_currency_scales(&tx)?;
-        let observations = load_observations(&tx)?;
-        let quotes = load_quotes(&tx)?;
-        let owners_map = load_owners_by_account(&tx)?;
+        let ctx = load_row_context(&tx)?;
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
 
         let mut rows = Vec::new();
         for acc in accounts {
-            let row = build_account_row(
-                &acc,
-                &settings,
-                &scales,
-                &observations,
-                &quotes,
-                &owners_map,
-                today,
-            )?;
+            let row = build_account_row(&acc, &ctx, today)?;
             if let Some(opened_on) = row.opened_on {
                 if opened_on > today {
                     continue;
@@ -1015,12 +1124,448 @@ impl Book {
             if row.closed_on.is_some_and(|closed| closed <= today) {
                 continue;
             }
-            if matches!(row.staleness, crate::Staleness::Stale | crate::Staleness::Unknown) {
+            if matches!(
+                row.staleness,
+                crate::Staleness::Stale | crate::Staleness::Unknown
+            ) {
                 rows.push(row);
             }
         }
         rows.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
         Ok(rows)
+    }
+
+    /// Returns book-level settings from `book_settings` plus the reporting currency scale.
+    pub fn settings(&self) -> Result<BookSettingsSummary, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let settings = load_settings_in_txn(&tx)?;
+        let scales = load_currency_scales(&tx)?;
+        let reporting_scale = scales
+            .get(&settings.reporting_currency)
+            .copied()
+            .unwrap_or(2);
+        Ok(BookSettingsSummary {
+            reporting_currency: settings.reporting_currency,
+            reporting_scale,
+            time_zone: settings.time_zone,
+            fresh_days: settings.fresh_days,
+            aging_days: settings.aging_days,
+            idle_minutes: settings.idle_minutes,
+            include_entities: settings.include_entities,
+        })
+    }
+
+    /// Returns the decimal scale for `currency_code` from the `currency` table.
+    pub fn currency_scale(&self, currency_code: &str) -> Result<u32, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let scales = load_currency_scales(&tx)?;
+        scales
+            .get(currency_code)
+            .copied()
+            .ok_or_else(|| BookError::Other(format!("unknown currency: {currency_code}")))
+    }
+
+    /// Lists all non-secret person rows sorted by preferred name, then id.
+    pub fn list_people(&self) -> Result<Vec<PersonRecord>, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let mut people: Vec<PersonRecord> = tx
+            .all_rows("person")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .map(|row| PersonRecord {
+                id: row.values.get("id").and_then(Value::as_i64).unwrap_or(0),
+                legal_name: row
+                    .values
+                    .get("legal_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                preferred_name: row
+                    .values
+                    .get("preferred_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                kind: row
+                    .values
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("adult")
+                    .to_string(),
+                color: row
+                    .values
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                relationship: row
+                    .values
+                    .get("relationship")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                archived: row
+                    .values
+                    .get("archived")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            })
+            .collect();
+        people.sort_by(|a, b| {
+            (a.preferred_name.to_lowercase(), a.id).cmp(&(b.preferred_name.to_lowercase(), b.id))
+        });
+        Ok(people)
+    }
+
+    /// Inserts a new person row and returns its non-secret summary.
+    pub fn create_person(&mut self, req: NewPerson) -> Result<PersonRecord, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        if req.legal_name.trim().is_empty() || req.preferred_name.trim().is_empty() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let mut row = Map::new();
+        row.insert(
+            "legal_name".to_string(),
+            Value::from(req.legal_name.trim().to_string()),
+        );
+        row.insert(
+            "preferred_name".to_string(),
+            Value::from(req.preferred_name.trim().to_string()),
+        );
+        row.insert("kind".to_string(), Value::from(req.kind.clone()));
+        row.insert(
+            "color".to_string(),
+            req.color
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        row.insert(
+            "relationship".to_string(),
+            req.relationship
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        row.insert("archived".to_string(), Value::from(false));
+
+        let inserted = tx.insert("person", row).map_err(map_kit_err)?;
+        let id = inserted
+            .values
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| BookError::Other("person.id missing".to_string()))?;
+        tx.commit().map_err(map_kit_err)?;
+
+        Ok(PersonRecord {
+            id,
+            legal_name: req.legal_name.trim().to_string(),
+            preferred_name: req.preferred_name.trim().to_string(),
+            kind: req.kind,
+            color: req
+                .color
+                .map(|c| c.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            relationship: req
+                .relationship
+                .map(|r| r.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            archived: false,
+        })
+    }
+
+    /// Reads a single account row by id as of `as_of`.
+    pub fn get_account_row(&self, account_id: i64, as_of: Date) -> Result<AccountRow, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let ctx = load_row_context(&tx)?;
+        let acc = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+        build_account_row(&acc, &ctx, as_of)
+    }
+
+    /// Lists non-secret account rows matching `filter`, sorted by `filter.sort_by` with name
+    /// tie-break (`SPEC.md` section 6). Secret columns are rejected.
+    pub fn list_accounts(&self, filter: RegisterFilter) -> Result<Vec<AccountRow>, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        filter.validate("account")?;
+        let today = self.today()?;
+        let as_of = filter.as_of.unwrap_or(today);
+        let tx = db.begin().map_err(map_kit_err)?;
+        let ctx = load_row_context(&tx)?;
+        let include_entities = filter
+            .include_entities
+            .unwrap_or(ctx.settings.include_entities);
+        let accounts = tx.all_rows("account").map_err(map_kit_err)?;
+
+        let mut rows = Vec::new();
+        for acc in accounts {
+            let row = build_account_row(&acc, &ctx, as_of)?;
+            if let Some(opened_on) = row.opened_on {
+                if opened_on > as_of {
+                    continue;
+                }
+            }
+            let is_closed = row.closed_on.is_some_and(|closed| closed <= as_of);
+            if is_closed && !filter.include_closed {
+                continue;
+            }
+            if row.business && !include_entities {
+                continue;
+            }
+            if let Some(ref kinds) = filter.kinds {
+                if !kinds.iter().any(|k| k == &row.kind) {
+                    continue;
+                }
+            }
+            if let Some(bucket) = filter.bucket {
+                if row.bucket != bucket {
+                    continue;
+                }
+            }
+            if let Some(pid) = filter.person_id {
+                if !row.owner_ids.contains(&pid) {
+                    continue;
+                }
+            }
+            if !matches_field_filter(
+                &row,
+                filter.filter_field.as_deref(),
+                filter.filter_value.as_deref(),
+            ) {
+                continue;
+            }
+            rows.push(row);
+        }
+
+        let sort_col = filter.sort_by.as_deref().unwrap_or("name");
+        let desc = filter.sort_dir == SortDirection::Desc;
+        rows.sort_by(|a, b| {
+            let ord = compare_account_rows(a, b, sort_col);
+            let directed = if desc { ord.reverse() } else { ord };
+            directed
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        Ok(rows)
+    }
+
+    /// Creates a new account/card row with owners and optional login credentials/URL.
+    pub fn create_account(&mut self, req: NewAccount) -> Result<AccountRow, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        if req.name.trim().is_empty() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        let today = self.today()?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+
+        // Collect unique owner list with primary at position 0.
+        let mut owner_ids = vec![req.primary_owner_id];
+        for id in req.additional_owner_ids {
+            if !owner_ids.contains(&id) {
+                owner_ids.push(id);
+            }
+        }
+
+        // Verify all owners exist and check whether any owner is an entity.
+        let mut any_entity_owner = false;
+        for &pid in &owner_ids {
+            let person = tx
+                .get_by_pk("person", &Value::from(pid))
+                .map_err(map_kit_err)?
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            if person.values.get("kind").and_then(Value::as_str) == Some("entity") {
+                any_entity_owner = true;
+            }
+        }
+
+        let business = req.business.unwrap_or(any_entity_owner);
+        let bucket = if is_debt_kind(&req.kind) {
+            Bucket::Liability
+        } else {
+            req.bucket
+                .unwrap_or_else(|| default_bucket_for_kind(&req.kind))
+        };
+
+        // Optional login creation when URL or username is supplied.
+        let login_url = req
+            .login_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let login_username = req
+            .login_username
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        let (institution_id, login_id) = if login_url.is_some() || login_username.is_some() {
+            let mut inst_row = Map::new();
+            inst_row.insert("name".to_string(), Value::from(req.name.trim().to_string()));
+            let inst = tx.insert("institution", inst_row).map_err(map_kit_err)?;
+            let inst_id = inst
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("institution.id missing".to_string()))?;
+
+            let mut login_row = Map::new();
+            login_row.insert("institution_id".to_string(), Value::from(inst_id));
+            login_row.insert("person_id".to_string(), Value::from(req.primary_owner_id));
+            login_row.insert(
+                "username".to_string(),
+                Value::from(login_username.unwrap_or_default()),
+            );
+            login_row.insert("password".to_string(), Value::Null);
+            login_row.insert(
+                "url".to_string(),
+                login_url.map_or(Value::Null, Value::from),
+            );
+            login_row.insert("last4".to_string(), Value::Null);
+            let login = tx.insert("login", login_row).map_err(map_kit_err)?;
+            let lid = login
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("login.id missing".to_string()))?;
+            (Some(inst_id), Some(lid))
+        } else {
+            (None, None)
+        };
+
+        let mut acc_row = Map::new();
+        acc_row.insert("name".to_string(), Value::from(req.name.trim().to_string()));
+        acc_row.insert("kind".to_string(), Value::from(req.kind.clone()));
+        acc_row.insert(
+            "subtype".to_string(),
+            req.subtype
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        acc_row.insert(
+            "institution_id".to_string(),
+            institution_id.map_or(Value::Null, Value::from),
+        );
+        acc_row.insert(
+            "login_id".to_string(),
+            login_id.map_or(Value::Null, Value::from),
+        );
+        acc_row.insert("currency".to_string(), Value::from(req.currency.clone()));
+        acc_row.insert("opened_on".to_string(), Value::from(today.to_string()));
+        acc_row.insert("closed_on".to_string(), Value::Null);
+        acc_row.insert("last_checked".to_string(), Value::Null);
+        acc_row.insert("counts_toward_net_worth".to_string(), Value::from(true));
+        acc_row.insert("bucket".to_string(), Value::from(bucket.as_str()));
+        acc_row.insert("business".to_string(), Value::from(business));
+        acc_row.insert(
+            "notes".to_string(),
+            req.notes
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        acc_row.insert(
+            "secret_note".to_string(),
+            req.secret_note
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        acc_row.insert("version".to_string(), Value::from(1));
+        acc_row.insert(
+            "last4".to_string(),
+            req.last4
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        acc_row.insert(
+            "due_day".to_string(),
+            req.due_day.map_or(Value::Null, Value::from),
+        );
+        acc_row.insert(
+            "statement_close_day".to_string(),
+            req.statement_close_day.map_or(Value::Null, Value::from),
+        );
+        acc_row.insert(
+            "credit_limit".to_string(),
+            req.credit_limit.map_or(Value::Null, Value::from),
+        );
+        acc_row.insert("pending_amount".to_string(), Value::Null);
+        acc_row.insert(
+            "annual_fee".to_string(),
+            req.annual_fee.map_or(Value::Null, Value::from),
+        );
+        acc_row.insert("autopay_kind".to_string(), Value::Null);
+        acc_row.insert("pay_from_account_id".to_string(), Value::Null);
+
+        let inserted = tx.insert("account", acc_row).map_err(map_kit_err)?;
+        let acc_id = inserted
+            .values
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
+
+        for (pos, pid) in owner_ids.into_iter().enumerate() {
+            let mut owner_row = Map::new();
+            owner_row.insert("account_id".to_string(), Value::from(acc_id));
+            owner_row.insert("person_id".to_string(), Value::from(pid));
+            owner_row.insert("position".to_string(), Value::from(pos as i64));
+            owner_row.insert("share_weight".to_string(), Value::from(1));
+            tx.insert("account_owner", owner_row).map_err(map_kit_err)?;
+        }
+
+        let ctx = load_row_context(&tx)?;
+        let row = build_account_row(&inserted, &ctx, today)?;
+        tx.commit().map_err(map_kit_err)?;
+        Ok(row)
+    }
+
+    /// Explicitly reveals a single secret field on demand (`SPEC.md` sections 3 and 17).
+    ///
+    /// Allowed targets: `("account", id, "secret_note")`, `("login", id, "password")`,
+    /// `("login_secret", id, "secret")`, `("person", id, "dob" | "tax_id")`.
+    pub fn reveal_secret(
+        &self,
+        entity: &str,
+        id: i64,
+        field: &str,
+    ) -> Result<Option<String>, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let allowed = matches!(
+            (entity, field),
+            ("account", "secret_note")
+                | ("login", "password")
+                | ("login_secret", "secret")
+                | ("person", "dob")
+                | ("person", "tax_id")
+        );
+        if !allowed {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+
+        let tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk(entity, &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("{entity} {id} not found")))?;
+        Ok(row
+            .values
+            .get(field)
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned))
     }
 
     /// Searches non-secret text fields (names, institution names, ordinary notes, and `last4`).
@@ -1295,6 +1840,76 @@ fn replay_from_row(row: &Row) -> Result<SaveOutcome, BookError> {
         SaveOutcome::Confirmed => SaveOutcome::Confirmed,
         SaveOutcome::Conflict { current_version } => SaveOutcome::Conflict { current_version },
     })
+}
+
+fn matches_field_filter(row: &AccountRow, field: Option<&str>, value: Option<&str>) -> bool {
+    let (Some(field), Some(raw_val)) = (field, value) else {
+        return true;
+    };
+    let needle = raw_val.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    match field {
+        "name" => row.name.to_lowercase().contains(&needle),
+        "kind" => row.kind.to_lowercase().contains(&needle),
+        "subtype" => row
+            .subtype
+            .as_deref()
+            .is_some_and(|s| s.to_lowercase().contains(&needle)),
+        "currency" => row.currency.to_lowercase().contains(&needle),
+        "bucket" => row.bucket.as_str().contains(&needle),
+        "notes" => row
+            .notes
+            .as_deref()
+            .is_some_and(|s| s.to_lowercase().contains(&needle)),
+        "last4" => row
+            .last4
+            .as_deref()
+            .is_some_and(|s| s.to_lowercase().contains(&needle)),
+        "business" => row.business.to_string() == needle,
+        "counts_toward_net_worth" => row.counts_toward_net_worth.to_string() == needle,
+        "id" => row.id.to_string() == needle,
+        _ => true,
+    }
+}
+
+fn compare_account_rows(a: &AccountRow, b: &AccountRow, sort_col: &str) -> std::cmp::Ordering {
+    match sort_col {
+        "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        "kind" => a.kind.cmp(&b.kind),
+        "subtype" => a.subtype.cmp(&b.subtype),
+        "currency" => a.currency.cmp(&b.currency),
+        "bucket" => a.bucket.as_str().cmp(b.bucket.as_str()),
+        "balance" => a.converted_balance_minor.cmp(&b.converted_balance_minor),
+        "staleness" => staleness_rank(a.staleness).cmp(&staleness_rank(b.staleness)),
+        "utilization" => a
+            .utilization()
+            .unwrap_or(-1.0)
+            .total_cmp(&b.utilization().unwrap_or(-1.0)),
+        "last_checked" => a.last_checked.cmp(&b.last_checked),
+        "opened_on" => a.opened_on.cmp(&b.opened_on),
+        "closed_on" => a.closed_on.cmp(&b.closed_on),
+        "credit_limit" => a.credit_limit.cmp(&b.credit_limit),
+        "pending_amount" => a.pending_amount.cmp(&b.pending_amount),
+        "annual_fee" => a.annual_fee.cmp(&b.annual_fee),
+        "due_day" => a.due_day.cmp(&b.due_day),
+        "statement_close_day" => a.statement_close_day.cmp(&b.statement_close_day),
+        "last4" => a.last4.cmp(&b.last4),
+        "version" => a.version.cmp(&b.version),
+        "business" => a.business.cmp(&b.business),
+        "id" => a.id.cmp(&b.id),
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    }
+}
+
+fn staleness_rank(s: crate::Staleness) -> u8 {
+    match s {
+        crate::Staleness::Unknown => 0,
+        crate::Staleness::Stale => 1,
+        crate::Staleness::Aging => 2,
+        crate::Staleness::Fresh => 3,
+    }
 }
 
 fn load_time_zone(db: &Database) -> Option<String> {

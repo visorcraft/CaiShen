@@ -2,6 +2,7 @@
 members = [
     "crates/caishen-core",
     "crates/caishen-remote",
+    "apps/desktop",
     "apps/mobile",
 ]
 resolver = "2"

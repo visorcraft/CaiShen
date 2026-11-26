@@ -1,0 +1,300 @@
+export const THEME_IDS = [
+  "system",
+  "light",
+  "dark",
+  "oled-black",
+  "gentle-gecko",
+  "black-knight",
+  "diamond",
+  "dreams",
+  "paranoid",
+  "red-velvet",
+  "subspace",
+  "tiefling",
+  "vibes",
+] as const;
+
+export type ThemeId = (typeof THEME_IDS)[number];
+
+export type DensityMode = "compact" | "normal" | "spacious";
+
+export interface ThemeDefinition {
+  /** Canonical CSS `data-theme` key and settings value. */
+  readonly id: ThemeId;
+  /** Numeric u8 ID matching Grexa's `ThemePreference` enum. */
+  readonly grexaId: number;
+  /** Fluent message ID for the localized display label. */
+  readonly labelKey: `theme-${ThemeId}`;
+  /** Whether the theme is dark, light, or dynamically follows OS color-scheme. */
+  readonly mode: "system" | "light" | "dark";
+  /** Exact Grexa hex stops for swatches and programmatic inspection. */
+  readonly swatch: {
+    readonly surface0: string;
+    readonly surfaceSidebar: string;
+    readonly surface1: string;
+    readonly surface2: string;
+    readonly textPrimary: string;
+    readonly accent: string;
+    readonly onAccent: string;
+  };
+}
+
+/**
+ * All 13 Grexa themes in Grexa's exact dropdown selector order
+ * (`OLED Black` directly after `Dark`).
+ */
+export const GREXA_THEMES: readonly ThemeDefinition[] = [
+  {
+    id: "system",
+    grexaId: 0,
+    labelKey: "theme-system",
+    mode: "system",
+    swatch: {
+      surface0: "#1A1A1A",
+      surfaceSidebar: "#141414",
+      surface1: "#282828",
+      surface2: "#343434",
+      textPrimary: "#FFFFFF",
+      accent: "#2D7FF9",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "light",
+    grexaId: 1,
+    labelKey: "theme-light",
+    mode: "light",
+    swatch: {
+      surface0: "#F5F5F5",
+      surfaceSidebar: "#E9EBEE",
+      surface1: "#EBEBEB",
+      surface2: "#E4E4E4",
+      textPrimary: "#1A1A1A",
+      accent: "#2D7FF9",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "dark",
+    grexaId: 2,
+    labelKey: "theme-dark",
+    mode: "dark",
+    swatch: {
+      surface0: "#181818",
+      surfaceSidebar: "#131313",
+      surface1: "#282828",
+      surface2: "#343434",
+      textPrimary: "#F5F5F5",
+      accent: "#2D7FF9",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "oled-black",
+    grexaId: 12,
+    labelKey: "theme-oled-black",
+    mode: "dark",
+    swatch: {
+      surface0: "#000000",
+      surfaceSidebar: "#050505",
+      surface1: "#050505",
+      surface2: "#111111",
+      textPrimary: "#F5F5F5",
+      accent: "#2D7FF9",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "gentle-gecko",
+    grexaId: 3,
+    labelKey: "theme-gentle-gecko",
+    mode: "dark",
+    swatch: {
+      surface0: "#000000",
+      surfaceSidebar: "#003322",
+      surface1: "#003322",
+      surface2: "#00593D",
+      textPrimary: "#FFFFFF",
+      accent: "#00B86B",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "black-knight",
+    grexaId: 4,
+    labelKey: "theme-black-knight",
+    mode: "dark",
+    swatch: {
+      surface0: "#000000",
+      surfaceSidebar: "#003366",
+      surface1: "#003366",
+      surface2: "#00478F",
+      textPrimary: "#FFFFFF",
+      accent: "#0078D4",
+      onAccent: "#FFFFFF",
+    },
+  },
+  {
+    id: "diamond",
+    grexaId: 5,
+    labelKey: "theme-diamond",
+    mode: "dark",
+    swatch: {
+      surface0: "#2D5B67",
+      surfaceSidebar: "#4F7F8C",
+      surface1: "#4F7F8C",
+      surface2: "#7CA2B1",
+      textPrimary: "#B9DAE9",
+      accent: "#A5C5D5",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "dreams",
+    grexaId: 6,
+    labelKey: "theme-dreams",
+    mode: "dark",
+    swatch: {
+      surface0: "#210B4B",
+      surfaceSidebar: "#3F1C6D",
+      surface1: "#3F1C6D",
+      surface2: "#6A2A98",
+      textPrimary: "#FF3D94",
+      accent: "#B5307E",
+      onAccent: "#FFFFFF",
+    },
+  },
+  {
+    id: "paranoid",
+    grexaId: 7,
+    labelKey: "theme-paranoid",
+    mode: "dark",
+    swatch: {
+      surface0: "#1D1D4E",
+      surfaceSidebar: "#3F3F88",
+      surface1: "#3F3F88",
+      surface2: "#5F5FBF",
+      textPrimary: "#D2D2F4",
+      accent: "#9A9AE0",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "red-velvet",
+    grexaId: 8,
+    labelKey: "theme-red-velvet",
+    mode: "dark",
+    swatch: {
+      surface0: "#1A0F0F",
+      surfaceSidebar: "#3C1414",
+      surface1: "#3C1414",
+      surface2: "#8B2323",
+      textPrimary: "#FFDCDC",
+      accent: "#DC3C3C",
+      onAccent: "#000000",
+    },
+  },
+  {
+    id: "subspace",
+    grexaId: 9,
+    labelKey: "theme-subspace",
+    mode: "dark",
+    swatch: {
+      surface0: "#2E1A47",
+      surfaceSidebar: "#4A2A6A",
+      surface1: "#4A2A6A",
+      surface2: "#794B8B",
+      textPrimary: "#E2C7E6",
+      accent: "#B77BB4",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "tiefling",
+    grexaId: 10,
+    labelKey: "theme-tiefling",
+    mode: "dark",
+    swatch: {
+      surface0: "#3A0A4D",
+      surfaceSidebar: "#711D9A",
+      surface1: "#711D9A",
+      surface2: "#A42DB4",
+      textPrimary: "#F9C54E",
+      accent: "#FF5C8A",
+      onAccent: "#0B0B14",
+    },
+  },
+  {
+    id: "vibes",
+    grexaId: 11,
+    labelKey: "theme-vibes",
+    mode: "dark",
+    swatch: {
+      surface0: "#0F0F1E",
+      surfaceSidebar: "#1E1E3C",
+      surface1: "#1E1E3C",
+      surface2: "#CC00FF",
+      textPrimary: "#00FFCC",
+      accent: "#FFCC00",
+      onAccent: "#0B0B14",
+    },
+  },
+] as const;
+
+export const DENSITY_ROW_HEIGHTS: Record<DensityMode, number> = {
+  compact: 30,
+  normal: 44,
+  spacious: 60,
+};
+
+/** Curated owner-accent swatch palette tested for visibility on light and dark themes. */
+export const OWNER_COLOR_SWATCHES: readonly string[] = [
+  "#2D7FF9",
+  "#00A878",
+  "#E07A2F",
+  "#A855F7",
+  "#E11D48",
+  "#0EA5E9",
+  "#CA8A04",
+  "#14B8A6",
+] as const;
+
+export function isThemeId(value: string): value is ThemeId {
+  return (THEME_IDS as readonly string[]).includes(value);
+}
+
+export function normalizeThemeId(value: string | undefined | null): ThemeId {
+  if (value && isThemeId(value)) {
+    return value;
+  }
+  return "system";
+}
+
+export function normalizeDensity(value: string | undefined | null): DensityMode {
+  if (value === "compact" || value === "normal" || value === "spacious") {
+    return value;
+  }
+  return "normal";
+}
+
+export interface VisualPreferences {
+  theme: ThemeId;
+  highContrast: boolean;
+  reducedMotion: boolean;
+  density: DensityMode;
+}
+
+/**
+ * Applies theme, contrast, motion, and density attributes directly onto
+ * `document.documentElement` for live zero-restart switching.
+ */
+export function applyVisualPreferences(prefs: VisualPreferences): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const root = document.documentElement;
+  root.dataset.theme = normalizeThemeId(prefs.theme);
+  root.dataset.contrast = prefs.highContrast ? "high" : "normal";
+  root.dataset.motion = prefs.reducedMotion ? "reduced" : "normal";
+  root.dataset.density = normalizeDensity(prefs.density);
+}

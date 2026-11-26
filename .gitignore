@@ -1,4 +1,7 @@
 /target
+ui/node_modules/
+ui/dist/
+apps/desktop/gen/
 **/*.rs.bk
 *.swp
 *.swo
