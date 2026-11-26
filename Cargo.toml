@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/caishen-core",
+    "crates/caishen-remote",
+    "apps/mobile",
 ]
 resolver = "2"
 

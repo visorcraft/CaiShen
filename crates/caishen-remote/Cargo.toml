@@ -1,0 +1,11 @@
+[package]
+name = "caishen-remote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "HTTPS client for remote Cai Shen desktop and mobile sessions."
+
+[dependencies]
+caishen-core = { path = "../caishen-core", default-features = false }
+serde = { version = "1", features = ["derive"] }

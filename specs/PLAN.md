@@ -558,19 +558,19 @@ git commit -m "feat: lock the book and keep secrets out of search"
 - Consumes: `specs/proof/encryption.md` listing pass results for Linux, macOS, and Windows, and `Book::save_balance` from Task 4
 - Produces: the ADR, plus a stub `crates/caishen-remote` and a stub `apps/mobile` package. Tasks 7 and 12 refuse to start without the ADR.
 
-- [ ] **Step 1: Create the remote stub, then build a window for each candidate**
+- [x] **Step 1: Create the remote stub, then build a window for each candidate**
 
 Stop if `specs/proof/encryption.md` lacks any of the three hosts. Create `crates/caishen-remote` with `connect` and `save_balance` returning an error. It depends on `caishen-core` with `default-features = false` and without `engine`. Create an `apps/mobile` package that depends on `caishen-remote` and does not enable `engine`. Each spike then shows one editable balance cell bound to `Book::save_balance` on desktop, and a URL-plus-token form on the phone target.
 
-- [ ] **Step 2: Run the checklist in Decisions**
+- [x] **Step 2: Run the checklist in Decisions**
 
 Record the `cargo tree` output for both phone targets in the ADR. A non-empty engine edge fails that candidate.
 
-- [ ] **Step 3: Write the ADR**
+- [x] **Step 3: Write the ADR**
 
 The ADR states the chosen shell, the rejected shell, and the checklist output. It does not restyle the spec.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add specs/adr/0001-ui-shell.md
