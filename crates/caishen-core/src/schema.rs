@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -3020,6 +3020,38 @@ mod engine_schema {
         }
     }
 
+    fn import_report_table() -> Table {
+        Table {
+            id: 68,
+            name: "import_report".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "import_report_id"),
+                col(2, "source_file_name", ColumnType::Text),
+                col(3, "imported_at", ColumnType::Int64),
+                col(4, "rows_imported", ColumnType::Int64),
+                col(5, "rows_skipped", ColumnType::Int64),
+                with_default(
+                    col(6, "unallocated_json", ColumnType::Text),
+                    Value::from("[]"),
+                ),
+                with_default(col(7, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("import_report_source_nonempty", "source_file_name != ''"),
+                check("import_report_time_nonneg", "imported_at >= 0"),
+                check(
+                    "import_report_counts_nonneg",
+                    "rows_imported >= 0 AND rows_skipped >= 0",
+                ),
+                check("import_report_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -3090,6 +3122,7 @@ mod engine_schema {
             custom_column_value_table(),
             attachment_meta_table(),
             attachment_blob_table(),
+            import_report_table(),
         ])
         .expect("valid book schema")
     }
@@ -3116,6 +3149,7 @@ mod engine_schema {
     /// - Version 12: Task 8 Commit 11 identity documents and credit scores tables.
     /// - Version 13: Task 8 Commit 12 agenda lead-time and notification settings table.
     /// - Version 14: Task 8 Commit 13 custom columns and separated attachment metadata/blob tables.
+    /// - Version 15: Task 10 workbook import report table.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3261,6 +3295,11 @@ mod engine_schema {
                     create_op("attachment_meta"),
                     create_op("attachment_blob"),
                 ],
+            },
+            Migration {
+                version: 15,
+                name: "import_reports".to_string(),
+                ops: vec![create_op("import_report")],
             },
         ]
     }

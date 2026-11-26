@@ -714,7 +714,7 @@ impl Book {
 
 `commit_import` opens one Kit transaction and calls the same inner writes `save_balance` uses. Those writes do not commit on their own. One commit covers the import.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - An unclassified row blocks `commit_import`. Nothing is written.
 - A suggestion is not written until the plan marks the row mapped.
@@ -724,12 +724,12 @@ impl Book {
 - Score text lands in `secret_note`. An obvious FICO pattern also inserts a credit score. A PIN-shaped token does not become a PIN.
 - Blank balances stay unknown. Net-worth rows become imported snapshots with `unallocated` holding the difference. Card points become one loyalty program per card. Fill colors are ignored. Disagreeing login secrets stay as two logins or one, according to the plan the user confirmed. A foreign-currency bank row is a cash account. Unclassified rows are not written as `other_asset`.
 
-- [ ] **Step 2: Implement and run**
+- [x] **Step 2: Implement and run**
 
 Run: `cargo test -p caishen-core --test import`
 Expected: PASS.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add crates/caishen-core

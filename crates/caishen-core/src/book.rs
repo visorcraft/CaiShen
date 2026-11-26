@@ -580,6 +580,7 @@ pub struct Book {
     today_override: Option<Date>,
     fail_after_observation_insert: bool,
     pub(crate) fail_after_loyalty_transfer_debit: bool,
+    pub(crate) fail_last_import_insert: bool,
     pub(crate) attachment_blob_reads: std::sync::atomic::AtomicUsize,
     pub(crate) backup_gate: std::sync::Arc<crate::backup::BackupGate>,
     pub(crate) in_flight_write_hook:
@@ -622,6 +623,7 @@ impl Book {
             today_override: None,
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
+            fail_last_import_insert: false,
             attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
             backup_gate: std::sync::Arc::new(crate::backup::BackupGate::new()),
             in_flight_write_hook: std::sync::Mutex::new(None),
@@ -644,6 +646,7 @@ impl Book {
             today_override: None,
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
+            fail_last_import_insert: false,
             attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
             backup_gate: std::sync::Arc::new(crate::backup::BackupGate::new()),
             in_flight_write_hook: std::sync::Mutex::new(None),
@@ -678,6 +681,12 @@ impl Book {
     /// before committing so callers can verify transfer atomicity (`PLAN.md` Commit 10).
     pub fn set_fail_after_loyalty_transfer_debit(&mut self, fail: bool) {
         self.fail_after_loyalty_transfer_debit = fail;
+    }
+
+    /// Test-only failure hook: aborts `commit_import` right after the final insert inside the
+    /// single import transaction so callers can verify rollback atomicity (`PLAN.md` Task 10).
+    pub fn set_fail_last_import_insert(&mut self, fail: bool) {
+        self.fail_last_import_insert = fail;
     }
 
     /// Returns the book's current civil date in its configured time zone (or test override).
@@ -1937,6 +1946,7 @@ impl Book {
             drop(db);
         }
         self.fail_after_observation_insert = false;
+        self.fail_last_import_insert = false;
         *self
             .in_flight_write_hook
             .lock()

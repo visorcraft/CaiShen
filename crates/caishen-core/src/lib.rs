@@ -15,6 +15,7 @@ pub mod budget;
 pub mod contributions;
 pub mod custom;
 pub mod identity;
+pub mod import;
 pub mod loyalty;
 pub mod money;
 pub mod passphrase;
@@ -71,6 +72,13 @@ pub use custom::{
 pub use identity::{
     CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument, UpdateCreditScore,
     UpdateIdentityDocument,
+};
+pub use import::{
+    parse_obvious_credit_score, ImportBudgetPayload, ImportCardPayload, ImportCashPayload,
+    ImportInvestmentPayload, ImportPinnedLinkPayload, ImportPlan, ImportPolicyPayload,
+    ImportReport, ImportRetirementPayload, ImportRow, ImportRowPayload, ImportRowState,
+    ImportSnapshotPayload, ImportTaxPaymentPayload, LoginConflictResolution,
+    SnapshotUnallocatedReport,
 };
 pub use loyalty::{
     LinkedAccountSummary, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit,
@@ -457,6 +465,10 @@ pub enum BookError {
     InvalidConstraint(ConstraintKind),
     Migration(String),
     Money(MoneyError),
+    ImportBlockedUnclassified,
+    ImportBlockedConflict,
+    ImportAlreadyPopulated,
+    ImportParse(String),
     Other(String),
 }
 
@@ -478,6 +490,16 @@ impl fmt::Display for BookError {
             BookError::InvalidConstraint(kind) => write!(f, "constraint violation: {kind:?}"),
             BookError::Migration(detail) => write!(f, "migration error: {detail}"),
             BookError::Money(err) => write!(f, "{err}"),
+            BookError::ImportBlockedUnclassified => {
+                write!(f, "import blocked: unclassified rows must be assigned or dropped")
+            }
+            BookError::ImportBlockedConflict => {
+                write!(f, "import blocked: login secret conflicts must be resolved")
+            }
+            BookError::ImportAlreadyPopulated => {
+                write!(f, "import refused: book already contains committed data")
+            }
+            BookError::ImportParse(detail) => write!(f, "import parse error: {detail}"),
             BookError::Other(detail) => write!(f, "{detail}"),
         }
     }

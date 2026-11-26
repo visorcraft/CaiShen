@@ -74,6 +74,12 @@ pub fn map_book_error(err: BookError) -> IpcError {
         }
         BookError::Money(MoneyError::Overflow) => IpcError::new("money_overflow"),
         BookError::Money(MoneyError::BadRatio) => IpcError::new("bad_ratio"),
+        BookError::ImportBlockedUnclassified => IpcError::new("import_blocked_unclassified"),
+        BookError::ImportBlockedConflict => IpcError::new("import_blocked_conflict"),
+        BookError::ImportAlreadyPopulated => IpcError::new("import_already_populated"),
+        BookError::ImportParse(detail) => {
+            IpcError::with_details("import_parse", json!({ "detail": detail }))
+        }
         BookError::Other(detail) => {
             if detail.contains("not found") {
                 IpcError::with_details("not_found", json!({ "detail": detail }))
