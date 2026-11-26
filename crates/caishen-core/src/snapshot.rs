@@ -807,6 +807,93 @@ mod engine_snapshot {
             }
         }
 
+        // Insurance policy cash values count ONLY when enabled and a value observation exists;
+        // death benefit NEVER counts (`SPEC.md` section 11).
+        if let Ok(policies) = tx.all_rows("policy") {
+            let cash_obs =
+                crate::policies::load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
+            for pol in policies {
+                let pol_id = pol
+                    .values
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| BookError::Other("policy.id missing".to_string()))?;
+                let counts = pol
+                    .values
+                    .get("cash_value_counts_toward_net_worth")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let business = pol
+                    .values
+                    .get("business")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !counts || (business && !include_entities) {
+                    continue;
+                }
+                let (val_opt, _) =
+                    crate::policies::latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
+                if let Some(val) = val_opt {
+                    let bucket_str = pol
+                        .values
+                        .get("cash_value_bucket")
+                        .and_then(Value::as_str)
+                        .unwrap_or("retirement");
+                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                        BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
+                    })?;
+                    let signed = signed_bucket_contribution(bucket, val)?;
+                    let entry = bucket_totals
+                        .entry(bucket.as_str().to_string())
+                        .or_insert(0);
+                    *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                }
+            }
+        }
+
+        // Vehicle values count ONLY when explicitly enabled (`SPEC.md` section 12).
+        if let Ok(vehicles) = tx.all_rows("vehicle") {
+            let veh_obs =
+                crate::policies::load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
+            for veh in vehicles {
+                let veh_id = veh
+                    .values
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| BookError::Other("vehicle.id missing".to_string()))?;
+                let counts = veh
+                    .values
+                    .get("counts_toward_net_worth")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let business = veh
+                    .values
+                    .get("business")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !counts || (business && !include_entities) {
+                    continue;
+                }
+                let (val_opt, _) =
+                    crate::policies::latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
+                if let Some(val) = val_opt {
+                    let bucket_str = veh
+                        .values
+                        .get("bucket")
+                        .and_then(Value::as_str)
+                        .unwrap_or("other_asset");
+                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                        BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
+                    })?;
+                    let signed = signed_bucket_contribution(bucket, val)?;
+                    let entry = bucket_totals
+                        .entry(bucket.as_str().to_string())
+                        .or_insert(0);
+                    *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                }
+            }
+        }
+
         // Upsert snapshot header without self-colliding on `uq_snapshot_as_of`.
         let snapshot_id = if let Some(existing) = existing_snap {
             let id = existing
@@ -1483,6 +1570,121 @@ mod engine_snapshot {
                                 .or_insert(0);
                             *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
                         }
+                    }
+                }
+            }
+
+            if let Ok(policies) = tx.all_rows("policy") {
+                let pol_owners = load_owner_shares(&tx, "policy_owner", "policy_id")?;
+                let cash_obs = crate::policies::load_dated_observations(
+                    &tx,
+                    "policy_cash_value_observation",
+                    "policy_id",
+                )?;
+                for pol in policies {
+                    let pol_id = pol
+                        .values
+                        .get("id")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| BookError::Other("policy.id missing".to_string()))?;
+                    let counts = pol
+                        .values
+                        .get("cash_value_counts_toward_net_worth")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let business = pol
+                        .values
+                        .get("business")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if !counts || (business && !include_entities) {
+                        continue;
+                    }
+                    let owners = pol_owners.get(&pol_id).map(Vec::as_slice).unwrap_or(&[]);
+                    if let Some(pid) = person_id {
+                        if !owners.iter().any(|o| o.person_id == pid) {
+                            continue;
+                        }
+                    }
+                    let (val_opt, _) =
+                        crate::policies::latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
+                    if let Some(val) = val_opt {
+                        let share = if let Some(pid) = person_id {
+                            let weights: Vec<i64> =
+                                owners.iter().map(|o| o.share_weight).collect();
+                            let parts = split_joint(val, &weights)?;
+                            let idx = owners
+                                .iter()
+                                .position(|o| o.person_id == pid)
+                                .expect("filtered policy owner present");
+                            parts[idx]
+                        } else {
+                            val
+                        };
+                        let bucket_str = pol
+                            .values
+                            .get("cash_value_bucket")
+                            .and_then(Value::as_str)
+                            .unwrap_or("retirement");
+                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                            BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
+                        })?;
+                        let signed = signed_bucket_contribution(bucket, share)?;
+                        let entry = bucket_totals
+                            .entry(bucket.as_str().to_string())
+                            .or_insert(0);
+                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                    }
+                }
+            }
+
+            if let Ok(vehicles) = tx.all_rows("vehicle") {
+                let veh_obs = crate::policies::load_dated_observations(
+                    &tx,
+                    "vehicle_value_observation",
+                    "vehicle_id",
+                )?;
+                for veh in vehicles {
+                    let veh_id = veh
+                        .values
+                        .get("id")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| BookError::Other("vehicle.id missing".to_string()))?;
+                    let counts = veh
+                        .values
+                        .get("counts_toward_net_worth")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let business = veh
+                        .values
+                        .get("business")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if !counts || (business && !include_entities) {
+                        continue;
+                    }
+                    let owner_pid = veh.values.get("owner_person_id").and_then(Value::as_i64);
+                    if let Some(pid) = person_id {
+                        if owner_pid != Some(pid) {
+                            continue;
+                        }
+                    }
+                    let (val_opt, _) =
+                        crate::policies::latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
+                    if let Some(val) = val_opt {
+                        let bucket_str = veh
+                            .values
+                            .get("bucket")
+                            .and_then(Value::as_str)
+                            .unwrap_or("other_asset");
+                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                            BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
+                        })?;
+                        let signed = signed_bucket_contribution(bucket, val)?;
+                        let entry = bucket_totals
+                            .entry(bucket.as_str().to_string())
+                            .or_insert(0);
+                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
                     }
                 }
             }

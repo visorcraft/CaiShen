@@ -7,6 +7,11 @@ use caishen_desktop::commands::{
     SetLoanDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
     UpdateBenefitsRecordReq, UpsertCurrencyReq,
 };
+use caishen_desktop::commands_policies::{
+    AddVehicleOdometerReq, CreatePolicyReq, CreateVehicleReq, PolicyCoverageInputDto,
+    SavePolicyCashValueReq, SaveVehicleValueReq, SetPolicyCoveragesReq, SetVehicleWarrantiesReq,
+    VehicleWarrantyInputDto,
+};
 use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
 use serde_json::json;
 
@@ -1019,4 +1024,167 @@ fn desktop_net_worth_ipc_loop() {
 
     svc.delete_snapshot(snap2.id).unwrap();
     assert_eq!(svc.net_worth_overview(None).unwrap().snapshots.len(), 1);
+}
+
+#[test]
+fn desktop_insurance_and_vehicles_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-pol-book");
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let owner = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-pol-legal".to_string(),
+            preferred_name: "qa-verify-pol-owner".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+
+    let veh = svc
+        .create_vehicle(CreateVehicleReq {
+            nickname: "qa-verify-suv".to_string(),
+            year: Some(2025),
+            make: Some("Honda".to_string()),
+            model: Some("CR-V".to_string()),
+            vin: Some("qa-verify-vin-5566".to_string()),
+            vin_last: None,
+            plate: Some("QA5566".to_string()),
+            plate_region: Some("TX".to_string()),
+            owner_person_id: owner.id,
+            bucket: None,
+            counts_toward_net_worth: None,
+            business: None,
+            notes: None,
+        })
+        .unwrap();
+    assert!(!veh.counts_toward_net_worth);
+    assert_eq!(veh.vin_last.as_deref(), Some("5566"));
+
+    svc.add_vehicle_odometer(AddVehicleOdometerReq {
+        vehicle_id: veh.id,
+        miles: 10_000,
+        as_of: "2026-03-15".to_string(),
+    })
+    .unwrap();
+    let warranties = svc
+        .set_vehicle_warranties(SetVehicleWarrantiesReq {
+            vehicle_id: veh.id,
+            warranties: vec![VehicleWarrantyInputDto {
+                name: "basic".to_string(),
+                end_date: Some("2028-03-15".to_string()),
+                mileage_cap: Some(36_000),
+                notes: None,
+            }],
+        })
+        .unwrap();
+    assert_eq!(warranties[0].remaining_miles, Some(26_000));
+
+    let v_val = svc
+        .save_vehicle_value(SaveVehicleValueReq {
+            vehicle_id: veh.id,
+            expected_version: veh.version,
+            amount_minor: Some("3000000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        })
+        .unwrap();
+    assert!(!v_val.row.counts_toward_net_worth);
+
+    let pol = svc
+        .create_policy(CreatePolicyReq {
+            policy_type: "life".to_string(),
+            carrier_name: "qa-verify-mutual".to_string(),
+            policy_number: Some("qa-verify-pol-3344".to_string()),
+            last4: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: Vec::new(),
+            term_start: None,
+            term_end: None,
+            renewal_date: Some("2027-01-01".to_string()),
+            premium_amount_minor: Some("15000".to_string()),
+            premium_cadence: Some("monthly".to_string()),
+            next_premium_on: Some("2026-04-01".to_string()),
+            autopay: false,
+            pay_from_account_id: None,
+            agent_name: None,
+            agent_email: None,
+            agent_phone: None,
+            agent_company: None,
+            login_url: None,
+            login_username: None,
+            linked_property_id: None,
+            linked_vehicle_ids: vec![veh.id],
+            death_benefit_minor: Some("50000000".to_string()),
+            cash_value_bucket: None,
+            cash_value_counts_toward_net_worth: None,
+            no_autopay_warning: true,
+            business: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(pol.last4.as_deref(), Some("3344"));
+    svc.set_policy_coverages(SetPolicyCoveragesReq {
+        policy_id: pol.id,
+        coverages: vec![PolicyCoverageInputDto {
+            name: "collision".to_string(),
+            limit_amount_minor: Some("5000000".to_string()),
+            deductible_amount_minor: Some("50000".to_string()),
+            premium_allocation_minor: None,
+            vehicle_id: Some(veh.id),
+        }],
+    })
+    .unwrap();
+
+    // Death benefit excluded; entering cash value adds to `retirement`.
+    assert_eq!(svc.net_worth_overview(None).unwrap().live.total_minor, "0");
+    let cv = svc
+        .save_policy_cash_value(SavePolicyCashValueReq {
+            policy_id: pol.id,
+            expected_version: pol.version,
+            amount_minor: Some("1200000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        })
+        .unwrap();
+    assert!(cv.row.cash_value_counts_toward_net_worth);
+    assert_eq!(
+        svc.net_worth_overview(None).unwrap().live.total_minor,
+        "1200000"
+    );
+
+    // Reveal secrets explicitly.
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "policy".to_string(),
+            id: pol.id,
+            field: "policy_number".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("qa-verify-pol-3344")
+    );
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "vehicle".to_string(),
+            id: veh.id,
+            field: "vin".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("qa-verify-vin-5566")
+    );
 }

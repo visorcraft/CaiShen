@@ -1559,6 +1559,8 @@ impl Book {
             ("person", "tax_id") => ("person", "tax_id"),
             ("retirement_education_detail", "account_number")
             | ("account", "account_number") => ("retirement_education_detail", "account_number"),
+            ("policy", "policy_number") => ("policy", "policy_number"),
+            ("vehicle", "vin") => ("vehicle", "vin"),
             _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
         };
 

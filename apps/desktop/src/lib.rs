@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod commands_policies;
 pub mod settings;
 
 use tauri::Manager;
@@ -67,5 +68,19 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::delete_snapshot,
             commands::revise_snapshot,
             commands::set_include_entities,
+            commands_policies::list_policies,
+            commands_policies::create_policy,
+            commands_policies::update_policy,
+            commands_policies::delete_policy,
+            commands_policies::set_policy_coverages,
+            commands_policies::set_policy_beneficiaries,
+            commands_policies::save_policy_cash_value,
+            commands_policies::list_vehicles,
+            commands_policies::create_vehicle,
+            commands_policies::update_vehicle,
+            commands_policies::delete_vehicle,
+            commands_policies::add_vehicle_odometer,
+            commands_policies::save_vehicle_value,
+            commands_policies::set_vehicle_warranties,
         ])
 }

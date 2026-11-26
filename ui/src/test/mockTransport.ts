@@ -5,6 +5,7 @@ import type {
   AccountsViewDto,
   AddAccountSubtypeReq,
   AddQuoteReq,
+  AddVehicleOdometerReq,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -13,7 +14,9 @@ import type {
   CreateBenefitsRecordReq,
   CreateBookReq,
   CreatePersonReq,
+  CreatePolicyReq,
   CreatePropertyReq,
+  CreateVehicleReq,
   CurrencyDto,
   DeviceSettingsDto,
   ExpectedInflowDetailDto,
@@ -28,6 +31,9 @@ import type {
   NetWorthOverviewDto,
   OpenBookReq,
   PersonDto,
+  PolicyBeneficiaryDto,
+  PolicyCoverageDto,
+  PolicyRowDto,
   PropertiesViewDto,
   PropertyFooterDto,
   PropertyRowDto,
@@ -39,20 +45,32 @@ import type {
   RetirementEducationViewDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
+  SavePolicyCashValueReq,
+  SavePolicyCashValueResponseDto,
   SavePropertyValueReq,
   SavePropertyValueResponseDto,
+  SaveVehicleValueReq,
+  SaveVehicleValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
   SetAccountBeneficiariesReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
+  SetPolicyBeneficiariesReq,
+  SetPolicyCoveragesReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
+  SetVehicleWarrantiesReq,
   SnapshotDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
+  UpdatePolicyReq,
   UpdatePropertyReq,
+  UpdateVehicleReq,
   UpsertCurrencyReq,
+  VehicleOdometerDto,
+  VehicleRowDto,
+  VehicleWarrantyDto,
 } from "@/ipc/types";
 import { defaultCurrencyScale } from "@/i18n/format";
 
@@ -75,6 +93,8 @@ export interface MockBackendOptions {
   subtypes?: AccountSubtypeDto[];
   benefits?: BenefitsRecordDto[];
   properties?: PropertyRowDto[];
+  policies?: PolicyRowDto[];
+  vehicles?: VehicleRowDto[];
   snapshots?: SnapshotDto[];
   defaultIncludeEntities?: boolean;
   secrets?: Record<string, string>;
@@ -256,6 +276,19 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const loanDetails: Record<number, Omit<SetLoanDetailReq, "account_id">> = {};
   const properties: PropertyRowDto[] = opts.properties
     ? opts.properties.map((p) => ({ ...p }))
+    : [];
+  const policies: PolicyRowDto[] = opts.policies
+    ? opts.policies.map((p) => ({
+        ...p,
+        coverages: p.coverages.map((c) => ({ ...c })),
+        beneficiaries: p.beneficiaries.map((b) => ({ ...b })),
+      }))
+    : [];
+  const vehicles: VehicleRowDto[] = opts.vehicles
+    ? opts.vehicles.map((v) => ({
+        ...v,
+        warranties: v.warranties.map((w) => ({ ...w })),
+      }))
     : [];
   let defaultIncludeEntities = opts.defaultIncludeEntities ?? true;
   const storedSnapshots: SnapshotDto[] = opts.snapshots
@@ -1343,6 +1376,296 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           ensureUnlocked();
           defaultIncludeEntities = Boolean(args?.include);
           return defaultIncludeEntities as T;
+        }
+
+        case "list_policies":
+          ensureUnlocked();
+          return policies.map((p) => ({
+            ...p,
+            coverages: p.coverages.map((c) => ({ ...c })),
+            beneficiaries: p.beneficiaries.map((b) => ({ ...b })),
+          })) as T;
+
+        case "create_policy": {
+          ensureUnlocked();
+          const req = args?.req as CreatePolicyReq;
+          const nextId = policies.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+          if (req.policy_number) {
+            secrets[`policy:${nextId}:policy_number`] = req.policy_number;
+          }
+          const ownerIds = [req.primary_owner_id, ...(req.additional_owner_ids ?? [])];
+          const primary = people.find((p) => p.id === req.primary_owner_id);
+          const created: PolicyRowDto = {
+            id: nextId,
+            policy_type: req.policy_type,
+            carrier_name: req.carrier_name,
+            has_policy_number: Boolean(req.policy_number),
+            last4: req.last4 ?? null,
+            term_start: req.term_start ?? null,
+            term_end: req.term_end ?? null,
+            renewal_date: req.renewal_date ?? null,
+            premium_amount_minor: req.premium_amount_minor ?? null,
+            premium_cadence: req.premium_cadence ?? null,
+            next_premium_on: req.next_premium_on ?? null,
+            autopay: Boolean(req.autopay),
+            pay_from_account_id: req.pay_from_account_id ?? null,
+            pay_from_account_name: null,
+            agent_name: req.agent_name ?? null,
+            agent_email: req.agent_email ?? null,
+            agent_phone: req.agent_phone ?? null,
+            agent_company: req.agent_company ?? null,
+            login_id: null,
+            login_username: req.login_username ?? null,
+            login_url: req.login_url ?? null,
+            linked_property_id: req.linked_property_id ?? null,
+            linked_property_nickname:
+              properties.find((pr) => pr.id === req.linked_property_id)?.nickname ?? null,
+            linked_vehicle_ids: req.linked_vehicle_ids ?? [],
+            death_benefit_minor: req.death_benefit_minor ?? null,
+            cash_value_minor: null,
+            cash_value_as_of: null,
+            cash_value_bucket: req.cash_value_bucket ?? "retirement",
+            cash_value_counts_toward_net_worth: Boolean(req.cash_value_counts_toward_net_worth),
+            no_autopay_warning: Boolean(req.no_autopay_warning),
+            business: Boolean(req.business),
+            notes: req.notes ?? null,
+            version: 1,
+            owner_ids: ownerIds,
+            owner_names: ownerIds.map(
+              (id) => people.find((p) => p.id === id)?.preferred_name ?? `person-${id}`,
+            ),
+            primary_owner_color: primary?.color ?? "#2D7FF9",
+            is_joint: ownerIds.length > 1,
+            coverages: [],
+            beneficiaries: [],
+          };
+          policies.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_policy": {
+          ensureUnlocked();
+          const req = args?.req as UpdatePolicyReq;
+          const existing = policies.find((p) => p.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          if (req.clear_policy_number) {
+            delete secrets[`policy:${req.id}:policy_number`];
+            existing.has_policy_number = false;
+          } else if (req.policy_number) {
+            secrets[`policy:${req.id}:policy_number`] = req.policy_number;
+            existing.has_policy_number = true;
+          }
+          existing.policy_type = req.policy_type;
+          existing.carrier_name = req.carrier_name;
+          existing.last4 = req.last4 ?? null;
+          existing.renewal_date = req.renewal_date ?? null;
+          existing.premium_amount_minor = req.premium_amount_minor ?? null;
+          existing.premium_cadence = req.premium_cadence ?? null;
+          existing.next_premium_on = req.next_premium_on ?? null;
+          existing.autopay = Boolean(req.autopay);
+          existing.no_autopay_warning = Boolean(req.no_autopay_warning);
+          existing.death_benefit_minor = req.death_benefit_minor ?? null;
+          existing.cash_value_bucket = req.cash_value_bucket;
+          existing.cash_value_counts_toward_net_worth = req.cash_value_counts_toward_net_worth;
+          existing.business = req.business;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_policy": {
+          ensureUnlocked();
+          const id = Number(args?.policy_id);
+          const idx = policies.findIndex((p) => p.id === id);
+          if (idx >= 0) policies.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "set_policy_coverages": {
+          ensureUnlocked();
+          const req = args?.req as SetPolicyCoveragesReq;
+          const p = policies.find((item) => item.id === req.policy_id);
+          if (!p) throw new IpcClientError("not_found");
+          const saved: PolicyCoverageDto[] = req.coverages.map((c, idx) => ({
+            id: idx + 1,
+            policy_id: req.policy_id,
+            name: c.name,
+            limit_amount_minor: c.limit_amount_minor ?? null,
+            deductible_amount_minor: c.deductible_amount_minor ?? null,
+            premium_allocation_minor: c.premium_allocation_minor ?? null,
+            vehicle_id: c.vehicle_id ?? null,
+            vehicle_nickname:
+              vehicles.find((v) => v.id === c.vehicle_id)?.nickname ?? null,
+          }));
+          p.coverages = saved;
+          return saved.map((c) => ({ ...c })) as T;
+        }
+
+        case "set_policy_beneficiaries": {
+          ensureUnlocked();
+          const req = args?.req as SetPolicyBeneficiariesReq;
+          const p = policies.find((item) => item.id === req.policy_id);
+          if (!p) throw new IpcClientError("not_found");
+          const saved: PolicyBeneficiaryDto[] = req.beneficiaries.map((b, idx) => ({
+            id: idx + 1,
+            policy_id: req.policy_id,
+            person_id: b.person_id,
+            person_name:
+              people.find((per) => per.id === b.person_id)?.preferred_name ??
+              `person-${b.person_id}`,
+            percent_bps: b.percent_bps ?? null,
+          }));
+          p.beneficiaries = saved;
+          return saved.map((b) => ({ ...b })) as T;
+        }
+
+        case "save_policy_cash_value": {
+          ensureUnlocked();
+          const req = args?.req as SavePolicyCashValueReq;
+          const p = policies.find((item) => item.id === req.policy_id);
+          if (!p) throw new IpcClientError("not_found");
+          p.cash_value_minor = req.amount_minor ?? null;
+          p.cash_value_as_of = req.as_of;
+          if (req.amount_minor != null) {
+            p.cash_value_counts_toward_net_worth = true;
+          }
+          p.version += 1;
+          const { snapshot } = computeFooterAndSnapshot(accounts);
+          return { row: { ...p }, snapshot } satisfies SavePolicyCashValueResponseDto as T;
+        }
+
+        case "list_vehicles":
+          ensureUnlocked();
+          return vehicles.map((v) => ({
+            ...v,
+            warranties: v.warranties.map((w) => ({
+              ...w,
+              remaining_miles:
+                w.mileage_cap != null && v.current_odometer_miles != null
+                  ? w.mileage_cap - v.current_odometer_miles
+                  : null,
+            })),
+          })) as T;
+
+        case "create_vehicle": {
+          ensureUnlocked();
+          const req = args?.req as CreateVehicleReq;
+          const nextId = vehicles.reduce((m, v) => Math.max(m, v.id), 0) + 1;
+          if (req.vin) {
+            secrets[`vehicle:${nextId}:vin`] = req.vin;
+          }
+          const owner = people.find((p) => p.id === req.owner_person_id);
+          const created: VehicleRowDto = {
+            id: nextId,
+            nickname: req.nickname,
+            year: req.year ?? null,
+            make: req.make ?? null,
+            model: req.model ?? null,
+            has_vin: Boolean(req.vin),
+            vin_last: req.vin_last ?? null,
+            plate: req.plate ?? null,
+            plate_region: req.plate_region ?? null,
+            owner_person_id: req.owner_person_id,
+            owner_name: owner?.preferred_name ?? `person-${req.owner_person_id}`,
+            owner_color: owner?.color ?? "#2D7FF9",
+            current_odometer_miles: null,
+            current_odometer_as_of: null,
+            value_minor: null,
+            value_as_of: null,
+            bucket: req.bucket ?? "other_asset",
+            counts_toward_net_worth: Boolean(req.counts_toward_net_worth),
+            business: Boolean(req.business),
+            notes: req.notes ?? null,
+            version: 1,
+            linked_policy_ids: [],
+            warranties: [],
+          };
+          vehicles.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_vehicle": {
+          ensureUnlocked();
+          const req = args?.req as UpdateVehicleReq;
+          const existing = vehicles.find((v) => v.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          if (req.clear_vin) {
+            delete secrets[`vehicle:${req.id}:vin`];
+            existing.has_vin = false;
+          } else if (req.vin) {
+            secrets[`vehicle:${req.id}:vin`] = req.vin;
+            existing.has_vin = true;
+          }
+          existing.nickname = req.nickname;
+          existing.year = req.year ?? null;
+          existing.make = req.make ?? null;
+          existing.model = req.model ?? null;
+          existing.vin_last = req.vin_last ?? null;
+          existing.plate = req.plate ?? null;
+          existing.plate_region = req.plate_region ?? null;
+          existing.owner_person_id = req.owner_person_id;
+          existing.bucket = req.bucket;
+          existing.counts_toward_net_worth = req.counts_toward_net_worth;
+          existing.business = req.business;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_vehicle": {
+          ensureUnlocked();
+          const id = Number(args?.vehicle_id);
+          const idx = vehicles.findIndex((v) => v.id === id);
+          if (idx >= 0) vehicles.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "add_vehicle_odometer": {
+          ensureUnlocked();
+          const req = args?.req as AddVehicleOdometerReq;
+          const v = vehicles.find((item) => item.id === req.vehicle_id);
+          if (!v) throw new IpcClientError("not_found");
+          v.current_odometer_miles = req.miles;
+          v.current_odometer_as_of = req.as_of;
+          return {
+            id: 1,
+            vehicle_id: req.vehicle_id,
+            miles: req.miles,
+            as_of: req.as_of,
+            recorded_at: 1,
+          } satisfies VehicleOdometerDto as T;
+        }
+
+        case "save_vehicle_value": {
+          ensureUnlocked();
+          const req = args?.req as SaveVehicleValueReq;
+          const v = vehicles.find((item) => item.id === req.vehicle_id);
+          if (!v) throw new IpcClientError("not_found");
+          v.value_minor = req.amount_minor ?? null;
+          v.value_as_of = req.as_of;
+          v.version += 1;
+          const { snapshot } = computeFooterAndSnapshot(accounts);
+          return { row: { ...v }, snapshot } satisfies SaveVehicleValueResponseDto as T;
+        }
+
+        case "set_vehicle_warranties": {
+          ensureUnlocked();
+          const req = args?.req as SetVehicleWarrantiesReq;
+          const v = vehicles.find((item) => item.id === req.vehicle_id);
+          if (!v) throw new IpcClientError("not_found");
+          const saved: VehicleWarrantyDto[] = req.warranties.map((w, idx) => ({
+            id: idx + 1,
+            vehicle_id: req.vehicle_id,
+            name: w.name,
+            end_date: w.end_date ?? null,
+            mileage_cap: w.mileage_cap ?? null,
+            remaining_miles:
+              w.mileage_cap != null && v.current_odometer_miles != null
+                ? w.mileage_cap - v.current_odometer_miles
+                : null,
+            notes: w.notes ?? null,
+          }));
+          v.warranties = saved;
+          return saved.map((w) => ({ ...w })) as T;
         }
 
         default:

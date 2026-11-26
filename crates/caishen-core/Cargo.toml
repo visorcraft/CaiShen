@@ -52,3 +52,7 @@ required-features = ["engine"]
 [[test]]
 name = "snapshot"
 required-features = ["engine"]
+
+[[test]]
+name = "policies"
+required-features = ["engine"]

@@ -16,12 +16,14 @@ import type {
   NetWorthFilterDto,
   NetWorthOverviewDto,
   PersonDto,
+  PolicyRowDto,
   PropertiesViewDto,
   QuoteDto,
   RegisterFilterDto,
   RegisterLayoutDto,
   RetirementEducationViewDto,
   SearchHitDto,
+  VehicleRowDto,
 } from "@/ipc/types";
 import {
   applyVisualPreferences,
@@ -30,6 +32,7 @@ import {
 } from "@/themes/themes";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
+import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { LockCurtain } from "./components/LockCurtain";
@@ -90,7 +93,8 @@ type ActiveScreen =
   | "net-worth"
   | "investments"
   | "retirement"
-  | "loans-property";
+  | "loans-property"
+  | "insurance-vehicles";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -156,6 +160,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [netWorthFilter, setNetWorthFilter] = useState<NetWorthFilterDto>({});
   const [netWorthOverview, setNetWorthOverview] =
     useState<NetWorthOverviewDto>(EMPTY_NET_WORTH);
+  const [policies, setPolicies] = useState<PolicyRowDto[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleRowDto[]>([]);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -216,6 +222,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     });
     setNetWorthOverview(EMPTY_NET_WORTH);
     setNetWorthFilter({});
+    setPolicies([]);
+    setVehicles([]);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -265,6 +273,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         loans,
         properties,
         netWorth,
+        policyList,
+        vehicleList,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -279,6 +289,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listLoans(),
         client.listProperties(),
         client.netWorthOverview(netWorthFilter),
+        client.listPolicies(),
+        client.listVehicles(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -301,6 +313,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setLoansView(loans);
       setPropertiesView(properties);
       setNetWorthOverview(netWorth);
+      setPolicies(policyList);
+      setVehicles(vehicleList);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -535,6 +549,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               {loansView.rows.length + propertiesView.rows.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "insurance-vehicles" ? "page" : undefined}
+            onClick={() => setScreen("insurance-vehicles")}
+          >
+            <span>{t("nav-insurance-vehicles")}</span>
+            <span className="nav-count-pill">{policies.length + vehicles.length}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -666,12 +690,28 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               loansView={loansView}
               propertiesView={propertiesView}
               people={people}
+              policies={policies}
               today={today}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
+          ) : screen === "insurance-vehicles" ? (
+            <InsuranceVehiclesScreen
+              client={client}
+              policies={policies}
+              vehicles={vehicles}
+              people={people}
+              accounts={accountsView.rows}
+              properties={propertiesView.rows}
+              today={today}
+              lockEpoch={lockEpoch}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
             />
           ) : (
             <RegisterGrid

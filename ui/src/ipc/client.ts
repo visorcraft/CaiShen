@@ -5,6 +5,7 @@ import type {
   AccountsViewDto,
   AddAccountSubtypeReq,
   AddQuoteReq,
+  AddVehicleOdometerReq,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -13,7 +14,9 @@ import type {
   CreateBenefitsRecordReq,
   CreateBookReq,
   CreatePersonReq,
+  CreatePolicyReq,
   CreatePropertyReq,
+  CreateVehicleReq,
   CurrencyDto,
   DeviceSettingsDto,
   ExpectedInflowUpdateDto,
@@ -28,6 +31,10 @@ import type {
   OpenBookReq,
   PassphraseValidationDto,
   PersonDto,
+  PolicyBeneficiaryDto,
+  PolicyCoverageDto,
+  PolicyRowDto,
+  PolicyVehicleFilterDto,
   PropertiesViewDto,
   PropertyFilterDto,
   PropertyRowDto,
@@ -39,20 +46,32 @@ import type {
   RevealSecretDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
+  SavePolicyCashValueReq,
+  SavePolicyCashValueResponseDto,
   SavePropertyValueReq,
   SavePropertyValueResponseDto,
+  SaveVehicleValueReq,
+  SaveVehicleValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
   SetAccountBeneficiariesReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
+  SetPolicyBeneficiariesReq,
+  SetPolicyCoveragesReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
+  SetVehicleWarrantiesReq,
   SnapshotDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
+  UpdatePolicyReq,
   UpdatePropertyReq,
+  UpdateVehicleReq,
   UpsertCurrencyReq,
+  VehicleOdometerDto,
+  VehicleRowDto,
+  VehicleWarrantyDto,
 } from "./types";
 
 export class IpcClientError extends Error {
@@ -157,6 +176,20 @@ export interface CaiShenClient {
   deleteSnapshot(snapshotId: number): Promise<void>;
   reviseSnapshot(asOf: string): Promise<SnapshotDto>;
   setIncludeEntities(include: boolean): Promise<boolean>;
+  listPolicies(filter?: PolicyVehicleFilterDto): Promise<PolicyRowDto[]>;
+  createPolicy(req: CreatePolicyReq): Promise<PolicyRowDto>;
+  updatePolicy(req: UpdatePolicyReq): Promise<PolicyRowDto>;
+  deletePolicy(policyId: number): Promise<void>;
+  setPolicyCoverages(req: SetPolicyCoveragesReq): Promise<PolicyCoverageDto[]>;
+  setPolicyBeneficiaries(req: SetPolicyBeneficiariesReq): Promise<PolicyBeneficiaryDto[]>;
+  savePolicyCashValue(req: SavePolicyCashValueReq): Promise<SavePolicyCashValueResponseDto>;
+  listVehicles(filter?: PolicyVehicleFilterDto): Promise<VehicleRowDto[]>;
+  createVehicle(req: CreateVehicleReq): Promise<VehicleRowDto>;
+  updateVehicle(req: UpdateVehicleReq): Promise<VehicleRowDto>;
+  deleteVehicle(vehicleId: number): Promise<void>;
+  addVehicleOdometer(req: AddVehicleOdometerReq): Promise<VehicleOdometerDto>;
+  saveVehicleValue(req: SaveVehicleValueReq): Promise<SaveVehicleValueResponseDto>;
+  setVehicleWarranties(req: SetVehicleWarrantiesReq): Promise<VehicleWarrantyDto[]>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -234,6 +267,24 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     deleteSnapshot: (snapshotId) => call<void>("delete_snapshot", { snapshot_id: snapshotId }),
     reviseSnapshot: (asOf) => call<SnapshotDto>("revise_snapshot", { as_of: asOf }),
     setIncludeEntities: (include) => call<boolean>("set_include_entities", { include }),
+    listPolicies: (filter) => call<PolicyRowDto[]>("list_policies", { filter }),
+    createPolicy: (req) => call<PolicyRowDto>("create_policy", { req }),
+    updatePolicy: (req) => call<PolicyRowDto>("update_policy", { req }),
+    deletePolicy: (policyId) => call<void>("delete_policy", { policy_id: policyId }),
+    setPolicyCoverages: (req) => call<PolicyCoverageDto[]>("set_policy_coverages", { req }),
+    setPolicyBeneficiaries: (req) =>
+      call<PolicyBeneficiaryDto[]>("set_policy_beneficiaries", { req }),
+    savePolicyCashValue: (req) =>
+      call<SavePolicyCashValueResponseDto>("save_policy_cash_value", { req }),
+    listVehicles: (filter) => call<VehicleRowDto[]>("list_vehicles", { filter }),
+    createVehicle: (req) => call<VehicleRowDto>("create_vehicle", { req }),
+    updateVehicle: (req) => call<VehicleRowDto>("update_vehicle", { req }),
+    deleteVehicle: (vehicleId) => call<void>("delete_vehicle", { vehicle_id: vehicleId }),
+    addVehicleOdometer: (req) => call<VehicleOdometerDto>("add_vehicle_odometer", { req }),
+    saveVehicleValue: (req) =>
+      call<SaveVehicleValueResponseDto>("save_vehicle_value", { req }),
+    setVehicleWarranties: (req) =>
+      call<VehicleWarrantyDto[]>("set_vehicle_warranties", { req }),
   };
 }
 

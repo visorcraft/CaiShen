@@ -9,6 +9,7 @@ import type {
   LoanRowDto,
   LoansViewDto,
   PersonDto,
+  PolicyRowDto,
   PropertiesViewDto,
   PropertyKind,
   PropertyRowDto,
@@ -90,6 +91,7 @@ export interface LoansPropertyScreenProps {
   loansView: LoansViewDto;
   propertiesView: PropertiesViewDto;
   people: PersonDto[];
+  policies?: PolicyRowDto[];
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -103,6 +105,7 @@ export function LoansPropertyScreen({
   loansView,
   propertiesView,
   people,
+  policies = [],
   today,
   reportingCurrency,
   reportingScale,
@@ -147,6 +150,8 @@ export function LoansPropertyScreen({
   const [taxAmount, setTaxAmount] = useState("");
   const [taxCadence, setTaxCadence] = useState<string>("annual");
   const [linkedLoanId, setLinkedLoanId] = useState<string>("");
+  const [linkedPolicyId, setLinkedPolicyId] = useState<string>("");
+  const [propBucket, setPropBucket] = useState<string>("real_estate");
   const [countsTowardNw, setCountsTowardNw] = useState(true);
   const [business, setBusiness] = useState(false);
   const [businessTouched, setBusinessTouched] = useState(false);
@@ -428,6 +433,8 @@ export function LoansPropertyScreen({
     setTaxAmount("");
     setTaxCadence("annual");
     setLinkedLoanId("");
+    setLinkedPolicyId("");
+    setPropBucket("real_estate");
     setCountsTowardNw(true);
     setBusinessTouched(false);
     setBusiness(false);
@@ -456,6 +463,8 @@ export function LoansPropertyScreen({
     setTaxAmount(minorUnitsToEditableString(prop.property_tax_amount_minor, reportingScale));
     setTaxCadence(prop.property_tax_cadence ?? "annual");
     setLinkedLoanId(prop.linked_loan_id != null ? String(prop.linked_loan_id) : "");
+    setLinkedPolicyId(prop.linked_policy_id != null ? String(prop.linked_policy_id) : "");
+    setPropBucket(prop.bucket || "real_estate");
     setCountsTowardNw(prop.counts_toward_net_worth);
     setBusiness(prop.business);
     setBusinessTouched(true);
@@ -497,8 +506,8 @@ export function LoansPropertyScreen({
         property_tax_amount_minor: taxMinor,
         property_tax_cadence: taxMinor ? taxCadence || null : null,
         linked_loan_id: linkedLoanId ? Number(linkedLoanId) : null,
-        linked_policy_id: null,
-        bucket: "real_estate",
+        linked_policy_id: linkedPolicyId ? Number(linkedPolicyId) : null,
+        bucket: propBucket || "real_estate",
         counts_toward_net_worth: countsTowardNw,
         business,
         notes: propNotes.trim() || null,
@@ -1112,6 +1121,24 @@ export function LoansPropertyScreen({
                         />
                       </label>
                     </div>
+
+                    {policies.length > 0 && (
+                      <label className="field">
+                        <span className="field-label">{t("lp-prop-linked-policy")}</span>
+                        <select
+                          aria-label={t("lp-prop-linked-policy")}
+                          value={linkedPolicyId}
+                          onChange={(e) => setLinkedPolicyId(e.target.value)}
+                        >
+                          <option value="">{t("lp-loan-linked-none")}</option>
+                          {policies.map((pol) => (
+                            <option key={pol.id} value={String(pol.id)}>
+                              {pol.carrier_name} ({pol.policy_type})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                       <label className="field">

@@ -13,6 +13,7 @@ pub mod budget;
 pub mod contributions;
 pub mod money;
 pub mod passphrase;
+pub mod policies;
 pub mod property;
 pub mod quotes;
 pub mod schema;
@@ -37,6 +38,12 @@ pub use money::{
     parse_minor_units, round_half_away, split_joint, Cadence, MoneyError,
 };
 pub use passphrase::{passphrase_accepted, PassphraseReject, MIN_PASSPHRASE_CHARS};
+pub use policies::{
+    warranty_remaining_miles, NewPolicy, NewVehicle, PolicyBeneficiaryInput,
+    PolicyBeneficiaryRecord, PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord,
+    PolicyRow, UpdatePolicy, UpdateVehicle, VehicleOdometerInput, VehicleOdometerRecord,
+    VehicleRow, VehicleValueEdit, VehicleWarrantyInput, VehicleWarrantyRecord,
+};
 pub use property::{
     compute_equity, LoanDetailInput, LoanRow, NewProperty, PropertyFooter, PropertyRow,
     PropertyValueEdit, UpdateProperty,
@@ -51,8 +58,8 @@ pub use schema::{
     filterable_columns, is_secret_column, ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES,
     CADENCE_NAMES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES, OBSERVATION_SOURCES,
     PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS,
-    SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES, SEEDED_RETIREMENT_SUBTYPES, SNAPSHOT_BUCKET_NAMES,
-    SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+    SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES, SEEDED_RETIREMENT_SUBTYPES,
+    SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
 };
 #[cfg(feature = "engine")]
 pub use search::search_in_txn;

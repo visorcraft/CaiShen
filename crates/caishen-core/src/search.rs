@@ -161,6 +161,54 @@ mod engine_search {
             }
         }
 
+        if let Ok(pol_rows) = tx.all_rows("policy") {
+            for row in pol_rows {
+                let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let label = row
+                    .values
+                    .get("carrier_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                for field in ["carrier_name", "policy_type", "notes", "last4"] {
+                    if let Some(val) = row.values.get(field).and_then(Value::as_str) {
+                        if val.to_lowercase().contains(&needle) {
+                            hits.push(SearchHit {
+                                table: "policy".to_string(),
+                                record_id: id,
+                                field: field.to_string(),
+                                label: label.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Ok(veh_rows) = tx.all_rows("vehicle") {
+            for row in veh_rows {
+                let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let label = row
+                    .values
+                    .get("nickname")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                for field in ["nickname", "make", "model", "plate", "notes", "vin_last"] {
+                    if let Some(val) = row.values.get(field).and_then(Value::as_str) {
+                        if val.to_lowercase().contains(&needle) {
+                            hits.push(SearchHit {
+                                table: "vehicle".to_string(),
+                                record_id: id,
+                                field: field.to_string(),
+                                label: label.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         hits.sort_by(|a, b| {
             (&a.table, a.record_id, &a.field).cmp(&(&b.table, b.record_id, &b.field))
         });

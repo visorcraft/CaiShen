@@ -1286,7 +1286,7 @@ pub struct NetWorthOverviewDto {
     pub default_include_entities: bool,
 }
 
-fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
+pub(crate) fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
     match raw {
         None => Ok(None),
         Some(s) => {
@@ -1323,11 +1323,11 @@ pub fn validate_external_url(url: &str) -> Result<String, IpcError> {
     Ok(trimmed.to_string())
 }
 
-struct DesktopState {
-    book: Option<Book>,
-    book_path: Option<PathBuf>,
-    session: Session,
-    today_override: Option<Date>,
+pub(crate) struct DesktopState {
+    pub(crate) book: Option<Book>,
+    pub(crate) book_path: Option<PathBuf>,
+    pub(crate) session: Session,
+    pub(crate) today_override: Option<Date>,
 }
 
 impl Default for DesktopState {
@@ -1343,7 +1343,7 @@ impl Default for DesktopState {
 
 /// Stateful desktop service backing all Tauri 2 IPC commands and headless integration tests.
 pub struct DesktopService {
-    state: Mutex<DesktopState>,
+    pub(crate) state: Mutex<DesktopState>,
     settings_path: PathBuf,
 }
 
@@ -2379,7 +2379,7 @@ impl DesktopService {
     }
 }
 
-fn parse_optional_date(raw: Option<&str>) -> Result<Option<Date>, IpcError> {
+pub(crate) fn parse_optional_date(raw: Option<&str>) -> Result<Option<Date>, IpcError> {
     match raw {
         None => Ok(None),
         Some(s) => {

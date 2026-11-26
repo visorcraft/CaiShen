@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -113,6 +113,9 @@ pub const CADENCE_NAMES: &[&str] = &[
     "annual",
 ];
 
+/// Seeded insurance policy types (`SPEC.md` section 11); user-extensible free text in storage.
+pub const SEEDED_POLICY_TYPES: &[&str] = &["home", "auto", "umbrella", "life", "renters", "other"];
+
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
@@ -122,9 +125,11 @@ pub const REGISTER_NAMES: &[&str] = &[
     "institution",
     "login",
     "person",
+    "policy",
     "property",
     "quote",
     "snapshot",
+    "vehicle",
 ];
 
 /// Non-secret filterable and sortable column names for a register/table.
@@ -260,6 +265,80 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "recorded_at",
             "source",
         ],
+        "policy" => &[
+            "id",
+            "policy_type",
+            "carrier_name",
+            "institution_id",
+            "last4",
+            "term_start",
+            "term_end",
+            "renewal_date",
+            "premium_amount",
+            "premium_cadence",
+            "next_premium_on",
+            "autopay",
+            "pay_from_account_id",
+            "agent_name",
+            "agent_email",
+            "agent_phone",
+            "agent_company",
+            "login_id",
+            "linked_property_id",
+            "death_benefit",
+            "cash_value_bucket",
+            "cash_value_counts_toward_net_worth",
+            "no_autopay_warning",
+            "business",
+            "notes",
+            "version",
+        ],
+        "policy_owner" => &["id", "policy_id", "person_id", "position", "share_weight"],
+        "policy_coverage" => &[
+            "id",
+            "policy_id",
+            "name",
+            "limit_amount",
+            "deductible_amount",
+            "premium_allocation",
+            "vehicle_id",
+        ],
+        "policy_beneficiary" => &["id", "policy_id", "person_id", "percent_bps"],
+        "policy_cash_value_observation" => &[
+            "id",
+            "policy_id",
+            "amount",
+            "as_of",
+            "recorded_at",
+            "source",
+        ],
+        "vehicle" => &[
+            "id",
+            "nickname",
+            "year",
+            "make",
+            "model",
+            "vin_last",
+            "plate",
+            "plate_region",
+            "owner_person_id",
+            "bucket",
+            "counts_toward_net_worth",
+            "business",
+            "notes",
+            "version",
+        ],
+        "vehicle_odometer" => &["id", "vehicle_id", "miles", "as_of", "recorded_at"],
+        "vehicle_value_observation" => &[
+            "id",
+            "vehicle_id",
+            "amount",
+            "as_of",
+            "recorded_at",
+            "source",
+        ],
+        "vehicle_warranty" => &["id", "vehicle_id", "name", "end_date", "mileage_cap", "notes"],
+        "policy_vehicle_link" => &["id", "policy_id", "vehicle_id"],
         _ => &[],
     }
 }
@@ -275,6 +354,8 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("login_secret", "secret")
             | ("account", "secret_note")
             | ("retirement_education_detail", "account_number")
+            | ("policy", "policy_number")
+            | ("vehicle", "vin")
     )
 }
 
@@ -1153,6 +1234,347 @@ mod engine_schema {
         }
     }
 
+    fn policy_table() -> Table {
+        Table {
+            id: 27,
+            name: "policy".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "policy_id"),
+                col(2, "policy_type", ColumnType::Text),
+                col(3, "carrier_name", ColumnType::Text),
+                nullable_col(4, "institution_id", ColumnType::Int64),
+                secret_col(5, "policy_number", ColumnType::Text, true),
+                nullable_col(6, "last4", ColumnType::Text),
+                nullable_col(7, "term_start", ColumnType::Date),
+                nullable_col(8, "term_end", ColumnType::Date),
+                nullable_col(9, "renewal_date", ColumnType::Date),
+                nullable_col(10, "premium_amount", ColumnType::Int64),
+                with_enum(
+                    nullable_col(11, "premium_cadence", ColumnType::Text),
+                    CADENCE_NAMES,
+                ),
+                nullable_col(12, "next_premium_on", ColumnType::Date),
+                with_default(col(13, "autopay", ColumnType::Bool), Value::from(false)),
+                nullable_col(14, "pay_from_account_id", ColumnType::Int64),
+                nullable_col(15, "agent_name", ColumnType::Text),
+                nullable_col(16, "agent_email", ColumnType::Text),
+                nullable_col(17, "agent_phone", ColumnType::Text),
+                nullable_col(18, "agent_company", ColumnType::Text),
+                nullable_col(19, "login_id", ColumnType::Int64),
+                nullable_col(20, "linked_property_id", ColumnType::Int64),
+                nullable_col(21, "death_benefit", ColumnType::Int64),
+                with_enum(
+                    with_default(
+                        col(22, "cash_value_bucket", ColumnType::Text),
+                        Value::from("retirement"),
+                    ),
+                    BUCKET_NAMES,
+                ),
+                with_default(
+                    col(23, "cash_value_counts_toward_net_worth", ColumnType::Bool),
+                    Value::from(false),
+                ),
+                with_default(
+                    col(24, "no_autopay_warning", ColumnType::Bool),
+                    Value::from(false),
+                ),
+                with_default(col(25, "business", ColumnType::Bool), Value::from(false)),
+                nullable_col(26, "notes", ColumnType::Text),
+                with_default(col(27, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![bitmap_index("idx_policy_last4", "last4")],
+            foreign_keys: vec![
+                fk_restrict("fk_policy_institution", "institution_id", "institution", "id"),
+                fk_restrict("fk_policy_pay_from", "pay_from_account_id", "account", "id"),
+                fk_restrict("fk_policy_login", "login_id", "login", "id"),
+                fk_restrict("fk_policy_property", "linked_property_id", "property", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("policy_type_nonempty", "policy_type != ''"),
+                check("policy_carrier_nonempty", "carrier_name != ''"),
+                check("policy_premium_nonneg", "premium_amount >= 0"),
+                check("policy_death_benefit_nonneg", "death_benefit >= 0"),
+                check("policy_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn policy_owner_table() -> Table {
+        Table {
+            id: 28,
+            name: "policy_owner".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "policy_owner_id"),
+                col(2, "policy_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                col(4, "position", ColumnType::Int64),
+                with_default(col(5, "share_weight", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_policy_owner_policy", "policy_id", "policy", "id"),
+                fk_restrict("fk_policy_owner_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_policy_owner_pair",
+                &["policy_id", "person_id"],
+            )],
+            check_constraints: vec![
+                check("policy_owner_position_nonneg", "position >= 0"),
+                check("policy_owner_weight_pos", "share_weight > 0"),
+            ],
+        }
+    }
+
+    fn vehicle_table() -> Table {
+        Table {
+            id: 29,
+            name: "vehicle".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "vehicle_id"),
+                col(2, "nickname", ColumnType::Text),
+                nullable_col(3, "year", ColumnType::Int64),
+                nullable_col(4, "make", ColumnType::Text),
+                nullable_col(5, "model", ColumnType::Text),
+                secret_col(6, "vin", ColumnType::Text, true),
+                nullable_col(7, "vin_last", ColumnType::Text),
+                nullable_col(8, "plate", ColumnType::Text),
+                nullable_col(9, "plate_region", ColumnType::Text),
+                col(10, "owner_person_id", ColumnType::Int64),
+                with_enum(
+                    with_default(col(11, "bucket", ColumnType::Text), Value::from("other_asset")),
+                    BUCKET_NAMES,
+                ),
+                with_default(
+                    col(12, "counts_toward_net_worth", ColumnType::Bool),
+                    Value::from(false),
+                ),
+                with_default(col(13, "business", ColumnType::Bool), Value::from(false)),
+                nullable_col(14, "notes", ColumnType::Text),
+                with_default(col(15, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![bitmap_index("idx_vehicle_vin_last", "vin_last")],
+            foreign_keys: vec![fk_restrict(
+                "fk_vehicle_owner_person",
+                "owner_person_id",
+                "person",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("vehicle_nickname_nonempty", "nickname != ''"),
+                check("vehicle_year_range", "year >= 1886 AND year <= 2999"),
+                check("vehicle_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn policy_coverage_table() -> Table {
+        Table {
+            id: 30,
+            name: "policy_coverage".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "policy_coverage_id"),
+                col(2, "policy_id", ColumnType::Int64),
+                col(3, "name", ColumnType::Text),
+                nullable_col(4, "limit_amount", ColumnType::Int64),
+                nullable_col(5, "deductible_amount", ColumnType::Int64),
+                nullable_col(6, "premium_allocation", ColumnType::Int64),
+                nullable_col(7, "vehicle_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_policy_coverage_policy", "policy_id", "policy", "id"),
+                fk_restrict("fk_policy_coverage_vehicle", "vehicle_id", "vehicle", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("policy_coverage_name_nonempty", "name != ''"),
+                check("policy_coverage_limit_nonneg", "limit_amount >= 0"),
+                check("policy_coverage_deductible_nonneg", "deductible_amount >= 0"),
+                check("policy_coverage_alloc_nonneg", "premium_allocation >= 0"),
+            ],
+        }
+    }
+
+    fn policy_beneficiary_table() -> Table {
+        Table {
+            id: 31,
+            name: "policy_beneficiary".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "policy_beneficiary_id"),
+                col(2, "policy_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                nullable_col(4, "percent_bps", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_policy_beneficiary_policy", "policy_id", "policy", "id"),
+                fk_restrict("fk_policy_beneficiary_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_policy_beneficiary_pair",
+                &["policy_id", "person_id"],
+            )],
+            check_constraints: vec![
+                check("policy_beneficiary_policy_pos", "policy_id > 0"),
+                check(
+                    "policy_beneficiary_percent_range",
+                    "percent_bps >= 0 AND percent_bps <= 10000",
+                ),
+            ],
+        }
+    }
+
+    fn policy_cash_value_observation_table() -> Table {
+        Table {
+            id: 32,
+            name: "policy_cash_value_observation".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "policy_cash_value_observation_id"),
+                col(2, "policy_id", ColumnType::Int64),
+                nullable_col(3, "amount", ColumnType::Int64),
+                col(4, "as_of", ColumnType::Date),
+                col(5, "recorded_at", ColumnType::Int64),
+                with_enum(
+                    with_default(col(6, "source", ColumnType::Text), Value::from("manual")),
+                    OBSERVATION_SOURCES,
+                ),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_policy_cash_val_obs_policy",
+                "policy_id",
+                "policy",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("policy_cash_val_amount_nonneg", "amount >= 0"),
+                check("policy_cash_val_recorded_nonneg", "recorded_at >= 0"),
+            ],
+        }
+    }
+
+    fn vehicle_odometer_table() -> Table {
+        Table {
+            id: 33,
+            name: "vehicle_odometer".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "vehicle_odometer_id"),
+                col(2, "vehicle_id", ColumnType::Int64),
+                col(3, "miles", ColumnType::Int64),
+                col(4, "as_of", ColumnType::Date),
+                col(5, "recorded_at", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_vehicle_odometer_vehicle",
+                "vehicle_id",
+                "vehicle",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("vehicle_odometer_miles_nonneg", "miles >= 0"),
+                check("vehicle_odometer_recorded_nonneg", "recorded_at >= 0"),
+            ],
+        }
+    }
+
+    fn vehicle_value_observation_table() -> Table {
+        Table {
+            id: 34,
+            name: "vehicle_value_observation".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "vehicle_value_observation_id"),
+                col(2, "vehicle_id", ColumnType::Int64),
+                nullable_col(3, "amount", ColumnType::Int64),
+                col(4, "as_of", ColumnType::Date),
+                col(5, "recorded_at", ColumnType::Int64),
+                with_enum(
+                    with_default(col(6, "source", ColumnType::Text), Value::from("manual")),
+                    OBSERVATION_SOURCES,
+                ),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_vehicle_value_obs_vehicle",
+                "vehicle_id",
+                "vehicle",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("vehicle_value_amount_nonneg", "amount >= 0"),
+                check("vehicle_value_recorded_nonneg", "recorded_at >= 0"),
+            ],
+        }
+    }
+
+    fn vehicle_warranty_table() -> Table {
+        Table {
+            id: 35,
+            name: "vehicle_warranty".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "vehicle_warranty_id"),
+                col(2, "vehicle_id", ColumnType::Int64),
+                col(3, "name", ColumnType::Text),
+                nullable_col(4, "end_date", ColumnType::Date),
+                nullable_col(5, "mileage_cap", ColumnType::Int64),
+                nullable_col(6, "notes", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_vehicle_warranty_vehicle",
+                "vehicle_id",
+                "vehicle",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("vehicle_warranty_name_nonempty", "name != ''"),
+                check("vehicle_warranty_cap_nonneg", "mileage_cap >= 0"),
+            ],
+        }
+    }
+
+    fn policy_vehicle_link_table() -> Table {
+        Table {
+            id: 36,
+            name: "policy_vehicle_link".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "policy_vehicle_link_id"),
+                col(2, "policy_id", ColumnType::Int64),
+                col(3, "vehicle_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_policy_vehicle_link_policy", "policy_id", "policy", "id"),
+                fk_restrict("fk_policy_vehicle_link_vehicle", "vehicle_id", "vehicle", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_policy_vehicle_link",
+                &["policy_id", "vehicle_id"],
+            )],
+            check_constraints: vec![check(
+                "policy_vehicle_link_pos",
+                "policy_id > 0 AND vehicle_id > 0",
+            )],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -1182,6 +1604,16 @@ mod engine_schema {
             property_owner_table(),
             property_value_observation_table(),
             loan_detail_table(),
+            policy_table(),
+            policy_owner_table(),
+            vehicle_table(),
+            policy_coverage_table(),
+            policy_beneficiary_table(),
+            policy_cash_value_observation_table(),
+            vehicle_odometer_table(),
+            vehicle_value_observation_table(),
+            vehicle_warranty_table(),
+            policy_vehicle_link_table(),
         ])
         .expect("valid book schema")
     }
@@ -1199,6 +1631,7 @@ mod engine_schema {
     /// - Version 3: Task 8 Commit 1 investments detail tables.
     /// - Version 4: Task 8 Commit 2 retirement, education, and benefits tables.
     /// - Version 5: Task 8 Commit 3 loans and property tables.
+    /// - Version 6: Task 8 Commit 5 insurance and vehicles tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -1253,6 +1686,22 @@ mod engine_schema {
                     create_op("property_owner"),
                     create_op("property_value_observation"),
                     create_op("loan_detail"),
+                ],
+            },
+            Migration {
+                version: 6,
+                name: "insurance_and_vehicles".to_string(),
+                ops: vec![
+                    create_op("policy"),
+                    create_op("policy_owner"),
+                    create_op("vehicle"),
+                    create_op("policy_coverage"),
+                    create_op("policy_beneficiary"),
+                    create_op("policy_cash_value_observation"),
+                    create_op("vehicle_odometer"),
+                    create_op("vehicle_value_observation"),
+                    create_op("vehicle_warranty"),
+                    create_op("policy_vehicle_link"),
                 ],
             },
         ]

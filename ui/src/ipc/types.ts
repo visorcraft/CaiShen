@@ -251,7 +251,7 @@ export interface SearchHitDto {
 }
 
 export interface SecretFieldReq {
-  entity: "account" | "login" | "person" | "retirement_education_detail";
+  entity: "account" | "login" | "person" | "retirement_education_detail" | "policy" | "vehicle";
   id: number;
   field: string;
 }
@@ -629,4 +629,244 @@ export interface NetWorthOverviewDto {
   live: LiveNetWorthDto;
   snapshots: SnapshotDto[];
   default_include_entities: boolean;
+}
+
+export interface PolicyVehicleFilterDto {
+  person_id?: number | null;
+  include_entities?: boolean | null;
+}
+
+export interface PolicyCoverageInputDto {
+  name: string;
+  limit_amount_minor?: MinorUnitsString | null;
+  deductible_amount_minor?: MinorUnitsString | null;
+  premium_allocation_minor?: MinorUnitsString | null;
+  vehicle_id?: number | null;
+}
+
+export interface PolicyCoverageDto {
+  id: number;
+  policy_id: number;
+  name: string;
+  limit_amount_minor?: MinorUnitsString | null;
+  deductible_amount_minor?: MinorUnitsString | null;
+  premium_allocation_minor?: MinorUnitsString | null;
+  vehicle_id?: number | null;
+  vehicle_nickname?: string | null;
+}
+
+export interface PolicyBeneficiaryInputDto {
+  person_id: number;
+  percent_bps?: number | null;
+}
+
+export interface PolicyBeneficiaryDto {
+  id: number;
+  policy_id: number;
+  person_id: number;
+  person_name: string;
+  percent_bps?: number | null;
+}
+
+export interface PolicyRowDto {
+  id: number;
+  policy_type: string;
+  carrier_name: string;
+  has_policy_number: boolean;
+  last4?: string | null;
+  term_start?: string | null;
+  term_end?: string | null;
+  renewal_date?: string | null;
+  premium_amount_minor?: MinorUnitsString | null;
+  premium_cadence?: CadenceCode | string | null;
+  next_premium_on?: string | null;
+  autopay: boolean;
+  pay_from_account_id?: number | null;
+  pay_from_account_name?: string | null;
+  agent_name?: string | null;
+  agent_email?: string | null;
+  agent_phone?: string | null;
+  agent_company?: string | null;
+  login_id?: number | null;
+  login_username?: string | null;
+  login_url?: string | null;
+  linked_property_id?: number | null;
+  linked_property_nickname?: string | null;
+  linked_vehicle_ids: number[];
+  death_benefit_minor?: MinorUnitsString | null;
+  cash_value_minor?: MinorUnitsString | null;
+  cash_value_as_of?: string | null;
+  cash_value_bucket: string;
+  cash_value_counts_toward_net_worth: boolean;
+  no_autopay_warning: boolean;
+  business: boolean;
+  notes?: string | null;
+  version: number;
+  owner_ids: number[];
+  owner_names: string[];
+  primary_owner_color?: string | null;
+  is_joint: boolean;
+  coverages: PolicyCoverageDto[];
+  beneficiaries: PolicyBeneficiaryDto[];
+}
+
+export interface CreatePolicyReq {
+  policy_type: string;
+  carrier_name: string;
+  policy_number?: string | null;
+  last4?: string | null;
+  primary_owner_id: number;
+  additional_owner_ids?: number[];
+  term_start?: string | null;
+  term_end?: string | null;
+  renewal_date?: string | null;
+  premium_amount_minor?: MinorUnitsString | null;
+  premium_cadence?: string | null;
+  next_premium_on?: string | null;
+  autopay?: boolean;
+  pay_from_account_id?: number | null;
+  agent_name?: string | null;
+  agent_email?: string | null;
+  agent_phone?: string | null;
+  agent_company?: string | null;
+  login_url?: string | null;
+  login_username?: string | null;
+  linked_property_id?: number | null;
+  linked_vehicle_ids?: number[];
+  death_benefit_minor?: MinorUnitsString | null;
+  cash_value_bucket?: string | null;
+  cash_value_counts_toward_net_worth?: boolean | null;
+  no_autopay_warning?: boolean;
+  business?: boolean | null;
+  notes?: string | null;
+}
+
+export interface UpdatePolicyReq extends CreatePolicyReq {
+  id: number;
+  expected_version: number;
+  clear_policy_number?: boolean;
+  cash_value_bucket: string;
+  cash_value_counts_toward_net_worth: boolean;
+  business: boolean;
+}
+
+export interface SetPolicyCoveragesReq {
+  policy_id: number;
+  coverages: PolicyCoverageInputDto[];
+}
+
+export interface SetPolicyBeneficiariesReq {
+  policy_id: number;
+  beneficiaries: PolicyBeneficiaryInputDto[];
+}
+
+export interface SavePolicyCashValueReq {
+  policy_id: number;
+  expected_version: number;
+  amount_minor?: MinorUnitsString | null;
+  as_of: string;
+}
+
+export interface SavePolicyCashValueResponseDto {
+  row: PolicyRowDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface VehicleWarrantyInputDto {
+  name: string;
+  end_date?: string | null;
+  mileage_cap?: number | null;
+  notes?: string | null;
+}
+
+export interface VehicleWarrantyDto {
+  id: number;
+  vehicle_id: number;
+  name: string;
+  end_date?: string | null;
+  mileage_cap?: number | null;
+  remaining_miles?: number | null;
+  notes?: string | null;
+}
+
+export interface VehicleOdometerDto {
+  id: number;
+  vehicle_id: number;
+  miles: number;
+  as_of: string;
+  recorded_at: number;
+}
+
+export interface VehicleRowDto {
+  id: number;
+  nickname: string;
+  year?: number | null;
+  make?: string | null;
+  model?: string | null;
+  has_vin: boolean;
+  vin_last?: string | null;
+  plate?: string | null;
+  plate_region?: string | null;
+  owner_person_id: number;
+  owner_name: string;
+  owner_color?: string | null;
+  current_odometer_miles?: number | null;
+  current_odometer_as_of?: string | null;
+  value_minor?: MinorUnitsString | null;
+  value_as_of?: string | null;
+  bucket: string;
+  counts_toward_net_worth: boolean;
+  business: boolean;
+  notes?: string | null;
+  version: number;
+  linked_policy_ids: number[];
+  warranties: VehicleWarrantyDto[];
+}
+
+export interface CreateVehicleReq {
+  nickname: string;
+  year?: number | null;
+  make?: string | null;
+  model?: string | null;
+  vin?: string | null;
+  vin_last?: string | null;
+  plate?: string | null;
+  plate_region?: string | null;
+  owner_person_id: number;
+  bucket?: string | null;
+  counts_toward_net_worth?: boolean | null;
+  business?: boolean | null;
+  notes?: string | null;
+}
+
+export interface UpdateVehicleReq extends CreateVehicleReq {
+  id: number;
+  expected_version: number;
+  clear_vin?: boolean;
+  bucket: string;
+  counts_toward_net_worth: boolean;
+  business: boolean;
+}
+
+export interface AddVehicleOdometerReq {
+  vehicle_id: number;
+  miles: number;
+  as_of: string;
+}
+
+export interface SaveVehicleValueReq {
+  vehicle_id: number;
+  expected_version: number;
+  amount_minor?: MinorUnitsString | null;
+  as_of: string;
+}
+
+export interface SaveVehicleValueResponseDto {
+  row: VehicleRowDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface SetVehicleWarrantiesReq {
+  vehicle_id: number;
+  warranties: VehicleWarrantyInputDto[];
 }

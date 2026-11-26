@@ -1,0 +1,5 @@
+# Bound default integration-test concurrency so multi-table encrypted books stay
+# well below the default Linux soft open-file limit (`ulimit -Sn 1024`) when
+# running `cargo test --workspace`. Callers can override via `RUST_TEST_THREADS`.
+[env]
+RUST_TEST_THREADS = "3"
