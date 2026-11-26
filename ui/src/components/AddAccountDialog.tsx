@@ -286,7 +286,7 @@ export function AddAccountDialog({
               </div>
             </div>
 
-            {(kind === "retirement" || kind === "education") && (
+            {(kind === "retirement" || kind === "education" || kind === "loan") && (
               <div className="field">
                 <label className="field-label" htmlFor="acct-subtype">
                   {t("dialog-account-subtype")}
@@ -297,13 +297,23 @@ export function AddAccountDialog({
                   onChange={(e) => setSubtype(e.target.value)}
                 >
                   <option value="">{t("ret-custodian-none")}</option>
-                  {subtypes
-                    .filter((s) => s.account_kind === kind)
-                    .map((s) => (
-                      <option key={s.id} value={s.code}>
-                        {s.label}
-                      </option>
-                    ))}
+                  {kind === "loan" ? (
+                    <>
+                      <option value="mortgage">{t("lp-loan-subtype-mortgage")}</option>
+                      <option value="auto">{t("lp-loan-subtype-auto")}</option>
+                      <option value="student">{t("lp-loan-subtype-student")}</option>
+                      <option value="personal">{t("lp-loan-subtype-personal")}</option>
+                      <option value="other">{t("lp-loan-subtype-other")}</option>
+                    </>
+                  ) : (
+                    subtypes
+                      .filter((s) => s.account_kind === kind)
+                      .map((s) => (
+                        <option key={s.id} value={s.code}>
+                          {s.label}
+                        </option>
+                      ))
+                  )}
                 </select>
               </div>
             )}

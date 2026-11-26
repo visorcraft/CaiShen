@@ -13,6 +13,7 @@ import type {
   CreateBenefitsRecordReq,
   CreateBookReq,
   CreatePersonReq,
+  CreatePropertyReq,
   CurrencyDto,
   DeviceSettingsDto,
   ExpectedInflowDetailDto,
@@ -20,9 +21,14 @@ import type {
   FooterDto,
   InvestmentRowDto,
   InvestmentsViewDto,
+  LoanRowDto,
+  LoansViewDto,
   NeedsReviewDto,
   OpenBookReq,
   PersonDto,
+  PropertiesViewDto,
+  PropertyFooterDto,
+  PropertyRowDto,
   QuoteDto,
   ReceivableDetailDto,
   RegisterFilterDto,
@@ -31,15 +37,19 @@ import type {
   RetirementEducationViewDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
+  SavePropertyValueReq,
+  SavePropertyValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
   SetAccountBeneficiariesReq,
   SetExpectedInflowDetailReq,
+  SetLoanDetailReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
   SnapshotDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
+  UpdatePropertyReq,
   UpsertCurrencyReq,
 } from "@/ipc/types";
 import { defaultCurrencyScale } from "@/i18n/format";
@@ -62,6 +72,7 @@ export interface MockBackendOptions {
   inflows?: Record<number, ExpectedInflowDetailDto>;
   subtypes?: AccountSubtypeDto[];
   benefits?: BenefitsRecordDto[];
+  properties?: PropertyRowDto[];
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
 }
@@ -238,6 +249,61 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   > = {};
   const beneficiariesByAccount: Record<number, BeneficiaryDto[]> = {};
   const benefits: BenefitsRecordDto[] = opts.benefits ? opts.benefits.map((b) => ({ ...b })) : [];
+  const loanDetails: Record<number, Omit<SetLoanDetailReq, "account_id">> = {};
+  const properties: PropertyRowDto[] = opts.properties
+    ? opts.properties.map((p) => ({ ...p }))
+    : [];
+
+  function enrichProperty(p: PropertyRowDto): PropertyRowDto {
+    const linkedLoan = p.linked_loan_id != null
+      ? accounts.find((a) => a.id === p.linked_loan_id)
+      : undefined;
+    const loanBal = linkedLoan?.balance_minor ?? null;
+    let equity: string | null = null;
+    if (p.value_minor != null) {
+      const valBig = BigInt(p.value_minor);
+      const loanBig = loanBal != null ? BigInt(loanBal) : 0n;
+      equity = (valBig - loanBig).toString();
+    }
+    return {
+      ...p,
+      linked_loan_name: linkedLoan?.name ?? null,
+      linked_loan_balance_minor: loanBal,
+      equity_minor: equity,
+    };
+  }
+
+  function computePropertyFooter(rows: PropertyRowDto[]): PropertyFooterDto {
+    const sumSubset = (sub: PropertyRowDto[]) => {
+      let valTotal = 0n;
+      let loanTotal = 0n;
+      let eqTotal = 0n;
+      let excluded = 0;
+      for (const raw of sub) {
+        const p = enrichProperty(raw);
+        if (p.value_minor == null) {
+          excluded += 1;
+          continue;
+        }
+        const v = BigInt(p.value_minor);
+        const l = p.linked_loan_balance_minor ? BigInt(p.linked_loan_balance_minor) : 0n;
+        valTotal += v;
+        loanTotal += l;
+        eqTotal += v - l;
+      }
+      return { valTotal, loanTotal, eqTotal, excluded };
+    };
+    const vis = sumSubset(rows);
+    const all = sumSubset(properties.filter((p) => !p.closed_on));
+    return {
+      visible_value_total_minor: vis.valTotal.toString(),
+      visible_linked_loan_total_minor: vis.loanTotal.toString(),
+      visible_equity_total_minor: vis.eqTotal.toString(),
+      household_value_total_minor: all.valTotal.toString(),
+      visible_excluded_count: vis.excluded,
+      household_excluded_count: all.excluded,
+    };
+  }
 
   const INVESTMENT_KIND_SET = new Set([
     "brokerage",
@@ -352,6 +418,22 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       bucketTotals.set(r.bucket, (bucketTotals.get(r.bucket) ?? 0n) + signed);
     }
 
+    let propertyTotal = 0n;
+    for (const prop of properties) {
+      if (!prop.counts_toward_net_worth) continue;
+      if (prop.acquired_on && prop.acquired_on > today) continue;
+      if (prop.closed_on && prop.closed_on <= today) continue;
+      if (prop.value_minor === null || prop.value_minor === undefined) {
+        gaps.push({ account_id: null, property_id: prop.id, reason: "unknown_balance" });
+        continue;
+      }
+      const val = BigInt(prop.value_minor);
+      propertyTotal += val;
+      bucketTotals.set(prop.bucket, (bucketTotals.get(prop.bucket) ?? 0n) + val);
+    }
+
+    const totalMinor = (all.total + propertyTotal).toString();
+
     return {
       footer: {
         visible_total_minor: vis.total.toString(),
@@ -374,7 +456,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           bucket,
           total_minor: val.toString(),
         })),
-        total_minor: all.total.toString(),
+        total_minor: totalMinor,
         gaps,
       },
     };
@@ -952,6 +1034,168 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             benefits.splice(idx, 1);
           }
           return undefined as T;
+        }
+
+        case "list_loans": {
+          ensureUnlocked();
+          const loanAccounts = accounts.filter((a) => !a.closed_on && a.kind === "loan");
+          const rows: LoanRowDto[] = loanAccounts.map((a) => {
+            const det = loanDetails[a.id];
+            const prop =
+              det?.linked_property_id != null
+                ? properties.find((p) => p.id === det.linked_property_id)
+                : properties.find((p) => p.linked_loan_id === a.id);
+            return {
+              account: { ...a },
+              interest_rate_bps: det?.interest_rate_bps ?? null,
+              payment_amount_minor: det?.payment_amount_minor ?? null,
+              payment_cadence: det?.payment_cadence ?? null,
+              next_due_on: det?.next_due_on ?? null,
+              original_amount_minor: det?.original_amount_minor ?? null,
+              payoff_payment_amount_minor: det?.payoff_payment_amount_minor ?? null,
+              payoff_cadence: det?.payoff_cadence ?? null,
+              payoff_target_date: det?.payoff_target_date ?? null,
+              linked_property_id: det?.linked_property_id ?? prop?.id ?? null,
+              linked_property_nickname: prop?.nickname ?? null,
+              linked_vehicle_id: det?.linked_vehicle_id ?? null,
+            };
+          });
+          const { footer, snapshot } = computeFooterAndSnapshot(loanAccounts);
+          return { rows, footer, snapshot } satisfies LoansViewDto as T;
+        }
+
+        case "set_loan_detail": {
+          ensureUnlocked();
+          const req = args?.req as SetLoanDetailReq;
+          const { account_id, ...rest } = req;
+          loanDetails[account_id] = rest;
+          const acct = accounts.find((a) => a.id === account_id);
+          if (!acct) throw new IpcClientError("not_found");
+          const prop =
+            rest.linked_property_id != null
+              ? properties.find((p) => p.id === rest.linked_property_id)
+              : undefined;
+          return {
+            account: { ...acct },
+            interest_rate_bps: rest.interest_rate_bps ?? null,
+            payment_amount_minor: rest.payment_amount_minor ?? null,
+            payment_cadence: rest.payment_cadence ?? null,
+            next_due_on: rest.next_due_on ?? null,
+            original_amount_minor: rest.original_amount_minor ?? null,
+            payoff_payment_amount_minor: rest.payoff_payment_amount_minor ?? null,
+            payoff_cadence: rest.payoff_cadence ?? null,
+            payoff_target_date: rest.payoff_target_date ?? null,
+            linked_property_id: rest.linked_property_id ?? null,
+            linked_property_nickname: prop?.nickname ?? null,
+            linked_vehicle_id: rest.linked_vehicle_id ?? null,
+          } satisfies LoanRowDto as T;
+        }
+
+        case "list_properties": {
+          ensureUnlocked();
+          const visible = properties.filter((p) => !p.closed_on);
+          const rows = visible.map(enrichProperty);
+          const footer = computePropertyFooter(visible);
+          const { snapshot } = computeFooterAndSnapshot(accounts);
+          return { rows, footer, snapshot } satisfies PropertiesViewDto as T;
+        }
+
+        case "create_property": {
+          ensureUnlocked();
+          const req = args?.req as CreatePropertyReq;
+          const nextId = properties.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+          const ownerIds = [req.primary_owner_id, ...(req.additional_owner_ids ?? [])];
+          const primary = people.find((p) => p.id === req.primary_owner_id);
+          const ownerNames = ownerIds.map(
+            (id) => people.find((p) => p.id === id)?.preferred_name ?? `person-${id}`,
+          );
+          const created: PropertyRowDto = {
+            id: nextId,
+            nickname: req.nickname,
+            kind: req.kind,
+            street: req.street ?? null,
+            locality: req.locality ?? null,
+            region: req.region ?? null,
+            postal_code: req.postal_code ?? null,
+            country: req.country ?? null,
+            acquired_on: req.acquired_on ?? null,
+            closed_on: req.closed_on ?? null,
+            value_minor: null,
+            value_as_of: null,
+            value_basis: req.value_basis ?? null,
+            hoa_amount_minor: req.hoa_amount_minor ?? null,
+            hoa_cadence: req.hoa_cadence ?? null,
+            property_tax_amount_minor: req.property_tax_amount_minor ?? null,
+            property_tax_cadence: req.property_tax_cadence ?? null,
+            linked_loan_id: req.linked_loan_id ?? null,
+            linked_loan_name: null,
+            linked_loan_balance_minor: null,
+            linked_policy_id: req.linked_policy_id ?? null,
+            equity_minor: null,
+            bucket: req.bucket ?? "real_estate",
+            counts_toward_net_worth: req.counts_toward_net_worth ?? true,
+            business: Boolean(req.business),
+            notes: req.notes ?? null,
+            version: 1,
+            owner_ids: ownerIds,
+            owner_names: ownerNames,
+            primary_owner_color: primary?.color ?? "#2D7FF9",
+            is_joint: ownerIds.length > 1,
+          };
+          properties.push(created);
+          return enrichProperty(created) as T;
+        }
+
+        case "update_property": {
+          ensureUnlocked();
+          const req = args?.req as UpdatePropertyReq;
+          const existing = properties.find((p) => p.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          const ownerIds = [req.primary_owner_id, ...(req.additional_owner_ids ?? [])];
+          existing.nickname = req.nickname;
+          existing.kind = req.kind;
+          existing.street = req.street ?? null;
+          existing.locality = req.locality ?? null;
+          existing.region = req.region ?? null;
+          existing.postal_code = req.postal_code ?? null;
+          existing.country = req.country ?? null;
+          existing.acquired_on = req.acquired_on ?? null;
+          existing.closed_on = req.closed_on ?? null;
+          existing.value_basis = req.value_basis ?? null;
+          existing.hoa_amount_minor = req.hoa_amount_minor ?? null;
+          existing.hoa_cadence = req.hoa_cadence ?? null;
+          existing.property_tax_amount_minor = req.property_tax_amount_minor ?? null;
+          existing.property_tax_cadence = req.property_tax_cadence ?? null;
+          existing.linked_loan_id = req.linked_loan_id ?? null;
+          existing.bucket = req.bucket;
+          existing.counts_toward_net_worth = req.counts_toward_net_worth;
+          existing.business = req.business;
+          existing.notes = req.notes ?? null;
+          existing.owner_ids = ownerIds;
+          existing.owner_names = ownerIds.map(
+            (id) => people.find((p) => p.id === id)?.preferred_name ?? `person-${id}`,
+          );
+          existing.is_joint = ownerIds.length > 1;
+          existing.version += 1;
+          return enrichProperty(existing) as T;
+        }
+
+        case "save_property_value": {
+          ensureUnlocked();
+          const req = args?.req as SavePropertyValueReq;
+          const existing = properties.find((p) => p.id === req.property_id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.value_minor = req.amount_minor ?? null;
+          existing.value_as_of = req.as_of;
+          existing.version += 1;
+          const visible = properties.filter((p) => !p.closed_on);
+          const footer = computePropertyFooter(visible);
+          const { snapshot } = computeFooterAndSnapshot(accounts);
+          return {
+            row: enrichProperty(existing),
+            footer,
+            snapshot,
+          } satisfies SavePropertyValueResponseDto as T;
         }
 
         default:

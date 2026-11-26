@@ -1,10 +1,11 @@
 use caishen_core::{Date, Uuid};
 use caishen_desktop::commands::{
     validate_external_url, AddAccountSubtypeReq, AddQuoteReq, BalanceEditDto, BeneficiaryInputDto,
-    CreateAccountReq, CreateBenefitsRecordReq, CreateBookReq, CreatePersonReq, DesktopService,
-    OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq, SetAccountBeneficiariesReq,
-    SetExpectedInflowDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
-    UpdateBenefitsRecordReq, UpsertCurrencyReq,
+    CreateAccountReq, CreateBenefitsRecordReq, CreateBookReq, CreatePersonReq, CreatePropertyReq,
+    DesktopService, OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq,
+    SavePropertyValueReq, SetAccountBeneficiariesReq, SetExpectedInflowDetailReq, SetLoanDetailReq,
+    SetReceivableDetailReq, SetRetirementEducationDetailReq, UpdateBenefitsRecordReq,
+    UpsertCurrencyReq,
 };
 use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
 use serde_json::json;
@@ -722,4 +723,127 @@ fn desktop_retirement_education_benefits_ipc_loop() {
     assert_eq!(ben2.version, 2);
     svc.delete_benefits_record(ben2.id).unwrap();
     assert!(svc.list_benefits_records(None).unwrap().is_empty());
+}
+
+#[test]
+fn desktop_loans_and_property_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-prop-book");
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let owner = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-prop-legal".to_string(),
+            preferred_name: "qa-verify-prop-owner".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+
+    let mortgage = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-mortgage".to_string(),
+            kind: "loan".to_string(),
+            subtype: Some("mortgage".to_string()),
+            primary_owner_id: owner.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: mortgage.id,
+        expected_version: mortgage.version,
+        idempotency_key: Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("30000000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        },
+    })
+    .unwrap();
+
+    let prop = svc
+        .create_property(CreatePropertyReq {
+            nickname: "qa-verify-home".to_string(),
+            kind: "primary_residence".to_string(),
+            street: Some("100 Main St".to_string()),
+            locality: Some("Austin".to_string()),
+            region: Some("TX".to_string()),
+            postal_code: Some("78701".to_string()),
+            country: Some("US".to_string()),
+            primary_owner_id: owner.id,
+            additional_owner_ids: Vec::new(),
+            acquired_on: Some("2024-01-01".to_string()),
+            closed_on: None,
+            value_basis: Some("appraisal".to_string()),
+            hoa_amount_minor: Some("25000".to_string()),
+            hoa_cadence: Some("monthly".to_string()),
+            property_tax_amount_minor: Some("600000".to_string()),
+            property_tax_cadence: Some("annual".to_string()),
+            linked_loan_id: Some(mortgage.id),
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: None,
+            business: None,
+            notes: None,
+        })
+        .unwrap();
+
+    svc.set_loan_detail(SetLoanDetailReq {
+        account_id: mortgage.id,
+        interest_rate_bps: Some(625),
+        payment_amount_minor: Some("200000".to_string()),
+        payment_cadence: Some("monthly".to_string()),
+        next_due_on: Some("2026-04-01".to_string()),
+        original_amount_minor: Some("35000000".to_string()),
+        payoff_payment_amount_minor: Some("250000".to_string()),
+        payoff_cadence: Some("monthly".to_string()),
+        payoff_target_date: Some("2045-01-01".to_string()),
+        linked_property_id: Some(prop.id),
+        linked_vehicle_id: None,
+    })
+    .unwrap();
+
+    let saved = svc
+        .save_property_value(SavePropertyValueReq {
+            property_id: prop.id,
+            expected_version: prop.version,
+            amount_minor: Some("50000000".to_string()),
+            as_of: "2026-03-15".to_string(),
+        })
+        .unwrap();
+    assert_eq!(saved.row.equity_minor.as_deref(), Some("20000000"));
+    assert_eq!(saved.footer.visible_equity_total_minor, "20000000");
+    assert_eq!(saved.snapshot.unwrap().total_minor, "20000000");
+
+    let loans = svc.list_loans(None).unwrap();
+    assert_eq!(loans.rows.len(), 1);
+    assert_eq!(
+        loans.rows[0].linked_property_nickname.as_deref(),
+        Some("qa-verify-home")
+    );
+    assert_eq!(loans.footer.visible_total_minor, "30000000");
 }

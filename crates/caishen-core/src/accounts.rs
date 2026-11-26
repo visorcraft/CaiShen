@@ -575,27 +575,53 @@ mod engine_accounts {
                 }
             }
 
-            // Delete existing beneficiary rows for this account, then insert the new list.
-            let existing_ids: Vec<i64> = tx
+            // Reconcile beneficiary rows in place (update existing, delete removed, insert new)
+            // so `uq_account_beneficiary_pair` never self-collides inside a single transaction.
+            let mut desired: HashMap<i64, Option<i64>> = HashMap::with_capacity(beneficiaries.len());
+            for b in &beneficiaries {
+                desired.insert(b.person_id, b.percent_bps);
+            }
+            let existing_rows: Vec<_> = tx
                 .all_rows("account_beneficiary")
                 .map_err(map_kit_err)?
                 .into_iter()
                 .filter(|r| r.values.get("account_id").and_then(Value::as_i64) == Some(account_id))
-                .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
                 .collect();
-            for old_id in existing_ids {
-                tx.delete("account_beneficiary", &Value::from(old_id))
-                    .map_err(map_kit_err)?;
-            }
-
             let mut out = Vec::with_capacity(beneficiaries.len());
-            for b in beneficiaries {
+            for row in existing_rows {
+                let Some(id) = row.values.get("id").and_then(Value::as_i64) else {
+                    continue;
+                };
+                let Some(pid) = row.values.get("person_id").and_then(Value::as_i64) else {
+                    continue;
+                };
+                if let Some(pct) = desired.remove(&pid) {
+                    let mut patch = Map::new();
+                    patch.insert(
+                        "percent_bps".to_string(),
+                        pct.map_or(Value::Null, Value::from),
+                    );
+                    tx.update("account_beneficiary", &Value::from(id), patch)
+                        .map_err(map_kit_err)?;
+                    out.push(BeneficiaryRecord {
+                        id,
+                        account_id,
+                        person_id: pid,
+                        person_name: people.get(&pid).cloned().unwrap_or_default(),
+                        percent_bps: pct,
+                    });
+                } else {
+                    tx.delete("account_beneficiary", &Value::from(id))
+                        .map_err(map_kit_err)?;
+                }
+            }
+            for (pid, pct) in desired {
                 let mut row = Map::new();
                 row.insert("account_id".to_string(), Value::from(account_id));
-                row.insert("person_id".to_string(), Value::from(b.person_id));
+                row.insert("person_id".to_string(), Value::from(pid));
                 row.insert(
                     "percent_bps".to_string(),
-                    b.percent_bps.map_or(Value::Null, Value::from),
+                    pct.map_or(Value::Null, Value::from),
                 );
                 let inserted = tx.insert("account_beneficiary", row).map_err(map_kit_err)?;
                 let id = inserted
@@ -606,9 +632,9 @@ mod engine_accounts {
                 out.push(BeneficiaryRecord {
                     id,
                     account_id,
-                    person_id: b.person_id,
-                    person_name: people.get(&b.person_id).cloned().unwrap_or_default(),
-                    percent_bps: b.percent_bps,
+                    person_id: pid,
+                    person_name: people.get(&pid).cloned().unwrap_or_default(),
+                    percent_bps: pct,
                 });
             }
 

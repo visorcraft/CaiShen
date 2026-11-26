@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -97,6 +97,22 @@ pub const SEEDED_EDUCATION_SUBTYPES: &[(&str, &str)] = &[
     ("other", "Other Education"),
 ];
 
+/// Loan subtypes (`SPEC.md` section 8).
+pub const LOAN_SUBTYPES: &[&str] = &["mortgage", "auto", "student", "personal", "other"];
+
+/// Property kinds (`SPEC.md` section 9).
+pub const PROPERTY_KINDS: &[&str] = &["primary_residence", "rental", "land", "other"];
+
+/// Recurring cadence names (`SPEC.md` sections 8, 9, 13).
+pub const CADENCE_NAMES: &[&str] = &[
+    "weekly",
+    "biweekly",
+    "semimonthly",
+    "monthly",
+    "quarterly",
+    "annual",
+];
+
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
@@ -106,6 +122,7 @@ pub const REGISTER_NAMES: &[&str] = &[
     "institution",
     "login",
     "person",
+    "property",
     "quote",
     "snapshot",
 ];
@@ -197,6 +214,52 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
         ],
         "account_beneficiary" => &["id", "account_id", "person_id", "percent_bps"],
         "benefits_record" => &["id", "person_id", "program_name", "login_id", "notes", "version"],
+        "loan_detail" => &[
+            "account_id",
+            "interest_rate_bps",
+            "payment_amount",
+            "payment_cadence",
+            "next_due_on",
+            "original_amount",
+            "payoff_payment_amount",
+            "payoff_cadence",
+            "payoff_target_date",
+            "linked_property_id",
+            "linked_vehicle_id",
+        ],
+        "property" => &[
+            "id",
+            "nickname",
+            "kind",
+            "street",
+            "locality",
+            "region",
+            "postal_code",
+            "country",
+            "acquired_on",
+            "closed_on",
+            "value_basis",
+            "hoa_amount",
+            "hoa_cadence",
+            "property_tax_amount",
+            "property_tax_cadence",
+            "linked_loan_id",
+            "linked_policy_id",
+            "bucket",
+            "counts_toward_net_worth",
+            "business",
+            "notes",
+            "version",
+        ],
+        "property_owner" => &["id", "property_id", "person_id", "position", "share_weight"],
+        "property_value_observation" => &[
+            "id",
+            "property_id",
+            "amount",
+            "as_of",
+            "recorded_at",
+            "source",
+        ],
         _ => &[],
     }
 }
@@ -224,9 +287,9 @@ mod engine_schema {
     use serde_json::Value;
 
     use super::{
-        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES,
-        PERSON_KINDS, PROOF_TABLE, RETIREMENT_EDUCATION_KINDS, SNAPSHOT_BUCKET_NAMES,
-        SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, CADENCE_NAMES, EXPECTED_INFLOW_STATUSES,
+        OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
     };
 
     /// MongrelDB Kit schema type used when creating or migrating a book.
@@ -924,6 +987,172 @@ mod engine_schema {
         }
     }
 
+    fn property_table() -> Table {
+        Table {
+            id: 23,
+            name: "property".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "property_id"),
+                col(2, "nickname", ColumnType::Text),
+                with_enum(col(3, "kind", ColumnType::Text), PROPERTY_KINDS),
+                nullable_col(4, "street", ColumnType::Text),
+                nullable_col(5, "locality", ColumnType::Text),
+                nullable_col(6, "region", ColumnType::Text),
+                nullable_col(7, "postal_code", ColumnType::Text),
+                nullable_col(8, "country", ColumnType::Text),
+                nullable_col(9, "acquired_on", ColumnType::Date),
+                nullable_col(10, "closed_on", ColumnType::Date),
+                nullable_col(11, "value_basis", ColumnType::Text),
+                nullable_col(12, "hoa_amount", ColumnType::Int64),
+                with_enum(nullable_col(13, "hoa_cadence", ColumnType::Text), CADENCE_NAMES),
+                nullable_col(14, "property_tax_amount", ColumnType::Int64),
+                with_enum(
+                    nullable_col(15, "property_tax_cadence", ColumnType::Text),
+                    CADENCE_NAMES,
+                ),
+                nullable_col(16, "linked_loan_id", ColumnType::Int64),
+                nullable_col(17, "linked_policy_id", ColumnType::Int64),
+                with_enum(
+                    with_default(col(18, "bucket", ColumnType::Text), Value::from("real_estate")),
+                    BUCKET_NAMES,
+                ),
+                with_default(
+                    col(19, "counts_toward_net_worth", ColumnType::Bool),
+                    Value::from(true),
+                ),
+                with_default(col(20, "business", ColumnType::Bool), Value::from(false)),
+                nullable_col(21, "notes", ColumnType::Text),
+                with_default(col(22, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_property_linked_loan",
+                "linked_loan_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("property_nickname_nonempty", "nickname != ''"),
+                check("property_hoa_nonneg", "hoa_amount >= 0"),
+                check("property_tax_nonneg", "property_tax_amount >= 0"),
+                check("property_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn property_owner_table() -> Table {
+        Table {
+            id: 24,
+            name: "property_owner".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "property_owner_id"),
+                col(2, "property_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                col(4, "position", ColumnType::Int64),
+                with_default(col(5, "share_weight", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_property_owner_property",
+                    "property_id",
+                    "property",
+                    "id",
+                ),
+                fk_restrict("fk_property_owner_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_property_owner_pair",
+                &["property_id", "person_id"],
+            )],
+            check_constraints: vec![
+                check("property_owner_position_nonneg", "position >= 0"),
+                check("property_owner_weight_pos", "share_weight > 0"),
+            ],
+        }
+    }
+
+    fn property_value_observation_table() -> Table {
+        Table {
+            id: 25,
+            name: "property_value_observation".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "property_value_observation_id"),
+                col(2, "property_id", ColumnType::Int64),
+                nullable_col(3, "amount", ColumnType::Int64),
+                col(4, "as_of", ColumnType::Date),
+                col(5, "recorded_at", ColumnType::Int64),
+                with_enum(
+                    with_default(col(6, "source", ColumnType::Text), Value::from("manual")),
+                    OBSERVATION_SOURCES,
+                ),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_property_value_obs_property",
+                "property_id",
+                "property",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("property_value_obs_amount_nonneg", "amount >= 0"),
+                check("property_value_obs_recorded_nonneg", "recorded_at >= 0"),
+            ],
+        }
+    }
+
+    fn loan_detail_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 26,
+            name: "loan_detail".to_string(),
+            columns: vec![
+                account_id,
+                nullable_col(2, "interest_rate_bps", ColumnType::Int64),
+                nullable_col(3, "payment_amount", ColumnType::Int64),
+                with_enum(
+                    nullable_col(4, "payment_cadence", ColumnType::Text),
+                    CADENCE_NAMES,
+                ),
+                nullable_col(5, "next_due_on", ColumnType::Date),
+                nullable_col(6, "original_amount", ColumnType::Int64),
+                nullable_col(7, "payoff_payment_amount", ColumnType::Int64),
+                with_enum(
+                    nullable_col(8, "payoff_cadence", ColumnType::Text),
+                    CADENCE_NAMES,
+                ),
+                nullable_col(9, "payoff_target_date", ColumnType::Date),
+                nullable_col(10, "linked_property_id", ColumnType::Int64),
+                nullable_col(11, "linked_vehicle_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_loan_detail_account", "account_id", "account", "id"),
+                fk_restrict(
+                    "fk_loan_detail_property",
+                    "linked_property_id",
+                    "property",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("loan_detail_account_pos", "account_id > 0"),
+                check("loan_detail_rate_nonneg", "interest_rate_bps >= 0"),
+                check("loan_detail_payment_nonneg", "payment_amount >= 0"),
+                check("loan_detail_original_nonneg", "original_amount >= 0"),
+                check("loan_detail_payoff_nonneg", "payoff_payment_amount >= 0"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -949,6 +1178,10 @@ mod engine_schema {
             retirement_education_detail_table(),
             account_beneficiary_table(),
             benefits_record_table(),
+            property_table(),
+            property_owner_table(),
+            property_value_observation_table(),
+            loan_detail_table(),
         ])
         .expect("valid book schema")
     }
@@ -965,6 +1198,7 @@ mod engine_schema {
     /// - Version 2: Task 3 balance-check loop tables.
     /// - Version 3: Task 8 Commit 1 investments detail tables.
     /// - Version 4: Task 8 Commit 2 retirement, education, and benefits tables.
+    /// - Version 5: Task 8 Commit 3 loans and property tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -1009,6 +1243,16 @@ mod engine_schema {
                     create_op("retirement_education_detail"),
                     create_op("account_beneficiary"),
                     create_op("benefits_record"),
+                ],
+            },
+            Migration {
+                version: 5,
+                name: "loans_and_property".to_string(),
+                ops: vec![
+                    create_op("property"),
+                    create_op("property_owner"),
+                    create_op("property_value_observation"),
+                    create_op("loan_detail"),
                 ],
             },
         ]

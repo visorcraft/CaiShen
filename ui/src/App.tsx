@@ -11,8 +11,10 @@ import type {
   CurrencyDto,
   DeviceSettingsDto,
   InvestmentsViewDto,
+  LoansViewDto,
   NeedsReviewDto,
   PersonDto,
+  PropertiesViewDto,
   QuoteDto,
   RegisterFilterDto,
   RegisterLayoutDto,
@@ -27,6 +29,7 @@ import {
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
+import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { LockCurtain } from "./components/LockCurtain";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { REGISTER_TABS, RegisterGrid, type RegisterTabId } from "./components/RegisterGrid";
@@ -56,7 +59,16 @@ const EMPTY_FOOTER = {
   annual_fee_total_minor: "0",
 };
 
-type ActiveScreen = "needs-review" | "register" | "investments" | "retirement";
+const EMPTY_PROPERTY_FOOTER = {
+  visible_value_total_minor: "0",
+  visible_linked_loan_total_minor: "0",
+  visible_equity_total_minor: "0",
+  household_value_total_minor: "0",
+  visible_excluded_count: 0,
+  household_excluded_count: 0,
+};
+
+type ActiveScreen = "needs-review" | "register" | "investments" | "retirement" | "loans-property";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -109,6 +121,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   });
   const [subtypes, setSubtypes] = useState<AccountSubtypeDto[]>([]);
   const [benefits, setBenefits] = useState<BenefitsRecordDto[]>([]);
+  const [loansView, setLoansView] = useState<LoansViewDto>({
+    rows: [],
+    footer: EMPTY_FOOTER,
+    snapshot: null,
+  });
+  const [propertiesView, setPropertiesView] = useState<PropertiesViewDto>({
+    rows: [],
+    footer: EMPTY_PROPERTY_FOOTER,
+    snapshot: null,
+  });
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -157,6 +179,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     });
     setSubtypes([]);
     setBenefits([]);
+    setLoansView({
+      rows: [],
+      footer: EMPTY_FOOTER,
+      snapshot: null,
+    });
+    setPropertiesView({
+      rows: [],
+      footer: EMPTY_PROPERTY_FOOTER,
+      snapshot: null,
+    });
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -203,6 +235,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         retirement,
         subtypeList,
         benefitsList,
+        loans,
+        properties,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -214,6 +248,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listRetirementAndEducation(),
         client.listAccountSubtypes(),
         client.listBenefitsRecords(),
+        client.listLoans(),
+        client.listProperties(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -233,6 +269,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setRetirementView(retirement);
       setSubtypes(subtypeList);
       setBenefits(benefitsList);
+      setLoansView(loans);
+      setPropertiesView(properties);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -323,6 +361,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       reviewData.rows.find((r) => r.id === selectedRowId) ??
       investmentsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
       retirementView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+      loansView.rows.find((r) => r.account.id === selectedRowId)?.account ??
       null
     );
   }, [
@@ -331,6 +370,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     reviewData.rows,
     investmentsView.rows,
     retirementView.rows,
+    loansView.rows,
   ]);
 
   const handleSaveRegisterLayout = useCallback(
@@ -443,6 +483,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <span>{t("nav-retirement")}</span>
             <span className="nav-count-pill">{retirementView.rows.length}</span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "loans-property" ? "page" : undefined}
+            onClick={() => setScreen("loans-property")}
+          >
+            <span>{t("nav-loans-property")}</span>
+            <span className="nav-count-pill">
+              {loansView.rows.length + propertiesView.rows.length}
+            </span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -550,6 +602,19 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               subtypes={subtypes}
               benefits={benefits}
               lockEpoch={lockEpoch}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+              onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
+          ) : screen === "loans-property" ? (
+            <LoansPropertyScreen
+              client={client}
+              loansView={loansView}
+              propertiesView={propertiesView}
+              people={people}
+              today={today}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
               onDataUpdated={refreshBookData}

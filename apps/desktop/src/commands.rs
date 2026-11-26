@@ -6,12 +6,13 @@ use caishen_core::{
     book_schema, format_minor_units, is_investment_kind, is_retirement_or_education_kind,
     parse_minor_units, passphrase_accepted, AccountRow, AccountSubtypeRecord, BalanceEdit,
     BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, Book, BookError, Bucket, CurrencyRecord,
-    Date, ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, MoneyError,
-    NewAccount, NewBenefitsRecord, NewPerson, NewQuote, PassphraseReject, PersonRecord, QuoteEntry,
+    Date, ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LoanDetailInput,
+    LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty, NewQuote,
+    PassphraseReject, PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry,
     ReceivableDetail, RegisterFilter, RetirementEducationDetailInput,
     RetirementEducationDetailRecord, RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit,
     Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome,
-    UpdateBenefitsRecord, Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
+    UpdateBenefitsRecord, UpdateProperty, Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -905,6 +906,328 @@ pub struct UpdateBenefitsRecordReq {
     pub notes: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoanRowDto {
+    pub account: AccountRowDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interest_rate_bps: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_amount_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_cadence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_due_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_amount_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payoff_payment_amount_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payoff_cadence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payoff_target_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_property_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_property_nickname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_vehicle_id: Option<i64>,
+}
+
+impl From<LoanRow> for LoanRowDto {
+    fn from(r: LoanRow) -> Self {
+        Self {
+            account: AccountRowDto::from(r.account),
+            interest_rate_bps: r.interest_rate_bps,
+            payment_amount_minor: r.payment_amount.map(|v| v.to_string()),
+            payment_cadence: r.payment_cadence,
+            next_due_on: r.next_due_on.map(|d| d.to_string()),
+            original_amount_minor: r.original_amount.map(|v| v.to_string()),
+            payoff_payment_amount_minor: r.payoff_payment_amount.map(|v| v.to_string()),
+            payoff_cadence: r.payoff_cadence,
+            payoff_target_date: r.payoff_target_date.map(|d| d.to_string()),
+            linked_property_id: r.linked_property_id,
+            linked_property_nickname: r.linked_property_nickname,
+            linked_vehicle_id: r.linked_vehicle_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoansViewDto {
+    pub rows: Vec<LoanRowDto>,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetLoanDetailReq {
+    pub account_id: i64,
+    #[serde(default)]
+    pub interest_rate_bps: Option<i64>,
+    #[serde(default)]
+    pub payment_amount_minor: Option<String>,
+    #[serde(default)]
+    pub payment_cadence: Option<String>,
+    #[serde(default)]
+    pub next_due_on: Option<String>,
+    #[serde(default)]
+    pub original_amount_minor: Option<String>,
+    #[serde(default)]
+    pub payoff_payment_amount_minor: Option<String>,
+    #[serde(default)]
+    pub payoff_cadence: Option<String>,
+    #[serde(default)]
+    pub payoff_target_date: Option<String>,
+    #[serde(default)]
+    pub linked_property_id: Option<i64>,
+    #[serde(default)]
+    pub linked_vehicle_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropertyFilterDto {
+    #[serde(default)]
+    pub person_id: Option<i64>,
+    #[serde(default)]
+    pub include_closed: Option<bool>,
+    #[serde(default)]
+    pub include_entities: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropertyRowDto {
+    pub id: i64,
+    pub nickname: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub street: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locality: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub postal_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acquired_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_as_of: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_basis: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hoa_amount_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hoa_cadence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub property_tax_amount_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub property_tax_cadence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_loan_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_loan_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_loan_balance_minor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_policy_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub equity_minor: Option<String>,
+    pub bucket: String,
+    pub counts_toward_net_worth: bool,
+    pub business: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub version: i64,
+    pub owner_ids: Vec<i64>,
+    pub owner_names: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_owner_color: Option<String>,
+    pub is_joint: bool,
+}
+
+impl From<PropertyRow> for PropertyRowDto {
+    fn from(r: PropertyRow) -> Self {
+        let owner_names = r.owners.iter().map(|o| o.preferred_name.clone()).collect();
+        let primary_owner_color = r.owners.first().and_then(|o| o.color.clone());
+        Self {
+            id: r.id,
+            nickname: r.nickname,
+            kind: r.kind,
+            street: r.street,
+            locality: r.locality,
+            region: r.region,
+            postal_code: r.postal_code,
+            country: r.country,
+            acquired_on: r.acquired_on.map(|d| d.to_string()),
+            closed_on: r.closed_on.map(|d| d.to_string()),
+            value_minor: r.value_minor.map(|v| v.to_string()),
+            value_as_of: r.value_as_of.map(|d| d.to_string()),
+            value_basis: r.value_basis,
+            hoa_amount_minor: r.hoa_amount.map(|v| v.to_string()),
+            hoa_cadence: r.hoa_cadence,
+            property_tax_amount_minor: r.property_tax_amount.map(|v| v.to_string()),
+            property_tax_cadence: r.property_tax_cadence,
+            linked_loan_id: r.linked_loan_id,
+            linked_loan_name: r.linked_loan_name,
+            linked_loan_balance_minor: r.linked_loan_balance_minor.map(|v| v.to_string()),
+            linked_policy_id: r.linked_policy_id,
+            equity_minor: r.equity_minor.map(|v| v.to_string()),
+            bucket: r.bucket.as_str().to_string(),
+            counts_toward_net_worth: r.counts_toward_net_worth,
+            business: r.business,
+            notes: r.notes,
+            version: r.version,
+            owner_ids: r.owner_ids,
+            owner_names,
+            primary_owner_color,
+            is_joint: r.is_joint,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropertyFooterDto {
+    pub visible_value_total_minor: String,
+    pub visible_linked_loan_total_minor: String,
+    pub visible_equity_total_minor: String,
+    pub household_value_total_minor: String,
+    pub visible_excluded_count: usize,
+    pub household_excluded_count: usize,
+}
+
+impl From<PropertyFooter> for PropertyFooterDto {
+    fn from(f: PropertyFooter) -> Self {
+        Self {
+            visible_value_total_minor: f.visible_value_total_minor.to_string(),
+            visible_linked_loan_total_minor: f.visible_linked_loan_total_minor.to_string(),
+            visible_equity_total_minor: f.visible_equity_total_minor.to_string(),
+            household_value_total_minor: f.household_value_total_minor.to_string(),
+            visible_excluded_count: f.visible_excluded_count,
+            household_excluded_count: f.household_excluded_count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropertiesViewDto {
+    pub rows: Vec<PropertyRowDto>,
+    pub footer: PropertyFooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatePropertyReq {
+    pub nickname: String,
+    pub kind: String,
+    #[serde(default)]
+    pub street: Option<String>,
+    #[serde(default)]
+    pub locality: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub postal_code: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    pub primary_owner_id: i64,
+    #[serde(default)]
+    pub additional_owner_ids: Vec<i64>,
+    #[serde(default)]
+    pub acquired_on: Option<String>,
+    #[serde(default)]
+    pub closed_on: Option<String>,
+    #[serde(default)]
+    pub value_basis: Option<String>,
+    #[serde(default)]
+    pub hoa_amount_minor: Option<String>,
+    #[serde(default)]
+    pub hoa_cadence: Option<String>,
+    #[serde(default)]
+    pub property_tax_amount_minor: Option<String>,
+    #[serde(default)]
+    pub property_tax_cadence: Option<String>,
+    #[serde(default)]
+    pub linked_loan_id: Option<i64>,
+    #[serde(default)]
+    pub linked_policy_id: Option<i64>,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    pub counts_toward_net_worth: Option<bool>,
+    #[serde(default)]
+    pub business: Option<bool>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePropertyReq {
+    pub id: i64,
+    pub expected_version: i64,
+    pub nickname: String,
+    pub kind: String,
+    #[serde(default)]
+    pub street: Option<String>,
+    #[serde(default)]
+    pub locality: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub postal_code: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    pub primary_owner_id: i64,
+    #[serde(default)]
+    pub additional_owner_ids: Vec<i64>,
+    #[serde(default)]
+    pub acquired_on: Option<String>,
+    #[serde(default)]
+    pub closed_on: Option<String>,
+    #[serde(default)]
+    pub value_basis: Option<String>,
+    #[serde(default)]
+    pub hoa_amount_minor: Option<String>,
+    #[serde(default)]
+    pub hoa_cadence: Option<String>,
+    #[serde(default)]
+    pub property_tax_amount_minor: Option<String>,
+    #[serde(default)]
+    pub property_tax_cadence: Option<String>,
+    #[serde(default)]
+    pub linked_loan_id: Option<i64>,
+    #[serde(default)]
+    pub linked_policy_id: Option<i64>,
+    pub bucket: String,
+    pub counts_toward_net_worth: bool,
+    pub business: bool,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavePropertyValueReq {
+    pub property_id: i64,
+    pub expected_version: i64,
+    #[serde(default)]
+    pub amount_minor: Option<String>,
+    pub as_of: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavePropertyValueResponseDto {
+    pub row: PropertyRowDto,
+    pub footer: PropertyFooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
 fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
     match raw {
         None => Ok(None),
@@ -1714,6 +2037,213 @@ impl DesktopService {
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_benefits_record(id).map_err(map_book_error)
     }
+
+    pub fn list_loans(&self, filter: Option<RegisterFilterDto>) -> Result<LoansViewDto, IpcError> {
+        let mut core_filter = match filter {
+            Some(dto) => dto.to_core()?,
+            None => RegisterFilter::default(),
+        };
+        core_filter.kinds = Some(vec!["loan".to_string()]);
+
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+        let rows = book
+            .list_loans(core_filter.clone())
+            .map_err(map_book_error)?;
+        let footer = book.footer(core_filter).map_err(map_book_error)?;
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        Ok(LoansViewDto {
+            rows: rows.into_iter().map(LoanRowDto::from).collect(),
+            footer: FooterDto::from(footer),
+            snapshot,
+        })
+    }
+
+    pub fn set_loan_detail(&self, req: SetLoanDetailReq) -> Result<LoanRowDto, IpcError> {
+        let payment_amount = parse_optional_minor_str(req.payment_amount_minor.as_deref())?;
+        let original_amount = parse_optional_minor_str(req.original_amount_minor.as_deref())?;
+        let payoff_payment_amount =
+            parse_optional_minor_str(req.payoff_payment_amount_minor.as_deref())?;
+        let next_due_on = parse_optional_date(req.next_due_on.as_deref())?;
+        let payoff_target_date = parse_optional_date(req.payoff_target_date.as_deref())?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let updated = book
+            .set_loan_detail(LoanDetailInput {
+                account_id: req.account_id,
+                interest_rate_bps: req.interest_rate_bps,
+                payment_amount,
+                payment_cadence: req.payment_cadence,
+                next_due_on,
+                original_amount,
+                payoff_payment_amount,
+                payoff_cadence: req.payoff_cadence,
+                payoff_target_date,
+                linked_property_id: req.linked_property_id,
+                linked_vehicle_id: req.linked_vehicle_id,
+            })
+            .map_err(map_book_error)?;
+        Ok(LoanRowDto::from(updated))
+    }
+
+    pub fn list_properties(
+        &self,
+        filter: Option<PropertyFilterDto>,
+    ) -> Result<PropertiesViewDto, IpcError> {
+        let f = filter.unwrap_or_default();
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+        let (rows, footer) = book
+            .list_properties(f.person_id, f.include_closed.unwrap_or(false), f.include_entities)
+            .map_err(map_book_error)?;
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        Ok(PropertiesViewDto {
+            rows: rows.into_iter().map(PropertyRowDto::from).collect(),
+            footer: PropertyFooterDto::from(footer),
+            snapshot,
+        })
+    }
+
+    pub fn create_property(&self, req: CreatePropertyReq) -> Result<PropertyRowDto, IpcError> {
+        let bucket = match req.bucket.as_deref() {
+            None | Some("") => None,
+            Some(s) => Some(
+                Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
+            ),
+        };
+        let acquired_on = parse_optional_date(req.acquired_on.as_deref())?;
+        let closed_on = parse_optional_date(req.closed_on.as_deref())?;
+        let hoa_amount = parse_optional_minor_str(req.hoa_amount_minor.as_deref())?;
+        let property_tax_amount =
+            parse_optional_minor_str(req.property_tax_amount_minor.as_deref())?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let created = book
+            .create_property(NewProperty {
+                nickname: req.nickname,
+                kind: req.kind,
+                street: req.street,
+                locality: req.locality,
+                region: req.region,
+                postal_code: req.postal_code,
+                country: req.country,
+                primary_owner_id: req.primary_owner_id,
+                additional_owner_ids: req.additional_owner_ids,
+                acquired_on,
+                closed_on,
+                value_basis: req.value_basis,
+                hoa_amount,
+                hoa_cadence: req.hoa_cadence,
+                property_tax_amount,
+                property_tax_cadence: req.property_tax_cadence,
+                linked_loan_id: req.linked_loan_id,
+                linked_policy_id: req.linked_policy_id,
+                bucket,
+                counts_toward_net_worth: req.counts_toward_net_worth,
+                business: req.business,
+                notes: req.notes,
+            })
+            .map_err(map_book_error)?;
+        Ok(PropertyRowDto::from(created))
+    }
+
+    pub fn update_property(&self, req: UpdatePropertyReq) -> Result<PropertyRowDto, IpcError> {
+        let bucket = Bucket::from_str_name(&req.bucket)
+            .ok_or_else(|| IpcError::new("invalid_constraint"))?;
+        let acquired_on = parse_optional_date(req.acquired_on.as_deref())?;
+        let closed_on = parse_optional_date(req.closed_on.as_deref())?;
+        let hoa_amount = parse_optional_minor_str(req.hoa_amount_minor.as_deref())?;
+        let property_tax_amount =
+            parse_optional_minor_str(req.property_tax_amount_minor.as_deref())?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let updated = book
+            .update_property(UpdateProperty {
+                id: req.id,
+                expected_version: req.expected_version,
+                nickname: req.nickname,
+                kind: req.kind,
+                street: req.street,
+                locality: req.locality,
+                region: req.region,
+                postal_code: req.postal_code,
+                country: req.country,
+                primary_owner_id: req.primary_owner_id,
+                additional_owner_ids: req.additional_owner_ids,
+                acquired_on,
+                closed_on,
+                value_basis: req.value_basis,
+                hoa_amount,
+                hoa_cadence: req.hoa_cadence,
+                property_tax_amount,
+                property_tax_cadence: req.property_tax_cadence,
+                linked_loan_id: req.linked_loan_id,
+                linked_policy_id: req.linked_policy_id,
+                bucket,
+                counts_toward_net_worth: req.counts_toward_net_worth,
+                business: req.business,
+                notes: req.notes,
+            })
+            .map_err(map_book_error)?;
+        Ok(PropertyRowDto::from(updated))
+    }
+
+    pub fn save_property_value(
+        &self,
+        req: SavePropertyValueReq,
+    ) -> Result<SavePropertyValueResponseDto, IpcError> {
+        let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
+        let as_of =
+            Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
+
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+        let row = book
+            .save_property_value(PropertyValueEdit {
+                property_id: req.property_id,
+                expected_version: req.expected_version,
+                amount,
+                as_of,
+            })
+            .map_err(map_book_error)?;
+        let (_, footer) = book.list_properties(None, false, None).map_err(map_book_error)?;
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        Ok(SavePropertyValueResponseDto {
+            row: PropertyRowDto::from(row),
+            footer: PropertyFooterDto::from(footer),
+            snapshot,
+        })
+    }
+}
+
+fn parse_optional_date(raw: Option<&str>) -> Result<Option<Date>, IpcError> {
+    match raw {
+        None => Ok(None),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            Date::parse_iso(trimmed)
+                .map(Some)
+                .ok_or_else(|| IpcError::new("invalid_constraint"))
+        }
+    }
 }
 
 fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
@@ -2014,4 +2544,52 @@ pub fn delete_benefits_record(
     id: i64,
 ) -> Result<(), IpcError> {
     state.delete_benefits_record(id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_loans(
+    state: State<'_, DesktopService>,
+    filter: Option<RegisterFilterDto>,
+) -> Result<LoansViewDto, IpcError> {
+    state.list_loans(filter)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_loan_detail(
+    state: State<'_, DesktopService>,
+    req: SetLoanDetailReq,
+) -> Result<LoanRowDto, IpcError> {
+    state.set_loan_detail(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_properties(
+    state: State<'_, DesktopService>,
+    filter: Option<PropertyFilterDto>,
+) -> Result<PropertiesViewDto, IpcError> {
+    state.list_properties(filter)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn create_property(
+    state: State<'_, DesktopService>,
+    req: CreatePropertyReq,
+) -> Result<PropertyRowDto, IpcError> {
+    state.create_property(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_property(
+    state: State<'_, DesktopService>,
+    req: UpdatePropertyReq,
+) -> Result<PropertyRowDto, IpcError> {
+    state.update_property(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn save_property_value(
+    state: State<'_, DesktopService>,
+    req: SavePropertyValueReq,
+) -> Result<SavePropertyValueResponseDto, IpcError> {
+    state.save_property_value(req)
 }

@@ -13,16 +13,22 @@ import type {
   CreateBenefitsRecordReq,
   CreateBookReq,
   CreatePersonReq,
+  CreatePropertyReq,
   CurrencyDto,
   DeviceSettingsDto,
   ExpectedInflowUpdateDto,
   InvestmentsViewDto,
   IpcErrorPayload,
+  LoanRowDto,
+  LoansViewDto,
   MinorUnitsString,
   NeedsReviewDto,
   OpenBookReq,
   PassphraseValidationDto,
   PersonDto,
+  PropertiesViewDto,
+  PropertyFilterDto,
+  PropertyRowDto,
   QuoteDto,
   ReceivableDetailDto,
   RegisterFilterDto,
@@ -31,14 +37,18 @@ import type {
   RevealSecretDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
+  SavePropertyValueReq,
+  SavePropertyValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
   SetAccountBeneficiariesReq,
   SetExpectedInflowDetailReq,
+  SetLoanDetailReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
+  UpdatePropertyReq,
   UpsertCurrencyReq,
 } from "./types";
 
@@ -133,6 +143,12 @@ export interface CaiShenClient {
   createBenefitsRecord(req: CreateBenefitsRecordReq): Promise<BenefitsRecordDto>;
   updateBenefitsRecord(req: UpdateBenefitsRecordReq): Promise<BenefitsRecordDto>;
   deleteBenefitsRecord(id: number): Promise<void>;
+  listLoans(filter?: RegisterFilterDto): Promise<LoansViewDto>;
+  setLoanDetail(req: SetLoanDetailReq): Promise<LoanRowDto>;
+  listProperties(filter?: PropertyFilterDto): Promise<PropertiesViewDto>;
+  createProperty(req: CreatePropertyReq): Promise<PropertyRowDto>;
+  updateProperty(req: UpdatePropertyReq): Promise<PropertyRowDto>;
+  savePropertyValue(req: SavePropertyValueReq): Promise<SavePropertyValueResponseDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -197,6 +213,13 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createBenefitsRecord: (req) => call<BenefitsRecordDto>("create_benefits_record", { req }),
     updateBenefitsRecord: (req) => call<BenefitsRecordDto>("update_benefits_record", { req }),
     deleteBenefitsRecord: (id) => call<void>("delete_benefits_record", { id }),
+    listLoans: (filter) => call<LoansViewDto>("list_loans", { filter }),
+    setLoanDetail: (req) => call<LoanRowDto>("set_loan_detail", { req }),
+    listProperties: (filter) => call<PropertiesViewDto>("list_properties", { filter }),
+    createProperty: (req) => call<PropertyRowDto>("create_property", { req }),
+    updateProperty: (req) => call<PropertyRowDto>("update_property", { req }),
+    savePropertyValue: (req) =>
+      call<SavePropertyValueResponseDto>("save_property_value", { req }),
   };
 }
 

@@ -725,6 +725,71 @@ mod engine_snapshot {
             }
         }
 
+        // Properties contribute using the exact same acquired_on/closed_on/counts/business/unknown
+        // rules as accounts (`SPEC.md` sections 9 and 10). Equity is NEVER a stored bucket.
+        if let Ok(properties) = tx.all_rows("property") {
+            let prop_obs = crate::property::load_property_observations(tx)?;
+            for prop in properties {
+                let prop_id = prop
+                    .values
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| BookError::Other("property.id missing".to_string()))?;
+                let acquired_on = parse_row_date(&prop, "acquired_on")?;
+                let closed_on = parse_row_date(&prop, "closed_on")?;
+                let bucket_str = prop
+                    .values
+                    .get("bucket")
+                    .and_then(Value::as_str)
+                    .unwrap_or("real_estate");
+                let bucket = Bucket::from_str_name(bucket_str)
+                    .ok_or_else(|| BookError::Other(format!("invalid property bucket: {bucket_str}")))?;
+                let counts_toward_net_worth = prop
+                    .values
+                    .get("counts_toward_net_worth")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let business = prop
+                    .values
+                    .get("business")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let (value_minor, _) =
+                    crate::property::latest_property_value_as_of(&prop_obs, prop_id, as_of);
+
+                let status = contributor_status(
+                    ContributorInput {
+                        opened_on: acquired_on,
+                        closed_on,
+                        is_debt: false,
+                        counts_toward_net_worth,
+                        business,
+                        balance_minor: value_minor,
+                    },
+                    as_of,
+                    include_entities,
+                );
+                match status {
+                    ContributorStatus::Excluded => continue,
+                    ContributorStatus::GapUnknownBalance => {
+                        gaps.push(SnapshotGapRow {
+                            account_id: None,
+                            property_id: Some(prop_id),
+                            reason: "unknown_balance".to_string(),
+                        });
+                    }
+                    ContributorStatus::Included => {
+                        let val = value_minor.expect("included property has value");
+                        let signed = signed_bucket_contribution(bucket, val)?;
+                        let entry = bucket_totals
+                            .entry(bucket.as_str().to_string())
+                            .or_insert(0);
+                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                    }
+                }
+            }
+        }
+
         // Upsert snapshot header without self-colliding on `uq_snapshot_as_of`.
         let snapshot_id = if let Some(existing) = existing_snap {
             let id = existing

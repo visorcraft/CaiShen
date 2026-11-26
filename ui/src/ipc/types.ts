@@ -444,3 +444,168 @@ export interface UpdateBenefitsRecordReq {
   login_username?: string | null;
   notes?: string | null;
 }
+
+export type CadenceCode =
+  | "weekly"
+  | "biweekly"
+  | "semimonthly"
+  | "monthly"
+  | "quarterly"
+  | "annual";
+
+export type PropertyKind = "primary_residence" | "rental" | "land" | "other";
+
+export interface LoanRowDto {
+  account: AccountRowDto;
+  interest_rate_bps?: number | null;
+  payment_amount_minor?: MinorUnitsString | null;
+  payment_cadence?: CadenceCode | string | null;
+  next_due_on?: string | null;
+  original_amount_minor?: MinorUnitsString | null;
+  payoff_payment_amount_minor?: MinorUnitsString | null;
+  payoff_cadence?: CadenceCode | string | null;
+  payoff_target_date?: string | null;
+  linked_property_id?: number | null;
+  linked_property_nickname?: string | null;
+  linked_vehicle_id?: number | null;
+}
+
+export interface LoansViewDto {
+  rows: LoanRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface SetLoanDetailReq {
+  account_id: number;
+  interest_rate_bps?: number | null;
+  payment_amount_minor?: MinorUnitsString | null;
+  payment_cadence?: string | null;
+  next_due_on?: string | null;
+  original_amount_minor?: MinorUnitsString | null;
+  payoff_payment_amount_minor?: MinorUnitsString | null;
+  payoff_cadence?: string | null;
+  payoff_target_date?: string | null;
+  linked_property_id?: number | null;
+  linked_vehicle_id?: number | null;
+}
+
+export interface PropertyFilterDto {
+  person_id?: number | null;
+  include_closed?: boolean;
+  include_entities?: boolean | null;
+}
+
+export interface PropertyRowDto {
+  id: number;
+  nickname: string;
+  kind: PropertyKind | string;
+  street?: string | null;
+  locality?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+  acquired_on?: string | null;
+  closed_on?: string | null;
+  value_minor?: MinorUnitsString | null;
+  value_as_of?: string | null;
+  value_basis?: string | null;
+  hoa_amount_minor?: MinorUnitsString | null;
+  hoa_cadence?: CadenceCode | string | null;
+  property_tax_amount_minor?: MinorUnitsString | null;
+  property_tax_cadence?: CadenceCode | string | null;
+  linked_loan_id?: number | null;
+  linked_loan_name?: string | null;
+  linked_loan_balance_minor?: MinorUnitsString | null;
+  linked_policy_id?: number | null;
+  equity_minor?: MinorUnitsString | null;
+  bucket: string;
+  counts_toward_net_worth: boolean;
+  business: boolean;
+  notes?: string | null;
+  version: number;
+  owner_ids: number[];
+  owner_names: string[];
+  primary_owner_color?: string | null;
+  is_joint: boolean;
+}
+
+export interface PropertyFooterDto {
+  visible_value_total_minor: MinorUnitsString;
+  visible_linked_loan_total_minor: MinorUnitsString;
+  visible_equity_total_minor: MinorUnitsString;
+  household_value_total_minor: MinorUnitsString;
+  visible_excluded_count: number;
+  household_excluded_count: number;
+}
+
+export interface PropertiesViewDto {
+  rows: PropertyRowDto[];
+  footer: PropertyFooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface CreatePropertyReq {
+  nickname: string;
+  kind: PropertyKind | string;
+  street?: string | null;
+  locality?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+  primary_owner_id: number;
+  additional_owner_ids?: number[];
+  acquired_on?: string | null;
+  closed_on?: string | null;
+  value_basis?: string | null;
+  hoa_amount_minor?: MinorUnitsString | null;
+  hoa_cadence?: string | null;
+  property_tax_amount_minor?: MinorUnitsString | null;
+  property_tax_cadence?: string | null;
+  linked_loan_id?: number | null;
+  linked_policy_id?: number | null;
+  bucket?: string | null;
+  counts_toward_net_worth?: boolean | null;
+  business?: boolean | null;
+  notes?: string | null;
+}
+
+export interface UpdatePropertyReq {
+  id: number;
+  expected_version: number;
+  nickname: string;
+  kind: PropertyKind | string;
+  street?: string | null;
+  locality?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+  primary_owner_id: number;
+  additional_owner_ids?: number[];
+  acquired_on?: string | null;
+  closed_on?: string | null;
+  value_basis?: string | null;
+  hoa_amount_minor?: MinorUnitsString | null;
+  hoa_cadence?: string | null;
+  property_tax_amount_minor?: MinorUnitsString | null;
+  property_tax_cadence?: string | null;
+  linked_loan_id?: number | null;
+  linked_policy_id?: number | null;
+  bucket: string;
+  counts_toward_net_worth: boolean;
+  business: boolean;
+  notes?: string | null;
+}
+
+export interface SavePropertyValueReq {
+  property_id: number;
+  expected_version: number;
+  amount_minor?: MinorUnitsString | null;
+  as_of: string;
+}
+
+export interface SavePropertyValueResponseDto {
+  row: PropertyRowDto;
+  footer: PropertyFooterDto;
+  snapshot?: SnapshotDto | null;
+}

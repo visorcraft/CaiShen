@@ -56,5 +56,11 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::create_benefits_record,
             commands::update_benefits_record,
             commands::delete_benefits_record,
+            commands::list_loans,
+            commands::set_loan_detail,
+            commands::list_properties,
+            commands::create_property,
+            commands::update_property,
+            commands::save_property_value,
         ])
 }
