@@ -1,0 +1,302 @@
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+use caishen_core::{book_schema, Book, BookError};
+use zeroize::Zeroizing;
+
+pub const ENV_PASSPHRASE: &str = "CAISHEN_PASSPHRASE";
+pub const ENV_TOKEN: &str = "CAISHEN_TOKEN";
+pub const ENV_PASSPHRASE_FILE: &str = "CAISHEN_PASSPHRASE_FILE";
+pub const ENV_TOKEN_FILE: &str = "CAISHEN_TOKEN_FILE";
+pub const ENV_BOOK_DIR: &str = "CAISHEN_BOOK_DIR";
+pub const ENV_BACKUP_DIR: &str = "CAISHEN_BACKUP_DIR";
+pub const ENV_BIND: &str = "CAISHEN_BIND";
+pub const ENV_TIME_ZONE: &str = "CAISHEN_TIME_ZONE";
+pub const ENV_TEST_FAIL_MIGRATE: &str = "CAISHEN_TEST_FAIL_MIGRATE";
+
+/// Parsed non-secret configuration for `caishen host`.
+///
+/// Secrets are never accepted as CLI arguments and never stored in this struct.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostConfig {
+    pub book_dir: PathBuf,
+    pub backup_dir: Option<PathBuf>,
+    pub bind_addr: SocketAddr,
+    pub time_zone: String,
+    pub fail_migrate_for_test: bool,
+}
+
+/// Source for loading host secrets (real process environment or isolated test inputs).
+#[derive(Debug, Clone)]
+pub enum SecretSource {
+    ProcessEnv,
+    ProcessEnvWithVars(Option<String>, Option<String>),
+}
+
+/// Validated, zeroizing startup secrets loaded once before opening or creating the book.
+pub struct LoadedSecrets {
+    passphrase: Zeroizing<String>,
+    token: Zeroizing<Vec<u8>>,
+}
+
+impl LoadedSecrets {
+    /// Reads both passphrase and bearer token from `*_FILE` or env vars, validates both are
+    /// present and nonempty, and immediately clears the secret env vars from the process.
+    ///
+    /// Must be called while the process is still single-threaded (before spawning Tokio workers).
+    pub fn load_and_clear_env() -> Result<Self, String> {
+        let pass = read_secret_from_env(ENV_PASSPHRASE_FILE, ENV_PASSPHRASE, "passphrase");
+        let tok = read_secret_from_env(ENV_TOKEN_FILE, ENV_TOKEN, "token");
+
+        // Always clear secret env vars before returning (success or failure).
+        // SAFETY: Called synchronously in `main()` before creating the multi-threaded Tokio runtime.
+        unsafe {
+            std::env::remove_var(ENV_PASSPHRASE);
+            std::env::remove_var(ENV_TOKEN);
+            std::env::remove_var(ENV_PASSPHRASE_FILE);
+            std::env::remove_var(ENV_TOKEN_FILE);
+        }
+
+        let passphrase = pass?;
+        let token_str = tok?;
+        let token = Zeroizing::new(token_str.as_bytes().to_vec());
+        drop(token_str);
+        Ok(Self { passphrase, token })
+    }
+
+    /// Pure/testable secret loader validating non-empty passphrase and token.
+    pub fn load_from_source(source: SecretSource) -> Result<Self, String> {
+        match source {
+            SecretSource::ProcessEnv => Self::load_and_clear_env(),
+            SecretSource::ProcessEnvWithVars(pass, tok) => {
+                let p = validate_nonempty_secret(pass, "passphrase")?;
+                let t = validate_nonempty_secret(tok, "token")?;
+                let token = Zeroizing::new(t.as_bytes().to_vec());
+                drop(t);
+                Ok(Self {
+                    passphrase: p,
+                    token,
+                })
+            }
+        }
+    }
+
+    pub fn from_raw(passphrase: &str, token: &str) -> Result<Self, String> {
+        Self::load_from_source(SecretSource::ProcessEnvWithVars(
+            Some(passphrase.to_string()),
+            Some(token.to_string()),
+        ))
+    }
+
+    pub fn token_bytes(&self) -> &[u8] {
+        &self.token
+    }
+
+    /// Splits into `(passphrase, token)` so the caller can drop/zeroize `passphrase` immediately
+    /// after opening or creating the book while retaining only `token` for bearer auth.
+    pub fn into_parts(self) -> (Zeroizing<String>, Zeroizing<Vec<u8>>) {
+        (self.passphrase, self.token)
+    }
+}
+
+fn trim_secret_file(raw: String) -> String {
+    raw.trim_end_matches(['\r', '\n']).to_string()
+}
+
+fn validate_nonempty_secret(raw: Option<String>, label: &str) -> Result<Zeroizing<String>, String> {
+    let val = raw.ok_or_else(|| format!("missing required host {label}"))?;
+    if val.trim().is_empty() {
+        return Err(format!("empty host {label} is rejected"));
+    }
+    Ok(Zeroizing::new(val))
+}
+
+fn read_secret_from_env(
+    file_var: &str,
+    env_var: &str,
+    label: &str,
+) -> Result<Zeroizing<String>, String> {
+    if let Ok(path_str) = std::env::var(file_var) {
+        let trimmed = path_str.trim();
+        if trimmed.is_empty() {
+            return Err(format!("empty {file_var} path for host {label}"));
+        }
+        let content = fs::read_to_string(trimmed)
+            .map_err(|e| format!("unable to read {file_var} ({label}): {e}"))?;
+        let cleaned = trim_secret_file(content);
+        return validate_nonempty_secret(Some(cleaned), label);
+    }
+    let env_val = std::env::var(env_var).ok();
+    validate_nonempty_secret(env_val, label)
+}
+
+/// Validates that `bind_addr` is strictly IPv4 loopback (`127.0.0.1`).
+pub fn validate_loopback_bind(addr: SocketAddr) -> Result<SocketAddr, String> {
+    if addr.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
+        return Err(format!(
+            "caishen host refuses non-loopback bind address {addr}; bind 127.0.0.1 only"
+        ));
+    }
+    Ok(addr)
+}
+
+/// Parses CLI arguments for `caishen host`. Rejects `--passphrase`, `--token`, and unknown flags.
+pub fn parse_cli_args<I, S>(args: I) -> Result<HostConfig, String>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    let items: Vec<String> = args.into_iter().map(Into::into).collect();
+    if items.len() < 2 || items[1] != "host" {
+        return Err("usage: caishen host --book-dir <PATH> [--backup-dir <PATH>] [--bind 127.0.0.1:PORT] [--time-zone TZ]".to_string());
+    }
+
+    let mut book_dir: Option<PathBuf> = std::env::var(ENV_BOOK_DIR)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let mut backup_dir: Option<PathBuf> = std::env::var(ENV_BACKUP_DIR)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let mut bind_str: String = std::env::var(ENV_BIND)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1:8080".to_string());
+    let mut time_zone: String = std::env::var(ENV_TIME_ZONE)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "UTC".to_string());
+
+    let mut idx = 2usize;
+    while idx < items.len() {
+        let arg = &items[idx];
+        // Explicitly reject any attempt to pass secrets on the command line.
+        if arg == "--passphrase"
+            || arg.starts_with("--passphrase=")
+            || arg == "--token"
+            || arg.starts_with("--token=")
+        {
+            return Err(format!(
+                "secret CLI flag '{arg}' is forbidden; use CAISHEN_PASSPHRASE_FILE/CAISHEN_TOKEN_FILE or env vars"
+            ));
+        }
+        match arg.as_str() {
+            "--book-dir" => {
+                idx += 1;
+                let val = items
+                    .get(idx)
+                    .ok_or_else(|| "missing value for --book-dir".to_string())?;
+                book_dir = Some(PathBuf::from(val));
+            }
+            "--backup-dir" => {
+                idx += 1;
+                let val = items
+                    .get(idx)
+                    .ok_or_else(|| "missing value for --backup-dir".to_string())?;
+                backup_dir = Some(PathBuf::from(val));
+            }
+            "--bind" => {
+                idx += 1;
+                let val = items
+                    .get(idx)
+                    .ok_or_else(|| "missing value for --bind".to_string())?;
+                bind_str = val.clone();
+            }
+            "--time-zone" => {
+                idx += 1;
+                let val = items
+                    .get(idx)
+                    .ok_or_else(|| "missing value for --time-zone".to_string())?;
+                time_zone = val.clone();
+            }
+            other => {
+                return Err(format!("unknown argument: {other}"));
+            }
+        }
+        idx += 1;
+    }
+
+    let book_dir = book_dir.ok_or_else(|| {
+        "missing book directory; pass --book-dir <PATH> or set CAISHEN_BOOK_DIR".to_string()
+    })?;
+    let parsed_addr: SocketAddr = bind_str
+        .parse()
+        .map_err(|e| format!("invalid bind address '{bind_str}': {e}"))?;
+    let bind_addr = validate_loopback_bind(parsed_addr)?;
+    let fail_migrate_for_test = std::env::var(ENV_TEST_FAIL_MIGRATE)
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    Ok(HostConfig {
+        book_dir,
+        backup_dir,
+        bind_addr,
+        time_zone,
+        fail_migrate_for_test,
+    })
+}
+
+fn dir_has_existing_book(path: &Path) -> bool {
+    path.join("_meta").exists() || path.join("kit_schema.json").exists()
+}
+
+fn dir_is_absent_or_empty(path: &Path) -> Result<bool, String> {
+    if !path.exists() {
+        return Ok(true);
+    }
+    if !path.is_dir() {
+        return Err(format!("book path {} is not a directory", path.display()));
+    }
+    let mut entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+    Ok(entries.next().is_none())
+}
+
+/// Opens an existing encrypted book or creates a new encrypted book in an empty directory,
+/// zeroizes the passphrase immediately afterward, and runs `Book::migrate()` before returning.
+///
+/// Never calls `Database::create`.
+pub fn open_or_create_and_migrate(
+    cfg: &HostConfig,
+    passphrase: Zeroizing<String>,
+) -> Result<Book, String> {
+    if passphrase.trim().is_empty() {
+        return Err("empty passphrase rejected before open/create".to_string());
+    }
+
+    let mut book = if dir_has_existing_book(&cfg.book_dir) {
+        Book::open(&cfg.book_dir, &passphrase).map_err(|e| format!("open_encrypted failed: {e}"))?
+    } else if dir_is_absent_or_empty(&cfg.book_dir)? {
+        if !cfg.book_dir.exists() {
+            fs::create_dir_all(&cfg.book_dir)
+                .map_err(|e| format!("failed to create book directory: {e}"))?;
+        }
+        Book::create(
+            &cfg.book_dir,
+            &book_schema(),
+            &passphrase,
+            &passphrase,
+            true,
+            &cfg.time_zone,
+        )
+        .map_err(|e| format!("create_encrypted failed: {e}"))?
+    } else {
+        Book::open(&cfg.book_dir, &passphrase).map_err(|e| format!("open_encrypted failed: {e}"))?
+    };
+
+    // Immediately drop and zeroize the passphrase buffer after Kit open/create.
+    drop(passphrase);
+
+    if cfg.fail_migrate_for_test {
+        let _ = book.close();
+        return Err(BookError::Migration("injected test migration failure".to_string()).to_string());
+    }
+
+    if let Err(err) = book.migrate() {
+        let _ = book.close();
+        return Err(format!("migration failed before listen: {err}"));
+    }
+
+    Ok(book)
+}

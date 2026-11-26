@@ -1,0 +1,12 @@
+.git/
+target/
+ui/
+locales/
+specs/
+scripts/
+container/secrets/
+container/certs/
+container/backups/
+Cargo.lock
+*.tmp
+*.bak

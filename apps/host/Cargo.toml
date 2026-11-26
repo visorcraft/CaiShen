@@ -1,0 +1,25 @@
+[package]
+name = "caishen-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Household server (`caishen host`) opening one encrypted Cai Shen book over loopback HTTP behind TLS."
+
+[[bin]]
+name = "caishen"
+path = "src/main.rs"
+
+[dependencies]
+caishen-core = { path = "../../crates/caishen-core", features = ["engine"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+subtle = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

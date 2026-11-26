@@ -1,0 +1,759 @@
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::path::Path;
+use std::process::Command;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use caishen_core::{
+    BalanceEdit, Book, Date, NewAccount, NewPerson, RegisterFilter, SaveBalance, SaveOutcome, Uuid,
+    SCHEMA_VERSION,
+};
+use caishen_host::{
+    run_host_for_test, HostConfig, HostServerHandle, LoadedSecrets, SecretSource,
+};
+
+fn caishen_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_caishen")
+}
+
+fn free_loopback_port() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+fn has_no_catalog(dir: &Path) -> bool {
+    if !dir.exists() {
+        return true;
+    }
+    !dir.join("_meta").exists() && !dir.join("kit_schema.json").exists()
+}
+
+fn collect_all_files(root: &Path, out: &mut Vec<std::path::PathBuf>) {
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                collect_all_files(&p, out);
+            } else if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+}
+
+#[test]
+fn startup_fails_closed_for_all_eight_missing_or_empty_secret_cases_and_cli_secret_flags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let valid_pass_file = tmp.path().join("pass.txt");
+    let valid_tok_file = tmp.path().join("tok.txt");
+    let empty_pass_file = tmp.path().join("empty_pass.txt");
+    let empty_tok_file = tmp.path().join("empty_tok.txt");
+    let missing_file = tmp.path().join("does_not_exist.txt");
+
+    fs::write(&valid_pass_file, "qa-verify-passphrase-1234\n").unwrap();
+    fs::write(&valid_tok_file, "qa-verify-bearer-token-5678\n").unwrap();
+    fs::write(&empty_pass_file, "   \n").unwrap();
+    fs::write(&empty_tok_file, "\n").unwrap();
+
+    // 4 file cases + 4 env cases from PLAN.md Task 11 Step 1.
+    let cases: Vec<(&str, Vec<(&str, String)>)> = vec![
+        (
+            "file: pass present, token missing",
+            vec![
+                (
+                    "CAISHEN_PASSPHRASE_FILE",
+                    valid_pass_file.to_string_lossy().to_string(),
+                ),
+                (
+                    "CAISHEN_TOKEN_FILE",
+                    missing_file.to_string_lossy().to_string(),
+                ),
+            ],
+        ),
+        (
+            "file: pass missing, token present",
+            vec![
+                (
+                    "CAISHEN_PASSPHRASE_FILE",
+                    missing_file.to_string_lossy().to_string(),
+                ),
+                (
+                    "CAISHEN_TOKEN_FILE",
+                    valid_tok_file.to_string_lossy().to_string(),
+                ),
+            ],
+        ),
+        (
+            "file: pass empty, token present",
+            vec![
+                (
+                    "CAISHEN_PASSPHRASE_FILE",
+                    empty_pass_file.to_string_lossy().to_string(),
+                ),
+                (
+                    "CAISHEN_TOKEN_FILE",
+                    valid_tok_file.to_string_lossy().to_string(),
+                ),
+            ],
+        ),
+        (
+            "file: pass present, token empty",
+            vec![
+                (
+                    "CAISHEN_PASSPHRASE_FILE",
+                    valid_pass_file.to_string_lossy().to_string(),
+                ),
+                (
+                    "CAISHEN_TOKEN_FILE",
+                    empty_tok_file.to_string_lossy().to_string(),
+                ),
+            ],
+        ),
+        (
+            "env: pass present, token missing",
+            vec![("CAISHEN_PASSPHRASE", "qa-verify-passphrase-1234".into())],
+        ),
+        (
+            "env: pass missing, token present",
+            vec![("CAISHEN_TOKEN", "qa-verify-bearer-token-5678".into())],
+        ),
+        (
+            "env: pass empty, token present",
+            vec![
+                ("CAISHEN_PASSPHRASE", "".into()),
+                ("CAISHEN_TOKEN", "qa-verify-bearer-token-5678".into()),
+            ],
+        ),
+        (
+            "env: pass present, token empty",
+            vec![
+                ("CAISHEN_PASSPHRASE", "qa-verify-passphrase-1234".into()),
+                ("CAISHEN_TOKEN", "   ".into()),
+            ],
+        ),
+    ];
+
+    for (idx, (label, envs)) in cases.into_iter().enumerate() {
+        let book_dir = tmp.path().join(format!("qa-verify-book-case-{idx}"));
+        let port = free_loopback_port();
+        let mut cmd = Command::new(caishen_bin());
+        cmd.args([
+            "host",
+            "--book-dir",
+            book_dir.to_str().unwrap(),
+            "--bind",
+            &format!("127.0.0.1:{port}"),
+        ])
+        .env_remove("CAISHEN_PASSPHRASE")
+        .env_remove("CAISHEN_TOKEN")
+        .env_remove("CAISHEN_PASSPHRASE_FILE")
+        .env_remove("CAISHEN_TOKEN_FILE");
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let status = cmd.status().expect("spawn caishen host");
+        assert!(
+            !status.success(),
+            "case '{label}' must exit nonzero before open/create"
+        );
+        assert!(
+            has_no_catalog(&book_dir),
+            "case '{label}' must leave directory absent or without catalog"
+        );
+    }
+
+    // Passing --passphrase or --token CLI flags MUST be rejected nonzero!
+    for forbidden_flag in ["--passphrase", "--token"] {
+        let book_dir = tmp.path().join(format!("qa-verify-flag-{forbidden_flag}"));
+        let status = Command::new(caishen_bin())
+            .args([
+                "host",
+                "--book-dir",
+                book_dir.to_str().unwrap(),
+                forbidden_flag,
+                "qa-verify-secret-1234",
+            ])
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "forbidden CLI flag {forbidden_flag} must be rejected"
+        );
+        assert!(has_no_catalog(&book_dir));
+    }
+
+    // Binding to a non-loopback address (0.0.0.0) MUST be refused!
+    let book_dir = tmp.path().join("qa-verify-nonloopback");
+    let status = Command::new(caishen_bin())
+        .args([
+            "host",
+            "--book-dir",
+            book_dir.to_str().unwrap(),
+            "--bind",
+            "0.0.0.0:8080",
+        ])
+        .env("CAISHEN_PASSPHRASE", "qa-verify-passphrase-1234")
+        .env("CAISHEN_TOKEN", "qa-verify-bearer-token-5678")
+        .status()
+        .unwrap();
+    assert!(!status.success(), "non-loopback bind must be rejected");
+    assert!(has_no_catalog(&book_dir));
+}
+
+struct ChildGuard(Option<std::process::Child>);
+
+impl ChildGuard {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn id(&self) -> u32 {
+        self.0.as_ref().expect("child active").id()
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.as_mut().expect("child active").try_wait()
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn wait_until_healthy(
+    rt: &tokio::runtime::Runtime,
+    client: &reqwest::Client,
+    port: u16,
+    child: &mut ChildGuard,
+    label: &str,
+) {
+    for _ in 0..300 {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            panic!("caishen host ({label}) exited early with {status}");
+        }
+        if let Ok(resp) =
+            rt.block_on(client.get(format!("http://127.0.0.1:{port}/api/v1/health")).send())
+        {
+            if resp.status().is_success() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("caishen host ({label}) did not become healthy on 127.0.0.1:{port} within 30s");
+}
+
+#[test]
+fn valid_file_and_env_secrets_bind_loopback_clear_env_keep_cmdline_clean_and_fail_on_bad_migration()
+{
+    let tmp = tempfile::tempdir().unwrap();
+    let pass = "qa-verify-host-pass-9876";
+    let tok = "qa-verify-host-token-5432";
+
+    // Case 1: valid FILE secrets -> starts, binds 127.0.0.1 only, /proc/<pid>/cmdline clean.
+    let pass_file = tmp.path().join("pass_ok");
+    let tok_file = tmp.path().join("tok_ok");
+    fs::write(&pass_file, format!("{pass}\n")).unwrap();
+    fs::write(&tok_file, format!("{tok}\n")).unwrap();
+
+    let book_dir_file = tmp.path().join("qa-verify-file-book");
+    let port1 = free_loopback_port();
+    let mut child1 = ChildGuard::new(
+        Command::new(caishen_bin())
+            .args([
+                "host",
+                "--book-dir",
+                book_dir_file.to_str().unwrap(),
+                "--bind",
+                &format!("127.0.0.1:{port1}"),
+            ])
+            .env_remove("CAISHEN_PASSPHRASE")
+            .env_remove("CAISHEN_TOKEN")
+            .env("CAISHEN_PASSPHRASE_FILE", &pass_file)
+            .env("CAISHEN_TOKEN_FILE", &tok_file)
+            .spawn()
+            .expect("spawn caishen host (file)"),
+    );
+
+    // Wait for health endpoint on 127.0.0.1.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let client = reqwest::Client::new();
+    wait_until_healthy(&rt, &client, port1, &mut child1, "file secrets");
+
+    // Verify /proc/<pid>/cmdline contains neither secret.
+    if let Ok(cmdline) = fs::read(format!("/proc/{}/cmdline", child1.id())) {
+        let cmdline_str = String::from_utf8_lossy(&cmdline);
+        assert!(!cmdline_str.contains(pass), "passphrase leaked in cmdline");
+        assert!(!cmdline_str.contains(tok), "token leaked in cmdline");
+    }
+
+    // Verify auth check + status endpoint.
+    let unauth = rt
+        .block_on(client.get(format!("http://127.0.0.1:{port1}/api/v1/status")).send())
+        .unwrap();
+    assert_eq!(unauth.status().as_u16(), 401);
+    let authed = rt
+        .block_on(
+            client
+                .get(format!("http://127.0.0.1:{port1}/api/v1/status"))
+                .header("Authorization", format!("Bearer {tok}"))
+                .send(),
+        )
+        .unwrap();
+    assert_eq!(authed.status().as_u16(), 200);
+    let body: serde_json::Value = rt.block_on(authed.json()).unwrap();
+    assert_eq!(body["schema_version"].as_i64(), Some(SCHEMA_VERSION));
+
+    child1.stop();
+
+    // Case 2: valid ENV secrets -> process clears both env vars cleanly!
+    let loaded = LoadedSecrets::load_from_source(SecretSource::ProcessEnvWithVars(
+        Some(pass.to_string()),
+        Some(tok.to_string()),
+    ))
+    .expect("load env secrets");
+    assert!(!loaded.token_bytes().is_empty());
+
+    let book_dir_env = tmp.path().join("qa-verify-env-book");
+    let port2 = free_loopback_port();
+    let mut child2 = ChildGuard::new(
+        Command::new(caishen_bin())
+            .args([
+                "host",
+                "--book-dir",
+                book_dir_env.to_str().unwrap(),
+                "--bind",
+                &format!("127.0.0.1:{port2}"),
+            ])
+            .env("CAISHEN_PASSPHRASE", pass)
+            .env("CAISHEN_TOKEN", tok)
+            .env_remove("CAISHEN_PASSPHRASE_FILE")
+            .env_remove("CAISHEN_TOKEN_FILE")
+            .spawn()
+            .expect("spawn caishen host (env)"),
+    );
+
+    wait_until_healthy(&rt, &client, port2, &mut child2, "env secrets");
+    // Verify via authenticated status that env vars were cleared inside the process.
+    let status2 = rt
+        .block_on(
+            client
+                .get(format!("http://127.0.0.1:{port2}/api/v1/status"))
+                .header("Authorization", format!("Bearer {tok}"))
+                .send(),
+        )
+        .unwrap();
+    let body2: serde_json::Value = rt.block_on(status2.json()).unwrap();
+    assert_eq!(body2["env_secrets_cleared"].as_bool(), Some(true));
+    child2.stop();
+
+    // Case 3: migration failure exits nonzero BEFORE listening!
+    let bad_mig_dir = tmp.path().join("qa-verify-bad-migrate");
+    let port3 = free_loopback_port();
+    let status3 = Command::new(caishen_bin())
+        .args([
+            "host",
+            "--book-dir",
+            bad_mig_dir.to_str().unwrap(),
+            "--bind",
+            &format!("127.0.0.1:{port3}"),
+        ])
+        .env("CAISHEN_PASSPHRASE", pass)
+        .env("CAISHEN_TOKEN", tok)
+        .env("CAISHEN_TEST_FAIL_MIGRATE", "1")
+        .status()
+        .unwrap();
+    assert!(!status3.success(), "migration error must exit nonzero before listen");
+    // Port3 must NOT be listening.
+    assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port3)).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_save_balance_merges_snapshot_conflicts_same_row_replays_idempotency_and_hosted_backup()
+{
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("qa-verify-concurrent-host");
+    let backup_dir = tmp.path().join("qa-verify-host-backups");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let pass = "qa-verify-concurrent-pass-1234";
+    let tok = "qa-verify-concurrent-tok-5678";
+    let today = Date::from_ymd(2026, 4, 1);
+
+    let cfg = HostConfig {
+        book_dir: book_dir.clone(),
+        backup_dir: Some(backup_dir.clone()),
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let handle: HostServerHandle = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host");
+    assert_eq!(handle.addr().ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+    // Seed 1 person + 2 accounts on the hosted book.
+    let (acc1_id, acc1_v1, acc2_id, acc2_v1) = {
+        let mut book = handle.book().write().unwrap();
+        let p = book
+            .create_person(NewPerson {
+                legal_name: "QA Verify Host Owner".into(),
+                preferred_name: "qa-verify-host".into(),
+                kind: "adult".into(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap();
+        let a1 = book
+            .create_account(NewAccount {
+                name: "qa-verify-acc-1".into(),
+                kind: "checking".into(),
+                subtype: None,
+                primary_owner_id: p.id,
+                additional_owner_ids: vec![],
+                currency: "USD".into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        let a2 = book
+            .create_account(NewAccount {
+                name: "qa-verify-acc-2".into(),
+                kind: "savings".into(),
+                subtype: None,
+                primary_owner_id: p.id,
+                additional_owner_ids: vec![],
+                currency: "USD".into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        (a1.id, a1.version, a2.id, a2.version)
+    };
+
+    let base = format!("http://{}", handle.addr());
+    let client = reqwest::Client::new();
+
+    // 1. Schema version mismatch header MUST refuse edits with upgrade_side!
+    let bad_ver_resp = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", (SCHEMA_VERSION - 1).to_string())
+        .json(&SaveBalance {
+            account_id: acc1_id,
+            expected_version: acc1_v1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(100_000),
+                as_of: today,
+            },
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_ver_resp.status().as_u16(), 409);
+    let mismatch: serde_json::Value = bad_ver_resp.json().await.unwrap();
+    assert_eq!(mismatch["code"].as_str(), Some("schema_mismatch"));
+    assert_eq!(mismatch["upgrade_side"].as_str(), Some("client"));
+
+    // 2. Concurrent save_balance of TWO DIFFERENT accounts:
+    //    Hold Save A (acc1 = 100_000) inside the transaction before commit,
+    //    run Save B (acc2 = 250_000) to completion, then release Save A.
+    //    The final snapshot for `today` MUST include BOTH (total = 350_000)!
+    let (save_a_entered_tx, save_a_entered_rx) = mpsc::channel::<()>();
+    let (save_a_release_tx, save_a_release_rx) = mpsc::channel::<()>();
+    let release_holder = Arc::new(Mutex::new(Some(save_a_release_rx)));
+    {
+        let book = handle.book().read().unwrap();
+        book.set_in_flight_write_hook(Some(Arc::new(move || {
+            let _ = save_a_entered_tx.send(());
+            if let Some(rx) = release_holder.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        })));
+    }
+
+    let idem_a = Uuid::new_v4();
+    let client_a = client.clone();
+    let url_save = format!("{base}/api/v1/commands/save_balance");
+    let tok_s = tok.to_string();
+    let task_a = tokio::spawn(async move {
+        client_a
+            .post(&url_save)
+            .header("Authorization", format!("Bearer {tok_s}"))
+            .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+            .json(&SaveBalance {
+                account_id: acc1_id,
+                expected_version: acc1_v1,
+                idempotency_key: idem_a,
+                edit: BalanceEdit::Set {
+                    amount: Some(100_000),
+                    as_of: today,
+                },
+            })
+            .send()
+            .await
+            .unwrap()
+            .json::<SaveOutcome>()
+            .await
+            .unwrap()
+    });
+
+    // Wait until Save A is paused inside its Kit transaction before commit.
+    save_a_entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Save A paused in-flight");
+    // Clear hook so Save B completes without pausing.
+    {
+        let book = handle.book().read().unwrap();
+        book.set_in_flight_write_hook(None);
+    }
+
+    // Run Save B (acc2 = 250_000) to completion while Save A is held!
+    let outcome_b: SaveOutcome = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&SaveBalance {
+            account_id: acc2_id,
+            expected_version: acc2_v1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(250_000),
+                as_of: today,
+            },
+        })
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(matches!(outcome_b, SaveOutcome::Applied(_)));
+
+    // Release Save A to finish committing (recomputing today's snapshot with BOTH accounts!).
+    save_a_release_tx.send(()).unwrap();
+    let outcome_a = task_a.await.unwrap();
+    assert!(matches!(outcome_a, SaveOutcome::Applied(_)));
+
+    // Verify today's snapshot includes BOTH acc1 (100_000) and acc2 (250_000) = 350_000!
+    {
+        let book = handle.book().read().unwrap();
+        let snaps = book.list_snapshots().unwrap();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].total_minor, 350_000);
+    }
+
+    // 3. Idempotency replay on idem_a returns SaveOutcome::Replay without appending a second observation!
+    let replay_a: SaveOutcome = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&SaveBalance {
+            account_id: acc1_id,
+            expected_version: acc1_v1,
+            idempotency_key: idem_a,
+            edit: BalanceEdit::Set {
+                amount: Some(100_000),
+                as_of: today,
+            },
+        })
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(matches!(replay_a, SaveOutcome::Replay(_)));
+
+    // 4. Stale expected_version on the SAME row returns SaveOutcome::Conflict { current_version }!
+    let conflict_resp: SaveOutcome = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&SaveBalance {
+            account_id: acc1_id,
+            expected_version: acc1_v1, // stale!
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(999_000),
+                as_of: today,
+            },
+        })
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        conflict_resp,
+        SaveOutcome::Conflict {
+            current_version: acc1_v1 + 1
+        }
+    );
+
+    // 5. Hosted backup: MUST reject client-supplied destination path!
+    let bad_backup = client
+        .post(format!("{base}/api/v1/commands/backup"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({ "dest_path": "/tmp/evil" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_backup.status().as_u16(), 400);
+
+    // Hosted backup with empty body: pause mid-copy, verify new save + compaction WAIT until copy ends!
+    let (copy_entered_tx, copy_entered_rx) = mpsc::channel::<()>();
+    let (copy_release_tx, copy_release_rx) = mpsc::channel::<()>();
+    let copy_rel_holder = Arc::new(Mutex::new(Some(copy_release_rx)));
+    {
+        let book = handle.book().read().unwrap();
+        book.set_backup_copy_hook(Some(Arc::new(move || {
+            let _ = copy_entered_tx.send(());
+            if let Some(rx) = copy_rel_holder.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        })));
+    }
+
+    let client_bk = client.clone();
+    let url_bk = format!("{base}/api/v1/commands/backup");
+    let tok_bk = tok.to_string();
+    let backup_task = tokio::spawn(async move {
+        client_bk
+            .post(&url_bk)
+            .header("Authorization", format!("Bearer {tok_bk}"))
+            .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap()
+    });
+
+    copy_entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("hosted backup paused inside copy");
+
+    // Start a write AND a compaction during the copy -> BOTH must wait!
+    let (write_done_tx, write_done_rx) = mpsc::channel::<()>();
+    let client_w = client.clone();
+    let url_w = format!("{base}/api/v1/commands/save_balance");
+    let tok_w = tok.to_string();
+    let write_task = tokio::spawn(async move {
+        let res = client_w
+            .post(&url_w)
+            .header("Authorization", format!("Bearer {tok_w}"))
+            .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+            .json(&SaveBalance {
+                account_id: acc1_id,
+                expected_version: acc1_v1 + 1,
+                idempotency_key: Uuid::new_v4(),
+                edit: BalanceEdit::Set {
+                    amount: Some(500_000),
+                    as_of: today,
+                },
+            })
+            .send()
+            .await
+            .unwrap()
+            .json::<SaveOutcome>()
+            .await
+            .unwrap();
+        let _ = write_done_tx.send(());
+        res
+    });
+
+    let (compact_done_tx, compact_done_rx) = mpsc::channel::<()>();
+    let client_c = client.clone();
+    let url_c = format!("{base}/api/v1/commands/compact");
+    let tok_c = tok.to_string();
+    let compact_task = tokio::spawn(async move {
+        let resp = client_c
+            .post(&url_c)
+            .header("Authorization", format!("Bearer {tok_c}"))
+            .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status().as_u16();
+        let _ = compact_done_tx.send(());
+        status
+    });
+
+    assert!(
+        write_done_rx
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "write during hosted backup must wait"
+    );
+    assert!(
+        compact_done_rx
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "compaction during hosted backup must wait"
+    );
+
+    // Release backup copy -> backup finishes, then write & compaction unblock!
+    copy_release_tx.send(()).unwrap();
+    let bk_json = backup_task.await.unwrap();
+    let dest_str = bk_json["dest_path"].as_str().expect("dest_path returned");
+    let dest_path = std::path::PathBuf::from(dest_str);
+    assert!(dest_path.starts_with(&backup_dir));
+
+    write_done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("write unblocked after backup");
+    compact_done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("compaction unblocked after backup");
+    assert!(matches!(write_task.await.unwrap(), SaveOutcome::Applied(_)));
+    assert_eq!(compact_task.await.unwrap(), 200);
+
+    // Verify backup copy has zero passphrase files and opens with the same passphrase showing pre-500_000 state (100_000)!
+    let mut files = Vec::new();
+    collect_all_files(&backup_dir, &mut files);
+    assert!(!files.is_empty());
+    for file in &files {
+        let bytes = fs::read(file).unwrap();
+        assert!(!bytes.windows(pass.len()).any(|w| w == pass.as_bytes()));
+    }
+    let reopened = Book::open(&dest_path, pass).expect("open hosted backup");
+    let rows = reopened.list_accounts(RegisterFilter::default()).unwrap();
+    let a1 = rows.iter().find(|r| r.id == acc1_id).unwrap();
+    assert_eq!(a1.balance_minor, Some(100_000));
+    reopened.close().unwrap();
+
+    handle.shutdown().await;
+}

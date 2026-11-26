@@ -748,7 +748,7 @@ git commit -m "feat: import a workbook in one transaction"
 
 The binary reads `CAISHEN_PASSPHRASE_FILE` and `CAISHEN_TOKEN_FILE`, or `CAISHEN_PASSPHRASE` and `CAISHEN_TOKEN`, once, then clears them. It has no passphrase flag and no token flag. The token is the connection secret checked by this process. The book does not enable `require_auth` and does not create a catalog user.
 
-- [ ] **Step 1: Write the failing startup tests**
+- [x] **Step 1: Write the failing startup tests**
 
 Each of these exits nonzero before any open or create, and the directory is absent or has no catalog:
 
@@ -760,21 +760,21 @@ Each of these exits nonzero before any open or create, and the directory is abse
 
 Both nonempty, by file and again by environment: the process listens on `127.0.0.1` only, the command line contains neither secret, and the process environment no longer contains them. A migration error exits before listen. A fresh volume without a passphrase is not a new book. The implementation does not call `Database::create`.
 
-- [ ] **Step 2: Implement `caishen host`**
+- [x] **Step 2: Implement `caishen host`**
 
 Validate both nonempty secrets before `create_encrypted` or `open_encrypted`. Zero the buffers after the Kit call. Run `Book::migrate` in this process before listen. A migration failure exits before listen. Bind the HTTP listener to `127.0.0.1` only.
 
-- [ ] **Step 3: Hosted commands**
+- [x] **Step 3: Hosted commands**
 
 A balance save runs the Task 4 transaction inside this process. The client sends `SaveBalance`. It does not send snapshot rows. Hold one save inside the transaction and before commit, then run a second save of a different account to completion. The later snapshot includes both once the held save commits. Two saves of the same row return `Conflict` for the later one.
 
 Backup is a command in this process, not an HTTP checkpoint route, not `mongreldb-server snapshot`, and not `mongreldb-kit checkpoint` while this process holds the directory. The destination is a directory configured on that machine. The command does not accept a destination from the client. It calls `Book::backup_to`: drain a write that is already in flight, checkpoint, and hold the gate over storage mutations, including compaction, until the copy finishes. This process does not start a background compactor. A compaction request during the copy waits or is refused. The copy opens with the passphrase, and the passphrase is not written beside it.
 
-- [ ] **Step 4: Image**
+- [x] **Step 4: Image**
 
 `container/Containerfile` runs `caishen host` and a TLS proxy in front of the loopback listener. The proxy listens on all interfaces. The Compose file publishes the proxy port only. The volume is a named volume and survives container deletion. The image contains no book, no passphrase, and no token. The entrypoint exits 1 when either secret is missing or empty. The proxy log format excludes request bodies, response bodies, and the `Authorization` header. Document Podman first. State that Docker runs the same Compose file.
 
-- [ ] **Step 5: Verify**
+- [x] **Step 5: Verify**
 
 ```bash
 podman compose -f container/compose.yaml up
@@ -782,7 +782,7 @@ podman compose -f container/compose.yaml up
 
 Expected without secret files: the container exits and the volume has no catalog. With secret files: the published port speaks TLS, and plaintext HTTP on that port is refused. The client tests that reject an `http://` URL and an unaccepted certificate are in Task 12.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/host container

@@ -904,86 +904,119 @@ impl Book {
         let today = self.today()?;
         let key_str = cmd.idempotency_key.to_string();
 
-        let mut tx = db.begin().map_err(map_kit_err)?;
+        const MAX_ATTEMPTS: usize = 8;
+        let mut fired_hook = false;
 
-        // Idempotency replay check before applying mutations.
-        if let Some(existing) = tx
-            .get_by_pk("idempotency_key", &Value::from(key_str.as_str()))
-            .map_err(map_kit_err)?
-        {
-            return Ok((replay_from_row(&existing)?, None));
-        }
+        for attempt in 0..MAX_ATTEMPTS {
+            let mut tx = db.begin().map_err(map_kit_err)?;
 
-        let settings = load_settings_in_txn(&tx)?;
-        let applied = apply_balance_edit_in_txn(&mut tx, &cmd, today)?;
-        if matches!(applied.outcome, SaveOutcome::Conflict { .. }) {
-            // Roll back on optimistic version conflict.
-            drop(tx);
-            return Ok((applied.outcome, None));
-        }
+            // Idempotency replay check before applying mutations.
+            if let Some(existing) = tx
+                .get_by_pk("idempotency_key", &Value::from(key_str.as_str()))
+                .map_err(map_kit_err)?
+            {
+                return Ok((replay_from_row(&existing)?, None));
+            }
 
-        if self.fail_after_observation_insert {
-            drop(tx);
-            return Err(BookError::Other(
-                "injected failure after observation insert".to_string(),
-            ));
-        }
-
-        if applied.should_replace_today_snapshot {
-            replace_snapshot_in_txn(
-                &mut tx,
-                today,
-                settings.include_entities,
-                false,
-                today,
-                applied.edit_as_of.unwrap_or(today),
-            )?;
-        }
-
-        let result_json = serde_json::to_string(&applied.outcome)
-            .map_err(|e| BookError::Other(e.to_string()))?;
-        let mut idem_row = Map::new();
-        idem_row.insert("key".to_string(), Value::from(key_str.as_str()));
-        idem_row.insert("result_json".to_string(), Value::from(result_json));
-        match tx.insert("idempotency_key", idem_row) {
-            Ok(_) => {}
-            Err(KitError::Duplicate(_)) => {
+            let settings = load_settings_in_txn(&tx)?;
+            let applied = apply_balance_edit_in_txn(&mut tx, &cmd, today)?;
+            if matches!(applied.outcome, SaveOutcome::Conflict { .. }) {
                 drop(tx);
-                let replay_tx = db.begin().map_err(map_kit_err)?;
-                if let Some(existing) = replay_tx
-                    .get_by_pk("idempotency_key", &Value::from(key_str.as_str()))
-                    .map_err(map_kit_err)?
-                {
-                    return Ok((replay_from_row(&existing)?, None));
-                }
-                return Err(BookError::Conflict);
+                return Ok((applied.outcome, None));
             }
-            Err(other) => return Err(map_kit_err(other)),
-        }
 
-        let hook = self
-            .in_flight_write_hook
-            .lock()
-            .expect("in_flight_write_hook lock poisoned")
-            .clone();
-        if let Some(cb) = hook {
-            cb();
-        }
-
-        match tx.commit() {
-            Ok(()) => Ok((applied.outcome, applied.session_edit)),
-            Err(KitError::Duplicate(_) | KitError::Conflict(_)) => {
-                let replay_tx = db.begin().map_err(map_kit_err)?;
-                if let Some(existing) = replay_tx
-                    .get_by_pk("idempotency_key", &Value::from(key_str.as_str()))
-                    .map_err(map_kit_err)?
-                {
-                    return Ok((replay_from_row(&existing)?, None));
-                }
-                Err(BookError::Conflict)
+            if self.fail_after_observation_insert {
+                drop(tx);
+                return Err(BookError::Other(
+                    "injected failure after observation insert".to_string(),
+                ));
             }
-            Err(other) => Err(map_kit_err(other)),
+
+            let snap_res = if applied.should_replace_today_snapshot {
+                replace_snapshot_in_txn(
+                    &mut tx,
+                    today,
+                    settings.include_entities,
+                    false,
+                    today,
+                    applied.edit_as_of.unwrap_or(today),
+                )
+                .map(|_| ())
+            } else {
+                Ok(())
+            };
+
+            let commit_res: Result<(), BookError> = match snap_res {
+                Ok(()) => {
+                    let result_json = serde_json::to_string(&applied.outcome)
+                        .map_err(|e| BookError::Other(e.to_string()))?;
+                    let mut idem_row = Map::new();
+                    idem_row.insert("key".to_string(), Value::from(key_str.as_str()));
+                    idem_row.insert("result_json".to_string(), Value::from(result_json));
+                    match tx.insert("idempotency_key", idem_row) {
+                        Ok(_) => {
+                            if !fired_hook {
+                                fired_hook = true;
+                                let hook = self
+                                    .in_flight_write_hook
+                                    .lock()
+                                    .expect("in_flight_write_hook lock poisoned")
+                                    .clone();
+                                if let Some(cb) = hook {
+                                    cb();
+                                }
+                            }
+                            tx.commit().map_err(map_kit_err)
+                        }
+                        Err(err) => Err(map_kit_err(err)),
+                    }
+                }
+                Err(err) => {
+                    drop(tx);
+                    Err(err)
+                }
+            };
+
+            match commit_res {
+                Ok(()) => return Ok((applied.outcome, applied.session_edit)),
+                Err(BookError::Conflict | BookError::InvalidConstraint(ConstraintKind::Duplicate)) => {
+                    // Check whether the idempotency key already committed, or whether the target
+                    // account's version actually moved; if the account version is still
+                    // `expected_version`, the conflict came from a concurrent save of a different
+                    // account recomputing today's snapshot — retry to include both balances!
+                    let check_tx = db.begin().map_err(map_kit_err)?;
+                    if let Some(existing) = check_tx
+                        .get_by_pk("idempotency_key", &Value::from(key_str.as_str()))
+                        .map_err(map_kit_err)?
+                    {
+                        return Ok((replay_from_row(&existing)?, None));
+                    }
+                    if let Some(acc_row) = check_tx
+                        .get_by_pk("account", &Value::from(cmd.account_id))
+                        .map_err(map_kit_err)?
+                    {
+                        let current_version = acc_row
+                            .values
+                            .get("version")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(cmd.expected_version);
+                        if current_version != cmd.expected_version {
+                            return Ok((SaveOutcome::Conflict { current_version }, None));
+                        }
+                    }
+                    drop(check_tx);
+                    if attempt + 1 < MAX_ATTEMPTS {
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            (attempt as u64 + 1) * 5,
+                        ));
+                        continue;
+                    }
+                    return Err(BookError::Conflict);
+                }
+                Err(other) => return Err(other),
+            }
         }
+        Err(BookError::Conflict)
     }
 
     /// Undoes the most recent edit in `session` if the account's current version still matches the

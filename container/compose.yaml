@@ -1,0 +1,24 @@
+services:
+  caishen:
+    build:
+      context: ..
+      dockerfile: container/Containerfile
+    image: localhost/caishen-host:latest
+    ports:
+      - "8443:8443"
+    environment:
+      CAISHEN_BOOK_DIR: /data/book
+      CAISHEN_BACKUP_DIR: /data/backups
+      CAISHEN_TIME_ZONE: ${CAISHEN_TIME_ZONE:-UTC}
+      CAISHEN_PASSPHRASE_FILE: /run/secrets/passphrase
+      CAISHEN_TOKEN_FILE: /run/secrets/token
+    volumes:
+      - caishen_book:/data/book
+      - ${CAISHEN_HOST_BACKUP_DIR:-./backups}:/data/backups
+      - ${CAISHEN_PASSPHRASE_FILE_HOST:-./secrets/passphrase}:/run/secrets/passphrase:ro
+      - ${CAISHEN_TOKEN_FILE_HOST:-./secrets/token}:/run/secrets/token:ro
+      - ${CAISHEN_TLS_CERT_DIR:-./certs}:/run/certs:ro
+    restart: unless-stopped
+
+volumes:
+  caishen_book:
