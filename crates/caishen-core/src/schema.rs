@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -75,11 +75,34 @@ pub const INVESTMENT_KINDS: &[&str] = &[
 /// Expected-inflow status values from `SPEC.md` section 8.
 pub const EXPECTED_INFLOW_STATUSES: &[&str] = &["open", "received"];
 
-/// Product registers exposed by migration v2 (excludes `__kit_*`, `proof_note`, `idempotency_key`,
+/// Retirement and education account kinds from `SPEC.md` section 8.
+pub const RETIREMENT_EDUCATION_KINDS: &[&str] = &["retirement", "education"];
+
+/// Seeded retirement subtypes (`SPEC.md` section 8), user-extensible via `account_subtype`.
+pub const SEEDED_RETIREMENT_SUBTYPES: &[(&str, &str)] = &[
+    ("traditional_ira", "Traditional IRA"),
+    ("roth_ira", "Roth IRA"),
+    ("401k", "401(k)"),
+    ("403b", "403(b)"),
+    ("pension", "Pension"),
+    ("rollover", "Rollover IRA"),
+    ("hsa", "HSA"),
+    ("other", "Other Retirement"),
+];
+
+/// Seeded education subtypes (`SPEC.md` section 8), user-extensible via `account_subtype`.
+pub const SEEDED_EDUCATION_SUBTYPES: &[(&str, &str)] = &[
+    ("529", "529 Plan"),
+    ("prepaid_tuition", "Prepaid Tuition"),
+    ("other", "Other Education"),
+];
+
+/// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
     "account",
     "balance_observation",
+    "benefits_record",
     "institution",
     "login",
     "person",
@@ -166,6 +189,14 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "received_on",
         ],
         "receivable_detail" => &["account_id", "counterparty_name"],
+        "account_subtype" => &["id", "account_kind", "code", "label", "seeded"],
+        "retirement_education_detail" => &[
+            "account_id",
+            "custodian_person_id",
+            "accepts_employer_contributions",
+        ],
+        "account_beneficiary" => &["id", "account_id", "person_id", "percent_bps"],
+        "benefits_record" => &["id", "person_id", "program_name", "login_id", "notes", "version"],
         _ => &[],
     }
 }
@@ -180,6 +211,7 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("login", "password")
             | ("login_secret", "secret")
             | ("account", "secret_note")
+            | ("retirement_education_detail", "account_number")
     )
 }
 
@@ -193,8 +225,8 @@ mod engine_schema {
 
     use super::{
         ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES,
-        PERSON_KINDS, PROOF_TABLE, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
-        TAX_ID_KINDS,
+        PERSON_KINDS, PROOF_TABLE, RETIREMENT_EDUCATION_KINDS, SNAPSHOT_BUCKET_NAMES,
+        SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
     };
 
     /// MongrelDB Kit schema type used when creating or migrating a book.
@@ -762,6 +794,136 @@ mod engine_schema {
         }
     }
 
+    fn account_subtype_table() -> Table {
+        Table {
+            id: 19,
+            name: "account_subtype".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "account_subtype_id"),
+                with_enum(
+                    col(2, "account_kind", ColumnType::Text),
+                    RETIREMENT_EDUCATION_KINDS,
+                ),
+                col(3, "code", ColumnType::Text),
+                col(4, "label", ColumnType::Text),
+                with_default(col(5, "seeded", ColumnType::Bool), Value::from(false)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: vec![unique(
+                "uq_account_subtype_kind_code",
+                &["account_kind", "code"],
+            )],
+            check_constraints: vec![check(
+                "account_subtype_nonempty",
+                "code != '' AND label != ''",
+            )],
+        }
+    }
+
+    fn retirement_education_detail_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 20,
+            name: "retirement_education_detail".to_string(),
+            columns: vec![
+                account_id,
+                secret_col(2, "account_number", ColumnType::Text, true),
+                nullable_col(3, "custodian_person_id", ColumnType::Int64),
+                with_default(
+                    col(4, "accepts_employer_contributions", ColumnType::Bool),
+                    Value::from(false),
+                ),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_ret_edu_detail_account",
+                    "account_id",
+                    "account",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_ret_edu_detail_custodian_person",
+                    "custodian_person_id",
+                    "person",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("ret_edu_detail_account_pos", "account_id > 0")],
+        }
+    }
+
+    fn account_beneficiary_table() -> Table {
+        Table {
+            id: 21,
+            name: "account_beneficiary".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "account_beneficiary_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+                nullable_col(4, "percent_bps", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_account_beneficiary_account",
+                    "account_id",
+                    "account",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_account_beneficiary_person",
+                    "person_id",
+                    "person",
+                    "id",
+                ),
+            ],
+            unique_constraints: vec![unique(
+                "uq_account_beneficiary_pair",
+                &["account_id", "person_id"],
+            )],
+            check_constraints: vec![
+                check("account_beneficiary_account_pos", "account_id > 0"),
+                check(
+                    "account_beneficiary_percent_range",
+                    "percent_bps >= 0 AND percent_bps <= 10000",
+                ),
+            ],
+        }
+    }
+
+    fn benefits_record_table() -> Table {
+        Table {
+            id: 22,
+            name: "benefits_record".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "benefits_record_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "program_name", ColumnType::Text),
+                nullable_col(4, "login_id", ColumnType::Int64),
+                nullable_col(5, "notes", ColumnType::Text),
+                with_default(col(6, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_benefits_record_person", "person_id", "person", "id"),
+                fk_restrict("fk_benefits_record_login", "login_id", "login", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("benefits_record_program_nonempty", "program_name != ''"),
+                check("benefits_record_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -783,6 +945,10 @@ mod engine_schema {
             idempotency_key_table(),
             expected_inflow_detail_table(),
             receivable_detail_table(),
+            account_subtype_table(),
+            retirement_education_detail_table(),
+            account_beneficiary_table(),
+            benefits_record_table(),
         ])
         .expect("valid book schema")
     }
@@ -798,6 +964,7 @@ mod engine_schema {
     /// - Version 1: Task 2 `proof_note` table.
     /// - Version 2: Task 3 balance-check loop tables.
     /// - Version 3: Task 8 Commit 1 investments detail tables.
+    /// - Version 4: Task 8 Commit 2 retirement, education, and benefits tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -832,6 +999,16 @@ mod engine_schema {
                 ops: vec![
                     create_op("expected_inflow_detail"),
                     create_op("receivable_detail"),
+                ],
+            },
+            Migration {
+                version: 4,
+                name: "retirement_education_benefits".to_string(),
+                ops: vec![
+                    create_op("account_subtype"),
+                    create_op("retirement_education_detail"),
+                    create_op("account_beneficiary"),
+                    create_op("benefits_record"),
                 ],
             },
         ]

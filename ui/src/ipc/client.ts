@@ -1,11 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AccountRowDto,
+  AccountSubtypeDto,
   AccountsViewDto,
+  AddAccountSubtypeReq,
   AddQuoteReq,
+  BeneficiaryDto,
+  BenefitsRecordDto,
   BookStatusDto,
   CopySecretDto,
   CreateAccountReq,
+  CreateBenefitsRecordReq,
   CreateBookReq,
   CreatePersonReq,
   CurrencyDto,
@@ -21,14 +26,19 @@ import type {
   QuoteDto,
   ReceivableDetailDto,
   RegisterFilterDto,
+  RetirementEducationDetailDto,
+  RetirementEducationViewDto,
   RevealSecretDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  SetAccountBeneficiariesReq,
   SetExpectedInflowDetailReq,
   SetReceivableDetailReq,
+  SetRetirementEducationDetailReq,
   UndoResponseDto,
+  UpdateBenefitsRecordReq,
   UpsertCurrencyReq,
 } from "./types";
 
@@ -112,6 +122,17 @@ export interface CaiShenClient {
   listInvestments(filter?: RegisterFilterDto): Promise<InvestmentsViewDto>;
   setReceivableDetail(req: SetReceivableDetailReq): Promise<ReceivableDetailDto>;
   setExpectedInflowDetail(req: SetExpectedInflowDetailReq): Promise<ExpectedInflowUpdateDto>;
+  listAccountSubtypes(accountKind?: "retirement" | "education"): Promise<AccountSubtypeDto[]>;
+  addAccountSubtype(req: AddAccountSubtypeReq): Promise<AccountSubtypeDto>;
+  listRetirementAndEducation(filter?: RegisterFilterDto): Promise<RetirementEducationViewDto>;
+  setRetirementEducationDetail(
+    req: SetRetirementEducationDetailReq,
+  ): Promise<RetirementEducationDetailDto>;
+  setAccountBeneficiaries(req: SetAccountBeneficiariesReq): Promise<BeneficiaryDto[]>;
+  listBenefitsRecords(personId?: number): Promise<BenefitsRecordDto[]>;
+  createBenefitsRecord(req: CreateBenefitsRecordReq): Promise<BenefitsRecordDto>;
+  updateBenefitsRecord(req: UpdateBenefitsRecordReq): Promise<BenefitsRecordDto>;
+  deleteBenefitsRecord(id: number): Promise<void>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -158,6 +179,24 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     setReceivableDetail: (req) => call<ReceivableDetailDto>("set_receivable_detail", { req }),
     setExpectedInflowDetail: (req) =>
       call<ExpectedInflowUpdateDto>("set_expected_inflow_detail", { req }),
+    listAccountSubtypes: (accountKind) =>
+      call<AccountSubtypeDto[]>("list_account_subtypes", {
+        account_kind: accountKind ?? null,
+      }),
+    addAccountSubtype: (req) => call<AccountSubtypeDto>("add_account_subtype", { req }),
+    listRetirementAndEducation: (filter) =>
+      call<RetirementEducationViewDto>("list_retirement_and_education", { filter }),
+    setRetirementEducationDetail: (req) =>
+      call<RetirementEducationDetailDto>("set_retirement_education_detail", { req }),
+    setAccountBeneficiaries: (req) =>
+      call<BeneficiaryDto[]>("set_account_beneficiaries", { req }),
+    listBenefitsRecords: (personId) =>
+      call<BenefitsRecordDto[]>("list_benefits_records", {
+        person_id: personId ?? null,
+      }),
+    createBenefitsRecord: (req) => call<BenefitsRecordDto>("create_benefits_record", { req }),
+    updateBenefitsRecord: (req) => call<BenefitsRecordDto>("update_benefits_record", { req }),
+    deleteBenefitsRecord: (id) => call<void>("delete_benefits_record", { id }),
   };
 }
 

@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
+pub mod accounts;
 #[cfg(feature = "engine")]
 pub mod book;
 pub mod budget;
@@ -20,6 +21,12 @@ pub mod staleness;
 pub mod tax;
 pub mod time;
 
+pub use accounts::{
+    account_contribution_room, default_retirement_education_bucket,
+    is_retirement_or_education_kind, AccountSubtypeRecord, BeneficiaryInput, BeneficiaryRecord,
+    BenefitsRecord, NewBenefitsRecord, RetirementEducationDetailInput,
+    RetirementEducationDetailRecord, RetirementEducationRow, UpdateBenefitsRecord,
+};
 #[cfg(feature = "engine")]
 pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBalanceEdit, Book};
 pub use budget::{employment_counts, prepaid_skips_month};
@@ -38,7 +45,8 @@ pub use schema::{book_schema, migrations, proof_schema, KitSchema};
 pub use schema::{
     filterable_columns, is_secret_column, ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES,
     EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE,
-    REGISTER_NAMES, SCHEMA_VERSION, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
+    REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES,
+    SEEDED_RETIREMENT_SUBTYPES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
     TAX_ID_KINDS,
 };
 #[cfg(feature = "engine")]

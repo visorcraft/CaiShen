@@ -40,3 +40,7 @@ required-features = ["engine"]
 [[test]]
 name = "quotes"
 required-features = ["engine"]
+
+[[test]]
+name = "accounts"
+required-features = ["engine"]

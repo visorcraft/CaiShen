@@ -679,6 +679,8 @@ impl Book {
             tx.insert("book_settings", settings).map_err(map_kit_err)?;
         }
 
+        crate::accounts::seed_account_subtypes_in_txn(&mut tx)?;
+
         tx.commit().map_err(map_kit_err)
     }
 
@@ -1540,7 +1542,8 @@ impl Book {
     /// Explicitly reveals a single secret field on demand (`SPEC.md` sections 3 and 17).
     ///
     /// Allowed targets: `("account", id, "secret_note")`, `("login", id, "password")`,
-    /// `("login_secret", id, "secret")`, `("person", id, "dob" | "tax_id")`.
+    /// `("login_secret", id, "secret")`, `("person", id, "dob" | "tax_id")`,
+    /// `("retirement_education_detail", account_id, "account_number")`.
     pub fn reveal_secret(
         &self,
         entity: &str,
@@ -1548,26 +1551,25 @@ impl Book {
         field: &str,
     ) -> Result<Option<String>, BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let allowed = matches!(
-            (entity, field),
-            ("account", "secret_note")
-                | ("login", "password")
-                | ("login_secret", "secret")
-                | ("person", "dob")
-                | ("person", "tax_id")
-        );
-        if !allowed {
-            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-        }
+        let (table, col) = match (entity, field) {
+            ("account", "secret_note") => ("account", "secret_note"),
+            ("login", "password") => ("login", "password"),
+            ("login_secret", "secret") => ("login_secret", "secret"),
+            ("person", "dob") => ("person", "dob"),
+            ("person", "tax_id") => ("person", "tax_id"),
+            ("retirement_education_detail", "account_number")
+            | ("account", "account_number") => ("retirement_education_detail", "account_number"),
+            _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+        };
 
         let tx = db.begin().map_err(map_kit_err)?;
         let row = tx
-            .get_by_pk(entity, &Value::from(id))
+            .get_by_pk(table, &Value::from(id))
             .map_err(map_kit_err)?
-            .ok_or_else(|| BookError::Other(format!("{entity} {id} not found")))?;
+            .ok_or_else(|| BookError::Other(format!("{table} {id} not found")))?;
         Ok(row
             .values
-            .get(field)
+            .get(col)
             .and_then(Value::as_str)
             .map(ToOwned::to_owned))
     }

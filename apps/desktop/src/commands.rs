@@ -3,12 +3,15 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use caishen_core::{
-    book_schema, format_minor_units, is_investment_kind, parse_minor_units, passphrase_accepted,
-    AccountRow, BalanceEdit, Book, BookError, Bucket, CurrencyRecord, Date, ExpectedInflowDetail,
-    ExpectedInflowStatus, Footer, InvestmentRow, MoneyError, NewAccount, NewPerson, NewQuote,
-    PassphraseReject, PersonRecord, QuoteEntry, ReceivableDetail, RegisterFilter, SaveBalance,
-    SaveOutcome, SearchHit, Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness,
-    UndoOutcome, Uuid, INVESTMENT_KINDS,
+    book_schema, format_minor_units, is_investment_kind, is_retirement_or_education_kind,
+    parse_minor_units, passphrase_accepted, AccountRow, AccountSubtypeRecord, BalanceEdit,
+    BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, Book, BookError, Bucket, CurrencyRecord,
+    Date, ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, MoneyError,
+    NewAccount, NewBenefitsRecord, NewPerson, NewQuote, PassphraseReject, PersonRecord, QuoteEntry,
+    ReceivableDetail, RegisterFilter, RetirementEducationDetailInput,
+    RetirementEducationDetailRecord, RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit,
+    Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome,
+    UpdateBenefitsRecord, Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -698,6 +701,210 @@ pub struct ExpectedInflowUpdateDto {
     pub snapshot: Option<SnapshotDto>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSubtypeDto {
+    pub id: i64,
+    pub account_kind: String,
+    pub code: String,
+    pub label: String,
+    pub seeded: bool,
+}
+
+impl From<AccountSubtypeRecord> for AccountSubtypeDto {
+    fn from(s: AccountSubtypeRecord) -> Self {
+        Self {
+            id: s.id,
+            account_kind: s.account_kind,
+            code: s.code,
+            label: s.label,
+            seeded: s.seeded,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddAccountSubtypeReq {
+    pub account_kind: String,
+    pub code: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeneficiaryInputDto {
+    pub person_id: i64,
+    #[serde(default)]
+    pub percent_bps: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeneficiaryDto {
+    pub id: i64,
+    pub account_id: i64,
+    pub person_id: i64,
+    pub person_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent_bps: Option<i64>,
+}
+
+impl From<BeneficiaryRecord> for BeneficiaryDto {
+    fn from(b: BeneficiaryRecord) -> Self {
+        Self {
+            id: b.id,
+            account_id: b.account_id,
+            person_id: b.person_id,
+            person_name: b.person_name,
+            percent_bps: b.percent_bps,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetRetirementEducationDetailReq {
+    pub account_id: i64,
+    #[serde(default)]
+    pub account_number: Option<String>,
+    #[serde(default)]
+    pub clear_account_number: bool,
+    #[serde(default)]
+    pub last4: Option<String>,
+    #[serde(default)]
+    pub custodian_person_id: Option<i64>,
+    #[serde(default)]
+    pub accepts_employer_contributions: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetirementEducationDetailDto {
+    pub account_id: i64,
+    pub has_account_number: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custodian_person_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custodian_name: Option<String>,
+    pub accepts_employer_contributions: bool,
+}
+
+impl From<RetirementEducationDetailRecord> for RetirementEducationDetailDto {
+    fn from(d: RetirementEducationDetailRecord) -> Self {
+        Self {
+            account_id: d.account_id,
+            has_account_number: d.has_account_number,
+            custodian_person_id: d.custodian_person_id,
+            custodian_name: d.custodian_name,
+            accepts_employer_contributions: d.accepts_employer_contributions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAccountBeneficiariesReq {
+    pub account_id: i64,
+    pub beneficiaries: Vec<BeneficiaryInputDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetirementEducationRowDto {
+    pub account: AccountRowDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtype_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtype_label: Option<String>,
+    pub has_account_number: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custodian_person_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custodian_name: Option<String>,
+    pub accepts_employer_contributions: bool,
+    pub beneficiaries: Vec<BeneficiaryDto>,
+    pub ytd_employee_contributions_minor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_owner_room_minor: Option<String>,
+}
+
+impl From<RetirementEducationRow> for RetirementEducationRowDto {
+    fn from(r: RetirementEducationRow) -> Self {
+        Self {
+            account: AccountRowDto::from(r.account),
+            subtype_id: r.subtype_id,
+            subtype_label: r.subtype_label,
+            has_account_number: r.has_account_number,
+            custodian_person_id: r.custodian_person_id,
+            custodian_name: r.custodian_name,
+            accepts_employer_contributions: r.accepts_employer_contributions,
+            beneficiaries: r.beneficiaries.into_iter().map(BeneficiaryDto::from).collect(),
+            ytd_employee_contributions_minor: r.ytd_employee_contributions_minor.to_string(),
+            shared_owner_room_minor: r.shared_owner_room_minor.map(|v| v.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetirementEducationViewDto {
+    pub rows: Vec<RetirementEducationRowDto>,
+    pub footer: FooterDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BenefitsRecordDto {
+    pub id: i64,
+    pub person_id: i64,
+    pub person_name: String,
+    pub program_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub version: i64,
+}
+
+impl From<BenefitsRecord> for BenefitsRecordDto {
+    fn from(b: BenefitsRecord) -> Self {
+        Self {
+            id: b.id,
+            person_id: b.person_id,
+            person_name: b.person_name,
+            program_name: b.program_name,
+            login_id: b.login_id,
+            login_username: b.login_username,
+            login_url: b.login_url,
+            notes: b.notes,
+            version: b.version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateBenefitsRecordReq {
+    pub person_id: i64,
+    pub program_name: String,
+    #[serde(default)]
+    pub login_url: Option<String>,
+    #[serde(default)]
+    pub login_username: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateBenefitsRecordReq {
+    pub id: i64,
+    pub expected_version: i64,
+    pub person_id: i64,
+    pub program_name: String,
+    #[serde(default)]
+    pub login_url: Option<String>,
+    #[serde(default)]
+    pub login_username: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
 fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>, IpcError> {
     match raw {
         None => Ok(None),
@@ -1347,6 +1554,166 @@ impl DesktopService {
             snapshot,
         })
     }
+
+    pub fn list_account_subtypes(
+        &self,
+        account_kind: Option<String>,
+    ) -> Result<Vec<AccountSubtypeDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let rows = book
+            .list_account_subtypes(account_kind.as_deref())
+            .map_err(map_book_error)?;
+        Ok(rows.into_iter().map(AccountSubtypeDto::from).collect())
+    }
+
+    pub fn add_account_subtype(
+        &self,
+        req: AddAccountSubtypeReq,
+    ) -> Result<AccountSubtypeDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let created = book
+            .add_account_subtype(&req.account_kind, &req.code, &req.label)
+            .map_err(map_book_error)?;
+        Ok(AccountSubtypeDto::from(created))
+    }
+
+    pub fn list_retirement_and_education(
+        &self,
+        filter: Option<RegisterFilterDto>,
+    ) -> Result<RetirementEducationViewDto, IpcError> {
+        let mut core_filter = match filter {
+            Some(dto) => dto.to_core()?,
+            None => RegisterFilter::default(),
+        };
+        let effective_kinds: Vec<String> = match core_filter.kinds.take() {
+            None => RETIREMENT_EDUCATION_KINDS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            Some(kinds) => kinds
+                .into_iter()
+                .filter(|k| is_retirement_or_education_kind(k))
+                .collect(),
+        };
+        core_filter.kinds = Some(effective_kinds);
+
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let today = book.today().map_err(map_book_error)?;
+        let rows = book
+            .list_retirement_and_education(core_filter.clone())
+            .map_err(map_book_error)?;
+        let footer = book.footer(core_filter).map_err(map_book_error)?;
+        let snapshot = book
+            .snapshot_on(today)
+            .map_err(map_book_error)?
+            .map(SnapshotDto::from);
+        Ok(RetirementEducationViewDto {
+            rows: rows
+                .into_iter()
+                .map(RetirementEducationRowDto::from)
+                .collect(),
+            footer: FooterDto::from(footer),
+            snapshot,
+        })
+    }
+
+    pub fn set_retirement_education_detail(
+        &self,
+        req: SetRetirementEducationDetailReq,
+    ) -> Result<RetirementEducationDetailDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let updated = book
+            .set_retirement_education_detail(RetirementEducationDetailInput {
+                account_id: req.account_id,
+                account_number: req.account_number,
+                clear_account_number: req.clear_account_number,
+                last4: req.last4,
+                custodian_person_id: req.custodian_person_id,
+                accepts_employer_contributions: req.accepts_employer_contributions,
+            })
+            .map_err(map_book_error)?;
+        Ok(RetirementEducationDetailDto::from(updated))
+    }
+
+    pub fn set_account_beneficiaries(
+        &self,
+        req: SetAccountBeneficiariesReq,
+    ) -> Result<Vec<BeneficiaryDto>, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let input = req
+            .beneficiaries
+            .into_iter()
+            .map(|b| BeneficiaryInput {
+                person_id: b.person_id,
+                percent_bps: b.percent_bps,
+            })
+            .collect();
+        let saved = book
+            .set_account_beneficiaries(req.account_id, input)
+            .map_err(map_book_error)?;
+        Ok(saved.into_iter().map(BeneficiaryDto::from).collect())
+    }
+
+    pub fn list_benefits_records(
+        &self,
+        person_id: Option<i64>,
+    ) -> Result<Vec<BenefitsRecordDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let rows = book
+            .list_benefits_records(person_id)
+            .map_err(map_book_error)?;
+        Ok(rows.into_iter().map(BenefitsRecordDto::from).collect())
+    }
+
+    pub fn create_benefits_record(
+        &self,
+        req: CreateBenefitsRecordReq,
+    ) -> Result<BenefitsRecordDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let created = book
+            .create_benefits_record(NewBenefitsRecord {
+                person_id: req.person_id,
+                program_name: req.program_name,
+                login_url: req.login_url,
+                login_username: req.login_username,
+                notes: req.notes,
+            })
+            .map_err(map_book_error)?;
+        Ok(BenefitsRecordDto::from(created))
+    }
+
+    pub fn update_benefits_record(
+        &self,
+        req: UpdateBenefitsRecordReq,
+    ) -> Result<BenefitsRecordDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let updated = book
+            .update_benefits_record(UpdateBenefitsRecord {
+                id: req.id,
+                expected_version: req.expected_version,
+                person_id: req.person_id,
+                program_name: req.program_name,
+                login_url: req.login_url,
+                login_username: req.login_username,
+                notes: req.notes,
+            })
+            .map_err(map_book_error)?;
+        Ok(BenefitsRecordDto::from(updated))
+    }
+
+    pub fn delete_benefits_record(&self, id: i64) -> Result<(), IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        book.delete_benefits_record(id).map_err(map_book_error)
+    }
 }
 
 fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
@@ -1575,4 +1942,76 @@ pub fn set_expected_inflow_detail(
     req: SetExpectedInflowDetailReq,
 ) -> Result<ExpectedInflowUpdateDto, IpcError> {
     state.set_expected_inflow_detail(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_account_subtypes(
+    state: State<'_, DesktopService>,
+    account_kind: Option<String>,
+) -> Result<Vec<AccountSubtypeDto>, IpcError> {
+    state.list_account_subtypes(account_kind)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn add_account_subtype(
+    state: State<'_, DesktopService>,
+    req: AddAccountSubtypeReq,
+) -> Result<AccountSubtypeDto, IpcError> {
+    state.add_account_subtype(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_retirement_and_education(
+    state: State<'_, DesktopService>,
+    filter: Option<RegisterFilterDto>,
+) -> Result<RetirementEducationViewDto, IpcError> {
+    state.list_retirement_and_education(filter)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_retirement_education_detail(
+    state: State<'_, DesktopService>,
+    req: SetRetirementEducationDetailReq,
+) -> Result<RetirementEducationDetailDto, IpcError> {
+    state.set_retirement_education_detail(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_account_beneficiaries(
+    state: State<'_, DesktopService>,
+    req: SetAccountBeneficiariesReq,
+) -> Result<Vec<BeneficiaryDto>, IpcError> {
+    state.set_account_beneficiaries(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_benefits_records(
+    state: State<'_, DesktopService>,
+    person_id: Option<i64>,
+) -> Result<Vec<BenefitsRecordDto>, IpcError> {
+    state.list_benefits_records(person_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn create_benefits_record(
+    state: State<'_, DesktopService>,
+    req: CreateBenefitsRecordReq,
+) -> Result<BenefitsRecordDto, IpcError> {
+    state.create_benefits_record(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_benefits_record(
+    state: State<'_, DesktopService>,
+    req: UpdateBenefitsRecordReq,
+) -> Result<BenefitsRecordDto, IpcError> {
+    state.update_benefits_record(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_benefits_record(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    state.delete_benefits_record(id)
 }

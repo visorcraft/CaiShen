@@ -1,11 +1,16 @@
 import { createClient, IpcClientError, type CaiShenClient, type IpcTransport } from "@/ipc/client";
 import type {
   AccountRowDto,
+  AccountSubtypeDto,
   AccountsViewDto,
+  AddAccountSubtypeReq,
   AddQuoteReq,
+  BeneficiaryDto,
+  BenefitsRecordDto,
   BookStatusDto,
   CopySecretDto,
   CreateAccountReq,
+  CreateBenefitsRecordReq,
   CreateBookReq,
   CreatePersonReq,
   CurrencyDto,
@@ -21,14 +26,20 @@ import type {
   QuoteDto,
   ReceivableDetailDto,
   RegisterFilterDto,
+  RetirementEducationDetailDto,
+  RetirementEducationRowDto,
+  RetirementEducationViewDto,
   SaveBalanceReq,
   SaveBalanceResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  SetAccountBeneficiariesReq,
   SetExpectedInflowDetailReq,
   SetReceivableDetailReq,
+  SetRetirementEducationDetailReq,
   SnapshotDto,
   UndoResponseDto,
+  UpdateBenefitsRecordReq,
   UpsertCurrencyReq,
 } from "@/ipc/types";
 import { defaultCurrencyScale } from "@/i18n/format";
@@ -49,6 +60,8 @@ export interface MockBackendOptions {
   quotes?: QuoteDto[];
   receivables?: Record<number, string>;
   inflows?: Record<number, ExpectedInflowDetailDto>;
+  subtypes?: AccountSubtypeDto[];
+  benefits?: BenefitsRecordDto[];
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
 }
@@ -206,6 +219,25 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const quotes: QuoteDto[] = opts.quotes ? opts.quotes.map((q) => ({ ...q })) : [];
   const receivables: Record<number, string> = { ...(opts.receivables ?? {}) };
   const inflows: Record<number, ExpectedInflowDetailDto> = { ...(opts.inflows ?? {}) };
+  const subtypes: AccountSubtypeDto[] = opts.subtypes
+    ? opts.subtypes.map((s) => ({ ...s }))
+    : [
+        { id: 1, account_kind: "retirement", code: "traditional_ira", label: "Traditional IRA", seeded: true },
+        { id: 2, account_kind: "retirement", code: "roth_ira", label: "Roth IRA", seeded: true },
+        { id: 3, account_kind: "retirement", code: "401k", label: "401(k)", seeded: true },
+        { id: 4, account_kind: "education", code: "529", label: "529 Plan", seeded: true },
+        { id: 5, account_kind: "education", code: "prepaid_tuition", label: "Prepaid Tuition", seeded: true },
+      ];
+  const retirementDetails: Record<
+    number,
+    {
+      has_account_number: boolean;
+      custodian_person_id: number | null;
+      accepts_employer_contributions: boolean;
+    }
+  > = {};
+  const beneficiariesByAccount: Record<number, BeneficiaryDto[]> = {};
+  const benefits: BenefitsRecordDto[] = opts.benefits ? opts.benefits.map((b) => ({ ...b })) : [];
 
   const INVESTMENT_KIND_SET = new Set([
     "brokerage",
@@ -760,6 +792,166 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           );
           const { footer, snapshot } = computeFooterAndSnapshot(invAccounts);
           return { detail, footer, snapshot } satisfies ExpectedInflowUpdateDto as T;
+        }
+
+        case "list_account_subtypes": {
+          ensureUnlocked();
+          const kindFilter = args?.account_kind as string | null | undefined;
+          return subtypes
+            .filter((s) => !kindFilter || s.account_kind === kindFilter)
+            .map((s) => ({ ...s })) as T;
+        }
+
+        case "add_account_subtype": {
+          ensureUnlocked();
+          const req = args?.req as AddAccountSubtypeReq;
+          const nextId = subtypes.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+          const created: AccountSubtypeDto = {
+            id: nextId,
+            account_kind: req.account_kind,
+            code: req.code.trim().toLowerCase(),
+            label: req.label.trim(),
+            seeded: false,
+          };
+          subtypes.push(created);
+          return { ...created } as T;
+        }
+
+        case "list_retirement_and_education": {
+          ensureUnlocked();
+          const retAccounts = accounts.filter(
+            (a) => !a.closed_on && (a.kind === "retirement" || a.kind === "education"),
+          );
+          const rows: RetirementEducationRowDto[] = retAccounts.map((a) => {
+            const det = retirementDetails[a.id];
+            const custId = det?.custodian_person_id ?? null;
+            const custName =
+              custId != null
+                ? (people.find((p) => p.id === custId)?.preferred_name ?? null)
+                : null;
+            const st = subtypes.find((s) => s.account_kind === a.kind && s.code === a.subtype);
+            return {
+              account: { ...a },
+              subtype_id: st?.id ?? null,
+              subtype_label: st?.label ?? a.subtype ?? null,
+              has_account_number: Boolean(
+                det?.has_account_number || secrets[`retirement_education_detail:${a.id}:account_number`],
+              ),
+              custodian_person_id: custId,
+              custodian_name: custName,
+              accepts_employer_contributions: Boolean(det?.accepts_employer_contributions),
+              beneficiaries: (beneficiariesByAccount[a.id] ?? []).map((b) => ({ ...b })),
+              ytd_employee_contributions_minor: "0",
+              shared_owner_room_minor: null,
+            };
+          });
+          const { footer, snapshot } = computeFooterAndSnapshot(retAccounts);
+          return { rows, footer, snapshot } satisfies RetirementEducationViewDto as T;
+        }
+
+        case "set_retirement_education_detail": {
+          ensureUnlocked();
+          const req = args?.req as SetRetirementEducationDetailReq;
+          const secretKey = `retirement_education_detail:${req.account_id}:account_number`;
+          if (req.clear_account_number) {
+            delete secrets[secretKey];
+          } else if (req.account_number) {
+            secrets[secretKey] = req.account_number;
+          }
+          const acct = accounts.find((a) => a.id === req.account_id);
+          if (acct && req.last4 !== undefined) {
+            acct.last4 = req.last4;
+          }
+          const hasNum = Boolean(secrets[secretKey]);
+          retirementDetails[req.account_id] = {
+            has_account_number: hasNum,
+            custodian_person_id: req.custodian_person_id ?? null,
+            accepts_employer_contributions: req.accepts_employer_contributions,
+          };
+          const custName =
+            req.custodian_person_id != null
+              ? (people.find((p) => p.id === req.custodian_person_id)?.preferred_name ?? null)
+              : null;
+          return {
+            account_id: req.account_id,
+            has_account_number: hasNum,
+            custodian_person_id: req.custodian_person_id ?? null,
+            custodian_name: custName,
+            accepts_employer_contributions: req.accepts_employer_contributions,
+          } satisfies RetirementEducationDetailDto as T;
+        }
+
+        case "set_account_beneficiaries": {
+          ensureUnlocked();
+          const req = args?.req as SetAccountBeneficiariesReq;
+          const saved: BeneficiaryDto[] = req.beneficiaries.map((b, idx) => ({
+            id: idx + 1,
+            account_id: req.account_id,
+            person_id: b.person_id,
+            person_name:
+              people.find((p) => p.id === b.person_id)?.preferred_name ?? `person-${b.person_id}`,
+            percent_bps: b.percent_bps ?? null,
+          }));
+          beneficiariesByAccount[req.account_id] = saved;
+          return saved.map((b) => ({ ...b })) as T;
+        }
+
+        case "list_benefits_records": {
+          ensureUnlocked();
+          const personId = args?.person_id as number | null | undefined;
+          return benefits
+            .filter((b) => personId == null || b.person_id === personId)
+            .map((b) => ({ ...b })) as T;
+        }
+
+        case "create_benefits_record": {
+          ensureUnlocked();
+          const req = args?.req as CreateBenefitsRecordReq;
+          const nextId = benefits.reduce((m, b) => Math.max(m, b.id), 0) + 1;
+          const created: BenefitsRecordDto = {
+            id: nextId,
+            person_id: req.person_id,
+            person_name:
+              people.find((p) => p.id === req.person_id)?.preferred_name ??
+              `person-${req.person_id}`,
+            program_name: req.program_name,
+            login_id: req.login_url || req.login_username ? 900 + nextId : null,
+            login_username: req.login_username ?? null,
+            login_url: req.login_url ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          benefits.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_benefits_record": {
+          ensureUnlocked();
+          const req = args?.req as UpdateBenefitsRecordReq;
+          const existing = benefits.find((b) => b.id === req.id);
+          if (!existing) {
+            throw new IpcClientError("not_found");
+          }
+          existing.person_id = req.person_id;
+          existing.person_name =
+            people.find((p) => p.id === req.person_id)?.preferred_name ??
+            `person-${req.person_id}`;
+          existing.program_name = req.program_name;
+          existing.login_url = req.login_url ?? null;
+          existing.login_username = req.login_username ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_benefits_record": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = benefits.findIndex((b) => b.id === id);
+          if (idx >= 0) {
+            benefits.splice(idx, 1);
+          }
+          return undefined as T;
         }
 
         default:

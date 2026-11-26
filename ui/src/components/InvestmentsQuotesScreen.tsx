@@ -158,6 +158,11 @@ export function InvestmentsQuotesScreen({
         kind: "success",
         text: t("inv-inflow-saved", { name: row.account.name }),
       });
+      setInflowDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.account.id];
+        return next;
+      });
       await onDataUpdated();
     } catch (err) {
       const ipcErr = normalizeIpcError(err);

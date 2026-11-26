@@ -47,5 +47,14 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::list_investments,
             commands::set_receivable_detail,
             commands::set_expected_inflow_detail,
+            commands::list_account_subtypes,
+            commands::add_account_subtype,
+            commands::list_retirement_and_education,
+            commands::set_retirement_education_detail,
+            commands::set_account_beneficiaries,
+            commands::list_benefits_records,
+            commands::create_benefits_record,
+            commands::update_benefits_record,
+            commands::delete_benefits_record,
         ])
 }

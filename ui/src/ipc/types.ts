@@ -250,7 +250,7 @@ export interface SearchHitDto {
 }
 
 export interface SecretFieldReq {
-  entity: "account" | "login" | "person";
+  entity: "account" | "login" | "person" | "retirement_education_detail";
   id: number;
   field: string;
 }
@@ -345,4 +345,102 @@ export interface ExpectedInflowUpdateDto {
   detail: ExpectedInflowDetailDto;
   footer: FooterDto;
   snapshot?: SnapshotDto | null;
+}
+
+export interface AccountSubtypeDto {
+  id: number;
+  account_kind: "retirement" | "education" | string;
+  code: string;
+  label: string;
+  seeded: boolean;
+}
+
+export interface AddAccountSubtypeReq {
+  account_kind: "retirement" | "education";
+  code: string;
+  label: string;
+}
+
+export interface BeneficiaryInputDto {
+  person_id: number;
+  percent_bps?: number | null;
+}
+
+export interface BeneficiaryDto {
+  id: number;
+  account_id: number;
+  person_id: number;
+  person_name: string;
+  percent_bps?: number | null;
+}
+
+export interface SetRetirementEducationDetailReq {
+  account_id: number;
+  account_number?: string | null;
+  clear_account_number?: boolean;
+  last4?: string | null;
+  custodian_person_id?: number | null;
+  accepts_employer_contributions: boolean;
+}
+
+export interface RetirementEducationDetailDto {
+  account_id: number;
+  has_account_number: boolean;
+  custodian_person_id?: number | null;
+  custodian_name?: string | null;
+  accepts_employer_contributions: boolean;
+}
+
+export interface SetAccountBeneficiariesReq {
+  account_id: number;
+  beneficiaries: BeneficiaryInputDto[];
+}
+
+export interface RetirementEducationRowDto {
+  account: AccountRowDto;
+  subtype_id?: number | null;
+  subtype_label?: string | null;
+  has_account_number: boolean;
+  custodian_person_id?: number | null;
+  custodian_name?: string | null;
+  accepts_employer_contributions: boolean;
+  beneficiaries: BeneficiaryDto[];
+  ytd_employee_contributions_minor: MinorUnitsString;
+  shared_owner_room_minor?: MinorUnitsString | null;
+}
+
+export interface RetirementEducationViewDto {
+  rows: RetirementEducationRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface BenefitsRecordDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  program_name: string;
+  login_id?: number | null;
+  login_username?: string | null;
+  login_url?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface CreateBenefitsRecordReq {
+  person_id: number;
+  program_name: string;
+  login_url?: string | null;
+  login_username?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateBenefitsRecordReq {
+  id: number;
+  expected_version: number;
+  person_id: number;
+  program_name: string;
+  login_url?: string | null;
+  login_username?: string | null;
+  notes?: string | null;
 }

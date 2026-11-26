@@ -4,6 +4,7 @@ import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountKind,
   AccountRowDto,
+  AccountSubtypeDto,
   BucketCode,
   CurrencyDto,
   PersonDto,
@@ -58,6 +59,7 @@ export interface AddAccountDialogProps {
   client: CaiShenClient;
   people: PersonDto[];
   currencies?: CurrencyDto[];
+  subtypes?: AccountSubtypeDto[];
   defaultCurrency: string;
   onClose: () => void;
   onCreated: (row: AccountRowDto) => void;
@@ -69,6 +71,7 @@ export function AddAccountDialog({
   client,
   people,
   currencies = [],
+  subtypes = [],
   defaultCurrency,
   onClose,
   onCreated,
@@ -79,6 +82,7 @@ export function AddAccountDialog({
 
   const [name, setName] = useState("");
   const [kind, setKind] = useState<AccountKind>("credit_card");
+  const [subtype, setSubtype] = useState("");
   const [bucket, setBucket] = useState<BucketCode>("liability");
   const [primaryOwnerId, setPrimaryOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
   const [additionalOwnerIds, setAdditionalOwnerIds] = useState<number[]>([]);
@@ -160,7 +164,7 @@ export function AddAccountDialog({
       const created = await client.createAccount({
         name: name.trim(),
         kind,
-        subtype: null,
+        subtype: subtype.trim() || null,
         primary_owner_id: primaryOwnerId,
         additional_owner_ids: additionalOwnerIds.filter((id) => id !== primaryOwnerId),
         currency: currencyCode,
@@ -178,6 +182,7 @@ export function AddAccountDialog({
       });
 
       setName("");
+      setSubtype("");
       setCreditLimitInput("");
       setAnnualFeeInput("");
       setDueDay("");
@@ -251,6 +256,7 @@ export function AddAccountDialog({
                   onChange={(e) => {
                     const nextKind = e.target.value as AccountKind;
                     setKind(nextKind);
+                    setSubtype("");
                     setBucket(defaultBucketForKind(nextKind));
                   }}
                 >
@@ -279,6 +285,28 @@ export function AddAccountDialog({
                 </select>
               </div>
             </div>
+
+            {(kind === "retirement" || kind === "education") && (
+              <div className="field">
+                <label className="field-label" htmlFor="acct-subtype">
+                  {t("dialog-account-subtype")}
+                </label>
+                <select
+                  id="acct-subtype"
+                  value={subtype}
+                  onChange={(e) => setSubtype(e.target.value)}
+                >
+                  <option value="">{t("ret-custodian-none")}</option>
+                  {subtypes
+                    .filter((s) => s.account_kind === kind)
+                    .map((s) => (
+                      <option key={s.id} value={s.code}>
+                        {s.label}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
               <div className="field">

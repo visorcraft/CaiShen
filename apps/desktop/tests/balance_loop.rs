@@ -1,8 +1,10 @@
 use caishen_core::{Date, Uuid};
 use caishen_desktop::commands::{
-    validate_external_url, AddQuoteReq, BalanceEditDto, CreateAccountReq, CreateBookReq,
-    CreatePersonReq, DesktopService, OpenBookReq, RegisterFilterDto, RevealSecretReq,
-    SaveBalanceReq, SetExpectedInflowDetailReq, SetReceivableDetailReq, UpsertCurrencyReq,
+    validate_external_url, AddAccountSubtypeReq, AddQuoteReq, BalanceEditDto, BeneficiaryInputDto,
+    CreateAccountReq, CreateBenefitsRecordReq, CreateBookReq, CreatePersonReq, DesktopService,
+    OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq, SetAccountBeneficiariesReq,
+    SetExpectedInflowDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
+    UpdateBenefitsRecordReq, UpsertCurrencyReq,
 };
 use caishen_desktop::settings::{DeviceSettings, GREXA_THEMES};
 use serde_json::json;
@@ -568,4 +570,156 @@ fn desktop_investments_and_quotes_ipc_loop() {
     );
     svc.delete_quote(q.id).unwrap();
     assert!(svc.list_quotes().unwrap().is_empty());
+}
+
+#[test]
+fn desktop_retirement_education_benefits_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-ret-book");
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let owner = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-ret-owner-legal".to_string(),
+            preferred_name: "qa-verify-ret-owner".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+    let custodian = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-ret-cust-legal".to_string(),
+            preferred_name: "qa-verify-ret-cust".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let child = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-ret-child-legal".to_string(),
+            preferred_name: "qa-verify-ret-child".to_string(),
+            kind: "minor".to_string(),
+            color: None,
+            relationship: Some("child".to_string()),
+        })
+        .unwrap();
+
+    // Seeded subtypes load and custom subtype can be added.
+    assert_eq!(
+        svc.list_account_subtypes(Some("retirement".to_string()))
+            .unwrap()
+            .len(),
+        8
+    );
+    let custom = svc
+        .add_account_subtype(AddAccountSubtypeReq {
+            account_kind: "retirement".to_string(),
+            code: "sep_ira".to_string(),
+            label: "SEP IRA".to_string(),
+        })
+        .unwrap();
+    assert!(!custom.seeded);
+
+    // Create education 529 account -> defaults to retirement bucket.
+    let edu = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-529-plan".to_string(),
+            kind: "education".to_string(),
+            subtype: Some("529".to_string()),
+            primary_owner_id: owner.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    assert_eq!(edu.bucket, "retirement");
+
+    svc.set_retirement_education_detail(SetRetirementEducationDetailReq {
+        account_id: edu.id,
+        account_number: Some("qa-verify-529-1234".to_string()),
+        clear_account_number: false,
+        last4: None,
+        custodian_person_id: Some(custodian.id),
+        accepts_employer_contributions: false,
+    })
+    .unwrap();
+    svc.set_account_beneficiaries(SetAccountBeneficiariesReq {
+        account_id: edu.id,
+        beneficiaries: vec![BeneficiaryInputDto {
+            person_id: child.id,
+            percent_bps: Some(10_000),
+        }],
+    })
+    .unwrap();
+
+    let view = svc.list_retirement_and_education(None).unwrap();
+    assert_eq!(view.rows.len(), 1);
+    assert!(view.rows[0].has_account_number);
+    assert_eq!(view.rows[0].account.last4.as_deref(), Some("1234"));
+    assert_eq!(
+        view.rows[0].custodian_name.as_deref(),
+        Some("qa-verify-ret-cust")
+    );
+    assert_eq!(view.rows[0].beneficiaries.len(), 1);
+    assert_eq!(view.rows[0].ytd_employee_contributions_minor, "0");
+
+    // Account number is revealed only via explicit reveal_secret.
+    let revealed = svc
+        .reveal_secret(RevealSecretReq {
+            entity: "retirement_education_detail".to_string(),
+            id: edu.id,
+            field: "account_number".to_string(),
+        })
+        .unwrap();
+    assert_eq!(revealed.value.as_deref(), Some("qa-verify-529-1234"));
+
+    // Benefits record CRUD has no balance and does not touch net worth.
+    let ben = svc
+        .create_benefits_record(CreateBenefitsRecordReq {
+            person_id: owner.id,
+            program_name: "qa-verify-social-security".to_string(),
+            login_url: Some("https://ssa.invalid".to_string()),
+            login_username: Some("qa-verify-user".to_string()),
+            notes: Some("qa-verify-benefit-note".to_string()),
+        })
+        .unwrap();
+    assert_eq!(svc.list_benefits_records(None).unwrap().len(), 1);
+    let ben2 = svc
+        .update_benefits_record(UpdateBenefitsRecordReq {
+            id: ben.id,
+            expected_version: ben.version,
+            person_id: owner.id,
+            program_name: "qa-verify-social-security-v2".to_string(),
+            login_url: Some("https://ssa.invalid".to_string()),
+            login_username: Some("qa-verify-user".to_string()),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(ben2.version, 2);
+    svc.delete_benefits_record(ben2.id).unwrap();
+    assert!(svc.list_benefits_records(None).unwrap().is_empty());
 }
