@@ -1,13 +1,15 @@
+use serde::{Deserialize, Serialize};
+
 /// Stable Kit sequence id for a person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PersonId(pub i64);
 
 /// Stable Kit sequence id for a retirement or education subtype row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SubtypeId(pub i64);
 
 /// Funding source of a contribution ledger entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Source {
     Employee,
     Employer,
@@ -15,7 +17,7 @@ pub enum Source {
 }
 
 /// A posted contribution ledger entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contribution {
     pub primary_owner: PersonId,
     pub subtype: SubtypeId,

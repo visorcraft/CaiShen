@@ -1,8 +1,10 @@
 use std::error::Error;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// Errors returned by exact minor-unit money calculations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MoneyError {
     /// The result or an intermediate value does not fit in the target integer range.
     Overflow,
@@ -22,7 +24,7 @@ impl fmt::Display for MoneyError {
 impl Error for MoneyError {}
 
 /// Payment or income cadence for monthly share calculations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Cadence {
     Weekly,
     Monthly,
@@ -198,4 +200,18 @@ pub fn monthly_share(amount_minor: i64, cadence: Cadence) -> Result<i64, MoneyEr
         Cadence::Yearly => round_half_away(amount, 12),
         Cadence::TimesPerYear(n) => round_half_away(amount * (n as i128), 12),
     }
+}
+
+/// Computes credit-card utilization (`balance / limit`) when balance is known and limit is
+/// strictly positive. Returns `None` when limit is absent or zero, or balance is unknown.
+pub fn credit_utilization(
+    balance_minor: Option<i64>,
+    credit_limit_minor: Option<i64>,
+) -> Option<f64> {
+    let balance = balance_minor?;
+    let limit = credit_limit_minor?;
+    if limit <= 0 {
+        return None;
+    }
+    Some(balance as f64 / limit as f64)
 }

@@ -472,7 +472,7 @@ impl Book {
 }
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Cover all of these in `crates/caishen-core/tests/balance.rs`:
 
@@ -491,20 +491,20 @@ Cover all of these in `crates/caishen-core/tests/balance.rs`:
 - A contributor is included when `opened_on` is on or before the snapshot date and `closed_on` is empty or after that date, plus a closed card or loan that still had a known non-zero balance. The same rules apply to a property value once Task 8 adds that table. Task 4's fixture uses accounts.
 - The stored snapshot records `include_entities`. Entity accounts follow the `business` flag. A test with the flag off leaves those accounts out, and a test with it on counts them once.
 
-- [ ] **Step 2: Run the test file and confirm failure**
+- [x] **Step 2: Run the test file and confirm failure**
 
 Run: `cargo test -p caishen-core --test balance`
 
-- [ ] **Step 3: Implement the transaction**
+- [x] **Step 3: Implement the transaction**
 
 `ConfirmUnchanged` stamps `last_checked` to the book's civil today and does not insert an observation or replace a snapshot. `Set` inserts an observation. The version check, the observation insert, and the snapshot replace are functions on an open Kit transaction. `save_balance` is the wrapper that begins and commits that transaction. Task 10 calls the inner functions and does not call `save_balance`. The wrapper inserts the idempotency row first. A unique conflict on that key rolls back and returns the stored result. The observation insert and the account version bump commit with a snapshot replace only when the edit changes the current balance as of today. A backdated observation does not replace today's snapshot or any frozen snapshot. An imported snapshot is replaced only by an explicit revise, which is marked. A test-only hook on `Book` fails the transaction after the observation insert and before commit, so the failure test can prove both writes disappear. A snapshot replace loads every contributor included on that date, including a property value once Task 8 adds that table, converts with `convert_minor` using the newest quote on or before that date, sums the `i64` results, and writes bucket rows, gap rows, and the quote rates it used. `footer`, `needs_review`, and `search` return `BookError::Locked` after `lock`.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `cargo test -p caishen-core --test balance`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/caishen-core

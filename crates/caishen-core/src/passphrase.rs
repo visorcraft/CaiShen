@@ -1,11 +1,13 @@
 use std::error::Error;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// Minimum passphrase length in Unicode characters.
 pub const MIN_PASSPHRASE_CHARS: usize = 12;
 
 /// Reason a new book passphrase was rejected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PassphraseReject {
     Empty,
     TooShort,

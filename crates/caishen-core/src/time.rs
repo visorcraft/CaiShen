@@ -1,7 +1,9 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// A civil calendar date (year, month, day) with no time zone or timestamp.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Date {
     year: i32,
     month: u8,
@@ -28,6 +30,18 @@ impl Date {
             return None;
         }
         Some(Self { year, month, day })
+    }
+
+    /// Parses a strict `YYYY-MM-DD` civil date string.
+    pub fn parse_iso(value: &str) -> Option<Self> {
+        let bytes = value.as_bytes();
+        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+            return None;
+        }
+        let year: i32 = value[0..4].parse().ok()?;
+        let month: u8 = value[5..7].parse().ok()?;
+        let day: u8 = value[8..10].parse().ok()?;
+        Self::try_from_ymd(year, month, day)
     }
 
     pub const fn year(self) -> i32 {
@@ -90,4 +104,19 @@ impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
+}
+
+/// Computes civil "today" in the given IANA time zone (e.g. `"America/Chicago"`).
+#[cfg(feature = "engine")]
+pub fn today_in_time_zone(time_zone: &str) -> Result<Date, crate::BookError> {
+    use chrono::{Datelike, Utc};
+    let tz: chrono_tz::Tz = time_zone
+        .parse()
+        .map_err(|_| crate::BookError::Other(format!("unknown time zone: {time_zone}")))?;
+    let local = Utc::now().with_timezone(&tz);
+    Ok(Date::from_ymd(
+        local.year(),
+        local.month() as u8,
+        local.day() as u8,
+    ))
 }

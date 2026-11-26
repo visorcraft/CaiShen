@@ -1,5 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 /// Staleness state shown alongside an account balance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Staleness {
     Unknown,
     Fresh,

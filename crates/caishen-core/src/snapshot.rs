@@ -1,8 +1,10 @@
+use serde::{Deserialize, Serialize};
+
 use crate::money::MoneyError;
 use crate::time::Date;
 
 /// Net-worth bucket for accounts and property.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Bucket {
     Cash,
     Invested,
@@ -12,15 +14,57 @@ pub enum Bucket {
     Liability,
 }
 
+impl Bucket {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Bucket::Cash => "cash",
+            Bucket::Invested => "invested",
+            Bucket::Retirement => "retirement",
+            Bucket::RealEstate => "real_estate",
+            Bucket::OtherAsset => "other_asset",
+            Bucket::Liability => "liability",
+        }
+    }
+
+    pub fn from_str_name(value: &str) -> Option<Self> {
+        match value {
+            "cash" => Some(Bucket::Cash),
+            "invested" => Some(Bucket::Invested),
+            "retirement" => Some(Bucket::Retirement),
+            "real_estate" => Some(Bucket::RealEstate),
+            "other_asset" => Some(Bucket::OtherAsset),
+            "liability" => Some(Bucket::Liability),
+            _ => None,
+        }
+    }
+}
+
 /// Origin of a stored net-worth snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SnapshotOrigin {
     Computed,
     Imported,
 }
 
+impl SnapshotOrigin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SnapshotOrigin::Computed => "computed",
+            SnapshotOrigin::Imported => "imported",
+        }
+    }
+
+    pub fn from_str_name(value: &str) -> Option<Self> {
+        match value {
+            "computed" => Some(SnapshotOrigin::Computed),
+            "imported" => Some(SnapshotOrigin::Imported),
+            _ => None,
+        }
+    }
+}
+
 /// Pure contributor attributes evaluated for a snapshot on a given date.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContributorInput {
     pub opened_on: Option<Date>,
     pub closed_on: Option<Date>,
@@ -31,7 +75,7 @@ pub struct ContributorInput {
 }
 
 /// Whether an account or property contributes to a snapshot, is excluded, or creates a gap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContributorStatus {
     Included,
     Excluded,
@@ -39,10 +83,49 @@ pub enum ContributorStatus {
 }
 
 /// Policy decision for whether a snapshot on a date should be replaced or kept frozen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapshotWriteAction {
     ReplaceComputed { revised: bool },
     KeepFrozen,
+}
+
+/// One gap row recorded on a snapshot for an unknown balance or missing quote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotGapRow {
+    pub account_id: Option<i64>,
+    pub property_id: Option<i64>,
+    pub reason: String,
+}
+
+/// One exchange-rate quote copied onto a computed snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotQuoteRow {
+    pub base_code: String,
+    pub quote_currency: String,
+    pub numerator: i64,
+    pub denominator: i64,
+    pub quote_as_of: Date,
+}
+
+/// Full materialized view of a stored net-worth snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotDetail {
+    pub id: i64,
+    pub as_of: Date,
+    pub origin: SnapshotOrigin,
+    pub revised: bool,
+    pub include_entities: bool,
+    pub unallocated: i64,
+    pub buckets: Vec<(String, i64)>,
+    pub total_minor: i64,
+    pub gaps: Vec<SnapshotGapRow>,
+    pub quotes: Vec<SnapshotQuoteRow>,
+}
+
+/// Returns `true` for debt account kinds whose balance always reduces net worth and cannot be
+/// excluded by a switch.
+pub fn is_debt_kind(kind: &str) -> bool {
+    matches!(kind, "credit_card" | "loan")
 }
 
 /// Converts a converted bucket balance into its signed net-worth contribution.
@@ -129,3 +212,731 @@ pub fn snapshot_write_action(
 
     SnapshotWriteAction::ReplaceComputed { revised: false }
 }
+
+#[cfg(feature = "engine")]
+mod engine_snapshot {
+    use std::collections::{BTreeMap, HashMap};
+
+    use mongreldb_kit::{Row, Transaction};
+    use serde_json::{Map, Value};
+
+    use crate::book::map_kit_err;
+    use crate::money::{convert_minor, minor_ratio, MoneyError};
+    use crate::time::Date;
+    use crate::BookError;
+
+    use super::{
+        contributor_status, imported_unallocated, is_debt_kind, signed_bucket_contribution,
+        snapshot_write_action, Bucket, ContributorInput, ContributorStatus, SnapshotDetail,
+        SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
+    };
+
+    #[derive(Debug, Clone)]
+    pub(crate) struct QuoteRecord {
+        pub id: i64,
+        pub base_code: String,
+        pub quote_currency: String,
+        pub numerator: i64,
+        pub denominator: i64,
+        pub as_of: Date,
+    }
+
+    #[derive(Debug, Clone)]
+    pub(crate) struct ObservationRecord {
+        pub id: i64,
+        pub account_id: i64,
+        pub amount: Option<i64>,
+        pub as_of: Date,
+        pub recorded_at: i64,
+    }
+
+    pub(crate) fn parse_row_date(row: &Row, col: &str) -> Result<Option<Date>, BookError> {
+        match row.values.get(col) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Date::parse_iso(s)
+                .map(Some)
+                .ok_or_else(|| BookError::Other(format!("invalid date in column {col}: {s}"))),
+            _ => Err(BookError::Other(format!("non-string date in column {col}"))),
+        }
+    }
+
+    pub(crate) fn load_currency_scales(
+        tx: &Transaction<'_>,
+    ) -> Result<HashMap<String, u32>, BookError> {
+        let rows = tx.all_rows("currency").map_err(map_kit_err)?;
+        let mut map = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let code = row
+                .values
+                .get("code")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BookError::Other("currency.code missing".to_string()))?;
+            let scale = row
+                .values
+                .get("scale")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("currency.scale missing".to_string()))?;
+            let scale_u32 = u32::try_from(scale).map_err(|_| MoneyError::BadRatio)?;
+            map.insert(code.to_string(), scale_u32);
+        }
+        Ok(map)
+    }
+
+    pub(crate) fn load_observations(
+        tx: &Transaction<'_>,
+    ) -> Result<Vec<ObservationRecord>, BookError> {
+        let rows = tx.all_rows("balance_observation").map_err(map_kit_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id = row
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("balance_observation.id missing".to_string()))?;
+            let account_id = row
+                .values
+                .get("account_id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| {
+                    BookError::Other("balance_observation.account_id missing".to_string())
+                })?;
+            let amount = row.values.get("amount").and_then(Value::as_i64);
+            let as_of = parse_row_date(&row, "as_of")?
+                .ok_or_else(|| BookError::Other("balance_observation.as_of missing".to_string()))?;
+            let recorded_at = row
+                .values
+                .get("recorded_at")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| {
+                    BookError::Other("balance_observation.recorded_at missing".to_string())
+                })?;
+            out.push(ObservationRecord {
+                id,
+                account_id,
+                amount,
+                as_of,
+                recorded_at,
+            });
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn load_quotes(tx: &Transaction<'_>) -> Result<Vec<QuoteRecord>, BookError> {
+        let rows = tx.all_rows("quote").map_err(map_kit_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id = row
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("quote.id missing".to_string()))?;
+            let base_code = row
+                .values
+                .get("base_code")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BookError::Other("quote.base_code missing".to_string()))?
+                .to_string();
+            let quote_currency = row
+                .values
+                .get("quote_currency")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BookError::Other("quote.quote_currency missing".to_string()))?
+                .to_string();
+            let numerator = row
+                .values
+                .get("numerator")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("quote.numerator missing".to_string()))?;
+            let denominator = row
+                .values
+                .get("denominator")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("quote.denominator missing".to_string()))?;
+            let as_of = parse_row_date(&row, "as_of")?
+                .ok_or_else(|| BookError::Other("quote.as_of missing".to_string()))?;
+            out.push(QuoteRecord {
+                id,
+                base_code,
+                quote_currency,
+                numerator,
+                denominator,
+                as_of,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Selects the current balance for `account_id` on or before `target_date`.
+    ///
+    /// Latest `as_of` wins; ties on `as_of` break by latest `recorded_at`, then `id`.
+    /// If the winning observation has `amount == None`, balance is unknown (`None`).
+    pub(crate) fn latest_balance_as_of(
+        observations: &[ObservationRecord],
+        account_id: i64,
+        target_date: Date,
+    ) -> Option<i64> {
+        observations
+            .iter()
+            .filter(|obs| obs.account_id == account_id && obs.as_of <= target_date)
+            .max_by_key(|obs| (obs.as_of, obs.recorded_at, obs.id))
+            .and_then(|obs| obs.amount)
+    }
+
+    /// Selects the newest quote on or before `target_date` for `(base_code, quote_currency)`.
+    pub(crate) fn newest_quote_as_of<'a>(
+        quotes: &'a [QuoteRecord],
+        base_code: &str,
+        quote_currency: &str,
+        target_date: Date,
+    ) -> Option<&'a QuoteRecord> {
+        quotes
+            .iter()
+            .filter(|q| {
+                q.base_code == base_code
+                    && q.quote_currency == quote_currency
+                    && q.as_of <= target_date
+            })
+            .max_by_key(|q| (q.as_of, q.id))
+    }
+
+    pub(crate) fn convert_to_reporting(
+        native_minor: i64,
+        currency: &str,
+        reporting_currency: &str,
+        scales: &HashMap<String, u32>,
+        quotes: &[QuoteRecord],
+        target_date: Date,
+    ) -> Result<Option<(i64, Option<SnapshotQuoteRow>)>, BookError> {
+        if currency == reporting_currency {
+            return Ok(Some((native_minor, None)));
+        }
+        let Some(quote) = newest_quote_as_of(quotes, currency, reporting_currency, target_date)
+        else {
+            return Ok(None);
+        };
+        let base_scale = *scales
+            .get(currency)
+            .ok_or_else(|| BookError::Other(format!("unknown currency scale: {currency}")))?;
+        let quote_scale = *scales.get(reporting_currency).ok_or_else(|| {
+            BookError::Other(format!("unknown currency scale: {reporting_currency}"))
+        })?;
+        let (num, den) = minor_ratio(
+            quote.numerator as i128,
+            quote.denominator as i128,
+            base_scale,
+            quote_scale,
+        )?;
+        let converted = convert_minor(native_minor, num, den)?;
+        let quote_row = SnapshotQuoteRow {
+            base_code: quote.base_code.clone(),
+            quote_currency: quote.quote_currency.clone(),
+            numerator: quote.numerator,
+            denominator: quote.denominator,
+            quote_as_of: quote.as_of,
+        };
+        Ok(Some((converted, Some(quote_row))))
+    }
+
+    /// Reads the stored snapshot and its buckets, gaps, and copied quotes for `as_of`.
+    pub fn load_snapshot_in_txn(
+        tx: &Transaction<'_>,
+        as_of: Date,
+    ) -> Result<Option<SnapshotDetail>, BookError> {
+        let target = as_of.to_string();
+        let snapshots = tx.all_rows("snapshot").map_err(map_kit_err)?;
+        let Some(snap_row) = snapshots
+            .into_iter()
+            .find(|row| row.values.get("as_of").and_then(Value::as_str) == Some(target.as_str()))
+        else {
+            return Ok(None);
+        };
+
+        let id = snap_row
+            .values
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
+        let origin_str = snap_row
+            .values
+            .get("origin")
+            .and_then(Value::as_str)
+            .ok_or_else(|| BookError::Other("snapshot.origin missing".to_string()))?;
+        let origin = SnapshotOrigin::from_str_name(origin_str)
+            .ok_or_else(|| BookError::Other(format!("invalid snapshot.origin: {origin_str}")))?;
+        let revised = snap_row
+            .values
+            .get("revised")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let include_entities = snap_row
+            .values
+            .get("include_entities")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let unallocated = snap_row
+            .values
+            .get("unallocated")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+
+        let mut buckets: Vec<(String, i64)> = tx
+            .all_rows("snapshot_bucket")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(id))
+            .map(|row| {
+                let name = row
+                    .values
+                    .get("bucket")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let amount = row.values.get("amount").and_then(Value::as_i64).unwrap_or(0);
+                (name, amount)
+            })
+            .collect();
+        buckets.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut total: i64 = unallocated;
+        for (_, amount) in &buckets {
+            total = total.checked_add(*amount).ok_or(MoneyError::Overflow)?;
+        }
+
+        let mut gaps: Vec<SnapshotGapRow> = tx
+            .all_rows("snapshot_gap")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(id))
+            .map(|row| SnapshotGapRow {
+                account_id: row.values.get("account_id").and_then(Value::as_i64),
+                property_id: row.values.get("property_id").and_then(Value::as_i64),
+                reason: row
+                    .values
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+            .collect();
+        gaps.sort_by(|a, b| {
+            (a.account_id, a.property_id, &a.reason).cmp(&(b.account_id, b.property_id, &b.reason))
+        });
+
+        let mut quotes: Vec<SnapshotQuoteRow> = Vec::new();
+        for row in tx.all_rows("snapshot_quote").map_err(map_kit_err)? {
+            if row.values.get("snapshot_id").and_then(Value::as_i64) != Some(id) {
+                continue;
+            }
+            let quote_as_of = parse_row_date(&row, "quote_as_of")?.ok_or_else(|| {
+                BookError::Other("snapshot_quote.quote_as_of missing".to_string())
+            })?;
+            quotes.push(SnapshotQuoteRow {
+                base_code: row
+                    .values
+                    .get("base_code")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                quote_currency: row
+                    .values
+                    .get("quote_currency")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                numerator: row
+                    .values
+                    .get("numerator")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                denominator: row
+                    .values
+                    .get("denominator")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1),
+                quote_as_of,
+            });
+        }
+        quotes.sort_by(|a, b| (&a.base_code, &a.quote_currency).cmp(&(&b.base_code, &b.quote_currency)));
+
+        Ok(Some(SnapshotDetail {
+            id,
+            as_of,
+            origin,
+            revised,
+            include_entities,
+            unallocated,
+            buckets,
+            total_minor: total,
+            gaps,
+            quotes,
+        }))
+    }
+
+    /// Recomputes and writes a snapshot inside an open Kit transaction if permitted by freeze and
+    /// imported-snapshot rules. Does not commit `tx`.
+    pub fn replace_snapshot_in_txn(
+        tx: &mut Transaction<'_>,
+        as_of: Date,
+        include_entities: bool,
+        explicit_revise: bool,
+        today: Date,
+        edit_as_of: Date,
+    ) -> Result<Option<SnapshotDetail>, BookError> {
+        let target_str = as_of.to_string();
+        let existing_snap = tx
+            .all_rows("snapshot")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .find(|row| row.values.get("as_of").and_then(Value::as_str) == Some(target_str.as_str()));
+
+        let existing_origin = existing_snap
+            .as_ref()
+            .and_then(|row| row.values.get("origin").and_then(Value::as_str))
+            .and_then(SnapshotOrigin::from_str_name);
+
+        let revised = match snapshot_write_action(
+            existing_origin,
+            as_of,
+            today,
+            edit_as_of,
+            explicit_revise,
+        ) {
+            SnapshotWriteAction::KeepFrozen => return Ok(None),
+            SnapshotWriteAction::ReplaceComputed { revised } => revised,
+        };
+
+        let settings = tx
+            .get_by_pk("book_settings", &Value::from(1))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other("book_settings row missing".to_string()))?;
+        let reporting_currency = settings
+            .values
+            .get("reporting_currency")
+            .and_then(Value::as_str)
+            .unwrap_or("USD")
+            .to_string();
+
+        let scales = load_currency_scales(tx)?;
+        let observations = load_observations(tx)?;
+        let quotes = load_quotes(tx)?;
+        let accounts = tx.all_rows("account").map_err(map_kit_err)?;
+
+        let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
+        let mut gaps: Vec<SnapshotGapRow> = Vec::new();
+        let mut used_quotes: BTreeMap<(String, String), SnapshotQuoteRow> = BTreeMap::new();
+
+        for acc in accounts {
+            let acc_id = acc
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
+            let kind = acc
+                .values
+                .get("kind")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BookError::Other("account.kind missing".to_string()))?;
+            let currency = acc
+                .values
+                .get("currency")
+                .and_then(Value::as_str)
+                .unwrap_or("USD");
+            let bucket_str = acc
+                .values
+                .get("bucket")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BookError::Other("account.bucket missing".to_string()))?;
+            let debt = is_debt_kind(kind);
+            let bucket = if debt {
+                Bucket::Liability
+            } else {
+                Bucket::from_str_name(bucket_str)
+                    .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?
+            };
+            let opened_on = parse_row_date(&acc, "opened_on")?;
+            let closed_on = parse_row_date(&acc, "closed_on")?;
+            let counts_toward_net_worth = acc
+                .values
+                .get("counts_toward_net_worth")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let business = acc
+                .values
+                .get("business")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
+            let balance_minor = latest_balance_as_of(&observations, acc_id, as_of);
+            let status = contributor_status(
+                ContributorInput {
+                    opened_on,
+                    closed_on,
+                    is_debt: debt,
+                    counts_toward_net_worth,
+                    business,
+                    balance_minor,
+                },
+                as_of,
+                include_entities,
+            );
+
+            match status {
+                ContributorStatus::Excluded => continue,
+                ContributorStatus::GapUnknownBalance => {
+                    gaps.push(SnapshotGapRow {
+                        account_id: Some(acc_id),
+                        property_id: None,
+                        reason: "unknown_balance".to_string(),
+                    });
+                }
+                ContributorStatus::Included => {
+                    let native_minor = balance_minor.expect("included contributor has balance");
+                    match convert_to_reporting(
+                        native_minor,
+                        currency,
+                        &reporting_currency,
+                        &scales,
+                        &quotes,
+                        as_of,
+                    )? {
+                        None => {
+                            gaps.push(SnapshotGapRow {
+                                account_id: Some(acc_id),
+                                property_id: None,
+                                reason: "missing_quote".to_string(),
+                            });
+                        }
+                        Some((converted, used_quote)) => {
+                            if let Some(q) = used_quote {
+                                used_quotes
+                                    .insert((q.base_code.clone(), q.quote_currency.clone()), q);
+                            }
+                            let signed = signed_bucket_contribution(bucket, converted)?;
+                            let entry = bucket_totals
+                                .entry(bucket.as_str().to_string())
+                                .or_insert(0);
+                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Upsert snapshot header without self-colliding on `uq_snapshot_as_of`.
+        let snapshot_id = if let Some(existing) = existing_snap {
+            let id = existing
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
+            let mut patch = Map::new();
+            patch.insert("origin".to_string(), Value::from(SnapshotOrigin::Computed.as_str()));
+            patch.insert("revised".to_string(), Value::from(revised));
+            patch.insert("include_entities".to_string(), Value::from(include_entities));
+            patch.insert("unallocated".to_string(), Value::from(0));
+            tx.update("snapshot", &Value::from(id), patch)
+                .map_err(map_kit_err)?;
+            id
+        } else {
+            let mut row = Map::new();
+            row.insert("as_of".to_string(), Value::from(target_str));
+            row.insert("origin".to_string(), Value::from(SnapshotOrigin::Computed.as_str()));
+            row.insert("revised".to_string(), Value::from(revised));
+            row.insert("include_entities".to_string(), Value::from(include_entities));
+            row.insert("unallocated".to_string(), Value::from(0));
+            let inserted = tx.insert("snapshot", row).map_err(map_kit_err)?;
+            inserted
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("snapshot.id missing after insert".to_string()))?
+        };
+
+        // Reconcile snapshot_bucket rows cleanly (update existing, delete stale, insert new).
+        let existing_buckets: Vec<Row> = tx
+            .all_rows("snapshot_bucket")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(snapshot_id))
+            .collect();
+        let mut remaining_new = bucket_totals.clone();
+        for row in existing_buckets {
+            let row_id = row
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("snapshot_bucket.id missing".to_string()))?;
+            let bucket_name = row
+                .values
+                .get("bucket")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(new_amount) = remaining_new.remove(bucket_name) {
+                let mut patch = Map::new();
+                patch.insert("amount".to_string(), Value::from(new_amount));
+                tx.update("snapshot_bucket", &Value::from(row_id), patch)
+                    .map_err(map_kit_err)?;
+            } else {
+                tx.delete("snapshot_bucket", &Value::from(row_id))
+                    .map_err(map_kit_err)?;
+            }
+        }
+        for (bucket_name, amount) in remaining_new {
+            let mut row = Map::new();
+            row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+            row.insert("bucket".to_string(), Value::from(bucket_name));
+            row.insert("amount".to_string(), Value::from(amount));
+            tx.insert("snapshot_bucket", row).map_err(map_kit_err)?;
+        }
+
+        // Replace snapshot_gap rows for this snapshot.
+        let existing_gaps: Vec<i64> = tx
+            .all_rows("snapshot_gap")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(snapshot_id))
+            .filter_map(|row| row.values.get("id").and_then(Value::as_i64))
+            .collect();
+        for gap_id in existing_gaps {
+            tx.delete("snapshot_gap", &Value::from(gap_id))
+                .map_err(map_kit_err)?;
+        }
+        gaps.sort_by(|a, b| {
+            (a.account_id, a.property_id, &a.reason).cmp(&(b.account_id, b.property_id, &b.reason))
+        });
+        for gap in &gaps {
+            let mut row = Map::new();
+            row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+            row.insert(
+                "account_id".to_string(),
+                gap.account_id.map_or(Value::Null, Value::from),
+            );
+            row.insert(
+                "property_id".to_string(),
+                gap.property_id.map_or(Value::Null, Value::from),
+            );
+            row.insert("reason".to_string(), Value::from(gap.reason.as_str()));
+            tx.insert("snapshot_gap", row).map_err(map_kit_err)?;
+        }
+
+        // Replace snapshot_quote rows for this snapshot.
+        let existing_quotes: Vec<i64> = tx
+            .all_rows("snapshot_quote")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(snapshot_id))
+            .filter_map(|row| row.values.get("id").and_then(Value::as_i64))
+            .collect();
+        for quote_id in existing_quotes {
+            tx.delete("snapshot_quote", &Value::from(quote_id))
+                .map_err(map_kit_err)?;
+        }
+        let quote_list: Vec<SnapshotQuoteRow> = used_quotes.into_values().collect();
+        for q in &quote_list {
+            let mut row = Map::new();
+            row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+            row.insert("base_code".to_string(), Value::from(q.base_code.as_str()));
+            row.insert(
+                "quote_currency".to_string(),
+                Value::from(q.quote_currency.as_str()),
+            );
+            row.insert("numerator".to_string(), Value::from(q.numerator));
+            row.insert("denominator".to_string(), Value::from(q.denominator));
+            row.insert(
+                "quote_as_of".to_string(),
+                Value::from(q.quote_as_of.to_string()),
+            );
+            tx.insert("snapshot_quote", row).map_err(map_kit_err)?;
+        }
+
+        let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
+        let mut total_minor = 0i64;
+        for (_, amt) in &buckets {
+            total_minor = total_minor.checked_add(*amt).ok_or(MoneyError::Overflow)?;
+        }
+
+        Ok(Some(SnapshotDetail {
+            id: snapshot_id,
+            as_of,
+            origin: SnapshotOrigin::Computed,
+            revised,
+            include_entities,
+            unallocated: 0,
+            buckets,
+            total_minor,
+            gaps,
+            quotes: quote_list,
+        }))
+    }
+
+    /// Inserts a frozen imported historical snapshot inside an open Kit transaction.
+    ///
+    /// Computes `unallocated = recorded_total - sum(components)` so the recorded historical total
+    /// stays exact. Does not commit `tx`.
+    pub fn save_imported_snapshot_in_txn(
+        tx: &mut Transaction<'_>,
+        as_of: Date,
+        include_entities: bool,
+        components: &[(Bucket, i64)],
+        recorded_total: i64,
+    ) -> Result<SnapshotDetail, BookError> {
+        let mut bucket_map: BTreeMap<String, i64> = BTreeMap::new();
+        let mut components_sum = 0i64;
+        for &(bucket, amount) in components {
+            let entry = bucket_map.entry(bucket.as_str().to_string()).or_insert(0);
+            *entry = entry.checked_add(amount).ok_or(MoneyError::Overflow)?;
+            components_sum = components_sum
+                .checked_add(amount)
+                .ok_or(MoneyError::Overflow)?;
+        }
+        let unallocated = imported_unallocated(recorded_total, components_sum)?;
+
+        let mut snap_row = Map::new();
+        snap_row.insert("as_of".to_string(), Value::from(as_of.to_string()));
+        snap_row.insert(
+            "origin".to_string(),
+            Value::from(SnapshotOrigin::Imported.as_str()),
+        );
+        snap_row.insert("revised".to_string(), Value::from(false));
+        snap_row.insert("include_entities".to_string(), Value::from(include_entities));
+        snap_row.insert("unallocated".to_string(), Value::from(unallocated));
+        let inserted = tx.insert("snapshot", snap_row).map_err(map_kit_err)?;
+        let snapshot_id = inserted
+            .values
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| BookError::Other("snapshot.id missing after insert".to_string()))?;
+
+        for (bucket_name, amount) in &bucket_map {
+            let mut b_row = Map::new();
+            b_row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+            b_row.insert("bucket".to_string(), Value::from(bucket_name.as_str()));
+            b_row.insert("amount".to_string(), Value::from(*amount));
+            tx.insert("snapshot_bucket", b_row).map_err(map_kit_err)?;
+        }
+
+        let buckets: Vec<(String, i64)> = bucket_map.into_iter().collect();
+        Ok(SnapshotDetail {
+            id: snapshot_id,
+            as_of,
+            origin: SnapshotOrigin::Imported,
+            revised: false,
+            include_entities,
+            unallocated,
+            buckets,
+            total_minor: recorded_total,
+            gaps: Vec::new(),
+            quotes: Vec::new(),
+        })
+    }
+}
+
+#[cfg(feature = "engine")]
+pub(crate) use engine_snapshot::{
+    convert_to_reporting, latest_balance_as_of, load_currency_scales, load_observations,
+    load_quotes, parse_row_date, ObservationRecord, QuoteRecord,
+};
+#[cfg(feature = "engine")]
+pub use engine_snapshot::{
+    load_snapshot_in_txn, replace_snapshot_in_txn, save_imported_snapshot_in_txn,
+};

@@ -1,0 +1,1048 @@
+use caishen_core::*;
+use serde_json::{json, Map, Value};
+
+fn json_row(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => panic!("expected JSON object row"),
+    }
+}
+
+fn open_migrated_book(today: Date) -> (tempfile::TempDir, Book) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("qa-verify-balance");
+    let mut book = Book::create(
+        &path,
+        &book_schema(),
+        "correct-horse",
+        "correct-horse",
+        true,
+        "America/Chicago",
+    )
+    .unwrap();
+    book.migrate().unwrap();
+    book.set_today_override(Some(today));
+    (dir, book)
+}
+
+fn insert_person(book: &mut Book, name: &str, kind: &str) -> i64 {
+    book.run_txn(|tx| {
+        let row = tx.insert(
+            "person",
+            json_row(json!({
+                "legal_name": format!("{name}-legal"),
+                "preferred_name": name,
+                "kind": kind,
+                "archived": false
+            })),
+        )?;
+        Ok(row.values.get("id").and_then(Value::as_i64).unwrap())
+    })
+    .unwrap()
+}
+
+fn insert_account(book: &mut Book, fields: Value, owners: &[(i64, i64)]) -> i64 {
+    book.run_txn(|tx| {
+        let acc = tx.insert("account", json_row(fields))?;
+        let acc_id = acc.values.get("id").and_then(Value::as_i64).unwrap();
+        for (pos, &(person_id, weight)) in owners.iter().enumerate() {
+            tx.insert(
+                "account_owner",
+                json_row(json!({
+                    "account_id": acc_id,
+                    "person_id": person_id,
+                    "position": pos as i64,
+                    "share_weight": weight
+                })),
+            )?;
+        }
+        Ok(acc_id)
+    })
+    .unwrap()
+}
+
+#[test]
+fn save_today_updates_observation_version_last_checked_and_snapshot_atomically() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let checking = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-checking",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Forced failure after observation insert must leave neither observation, version bump, nor snapshot.
+    book.set_fail_after_observation_insert(true);
+    let failed = book.save_balance(SaveBalance {
+        account_id: checking,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000),
+            as_of: today,
+        },
+    });
+    assert!(failed.is_err());
+    book.set_fail_after_observation_insert(false);
+
+    assert!(book.snapshot_on(today).unwrap().is_none());
+    let obs_count = book
+        .read_txn(|tx| Ok(tx.all_rows("balance_observation")?.len()))
+        .unwrap();
+    assert_eq!(obs_count, 0);
+    let version = book
+        .read_txn(|tx| {
+            let row = tx.get_by_pk("account", &json!(checking))?.unwrap();
+            Ok(row.values.get("version").and_then(Value::as_i64).unwrap())
+        })
+        .unwrap();
+    assert_eq!(version, 1);
+
+    // Now perform the real save.
+    let key = Uuid::new_v4();
+    let outcome = book
+        .save_balance(SaveBalance {
+            account_id: checking,
+            expected_version: 1,
+            idempotency_key: key,
+            edit: BalanceEdit::Set {
+                amount: Some(10_000),
+                as_of: today,
+            },
+        })
+        .unwrap();
+
+    let obs = match outcome {
+        SaveOutcome::Applied(obs) => obs,
+        other => panic!("expected Applied, got {other:?}"),
+    };
+    assert_eq!(obs.amount, Some(10_000));
+    assert_eq!(obs.as_of, today);
+    assert_eq!(obs.version, 2);
+
+    let snap = book.snapshot_on(today).unwrap().expect("today snapshot");
+    assert_eq!(snap.origin, SnapshotOrigin::Computed);
+    assert!(!snap.revised);
+    assert_eq!(snap.total_minor, 10_000);
+
+    // Verify last_checked stamped to today.
+    let last_checked = book
+        .read_txn(|tx| {
+            let row = tx.get_by_pk("account", &json!(checking))?.unwrap();
+            Ok(row
+                .values
+                .get("last_checked")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned))
+        })
+        .unwrap();
+    assert_eq!(last_checked.as_deref(), Some("2026-03-15"));
+}
+
+#[test]
+fn idempotency_key_replays_without_appending_second_observation() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-savings",
+            "kind": "savings",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    let key = Uuid::new_v4();
+    let cmd = SaveBalance {
+        account_id: acc,
+        expected_version: 1,
+        idempotency_key: key,
+        edit: BalanceEdit::Set {
+            amount: Some(50_000),
+            as_of: today,
+        },
+    };
+    let first = book.save_balance(cmd.clone()).unwrap();
+    let first_obs = match first {
+        SaveOutcome::Applied(obs) => obs,
+        other => panic!("expected Applied, got {other:?}"),
+    };
+
+    let replay = book.save_balance(cmd).unwrap();
+    assert_eq!(replay, SaveOutcome::Replay(first_obs));
+
+    let obs_count = book
+        .read_txn(|tx| Ok(tx.all_rows("balance_observation")?.len()))
+        .unwrap();
+    assert_eq!(obs_count, 1);
+}
+
+#[test]
+fn stale_expected_version_returns_conflict_and_writes_nothing() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-conflict",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Second save still expecting version 1 conflicts.
+    let conflict = book
+        .save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(20_000),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    assert_eq!(conflict, SaveOutcome::Conflict { current_version: 2 });
+
+    let obs_count = book
+        .read_txn(|tx| Ok(tx.all_rows("balance_observation")?.len()))
+        .unwrap();
+    assert_eq!(obs_count, 1);
+    assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 10_000);
+}
+
+#[test]
+fn backdated_observation_preserves_last_checked_and_does_not_replace_snapshots() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let past = Date::from_ymd(2026, 3, 1);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-backdate",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Record an imported snapshot on `past`.
+    book.insert_imported_snapshot(past, true, &[(Bucket::Cash, 5_000)], 5_000)
+        .unwrap();
+
+    // Backdated observation on `past` before any today edit: last_checked stays None, imported untouched.
+    let res = book
+        .save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(9_000),
+                as_of: past,
+            },
+        })
+        .unwrap();
+    assert!(matches!(res, SaveOutcome::Applied(_)));
+
+    let last_checked = book
+        .read_txn(|tx| {
+            let row = tx.get_by_pk("account", &json!(acc))?.unwrap();
+            Ok(row
+                .values
+                .get("last_checked")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned))
+        })
+        .unwrap();
+    assert_eq!(last_checked, None);
+    assert!(book.snapshot_on(today).unwrap().is_none());
+    let imported = book.snapshot_on(past).unwrap().unwrap();
+    assert_eq!(imported.origin, SnapshotOrigin::Imported);
+    assert_eq!(imported.total_minor, 5_000);
+
+    // Now set today's balance, then add another backdated observation and confirm today's snapshot stays intact.
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 2,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(12_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 3,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(8_000),
+            as_of: Date::from_ymd(2026, 3, 10),
+        },
+    })
+    .unwrap();
+
+    assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 12_000);
+}
+
+#[test]
+fn clearing_balance_appends_unknown_and_same_date_later_recorded_at_wins() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-clear",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Two observations on the same as_of date: later recorded_at wins.
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    let second = book
+        .save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 2,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(25_000),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    assert!(matches!(second, SaveOutcome::Applied(_)));
+    assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 25_000);
+
+    // Clear the balance: appends unknown observation; previous 25_000 must NOT become current again.
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 3,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: None,
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let snap = book.snapshot_on(today).unwrap().unwrap();
+    assert_eq!(snap.total_minor, 0);
+    assert_eq!(snap.gaps.len(), 1);
+    assert_eq!(snap.gaps[0].account_id, Some(acc));
+    assert_eq!(snap.gaps[0].reason, "unknown_balance");
+
+    let review = book.needs_review(today).unwrap();
+    assert_eq!(review.len(), 1);
+    assert_eq!(review[0].staleness, Staleness::Unknown);
+    assert_eq!(review[0].balance_minor, None);
+
+    // ConfirmUnchanged stamps last_checked without writing an observation.
+    let before_obs = book
+        .read_txn(|tx| Ok(tx.all_rows("balance_observation")?.len()))
+        .unwrap();
+    let confirmed = book
+        .save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 4,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::ConfirmUnchanged,
+        })
+        .unwrap();
+    assert_eq!(confirmed, SaveOutcome::Confirmed);
+    let after_obs = book
+        .read_txn(|tx| Ok(tx.all_rows("balance_observation")?.len()))
+        .unwrap();
+    assert_eq!(after_obs, before_obs);
+}
+
+#[test]
+fn footer_person_filter_shares_and_household_single_counting() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let p2 = insert_person(&mut book, "qa-verify-p2", "adult");
+    let p3 = insert_person(&mut book, "qa-verify-p3", "adult");
+
+    // Joint account across 3 equal owners: 100 -> 34, 33, 33 with 34 on primary (p1).
+    let equal_joint = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-joint-equal",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1), (p2, 1), (p3, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: equal_joint,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(100),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Weighted joint account (1 and 3): 100 -> 25 on p1, 75 on p2.
+    let weighted_joint = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-joint-weighted",
+            "kind": "savings",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1), (p2, 3)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: weighted_joint,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(100),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Unfiltered household footer counts each joint account once: 100 + 100 = 200.
+    let all = book.footer(RegisterFilter::default()).unwrap();
+    assert_eq!(all.visible_total_minor, 200);
+    assert_eq!(all.household_total_minor, 200);
+    assert_eq!(all.person_share_minor, None);
+
+    // Filter to p1 (owns both): visible full = 200, share = 34 + 25 = 59, household = 200.
+    let f1 = book
+        .footer(RegisterFilter {
+            person_id: Some(p1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(f1.visible_total_minor, 200);
+    assert_eq!(f1.person_share_minor, Some(59));
+    assert_eq!(f1.household_total_minor, 200);
+
+    // Filter to p2 (owns both): visible full = 200, share = 33 + 75 = 108, household = 200.
+    let f2 = book
+        .footer(RegisterFilter {
+            person_id: Some(p2),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(f2.visible_total_minor, 200);
+    assert_eq!(f2.person_share_minor, Some(108));
+    assert_eq!(f2.household_total_minor, 200);
+
+    // Filter to p3 (owns equal_joint only): visible full = 100, share = 33, household = 200.
+    let f3 = book
+        .footer(RegisterFilter {
+            person_id: Some(p3),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(f3.visible_total_minor, 100);
+    assert_eq!(f3.person_share_minor, Some(33));
+    assert_eq!(f3.household_total_minor, 200);
+}
+
+#[test]
+fn closed_accounts_and_contributor_date_windows_follow_spec() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+
+    // Open cash: 10_000.
+    let open_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-open-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Closed card with non-zero balance 1_000 -> STAYS in snapshot (-1_000).
+    let closed_card_owed = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-closed-card-owed",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-02-01",
+            "counts_toward_net_worth": false, // debt cannot be switched off
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Closed card with unknown balance -> excluded and counted in snapshot_gap.
+    let closed_card_unknown = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-closed-card-unknown",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-02-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Closed cash with zero balance -> leaves total, no gap.
+    let closed_cash_zero = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-closed-cash-zero",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-02-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Account opened AFTER today -> excluded, no gap.
+    let _future_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-future-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-04-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    book.save_balance(SaveBalance {
+        account_id: closed_card_owed,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(1_000),
+            as_of: Date::from_ymd(2026, 2, 1),
+        },
+    })
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: closed_cash_zero,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(0),
+            as_of: Date::from_ymd(2026, 2, 1),
+        },
+    })
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: open_cash,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let snap = book.snapshot_on(today).unwrap().unwrap();
+    // 10_000 cash - 1_000 closed card debt = 9_000.
+    assert_eq!(snap.total_minor, 9_000);
+    assert_eq!(snap.gaps.len(), 1);
+    assert_eq!(snap.gaps[0].account_id, Some(closed_card_unknown));
+    assert_eq!(snap.gaps[0].reason, "unknown_balance");
+}
+
+#[test]
+fn card_utilization_handles_absent_zero_and_positive_limits() {
+    assert_eq!(credit_utilization(Some(2_500), None), None);
+    assert_eq!(credit_utilization(Some(2_500), Some(0)), None);
+    assert_eq!(credit_utilization(None, Some(10_000)), None);
+    assert_eq!(credit_utilization(Some(2_500), Some(10_000)), Some(0.25));
+}
+
+#[test]
+fn session_undo_keeps_50_edits_and_refuses_version_mismatch() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+    let acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-undo",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Initial baseline outside session: balance 1_000, version becomes 2.
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(1_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let session = Session::new();
+    let mut ver = 2i64;
+    for i in 1..=50i64 {
+        let out = book
+            .save_balance_in_session(
+                &session,
+                SaveBalance {
+                    account_id: acc,
+                    expected_version: ver,
+                    idempotency_key: Uuid::new_v4(),
+                    edit: BalanceEdit::Set {
+                        amount: Some(1_000 + i * 100),
+                        as_of: today,
+                    },
+                },
+            )
+            .unwrap();
+        match out {
+            SaveOutcome::Applied(obs) => ver = obs.version,
+            other => panic!("expected Applied, got {other:?}"),
+        }
+    }
+    assert_eq!(ver, 52);
+    assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 6_000);
+
+    // Undo all 50 edits -> restores baseline (1_000, version 2).
+    for _ in 0..50 {
+        let outcome = book.undo_last(&session).unwrap();
+        assert!(matches!(outcome, UndoOutcome::Undone(_)));
+    }
+    assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 1_000);
+
+    // Undo #51 is refused (Empty).
+    assert_eq!(book.undo_last(&session).unwrap(), UndoOutcome::Empty);
+
+    // Make one session edit (version 2 -> 3), then an external write (version 3 -> 4).
+    book.save_balance_in_session(
+        &session,
+        SaveBalance {
+            account_id: acc,
+            expected_version: 2,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(2_000),
+                as_of: today,
+            },
+        },
+    )
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 3,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(3_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Undo must refuse due to version mismatch and return the refreshed current row.
+    match book.undo_last(&session).unwrap() {
+        UndoOutcome::VersionMismatch { current_row } => {
+            assert_eq!(current_row.version, 4);
+            assert_eq!(current_row.balance_minor, Some(3_000));
+        }
+        other => panic!("expected VersionMismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn cash_house_card_net_worth_and_pending_excluded() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+
+    let cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let house = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-house",
+            "kind": "other_asset",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "real_estate",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let card = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1,
+            "credit_limit": 50_000,
+            "pending_amount": 500
+        }),
+        &[(p1, 1)],
+    );
+
+    for (id, amt) in [(cash, 10_000), (house, 100_000), (card, 1_000)] {
+        book.save_balance(SaveBalance {
+            account_id: id,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    }
+
+    let snap = book.snapshot_on(today).unwrap().unwrap();
+    // Cash 10000 + House 100000 - Card 1000 = 109000; pending 500 is NOT added on top.
+    assert_eq!(snap.total_minor, 109_000);
+
+    // Pending is still stored and summed on the card footer.
+    let card_footer = book
+        .footer(RegisterFilter {
+            kinds: Some(vec!["credit_card".to_string()]),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(card_footer.visible_total_minor, 1_000);
+    assert_eq!(card_footer.pending_total_minor, 500);
+    assert_eq!(card_footer.credit_limit_total_minor, 50_000);
+}
+
+#[test]
+fn imported_snapshot_keeps_unallocated_and_explicit_revise_recomputes_with_gaps_and_quotes() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+
+    // Seed foreign currencies: EUR (scale 2, with quote) and JPY (scale 0, NO quote).
+    book.run_txn(|tx| {
+        tx.insert("currency", json_row(json!({ "code": "EUR", "scale": 2 })))?;
+        tx.insert("currency", json_row(json!({ "code": "JPY", "scale": 0 })))?;
+        tx.insert(
+            "quote",
+            json_row(json!({
+                "base_code": "EUR",
+                "quote_currency": "USD",
+                "numerator": 110,
+                "denominator": 100,
+                "as_of": "2026-03-10"
+            })),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let card = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let eur_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-eur",
+            "kind": "checking",
+            "currency": "EUR",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let jpy_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-jpy-no-quote",
+            "kind": "checking",
+            "currency": "JPY",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let unknown_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-unknown",
+            "kind": "savings",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Insert an imported snapshot on `today` where recorded total (25_000) differs from sum (20_000).
+    let imported = book
+        .insert_imported_snapshot(today, true, &[(Bucket::Cash, 20_000)], 25_000)
+        .unwrap();
+    assert_eq!(imported.origin, SnapshotOrigin::Imported);
+    assert_eq!(imported.unallocated, 5_000);
+    assert_eq!(imported.total_minor, 25_000);
+
+    // Balance edits on `today` must NOT replace the imported snapshot.
+    for (id, amt) in [(card, 1_000), (eur_cash, 10_000), (jpy_cash, 5_000)] {
+        book.save_balance(SaveBalance {
+            account_id: id,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    }
+    let still_imported = book.snapshot_on(today).unwrap().unwrap();
+    assert_eq!(still_imported.origin, SnapshotOrigin::Imported);
+    assert!(!still_imported.revised);
+    assert_eq!(still_imported.unallocated, 5_000);
+    assert_eq!(still_imported.total_minor, 25_000);
+
+    // Explicit revise converts to computed, marks revised, sets unallocated=0, includes card & EUR quote, lists both gaps.
+    let revised = book.revise_snapshot(today).unwrap();
+    assert_eq!(revised.origin, SnapshotOrigin::Computed);
+    assert!(revised.revised);
+    assert_eq!(revised.unallocated, 0);
+    // EUR 10_000 * 110/100 = 11_000 USD; minus card 1_000 = 10_000.
+    assert_eq!(revised.total_minor, 10_000);
+    assert_eq!(revised.quotes.len(), 1);
+    assert_eq!(revised.quotes[0].base_code, "EUR");
+    assert_eq!(revised.quotes[0].numerator, 110);
+    assert_eq!(revised.quotes[0].denominator, 100);
+
+    assert_eq!(revised.gaps.len(), 2);
+    assert!(revised
+        .gaps
+        .iter()
+        .any(|g| g.account_id == Some(jpy_cash) && g.reason == "missing_quote"));
+    assert!(revised
+        .gaps
+        .iter()
+        .any(|g| g.account_id == Some(unknown_cash) && g.reason == "unknown_balance"));
+}
+
+#[test]
+fn snapshot_include_entities_follows_business_flag() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let adult = insert_person(&mut book, "qa-verify-adult", "adult");
+    let entity = insert_person(&mut book, "qa-verify-llc", "entity");
+
+    let personal_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-personal-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(adult, 1)],
+    );
+    let biz_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-biz-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": true,
+            "version": 1
+        }),
+        &[(entity, 1)],
+    );
+
+    book.save_balance(SaveBalance {
+        account_id: personal_cash,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: biz_cash,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(40_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Default include_entities = true -> counts both once (50_000).
+    let with_entities = book.snapshot_on(today).unwrap().unwrap();
+    assert!(with_entities.include_entities);
+    assert_eq!(with_entities.total_minor, 50_000);
+
+    // Turn include_entities off in book_settings, save again -> excludes business account (10_000).
+    book.set_include_entities(false).unwrap();
+    book.save_balance(SaveBalance {
+        account_id: personal_cash,
+        expected_version: 2,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    let without_entities = book.snapshot_on(today).unwrap().unwrap();
+    assert!(!without_entities.include_entities);
+    assert_eq!(without_entities.total_minor, 10_000);
+}
+
+#[test]
+fn locked_book_rejects_footer_needs_review_and_search() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    book.lock().unwrap();
+    assert_eq!(book.footer(RegisterFilter::default()).err(), Some(BookError::Locked));
+    assert_eq!(book.needs_review(today).err(), Some(BookError::Locked));
+    assert_eq!(book.search("qa-verify").err(), Some(BookError::Locked));
+}
