@@ -8,6 +8,8 @@ import type {
   AccountsViewDto,
   BenefitsRecordDto,
   BookStatusDto,
+  CardsViewDto,
+  CashAccountsViewDto,
   CurrencyDto,
   DeviceSettingsDto,
   InvestmentsViewDto,
@@ -32,6 +34,7 @@ import {
 } from "@/themes/themes";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
+import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
@@ -94,7 +97,8 @@ type ActiveScreen =
   | "investments"
   | "retirement"
   | "loans-property"
-  | "insurance-vehicles";
+  | "insurance-vehicles"
+  | "cards-cash";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -162,6 +166,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     useState<NetWorthOverviewDto>(EMPTY_NET_WORTH);
   const [policies, setPolicies] = useState<PolicyRowDto[]>([]);
   const [vehicles, setVehicles] = useState<VehicleRowDto[]>([]);
+  const [cardsView, setCardsView] = useState<CardsViewDto>({
+    rows: [],
+    footer: EMPTY_FOOTER,
+    snapshot: null,
+  });
+  const [cashView, setCashView] = useState<CashAccountsViewDto>({
+    rows: [],
+    footer: EMPTY_FOOTER,
+    snapshot: null,
+  });
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -224,6 +238,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setNetWorthFilter({});
     setPolicies([]);
     setVehicles([]);
+    setCardsView({
+      rows: [],
+      footer: EMPTY_FOOTER,
+      snapshot: null,
+    });
+    setCashView({
+      rows: [],
+      footer: EMPTY_FOOTER,
+      snapshot: null,
+    });
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -275,6 +299,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         netWorth,
         policyList,
         vehicleList,
+        cards,
+        cashAccounts,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -291,6 +317,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.netWorthOverview(netWorthFilter),
         client.listPolicies(),
         client.listVehicles(),
+        client.listCards(),
+        client.listCashAccounts(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -315,6 +343,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setNetWorthOverview(netWorth);
       setPolicies(policyList);
       setVehicles(vehicleList);
+      setCardsView(cards);
+      setCashView(cashAccounts);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -406,6 +436,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       investmentsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
       retirementView.rows.find((r) => r.account.id === selectedRowId)?.account ??
       loansView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+      cardsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+      cashView.rows.find((r) => r.account.id === selectedRowId)?.account ??
       null
     );
   }, [
@@ -415,6 +447,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     investmentsView.rows,
     retirementView.rows,
     loansView.rows,
+    cardsView.rows,
+    cashView.rows,
   ]);
 
   const handleSaveRegisterLayout = useCallback(
@@ -558,6 +592,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           >
             <span>{t("nav-insurance-vehicles")}</span>
             <span className="nav-count-pill">{policies.length + vehicles.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "cards-cash" ? "page" : undefined}
+            onClick={() => setScreen("cards-cash")}
+          >
+            <span>{t("nav-cards-cash")}</span>
+            <span className="nav-count-pill">
+              {cardsView.rows.length + cashView.rows.length}
+            </span>
           </button>
         </nav>
 
@@ -712,6 +758,21 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               reportingScale={reportingScale}
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
+            />
+          ) : screen === "cards-cash" ? (
+            <CardsCashExtrasScreen
+              client={client}
+              cardsView={cardsView}
+              cashView={cashView}
+              allAccounts={accountsView.rows}
+              people={people}
+              today={today}
+              lockEpoch={lockEpoch}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+              onSelectRow={(row) => setSelectedRowId(row.id)}
             />
           ) : (
             <RegisterGrid

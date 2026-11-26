@@ -456,3 +456,297 @@ fn retirement_detail_and_beneficiary_validation_and_secret_metadata() {
         )
         .is_err());
 }
+
+#[test]
+fn card_extras_signup_bonus_highlight_payoff_and_secrets() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "qa-verify-cardholder", "adult");
+    let auth_user = add_person(&mut book, "qa-verify-authuser", "adult");
+
+    // Pure 45-day signup-bonus highlight date check (not an agenda item).
+    assert!(signup_bonus_highlight("in_progress", Some(today), today));
+    assert!(signup_bonus_highlight(
+        "in_progress",
+        Some(Date::from_ymd(2026, 4, 29)), // +45 days
+        today
+    ));
+    assert!(!signup_bonus_highlight(
+        "in_progress",
+        Some(Date::from_ymd(2026, 4, 30)), // +46 days
+        today
+    ));
+    assert!(!signup_bonus_highlight(
+        "in_progress",
+        Some(Date::from_ymd(2026, 3, 14)), // past
+        today
+    ));
+    assert!(!signup_bonus_highlight(
+        "met",
+        Some(Date::from_ymd(2026, 4, 1)),
+        today
+    ));
+    assert!(!signup_bonus_highlight("in_progress", None, today));
+
+    let checking = book
+        .create_account(NewAccount {
+            name: "qa-verify-pay-from".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: owner,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let card = book
+        .create_account(NewAccount {
+            name: "qa-verify-rewards-card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: owner,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: Some(1_000_000),
+            annual_fee: Some(25_000),
+            due_day: Some(15),
+            statement_close_day: Some(20),
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let updated = book
+        .set_card_extras(CardExtrasInput {
+            account_id: card.id,
+            full_number: Some("4111-1111-1111-4455".to_string()),
+            clear_full_number: false,
+            expiration: Some("08/29".to_string()),
+            clear_expiration: false,
+            cvv: Some("987".to_string()),
+            clear_cvv: false,
+            pin: Some("5432".to_string()),
+            clear_pin: false,
+            last4: None,
+            network: Some("Visa".to_string()),
+            product: Some("qa-verify-sapphire".to_string()),
+            annual_fee_due_on: Some(Date::from_ymd(2026, 9, 1)),
+            promo_apr_ends_on: Some(Date::from_ymd(2026, 12, 1)),
+            payoff_payment_amount: Some(50_000),
+            payoff_cadence: Some("monthly".to_string()),
+            payoff_target_date: Some(Date::from_ymd(2027, 3, 1)),
+            signup_bonus_status: "in_progress".to_string(),
+            signup_bonus_spend_required: Some(400_000),
+            signup_bonus_spend_so_far: Some(250_000),
+            signup_bonus_deadline: Some(Date::from_ymd(2026, 4, 15)), // 31 days out
+            signup_bonus_reward_text: Some("60,000 points".to_string()),
+            autopay_kind: Some("statement".to_string()),
+            autopay_day: Some(14),
+            pay_from_account_id: Some(checking.id),
+            debit_draws_from_account_id: None,
+        })
+        .unwrap();
+
+    assert!(updated.signup_bonus_urgent);
+    assert_eq!(updated.signup_bonus_days_left, Some(31));
+    assert_eq!(updated.annual_fee_due_on, Some(Date::from_ymd(2026, 9, 1)));
+    assert_eq!(updated.promo_apr_ends_on, Some(Date::from_ymd(2026, 12, 1)));
+    assert_eq!(updated.payoff_payment_amount, Some(50_000));
+    assert_eq!(updated.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(updated.payoff_target_date, Some(Date::from_ymd(2027, 3, 1)));
+    assert_eq!(updated.account.last4.as_deref(), Some("4455"));
+    assert!(
+        updated.has_full_number && updated.has_expiration && updated.has_cvv && updated.has_pin
+    );
+
+    book.set_card_prior_products(
+        card.id,
+        vec![CardPriorProductInput {
+            changed_on: Date::from_ymd(2025, 1, 10),
+            prior_name: "qa-verify-legacy-card".to_string(),
+        }],
+    )
+    .unwrap();
+    book.set_card_authorized_users(card.id, vec![auth_user])
+        .unwrap();
+    book.set_card_reward_rules(
+        card.id,
+        vec![CardRewardRuleInput {
+            category: "dining".to_string(),
+            rate_bps: 300,
+            cap_amount: Some(500_000),
+            ends_on: Some(Date::from_ymd(2026, 12, 31)),
+        }],
+    )
+    .unwrap();
+
+    let cards = book.list_cards(RegisterFilter::default()).unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].prior_products.len(), 1);
+    assert_eq!(cards[0].authorized_users.len(), 1);
+    assert_eq!(cards[0].reward_rules.len(), 1);
+    assert!(cards[0].signup_bonus_urgent);
+
+    // Card secrets never appear in search, only in explicit reveal_secret.
+    for secret in ["4111-1111-1111-4455", "08/29", "987", "5432"] {
+        assert!(book.search(secret).unwrap().is_empty());
+    }
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "full_number")
+            .unwrap()
+            .as_deref(),
+        Some("4111-1111-1111-4455")
+    );
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "cvv")
+            .unwrap()
+            .as_deref(),
+        Some("987")
+    );
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "pin")
+            .unwrap()
+            .as_deref(),
+        Some("5432")
+    );
+
+    // Authorized user person is protected by FK Restrict (PersonInUse).
+    assert_eq!(
+        book.run_txn(|tx| tx.delete("person", &serde_json::json!(auth_user)))
+            .err(),
+        Some(BookError::PersonInUse)
+    );
+
+    // Deadline >45 days out clears signup_bonus_urgent.
+    let later = book
+        .set_card_extras(CardExtrasInput {
+            account_id: card.id,
+            full_number: None,
+            clear_full_number: false,
+            expiration: None,
+            clear_expiration: false,
+            cvv: None,
+            clear_cvv: false,
+            pin: None,
+            clear_pin: false,
+            last4: None,
+            network: Some("Visa".to_string()),
+            product: Some("qa-verify-sapphire".to_string()),
+            annual_fee_due_on: Some(Date::from_ymd(2026, 9, 1)),
+            promo_apr_ends_on: Some(Date::from_ymd(2026, 12, 1)),
+            payoff_payment_amount: Some(50_000),
+            payoff_cadence: Some("monthly".to_string()),
+            payoff_target_date: Some(Date::from_ymd(2027, 3, 1)),
+            signup_bonus_status: "in_progress".to_string(),
+            signup_bonus_spend_required: Some(400_000),
+            signup_bonus_spend_so_far: Some(250_000),
+            signup_bonus_deadline: Some(Date::from_ymd(2026, 6, 1)), // 78 days out
+            signup_bonus_reward_text: Some("60,000 points".to_string()),
+            autopay_kind: Some("statement".to_string()),
+            autopay_day: Some(14),
+            pay_from_account_id: Some(checking.id),
+            debit_draws_from_account_id: None,
+        })
+        .unwrap();
+    assert!(!later.signup_bonus_urgent);
+}
+
+#[test]
+fn cash_account_extras_promo_ends_on_routing_and_secrets() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "qa-verify-depositor", "adult");
+
+    for (tbl, col) in [
+        ("card_extras", "full_number"),
+        ("card_extras", "expiration"),
+        ("card_extras", "cvv"),
+        ("card_extras", "pin"),
+        ("cash_account_extras", "account_number"),
+        ("cash_account_extras", "member_number"),
+    ] {
+        assert!(is_secret_column(tbl, col));
+        assert!(!filterable_columns(tbl).contains(&col));
+    }
+
+    let checking = book
+        .create_account(NewAccount {
+            name: "qa-verify-high-yield".to_string(),
+            kind: "savings".to_string(),
+            subtype: None,
+            primary_owner_id: owner,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let cash_row = book
+        .set_cash_account_extras(CashExtrasInput {
+            account_id: checking.id,
+            apy_bps: Some(425),
+            account_number: Some("qa-verify-chk-6789".to_string()),
+            clear_account_number: false,
+            last4: None,
+            routing_number: Some("111000025".to_string()),
+            member_number: Some("qa-verify-mbr-1122".to_string()),
+            clear_member_number: false,
+            min_balance_waive_fee: Some(150_000),
+            monthly_fee: Some(1_500),
+            fee_waived_when: Some("$1,500 min daily balance".to_string()),
+            direct_deposit_req: Some("$500/mo".to_string()),
+            overdraft_limit: Some(50_000),
+            promo_text: Some("5.00% intro APY".to_string()),
+            promo_ends_on: Some(Date::from_ymd(2026, 6, 1)),
+            atm_rebate: Some("Up to $15/mo".to_string()),
+        })
+        .unwrap();
+
+    assert_eq!(cash_row.apy_bps, Some(425));
+    assert_eq!(cash_row.routing_number.as_deref(), Some("111000025"));
+    assert_eq!(cash_row.promo_ends_on, Some(Date::from_ymd(2026, 6, 1)));
+    assert_eq!(cash_row.account.last4.as_deref(), Some("6789"));
+    assert!(cash_row.has_account_number && cash_row.has_member_number);
+
+    assert_eq!(book.list_cash_accounts(RegisterFilter::default()).unwrap().len(), 1);
+    assert!(book.search("qa-verify-chk-6789").unwrap().is_empty());
+    assert!(book.search("qa-verify-mbr-1122").unwrap().is_empty());
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some("qa-verify-chk-6789")
+    );
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "member_number")
+            .unwrap()
+            .as_deref(),
+        Some("qa-verify-mbr-1122")
+    );
+}

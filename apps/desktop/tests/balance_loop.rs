@@ -7,6 +7,10 @@ use caishen_desktop::commands::{
     SetLoanDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
     UpdateBenefitsRecordReq, UpsertCurrencyReq,
 };
+use caishen_desktop::commands_cards::{
+    CardPriorProductInputDto, CardRewardRuleInputDto, SetCardAuthorizedUsersReq, SetCardExtrasReq,
+    SetCardPriorProductsReq, SetCardRewardRulesReq, SetCashAccountExtrasReq,
+};
 use caishen_desktop::commands_policies::{
     AddVehicleOdometerReq, CreatePolicyReq, CreateVehicleReq, PolicyCoverageInputDto,
     SavePolicyCashValueReq, SaveVehicleValueReq, SetPolicyCoveragesReq, SetVehicleWarrantiesReq,
@@ -1186,5 +1190,195 @@ fn desktop_insurance_and_vehicles_ipc_loop() {
         .value
         .as_deref(),
         Some("qa-verify-vin-5566")
+    );
+}
+
+#[test]
+fn desktop_card_and_cash_extras_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-cards-book");
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let owner = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-card-legal".to_string(),
+            preferred_name: "qa-verify-card-owner".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+    let au = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-au-legal".to_string(),
+            preferred_name: "qa-verify-au".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let checking = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-cash-main".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let card = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-card-extra".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: Some("1000000".to_string()),
+            annual_fee_minor: Some("25000".to_string()),
+            due_day: Some(15),
+            statement_close_day: Some(20),
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let updated_card = svc
+        .set_card_extras(SetCardExtrasReq {
+            account_id: card.id,
+            full_number: Some("4111-1111-1111-8899".to_string()),
+            clear_full_number: false,
+            expiration: Some("11/28".to_string()),
+            clear_expiration: false,
+            cvv: Some("321".to_string()),
+            clear_cvv: false,
+            pin: Some("9988".to_string()),
+            clear_pin: false,
+            last4: None,
+            network: Some("Visa".to_string()),
+            product: Some("qa-verify-platinum".to_string()),
+            annual_fee_due_on: Some("2026-08-01".to_string()),
+            promo_apr_ends_on: Some("2026-10-01".to_string()),
+            payoff_payment_amount_minor: Some("50000".to_string()),
+            payoff_cadence: Some("monthly".to_string()),
+            payoff_target_date: Some("2027-01-01".to_string()),
+            signup_bonus_status: "in_progress".to_string(),
+            signup_bonus_spend_required_minor: Some("400000".to_string()),
+            signup_bonus_spend_so_far_minor: Some("200000".to_string()),
+            signup_bonus_deadline: Some("2026-04-10".to_string()),
+            signup_bonus_reward_text: Some("50k pts".to_string()),
+            autopay_kind: Some("statement".to_string()),
+            autopay_day: Some(14),
+            pay_from_account_id: Some(checking.id),
+            debit_draws_from_account_id: None,
+        })
+        .unwrap();
+    assert!(updated_card.signup_bonus_urgent);
+    assert_eq!(updated_card.account.last4.as_deref(), Some("8899"));
+
+    svc.set_card_prior_products(SetCardPriorProductsReq {
+        account_id: card.id,
+        items: vec![CardPriorProductInputDto {
+            changed_on: "2024-06-01".to_string(),
+            prior_name: "qa-verify-old-tier".to_string(),
+        }],
+    })
+    .unwrap();
+    svc.set_card_authorized_users(SetCardAuthorizedUsersReq {
+        account_id: card.id,
+        person_ids: vec![au.id],
+    })
+    .unwrap();
+    svc.set_card_reward_rules(SetCardRewardRulesReq {
+        account_id: card.id,
+        rules: vec![CardRewardRuleInputDto {
+            category: "travel".to_string(),
+            rate_bps: 300,
+            cap_amount_minor: None,
+            ends_on: None,
+        }],
+    })
+    .unwrap();
+
+    let cards = svc.list_cards(None).unwrap();
+    assert_eq!(cards.rows.len(), 1);
+    assert!(cards.rows[0].signup_bonus_urgent);
+    assert_eq!(cards.rows[0].authorized_users.len(), 1);
+
+    let cash = svc
+        .set_cash_account_extras(SetCashAccountExtrasReq {
+            account_id: checking.id,
+            apy_bps: Some(400),
+            account_number: Some("qa-verify-acct-2233".to_string()),
+            clear_account_number: false,
+            last4: None,
+            routing_number: Some("021000021".to_string()),
+            member_number: Some("qa-verify-mbr-7766".to_string()),
+            clear_member_number: false,
+            min_balance_waive_fee_minor: Some("100000".to_string()),
+            monthly_fee_minor: Some("1000".to_string()),
+            fee_waived_when: Some("$1000 min".to_string()),
+            direct_deposit_req: None,
+            overdraft_limit_minor: None,
+            promo_text: Some("4.5% promo".to_string()),
+            promo_ends_on: Some("2026-07-01".to_string()),
+            atm_rebate: None,
+        })
+        .unwrap();
+    assert_eq!(cash.routing_number.as_deref(), Some("021000021"));
+    assert_eq!(cash.promo_ends_on.as_deref(), Some("2026-07-01"));
+    assert_eq!(svc.list_cash_accounts(None).unwrap().rows.len(), 1);
+
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "card_extras".to_string(),
+            id: card.id,
+            field: "full_number".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("4111-1111-1111-8899")
+    );
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "cash_account_extras".to_string(),
+            id: checking.id,
+            field: "account_number".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("qa-verify-acct-2233")
     );
 }

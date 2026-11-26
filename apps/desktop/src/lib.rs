@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod commands_cards;
 pub mod commands_policies;
 pub mod settings;
 
@@ -82,5 +83,12 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_policies::add_vehicle_odometer,
             commands_policies::save_vehicle_value,
             commands_policies::set_vehicle_warranties,
+            commands_cards::list_cards,
+            commands_cards::set_card_extras,
+            commands_cards::set_card_prior_products,
+            commands_cards::set_card_authorized_users,
+            commands_cards::set_card_reward_rules,
+            commands_cards::list_cash_accounts,
+            commands_cards::set_cash_account_extras,
         ])
 }

@@ -24,10 +24,13 @@ pub mod tax;
 pub mod time;
 
 pub use accounts::{
-    account_contribution_room, default_retirement_education_bucket,
-    is_retirement_or_education_kind, AccountSubtypeRecord, BeneficiaryInput, BeneficiaryRecord,
-    BenefitsRecord, NewBenefitsRecord, RetirementEducationDetailInput,
+    account_contribution_room, default_retirement_education_bucket, is_card_kind, is_cash_kind,
+    is_retirement_or_education_kind, signup_bonus_highlight, AccountSubtypeRecord,
+    BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, CardAuthorizedUserRecord, CardExtrasInput,
+    CardPriorProductInput, CardPriorProductRecord, CardRewardRuleInput, CardRewardRuleRecord,
+    CardRow, CashAccountRow, CashExtrasInput, NewBenefitsRecord, RetirementEducationDetailInput,
     RetirementEducationDetailRecord, RetirementEducationRow, UpdateBenefitsRecord,
+    SIGNUP_BONUS_HIGHLIGHT_DAYS,
 };
 #[cfg(feature = "engine")]
 pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBalanceEdit, Book};
@@ -56,10 +59,11 @@ pub use quotes::{
 pub use schema::{book_schema, migrations, proof_schema, KitSchema};
 pub use schema::{
     filterable_columns, is_secret_column, ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES,
-    CADENCE_NAMES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES, OBSERVATION_SOURCES,
-    PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS,
-    SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES, SEEDED_RETIREMENT_SUBTYPES,
-    SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+    CADENCE_NAMES, CARD_KINDS, CASH_KINDS, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS,
+    LOAN_SUBTYPES, OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, REGISTER_NAMES,
+    RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES,
+    SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS,
+    SNAPSHOT_ORIGINS, TAX_ID_KINDS,
 };
 #[cfg(feature = "engine")]
 pub use search::search_in_txn;

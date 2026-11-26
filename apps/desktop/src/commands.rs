@@ -181,7 +181,7 @@ pub struct RegisterFilterDto {
 }
 
 impl RegisterFilterDto {
-    fn to_core(&self) -> Result<RegisterFilter, IpcError> {
+    pub(crate) fn to_core(&self) -> Result<RegisterFilter, IpcError> {
         let bucket = match self.bucket.as_deref() {
             None => None,
             Some(name) => Some(

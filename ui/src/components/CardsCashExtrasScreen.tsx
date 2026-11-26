@@ -1,0 +1,1824 @@
+import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { minorUnitsToEditableString } from "@/i18n/format";
+import type { StaticMessageId } from "@/i18n/keys";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  AutopayKind,
+  CadenceCode,
+  CardRowDto,
+  CardsViewDto,
+  CashAccountRowDto,
+  CashAccountsViewDto,
+  PersonDto,
+  SignupBonusStatus,
+} from "@/ipc/types";
+import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { localizeKind, StalenessBadge } from "./StalenessBadge";
+
+const CADENCES: readonly { readonly code: CadenceCode; readonly labelKey: StaticMessageId }[] = [
+  { code: "weekly", labelKey: "cadence-weekly" },
+  { code: "biweekly", labelKey: "cadence-biweekly" },
+  { code: "semimonthly", labelKey: "cadence-semimonthly" },
+  { code: "monthly", labelKey: "cadence-monthly" },
+  { code: "quarterly", labelKey: "cadence-quarterly" },
+  { code: "annual", labelKey: "cadence-annual" },
+];
+
+const BONUS_STATUSES: readonly {
+  readonly code: SignupBonusStatus;
+  readonly labelKey: StaticMessageId;
+}[] = [
+  { code: "not_applicable", labelKey: "cc-bonus-status-not-applicable" },
+  { code: "unknown", labelKey: "cc-bonus-status-unknown" },
+  { code: "in_progress", labelKey: "cc-bonus-status-in-progress" },
+  { code: "met", labelKey: "cc-bonus-status-met" },
+  { code: "posted", labelKey: "cc-bonus-status-posted" },
+  { code: "expired", labelKey: "cc-bonus-status-expired" },
+];
+
+const AUTOPAY_MODES: readonly {
+  readonly code: AutopayKind;
+  readonly labelKey: StaticMessageId;
+}[] = [
+  { code: "none", labelKey: "cc-autopay-none" },
+  { code: "minimum", labelKey: "cc-autopay-minimum" },
+  { code: "statement", labelKey: "cc-autopay-statement" },
+  { code: "fixed", labelKey: "cc-autopay-fixed" },
+];
+
+function formatBpsPercent(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined) return "";
+  const whole = Math.trunc(bps / 100);
+  const rem = Math.abs(bps % 100);
+  if (rem === 0) return `${whole}%`;
+  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}%`;
+}
+
+function bpsToEditablePercent(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined) return "";
+  const whole = Math.trunc(bps / 100);
+  const rem = Math.abs(bps % 100);
+  if (rem === 0) return String(whole);
+  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
+}
+
+function parsePercentToBps(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = /^(\d{1,4})(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return NaN;
+  const whole = Number(match[1]);
+  const frac = Number((match[2] ?? "").padEnd(2, "0"));
+  return whole * 100 + frac;
+}
+
+interface CardExtrasDraft {
+  full_number: string;
+  clear_full_number: boolean;
+  expiration: string;
+  clear_expiration: boolean;
+  cvv: string;
+  clear_cvv: boolean;
+  pin: string;
+  clear_pin: boolean;
+  last4: string;
+  network: string;
+  product: string;
+  annual_fee_due_on: string;
+  promo_apr_ends_on: string;
+  payoff_payment_amount: string;
+  payoff_cadence: string;
+  payoff_target_date: string;
+  signup_bonus_status: string;
+  signup_bonus_spend_required: string;
+  signup_bonus_spend_so_far: string;
+  signup_bonus_deadline: string;
+  signup_bonus_reward_text: string;
+  autopay_kind: string;
+  autopay_day: string;
+  pay_from_account_id: string;
+  debit_draws_from_account_id: string;
+}
+
+interface PriorProductDraft {
+  changed_on: string;
+  prior_name: string;
+}
+
+interface RewardRuleDraft {
+  category: string;
+  rate_percent: string;
+  cap_amount: string;
+  ends_on: string;
+}
+
+interface CashExtrasDraft {
+  apy_percent: string;
+  account_number: string;
+  clear_account_number: boolean;
+  last4: string;
+  routing_number: string;
+  member_number: string;
+  clear_member_number: boolean;
+  min_balance_waive_fee: string;
+  monthly_fee: string;
+  fee_waived_when: string;
+  direct_deposit_req: string;
+  overdraft_limit: string;
+  promo_text: string;
+  promo_ends_on: string;
+  atm_rebate: string;
+}
+
+function cardRowToDraft(row: CardRowDto): CardExtrasDraft {
+  const scale = row.account.currency_scale;
+  return {
+    full_number: "",
+    clear_full_number: false,
+    expiration: "",
+    clear_expiration: false,
+    cvv: "",
+    clear_cvv: false,
+    pin: "",
+    clear_pin: false,
+    last4: row.account.last4 ?? "",
+    network: row.network ?? "",
+    product: row.product ?? "",
+    annual_fee_due_on: row.annual_fee_due_on ?? "",
+    promo_apr_ends_on: row.promo_apr_ends_on ?? "",
+    payoff_payment_amount: minorUnitsToEditableString(row.payoff_payment_amount_minor, scale),
+    payoff_cadence: row.payoff_cadence ?? "",
+    payoff_target_date: row.payoff_target_date ?? "",
+    signup_bonus_status: row.signup_bonus_status || "not_applicable",
+    signup_bonus_spend_required: minorUnitsToEditableString(
+      row.signup_bonus_spend_required_minor,
+      scale,
+    ),
+    signup_bonus_spend_so_far: minorUnitsToEditableString(
+      row.signup_bonus_spend_so_far_minor,
+      scale,
+    ),
+    signup_bonus_deadline: row.signup_bonus_deadline ?? "",
+    signup_bonus_reward_text: row.signup_bonus_reward_text ?? "",
+    autopay_kind: row.autopay_kind ?? "",
+    autopay_day: row.autopay_day != null ? String(row.autopay_day) : "",
+    pay_from_account_id: row.pay_from_account_id != null ? String(row.pay_from_account_id) : "",
+    debit_draws_from_account_id:
+      row.debit_draws_from_account_id != null ? String(row.debit_draws_from_account_id) : "",
+  };
+}
+
+function cashRowToDraft(row: CashAccountRowDto): CashExtrasDraft {
+  const scale = row.account.currency_scale;
+  return {
+    apy_percent: bpsToEditablePercent(row.apy_bps),
+    account_number: "",
+    clear_account_number: false,
+    last4: row.account.last4 ?? "",
+    routing_number: row.routing_number ?? "",
+    member_number: "",
+    clear_member_number: false,
+    min_balance_waive_fee: minorUnitsToEditableString(row.min_balance_waive_fee_minor, scale),
+    monthly_fee: minorUnitsToEditableString(row.monthly_fee_minor, scale),
+    fee_waived_when: row.fee_waived_when ?? "",
+    direct_deposit_req: row.direct_deposit_req ?? "",
+    overdraft_limit: minorUnitsToEditableString(row.overdraft_limit_minor, scale),
+    promo_text: row.promo_text ?? "",
+    promo_ends_on: row.promo_ends_on ?? "",
+    atm_rebate: row.atm_rebate ?? "",
+  };
+}
+
+export interface CardsCashExtrasScreenProps {
+  client: CaiShenClient;
+  cardsView: CardsViewDto;
+  cashView: CashAccountsViewDto;
+  allAccounts: AccountRowDto[];
+  people: PersonDto[];
+  today: string;
+  lockEpoch: number;
+  reportingCurrency: string;
+  reportingScale: number;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onSelectRow: (row: AccountRowDto) => void;
+}
+
+export function CardsCashExtrasScreen({
+  client,
+  cardsView,
+  cashView,
+  allAccounts,
+  people,
+  today,
+  lockEpoch,
+  reportingCurrency,
+  reportingScale,
+  onDataUpdated,
+  onLockedError,
+  onSelectRow,
+}: CardsCashExtrasScreenProps) {
+  const { t, formatMoney, formatDate, formatPercent, formatError, sanitizeMoneyInput } = useI18n();
+  const activePeople = people.filter((p) => !p.archived);
+  const openAccounts = allAccounts.filter((a) => !a.closed_on);
+
+  const [tab, setTab] = useState<"cards" | "cash">("cards");
+  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
+    null,
+  );
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+
+  const [cardDrafts, setCardDrafts] = useState<Record<number, CardExtrasDraft>>({});
+  const [priorDrafts, setPriorDrafts] = useState<Record<number, PriorProductDraft[]>>({});
+  const [authUserDrafts, setAuthUserDrafts] = useState<Record<number, number[]>>({});
+  const [rewardDrafts, setRewardDrafts] = useState<Record<number, RewardRuleDraft[]>>({});
+  const [busyCardId, setBusyCardId] = useState<number | null>(null);
+
+  const [cashDrafts, setCashDrafts] = useState<Record<number, CashExtrasDraft>>({});
+  const [busyCashId, setBusyCashId] = useState<number | null>(null);
+
+  // Purge all revealed card and cash secrets immediately on lock.
+  useEffect(() => {
+    setRevealedSecrets({});
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    setCardDrafts((prev) => {
+      const next: Record<number, CardExtrasDraft> = {};
+      for (const row of cardsView.rows) {
+        next[row.account.id] = prev[row.account.id] ?? cardRowToDraft(row);
+      }
+      return next;
+    });
+    setPriorDrafts((prev) => {
+      const next: Record<number, PriorProductDraft[]> = {};
+      for (const row of cardsView.rows) {
+        next[row.account.id] =
+          prev[row.account.id] ??
+          row.prior_products.map((p) => ({
+            changed_on: p.changed_on,
+            prior_name: p.prior_name,
+          }));
+      }
+      return next;
+    });
+    setAuthUserDrafts((prev) => {
+      const next: Record<number, number[]> = {};
+      for (const row of cardsView.rows) {
+        next[row.account.id] =
+          prev[row.account.id] ?? row.authorized_users.map((u) => u.person_id);
+      }
+      return next;
+    });
+    setRewardDrafts((prev) => {
+      const next: Record<number, RewardRuleDraft[]> = {};
+      for (const row of cardsView.rows) {
+        next[row.account.id] =
+          prev[row.account.id] ??
+          row.reward_rules.map((r) => ({
+            category: r.category,
+            rate_percent: bpsToEditablePercent(r.rate_bps),
+            cap_amount: minorUnitsToEditableString(r.cap_amount_minor, row.account.currency_scale),
+            ends_on: r.ends_on ?? "",
+          }));
+      }
+      return next;
+    });
+  }, [cardsView.rows]);
+
+  useEffect(() => {
+    setCashDrafts((prev) => {
+      const next: Record<number, CashExtrasDraft> = {};
+      for (const row of cashView.rows) {
+        next[row.account.id] = prev[row.account.id] ?? cashRowToDraft(row);
+      }
+      return next;
+    });
+  }, [cashView.rows]);
+
+  const handleError = (err: unknown) => {
+    const ipcErr = normalizeIpcError(err);
+    if (ipcErr.code === "locked") {
+      onLockedError();
+      return;
+    }
+    setBanner({ kind: "error", text: formatError(ipcErr.code) });
+  };
+
+  const handleToggleSecret = async (
+    entity: "card_extras" | "cash_account_extras",
+    id: number,
+    field: string,
+  ) => {
+    const key = `${entity}:${id}:${field}`;
+    if (key in revealedSecrets) {
+      setRevealedSecrets((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    try {
+      const res = await client.revealSecret({ entity, id, field });
+      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleCopySecret = async (
+    entity: "card_extras" | "cash_account_extras",
+    id: number,
+    field: string,
+  ) => {
+    try {
+      const res = await client.copySecretToClipboard({ entity, id, field });
+      if (!res.copied) {
+        setBanner({ kind: "error", text: t("secret-copy-failed") });
+      } else if (res.auto_clear_supported) {
+        setBanner({
+          kind: "success",
+          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
+        });
+      } else {
+        setBanner({
+          kind: "warning",
+          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
+        });
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const parseOptMoney = async (raw: string, currency: string): Promise<string | null> => {
+    const cleaned = sanitizeMoneyInput(raw);
+    if (!cleaned) return null;
+    return client.parseMoneyInput(cleaned, currency);
+  };
+
+  const updateCardDraft = (accountId: number, patch: Partial<CardExtrasDraft>) => {
+    setCardDrafts((prev) => {
+      const base =
+        prev[accountId] ??
+        (() => {
+          const found = cardsView.rows.find((r) => r.account.id === accountId);
+          return found ? cardRowToDraft(found) : null;
+        })();
+      if (!base) return prev;
+      return { ...prev, [accountId]: { ...base, ...patch } };
+    });
+  };
+
+  const updateCashDraft = (accountId: number, patch: Partial<CashExtrasDraft>) => {
+    setCashDrafts((prev) => {
+      const base =
+        prev[accountId] ??
+        (() => {
+          const found = cashView.rows.find((r) => r.account.id === accountId);
+          return found ? cashRowToDraft(found) : null;
+        })();
+      if (!base) return prev;
+      return { ...prev, [accountId]: { ...base, ...patch } };
+    });
+  };
+
+  const handleSaveCardExtras = async (e: FormEvent, row: CardRowDto) => {
+    e.preventDefault();
+    const draft = cardDrafts[row.account.id];
+    if (!draft) return;
+
+    const autopayDay = draft.autopay_day.trim() ? Number(draft.autopay_day.trim()) : null;
+    if (autopayDay !== null && (!Number.isInteger(autopayDay) || autopayDay < 1 || autopayDay > 31)) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+
+    setBusyCardId(row.account.id);
+    setBanner(null);
+    try {
+      const payoffAmount = await parseOptMoney(draft.payoff_payment_amount, row.account.currency);
+      const spendRequired = await parseOptMoney(
+        draft.signup_bonus_spend_required,
+        row.account.currency,
+      );
+      const spendSoFar = await parseOptMoney(draft.signup_bonus_spend_so_far, row.account.currency);
+
+      const updated = await client.setCardExtras({
+        account_id: row.account.id,
+        full_number: draft.full_number.trim() || null,
+        clear_full_number: draft.clear_full_number,
+        expiration: draft.expiration.trim() || null,
+        clear_expiration: draft.clear_expiration,
+        cvv: draft.cvv.trim() || null,
+        clear_cvv: draft.clear_cvv,
+        pin: draft.pin.trim() || null,
+        clear_pin: draft.clear_pin,
+        last4: draft.last4.trim() || null,
+        network: draft.network.trim() || null,
+        product: draft.product.trim() || null,
+        annual_fee_due_on: draft.annual_fee_due_on.trim() || null,
+        promo_apr_ends_on: draft.promo_apr_ends_on.trim() || null,
+        payoff_payment_amount_minor: payoffAmount,
+        payoff_cadence: draft.payoff_cadence || null,
+        payoff_target_date: draft.payoff_target_date.trim() || null,
+        signup_bonus_status: draft.signup_bonus_status || "not_applicable",
+        signup_bonus_spend_required_minor: spendRequired,
+        signup_bonus_spend_so_far_minor: spendSoFar,
+        signup_bonus_deadline: draft.signup_bonus_deadline.trim() || null,
+        signup_bonus_reward_text: draft.signup_bonus_reward_text.trim() || null,
+        autopay_kind: draft.autopay_kind || null,
+        autopay_day: autopayDay,
+        pay_from_account_id: draft.pay_from_account_id ? Number(draft.pay_from_account_id) : null,
+        debit_draws_from_account_id: draft.debit_draws_from_account_id
+          ? Number(draft.debit_draws_from_account_id)
+          : null,
+      });
+
+      // Reset transient secret inputs and purge stale revealed secret cache for this card.
+      setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(updated) }));
+      setRevealedSecrets((prev) => {
+        const next = { ...prev };
+        for (const f of ["full_number", "expiration", "cvv", "pin"]) {
+          delete next[`card_extras:${row.account.id}:${f}`];
+        }
+        return next;
+      });
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("cc-card-extras-saved", { name: row.account.name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleSavePriorProducts = async (row: CardRowDto) => {
+    const items = (priorDrafts[row.account.id] ?? [])
+      .map((item) => ({
+        changed_on: item.changed_on.trim(),
+        prior_name: item.prior_name.trim(),
+      }))
+      .filter((item) => item.changed_on || item.prior_name);
+
+    setBusyCardId(row.account.id);
+    setBanner(null);
+    try {
+      const saved = await client.setCardPriorProducts({
+        account_id: row.account.id,
+        items,
+      });
+      setPriorDrafts((prev) => ({
+        ...prev,
+        [row.account.id]: saved.map((p) => ({
+          changed_on: p.changed_on,
+          prior_name: p.prior_name,
+        })),
+      }));
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("cc-prior-saved", { name: row.account.name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleSaveAuthorizedUsers = async (row: CardRowDto) => {
+    const personIds = authUserDrafts[row.account.id] ?? [];
+    setBusyCardId(row.account.id);
+    setBanner(null);
+    try {
+      const saved = await client.setCardAuthorizedUsers({
+        account_id: row.account.id,
+        person_ids: personIds,
+      });
+      setAuthUserDrafts((prev) => ({
+        ...prev,
+        [row.account.id]: saved.map((u) => u.person_id),
+      }));
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("cc-auth-users-saved", { name: row.account.name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleSaveRewardRules = async (row: CardRowDto) => {
+    const drafts = (rewardDrafts[row.account.id] ?? []).filter((r) => r.category.trim().length > 0);
+    setBusyCardId(row.account.id);
+    setBanner(null);
+    try {
+      const rules = [];
+      for (const r of drafts) {
+        const bps = parsePercentToBps(r.rate_percent);
+        if (bps === null || Number.isNaN(bps)) {
+          setBanner({ kind: "error", text: formatError("invalid_constraint") });
+          setBusyCardId(null);
+          return;
+        }
+        const cap = await parseOptMoney(r.cap_amount, row.account.currency);
+        rules.push({
+          category: r.category.trim(),
+          rate_bps: bps,
+          cap_amount_minor: cap,
+          ends_on: r.ends_on.trim() || null,
+        });
+      }
+      const saved = await client.setCardRewardRules({
+        account_id: row.account.id,
+        rules,
+      });
+      setRewardDrafts((prev) => ({
+        ...prev,
+        [row.account.id]: saved.map((r) => ({
+          category: r.category,
+          rate_percent: bpsToEditablePercent(r.rate_bps),
+          cap_amount: minorUnitsToEditableString(r.cap_amount_minor, row.account.currency_scale),
+          ends_on: r.ends_on ?? "",
+        })),
+      }));
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("cc-reward-saved", { name: row.account.name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleSaveCashExtras = async (e: FormEvent, row: CashAccountRowDto) => {
+    e.preventDefault();
+    const draft = cashDrafts[row.account.id];
+    if (!draft) return;
+
+    const apyBps = parsePercentToBps(draft.apy_percent);
+    if (apyBps !== null && Number.isNaN(apyBps)) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+
+    setBusyCashId(row.account.id);
+    setBanner(null);
+    try {
+      const minBal = await parseOptMoney(draft.min_balance_waive_fee, row.account.currency);
+      const monthlyFee = await parseOptMoney(draft.monthly_fee, row.account.currency);
+      const overdraft = await parseOptMoney(draft.overdraft_limit, row.account.currency);
+
+      const updated = await client.setCashAccountExtras({
+        account_id: row.account.id,
+        apy_bps: apyBps,
+        account_number: draft.account_number.trim() || null,
+        clear_account_number: draft.clear_account_number,
+        last4: draft.last4.trim() || null,
+        routing_number: draft.routing_number.trim() || null,
+        member_number: draft.member_number.trim() || null,
+        clear_member_number: draft.clear_member_number,
+        min_balance_waive_fee_minor: minBal,
+        monthly_fee_minor: monthlyFee,
+        fee_waived_when: draft.fee_waived_when.trim() || null,
+        direct_deposit_req: draft.direct_deposit_req.trim() || null,
+        overdraft_limit_minor: overdraft,
+        promo_text: draft.promo_text.trim() || null,
+        promo_ends_on: draft.promo_ends_on.trim() || null,
+        atm_rebate: draft.atm_rebate.trim() || null,
+      });
+
+      setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(updated) }));
+      setRevealedSecrets((prev) => {
+        const next = { ...prev };
+        delete next[`cash_account_extras:${row.account.id}:account_number`];
+        delete next[`cash_account_extras:${row.account.id}:member_number`];
+        return next;
+      });
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("cc-cash-extras-saved", { name: row.account.name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyCashId(null);
+    }
+  };
+
+  const localizeBonusStatus = (status: string): string => {
+    const found = BONUS_STATUSES.find((s) => s.code === status);
+    return found ? t(found.labelKey) : status;
+  };
+
+  const renderSecretRow = (
+    entity: "card_extras" | "cash_account_extras",
+    id: number,
+    field: string,
+    labelKey: StaticMessageId,
+    hasSecret: boolean,
+    testIdPrefix: string,
+  ) => {
+    const key = `${entity}:${id}:${field}`;
+    const isRevealed = key in revealedSecrets;
+    const revealedVal = revealedSecrets[key];
+    return (
+      <div className="secret-row" key={key}>
+        <span>
+          <strong>{t(labelKey)}:</strong>{" "}
+          <span className="secret-value" data-testid={`${testIdPrefix}-${id}-${field}`}>
+            {isRevealed ? (revealedVal ?? t("detail-notes-empty")) : hasSecret ? t("secret-masked") : t("detail-notes-empty")}
+          </span>
+        </span>
+        {hasSecret && (
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid={`reveal-${testIdPrefix}-${id}-${field}`}
+              onClick={() => void handleToggleSecret(entity, id, field)}
+            >
+              {isRevealed ? t("secret-hide") : t("secret-reveal")}
+            </button>
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid={`copy-${testIdPrefix}-${id}-${field}`}
+              onClick={() => void handleCopySecret(entity, id, field)}
+            >
+              {t("secret-copy")}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section className="screen-shell" data-testid="cards-cash-screen">
+      <div className="screen-header">
+        <div>
+          <h2 className="screen-title">{t("cc-title")}</h2>
+          <p className="screen-subtitle">{t("cc-subtitle")}</p>
+        </div>
+        <div className="tab-row" role="tablist" aria-label={t("cc-title")}>
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={tab === "cards"}
+            onClick={() => setTab("cards")}
+          >
+            {t("cc-tab-cards")} ({cardsView.rows.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={tab === "cash"}
+            onClick={() => setTab("cash")}
+          >
+            {t("cc-tab-cash")} ({cashView.rows.length})
+          </button>
+        </div>
+      </div>
+
+      {banner && (
+        <div className={`banner banner--${banner.kind}`} role="status" data-testid="cc-banner">
+          <span>{banner.text}</span>
+          <button
+            type="button"
+            className="btn-sm btn-subtle"
+            onClick={() => setBanner(null)}
+          >
+            {t("settings-close")}
+          </button>
+        </div>
+      )}
+
+      {tab === "cards" ? (
+        <>
+          <div className="nw-scroll" data-testid="cards-list">
+            {cardsView.rows.length === 0 ? (
+              <div className="empty-state">{t("cc-cards-empty")}</div>
+            ) : (
+              cardsView.rows.map((row) => {
+                const acc = row.account;
+                const draft = cardDrafts[acc.id] ?? cardRowToDraft(row);
+                const priors = priorDrafts[acc.id] ?? [];
+                const authIds = authUserDrafts[acc.id] ?? [];
+                const rewards = rewardDrafts[acc.id] ?? [];
+                const busy = busyCardId === acc.id;
+                const accent = acc.is_joint
+                  ? "var(--color-joint-accent)"
+                  : (acc.primary_owner_color ?? "var(--color-joint-accent)");
+                const cardStyle = { "--row-owner-accent": accent } as CSSProperties;
+                const urgentDays = row.signup_bonus_days_left ?? 0;
+
+                return (
+                  <article
+                    key={acc.id}
+                    className="inv-card"
+                    style={cardStyle}
+                    data-testid={`card-row-${acc.id}`}
+                    data-signup-bonus-urgent={row.signup_bonus_urgent ? "true" : "false"}
+                  >
+                    <div className="inv-card-header">
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <span
+                          className="owner-dot"
+                          style={{ background: accent }}
+                          aria-hidden="true"
+                        />
+                        <strong>{acc.name}</strong>
+                        <span className="tag-badge">{localizeKind(acc.kind, t)}</span>
+                        {row.network && <span className="tag-badge">{row.network}</span>}
+                        {row.product && <span className="tag-badge">{row.product}</span>}
+                        {acc.last4 && (
+                          <span className="tag-badge mono-num">
+                            {t("col-last4")}: •••• {acc.last4}
+                          </span>
+                        )}
+                        {acc.is_joint && (
+                          <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                        )}
+                        <span className="field-hint">{acc.owner_names.join(", ")}</span>
+                        <StalenessBadge staleness={acc.staleness} />
+                        {row.signup_bonus_urgent && (
+                          <span
+                            className="status-badge status-badge--stale"
+                            data-testid={`card-bonus-urgent-${acc.id}`}
+                          >
+                            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                              <polygon points="5,1 9,9 1,9" fill="currentColor" />
+                            </svg>
+                            <span>
+                              {urgentDays === 0
+                                ? t("cc-bonus-urgent-today")
+                                : t("cc-bonus-urgent-badge", { days: urgentDays })}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => onSelectRow(acc)}
+                      >
+                        {t("register-inspect-row")}
+                      </button>
+                    </div>
+
+                    {row.signup_bonus_urgent && (
+                      <div
+                        className="banner banner--warning"
+                        role="alert"
+                        data-testid={`card-bonus-urgent-banner-${acc.id}`}
+                      >
+                        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+                          <strong>
+                            {urgentDays === 0
+                              ? t("cc-bonus-urgent-today")
+                              : t("cc-bonus-urgent-badge", { days: urgentDays })}
+                          </strong>
+                          {row.signup_bonus_deadline && (
+                            <span>
+                              {t("cc-bonus-deadline-label", {
+                                date: formatDate(row.signup_bonus_deadline),
+                              })}
+                            </span>
+                          )}
+                          {(row.signup_bonus_spend_required_minor != null ||
+                            row.signup_bonus_spend_so_far_minor != null) && (
+                            <span className="mono-num">
+                              {t("cc-bonus-progress", {
+                                soFar: formatMoney(
+                                  row.signup_bonus_spend_so_far_minor ?? "0",
+                                  acc.currency,
+                                  acc.currency_scale,
+                                ),
+                                required: formatMoney(
+                                  row.signup_bonus_spend_required_minor ?? "0",
+                                  acc.currency,
+                                  acc.currency_scale,
+                                ),
+                              })}
+                            </span>
+                          )}
+                          {row.signup_bonus_reward_text && (
+                            <span>
+                              {t("cc-bonus-reward-label", { reward: row.signup_bonus_reward_text })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="inv-amounts-row">
+                      <div>
+                        <div className="metric-label">{t("col-balance")}</div>
+                        <div className="mono-num" style={{ fontWeight: 700 }}>
+                          {acc.balance_minor != null
+                            ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
+                            : t("balance-unknown-dash")}
+                        </div>
+                      </div>
+                      {acc.credit_limit_minor != null && (
+                        <div>
+                          <div className="metric-label">{t("col-credit-limit")}</div>
+                          <div className="mono-num">
+                            {formatMoney(acc.credit_limit_minor, acc.currency, acc.currency_scale)}
+                          </div>
+                        </div>
+                      )}
+                      {acc.utilization != null && (
+                        <div>
+                          <div className="metric-label">{t("col-utilization")}</div>
+                          <div className="mono-num">{formatPercent(acc.utilization)}</div>
+                        </div>
+                      )}
+                      {acc.annual_fee_minor != null && (
+                        <div>
+                          <div className="metric-label">{t("col-annual-fee")}</div>
+                          <div className="mono-num">
+                            {formatMoney(acc.annual_fee_minor, acc.currency, acc.currency_scale)}
+                            {row.annual_fee_due_on ? ` (${formatDate(row.annual_fee_due_on)})` : ""}
+                          </div>
+                        </div>
+                      )}
+                      <div>
+                        <div className="metric-label">{t("cc-card-bonus-status")}</div>
+                        <div data-testid={`card-bonus-status-${acc.id}`}>
+                          {localizeBonusStatus(row.signup_bonus_status)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="secret-box" data-testid={`card-secrets-${acc.id}`}>
+                      <strong>{t("cc-secrets-title")}</strong>
+                      {renderSecretRow(
+                        "card_extras",
+                        acc.id,
+                        "full_number",
+                        "cc-secret-full-number",
+                        row.has_full_number,
+                        "card-secret",
+                      )}
+                      {renderSecretRow(
+                        "card_extras",
+                        acc.id,
+                        "expiration",
+                        "cc-secret-expiration",
+                        row.has_expiration,
+                        "card-secret",
+                      )}
+                      {renderSecretRow(
+                        "card_extras",
+                        acc.id,
+                        "cvv",
+                        "cc-secret-cvv",
+                        row.has_cvv,
+                        "card-secret",
+                      )}
+                      {renderSecretRow(
+                        "card_extras",
+                        acc.id,
+                        "pin",
+                        "cc-secret-pin",
+                        row.has_pin,
+                        "card-secret",
+                      )}
+                    </div>
+
+                    <form
+                      className="inv-detail-editor"
+                      onSubmit={(e) => void handleSaveCardExtras(e, row)}
+                      data-testid={`card-extras-form-${acc.id}`}
+                    >
+                      <div className="field-group">
+                        <label htmlFor={`card-net-${acc.id}`}>{t("cc-card-network")}</label>
+                        <input
+                          id={`card-net-${acc.id}`}
+                          type="text"
+                          value={draft.network}
+                          onChange={(e) => updateCardDraft(acc.id, { network: e.target.value })}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-prod-${acc.id}`}>{t("cc-card-product")}</label>
+                        <input
+                          id={`card-prod-${acc.id}`}
+                          type="text"
+                          value={draft.product}
+                          onChange={(e) => updateCardDraft(acc.id, { product: e.target.value })}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-last4-${acc.id}`}>{t("col-last4")}</label>
+                        <input
+                          id={`card-last4-${acc.id}`}
+                          type="text"
+                          value={draft.last4}
+                          onChange={(e) => updateCardDraft(acc.id, { last4: e.target.value })}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-af-due-${acc.id}`}>{t("cc-card-annual-fee-due")}</label>
+                        <input
+                          id={`card-af-due-${acc.id}`}
+                          type="text"
+                          placeholder="YYYY-MM-DD"
+                          value={draft.annual_fee_due_on}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { annual_fee_due_on: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-promo-apr-${acc.id}`}>
+                          {t("cc-card-promo-apr-ends")}
+                        </label>
+                        <input
+                          id={`card-promo-apr-${acc.id}`}
+                          type="text"
+                          placeholder="YYYY-MM-DD"
+                          value={draft.promo_apr_ends_on}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { promo_apr_ends_on: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="field-group">
+                        <label htmlFor={`card-payoff-amt-${acc.id}`}>
+                          {t("cc-card-payoff-amount")}
+                        </label>
+                        <input
+                          id={`card-payoff-amt-${acc.id}`}
+                          type="text"
+                          value={draft.payoff_payment_amount}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { payoff_payment_amount: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-payoff-cad-${acc.id}`}>
+                          {t("cc-card-payoff-cadence")}
+                        </label>
+                        <select
+                          id={`card-payoff-cad-${acc.id}`}
+                          value={draft.payoff_cadence}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { payoff_cadence: e.target.value })
+                          }
+                        >
+                          <option value="">{t("lp-loan-linked-none")}</option>
+                          {CADENCES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {t(c.labelKey)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-payoff-target-${acc.id}`}>
+                          {t("cc-card-payoff-target")}
+                        </label>
+                        <input
+                          id={`card-payoff-target-${acc.id}`}
+                          type="text"
+                          placeholder="YYYY-MM-DD"
+                          value={draft.payoff_target_date}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { payoff_target_date: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="field-group">
+                        <label htmlFor={`card-bonus-status-${acc.id}`}>
+                          {t("cc-card-bonus-status")}
+                        </label>
+                        <select
+                          id={`card-bonus-status-${acc.id}`}
+                          value={draft.signup_bonus_status}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { signup_bonus_status: e.target.value })
+                          }
+                        >
+                          {BONUS_STATUSES.map((s) => (
+                            <option key={s.code} value={s.code}>
+                              {t(s.labelKey)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-bonus-req-${acc.id}`}>
+                          {t("cc-card-bonus-spend-required")}
+                        </label>
+                        <input
+                          id={`card-bonus-req-${acc.id}`}
+                          type="text"
+                          value={draft.signup_bonus_spend_required}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, {
+                              signup_bonus_spend_required: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-bonus-sofar-${acc.id}`}>
+                          {t("cc-card-bonus-spend-so-far")}
+                        </label>
+                        <input
+                          id={`card-bonus-sofar-${acc.id}`}
+                          type="text"
+                          value={draft.signup_bonus_spend_so_far}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, {
+                              signup_bonus_spend_so_far: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-bonus-dl-${acc.id}`}>
+                          {t("cc-card-bonus-deadline")}
+                        </label>
+                        <input
+                          id={`card-bonus-dl-${acc.id}`}
+                          type="text"
+                          placeholder="YYYY-MM-DD"
+                          value={draft.signup_bonus_deadline}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { signup_bonus_deadline: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-bonus-rew-${acc.id}`}>
+                          {t("cc-card-bonus-reward")}
+                        </label>
+                        <input
+                          id={`card-bonus-rew-${acc.id}`}
+                          type="text"
+                          value={draft.signup_bonus_reward_text}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { signup_bonus_reward_text: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="field-group">
+                        <label htmlFor={`card-ap-kind-${acc.id}`}>{t("cc-card-autopay-kind")}</label>
+                        <select
+                          id={`card-ap-kind-${acc.id}`}
+                          value={draft.autopay_kind}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { autopay_kind: e.target.value })
+                          }
+                        >
+                          <option value="">{t("lp-loan-linked-none")}</option>
+                          {AUTOPAY_MODES.map((m) => (
+                            <option key={m.code} value={m.code}>
+                              {t(m.labelKey)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-ap-day-${acc.id}`}>{t("cc-card-autopay-day")}</label>
+                        <input
+                          id={`card-ap-day-${acc.id}`}
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={draft.autopay_day}
+                          onChange={(e) => updateCardDraft(acc.id, { autopay_day: e.target.value })}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-payfrom-${acc.id}`}>{t("cc-card-pay-from")}</label>
+                        <select
+                          id={`card-payfrom-${acc.id}`}
+                          value={draft.pay_from_account_id}
+                          onChange={(e) =>
+                            updateCardDraft(acc.id, { pay_from_account_id: e.target.value })
+                          }
+                        >
+                          <option value="">{t("lp-loan-linked-none")}</option>
+                          {openAccounts
+                            .filter((a) => a.id !== acc.id)
+                            .map((a) => (
+                              <option key={a.id} value={String(a.id)}>
+                                {a.name}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      {acc.kind === "debit_card" && (
+                        <div className="field-group">
+                          <label htmlFor={`card-debit-from-${acc.id}`}>
+                            {t("cc-card-debit-draws-from")}
+                          </label>
+                          <select
+                            id={`card-debit-from-${acc.id}`}
+                            value={draft.debit_draws_from_account_id}
+                            onChange={(e) =>
+                              updateCardDraft(acc.id, {
+                                debit_draws_from_account_id: e.target.value,
+                              })
+                            }
+                          >
+                            <option value="">{t("lp-loan-linked-none")}</option>
+                            {openAccounts
+                              .filter((a) => a.id !== acc.id)
+                              .map((a) => (
+                                <option key={a.id} value={String(a.id)}>
+                                  {a.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="field-group">
+                        <label htmlFor={`card-in-num-${acc.id}`}>{t("cc-input-full-number")}</label>
+                        <input
+                          id={`card-in-num-${acc.id}`}
+                          type="password"
+                          autoComplete="off"
+                          value={draft.full_number}
+                          onChange={(e) => updateCardDraft(acc.id, { full_number: e.target.value })}
+                        />
+                        {row.has_full_number && (
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={draft.clear_full_number}
+                              onChange={(e) =>
+                                updateCardDraft(acc.id, { clear_full_number: e.target.checked })
+                              }
+                            />
+                            <span>{t("cc-clear-full-number")}</span>
+                          </label>
+                        )}
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-in-exp-${acc.id}`}>{t("cc-input-expiration")}</label>
+                        <input
+                          id={`card-in-exp-${acc.id}`}
+                          type="password"
+                          autoComplete="off"
+                          value={draft.expiration}
+                          onChange={(e) => updateCardDraft(acc.id, { expiration: e.target.value })}
+                        />
+                        {row.has_expiration && (
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={draft.clear_expiration}
+                              onChange={(e) =>
+                                updateCardDraft(acc.id, { clear_expiration: e.target.checked })
+                              }
+                            />
+                            <span>{t("cc-clear-expiration")}</span>
+                          </label>
+                        )}
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-in-cvv-${acc.id}`}>{t("cc-input-cvv")}</label>
+                        <input
+                          id={`card-in-cvv-${acc.id}`}
+                          type="password"
+                          autoComplete="off"
+                          value={draft.cvv}
+                          onChange={(e) => updateCardDraft(acc.id, { cvv: e.target.value })}
+                        />
+                        {row.has_cvv && (
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={draft.clear_cvv}
+                              onChange={(e) =>
+                                updateCardDraft(acc.id, { clear_cvv: e.target.checked })
+                              }
+                            />
+                            <span>{t("cc-clear-cvv")}</span>
+                          </label>
+                        )}
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`card-in-pin-${acc.id}`}>{t("cc-input-pin")}</label>
+                        <input
+                          id={`card-in-pin-${acc.id}`}
+                          type="password"
+                          autoComplete="off"
+                          value={draft.pin}
+                          onChange={(e) => updateCardDraft(acc.id, { pin: e.target.value })}
+                        />
+                        {row.has_pin && (
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={draft.clear_pin}
+                              onChange={(e) =>
+                                updateCardDraft(acc.id, { clear_pin: e.target.checked })
+                              }
+                            />
+                            <span>{t("cc-clear-pin")}</span>
+                          </label>
+                        )}
+                      </div>
+
+                      <button type="submit" className="btn-primary" disabled={busy}>
+                        {t("cc-card-save-extras")}
+                      </button>
+                    </form>
+
+                    {/* Prior products */}
+                    <div className="inv-detail-editor" data-testid={`card-priors-${acc.id}`}>
+                      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <strong>{t("cc-prior-products-title")}</strong>
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              onClick={() =>
+                                setPriorDrafts((prev) => ({
+                                  ...prev,
+                                  [acc.id]: [
+                                    ...(prev[acc.id] ?? []),
+                                    { changed_on: today, prior_name: "" },
+                                  ],
+                                }))
+                              }
+                            >
+                              {t("cc-prior-add")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-sm btn-primary"
+                              disabled={busy}
+                              onClick={() => void handleSavePriorProducts(row)}
+                            >
+                              {t("cc-prior-save")}
+                            </button>
+                          </div>
+                        </div>
+                        {priors.length === 0 ? (
+                          <span className="field-hint">{t("cc-prior-products-empty")}</span>
+                        ) : (
+                          priors.map((item, idx) => (
+                            <div key={idx} className="quotes-form-inline">
+                              <input
+                                type="text"
+                                aria-label={`${t("cc-prior-changed-on")} ${idx + 1}`}
+                                placeholder="YYYY-MM-DD"
+                                value={item.changed_on}
+                                onChange={(e) =>
+                                  setPriorDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).map((p, i) =>
+                                      i === idx ? { ...p, changed_on: e.target.value } : p,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <input
+                                type="text"
+                                aria-label={`${t("cc-prior-name")} ${idx + 1}`}
+                                placeholder={t("cc-prior-name")}
+                                value={item.prior_name}
+                                onChange={(e) =>
+                                  setPriorDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).map((p, i) =>
+                                      i === idx ? { ...p, prior_name: e.target.value } : p,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="btn-sm btn-subtle"
+                                onClick={() =>
+                                  setPriorDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                {t("ret-beneficiary-remove")}
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Authorized users */}
+                    <div className="inv-detail-editor" data-testid={`card-auth-users-${acc.id}`}>
+                      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <strong>{t("cc-auth-users-title")}</strong>
+                          <button
+                            type="button"
+                            className="btn-sm btn-primary"
+                            disabled={busy}
+                            onClick={() => void handleSaveAuthorizedUsers(row)}
+                          >
+                            {t("cc-auth-users-save")}
+                          </button>
+                        </div>
+                        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+                          {activePeople.map((person) => {
+                            const checked = authIds.includes(person.id);
+                            return (
+                              <label key={person.id} className="checkbox-row">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    setAuthUserDrafts((prev) => {
+                                      const cur = prev[acc.id] ?? [];
+                                      const next = e.target.checked
+                                        ? [...new Set([...cur, person.id])]
+                                        : cur.filter((id) => id !== person.id);
+                                      return { ...prev, [acc.id]: next };
+                                    });
+                                  }}
+                                />
+                                <span>{person.preferred_name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <div className="field-hint" data-testid={`card-auth-users-summary-${acc.id}`}>
+                          {row.authorized_users.length === 0
+                            ? t("cc-auth-users-empty")
+                            : row.authorized_users.map((u) => u.person_name).join(", ")}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Reward rules */}
+                    <div className="inv-detail-editor" data-testid={`card-rewards-${acc.id}`}>
+                      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <strong>{t("cc-rewards-title")}</strong>
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              onClick={() =>
+                                setRewardDrafts((prev) => ({
+                                  ...prev,
+                                  [acc.id]: [
+                                    ...(prev[acc.id] ?? []),
+                                    { category: "", rate_percent: "", cap_amount: "", ends_on: "" },
+                                  ],
+                                }))
+                              }
+                            >
+                              {t("cc-reward-add")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-sm btn-primary"
+                              disabled={busy}
+                              onClick={() => void handleSaveRewardRules(row)}
+                            >
+                              {t("cc-reward-save")}
+                            </button>
+                          </div>
+                        </div>
+                        {row.reward_rules.length > 0 && (
+                          <div className="field-hint" data-testid={`card-rewards-summary-${acc.id}`}>
+                            {row.reward_rules
+                              .map((r) => {
+                                const parts = [`${r.category}: ${formatBpsPercent(r.rate_bps)}`];
+                                if (r.cap_amount_minor) {
+                                  parts.push(
+                                    formatMoney(
+                                      r.cap_amount_minor,
+                                      acc.currency,
+                                      acc.currency_scale,
+                                    ),
+                                  );
+                                }
+                                if (r.ends_on) {
+                                  parts.push(formatDate(r.ends_on));
+                                }
+                                return parts.join(" · ");
+                              })
+                              .join(" | ")}
+                          </div>
+                        )}
+                        {rewards.length === 0 ? (
+                          <span className="field-hint">{t("cc-rewards-empty")}</span>
+                        ) : (
+                          rewards.map((r, idx) => (
+                            <div key={idx} className="quotes-form-inline">
+                              <input
+                                type="text"
+                                aria-label={`${t("cc-reward-category")} ${idx + 1}`}
+                                placeholder={t("cc-reward-category")}
+                                value={r.category}
+                                onChange={(e) =>
+                                  setRewardDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, category: e.target.value } : x,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <input
+                                type="text"
+                                aria-label={`${t("cc-reward-rate")} ${idx + 1}`}
+                                placeholder="5"
+                                value={r.rate_percent}
+                                onChange={(e) =>
+                                  setRewardDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, rate_percent: e.target.value } : x,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <input
+                                type="text"
+                                aria-label={`${t("cc-reward-cap")} ${idx + 1}`}
+                                placeholder={t("cc-reward-cap")}
+                                value={r.cap_amount}
+                                onChange={(e) =>
+                                  setRewardDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, cap_amount: e.target.value } : x,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <input
+                                type="text"
+                                aria-label={`${t("cc-reward-ends-on")} ${idx + 1}`}
+                                placeholder="YYYY-MM-DD"
+                                value={r.ends_on}
+                                onChange={(e) =>
+                                  setRewardDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, ends_on: e.target.value } : x,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="btn-sm btn-subtle"
+                                onClick={() =>
+                                  setRewardDrafts((prev) => ({
+                                    ...prev,
+                                    [acc.id]: (prev[acc.id] ?? []).filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                {t("ret-beneficiary-remove")}
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+
+          <FooterAndSnapshot
+            footer={cardsView.footer}
+            snapshot={cardsView.snapshot}
+            rows={cardsView.rows.map((r) => r.account)}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            isFiltered={false}
+            showCardTotals={true}
+          />
+        </>
+      ) : (
+        <>
+          <div className="nw-scroll" data-testid="cash-list">
+            {cashView.rows.length === 0 ? (
+              <div className="empty-state">{t("cc-cash-empty")}</div>
+            ) : (
+              cashView.rows.map((row) => {
+                const acc = row.account;
+                const draft = cashDrafts[acc.id] ?? cashRowToDraft(row);
+                const busy = busyCashId === acc.id;
+                const accent = acc.is_joint
+                  ? "var(--color-joint-accent)"
+                  : (acc.primary_owner_color ?? "var(--color-joint-accent)");
+                const cardStyle = { "--row-owner-accent": accent } as CSSProperties;
+
+                return (
+                  <article
+                    key={acc.id}
+                    className="inv-card"
+                    style={cardStyle}
+                    data-testid={`cash-row-${acc.id}`}
+                  >
+                    <div className="inv-card-header">
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <span
+                          className="owner-dot"
+                          style={{ background: accent }}
+                          aria-hidden="true"
+                        />
+                        <strong>{acc.name}</strong>
+                        <span className="tag-badge">{localizeKind(acc.kind, t)}</span>
+                        {acc.last4 && (
+                          <span className="tag-badge mono-num">
+                            {t("col-last4")}: •••• {acc.last4}
+                          </span>
+                        )}
+                        {acc.is_joint && (
+                          <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                        )}
+                        <span className="field-hint">{acc.owner_names.join(", ")}</span>
+                        <StalenessBadge staleness={acc.staleness} />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => onSelectRow(acc)}
+                      >
+                        {t("register-inspect-row")}
+                      </button>
+                    </div>
+
+                    <div className="inv-amounts-row">
+                      <div>
+                        <div className="metric-label">{t("col-balance")}</div>
+                        <div className="mono-num" style={{ fontWeight: 700 }}>
+                          {acc.balance_minor != null
+                            ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
+                            : t("balance-unknown-dash")}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="metric-label">{t("cc-cash-apy")}</div>
+                        <div className="mono-num" data-testid={`cash-apy-${acc.id}`}>
+                          {row.apy_bps != null ? formatBpsPercent(row.apy_bps) : t("balance-unknown-dash")}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="metric-label">{t("cc-cash-routing")}</div>
+                        <div className="mono-num" data-testid={`cash-routing-${acc.id}`}>
+                          {row.routing_number ?? t("detail-notes-empty")}
+                        </div>
+                      </div>
+                      {row.promo_ends_on && (
+                        <div>
+                          <div className="metric-label">{t("cc-cash-promo-ends")}</div>
+                          <div data-testid={`cash-promo-ends-${acc.id}`}>
+                            {formatDate(row.promo_ends_on)}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="secret-box" data-testid={`cash-secrets-${acc.id}`}>
+                      {renderSecretRow(
+                        "cash_account_extras",
+                        acc.id,
+                        "account_number",
+                        "cc-cash-account-number",
+                        row.has_account_number,
+                        "cash-secret",
+                      )}
+                      {renderSecretRow(
+                        "cash_account_extras",
+                        acc.id,
+                        "member_number",
+                        "cc-cash-member-number",
+                        row.has_member_number,
+                        "cash-secret",
+                      )}
+                    </div>
+
+                    <form
+                      className="inv-detail-editor"
+                      onSubmit={(e) => void handleSaveCashExtras(e, row)}
+                      data-testid={`cash-extras-form-${acc.id}`}
+                    >
+                      <div className="field-group">
+                        <label htmlFor={`cash-apy-in-${acc.id}`}>{t("cc-cash-apy")}</label>
+                        <input
+                          id={`cash-apy-in-${acc.id}`}
+                          type="text"
+                          placeholder="4.25"
+                          value={draft.apy_percent}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { apy_percent: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-routing-in-${acc.id}`}>{t("cc-cash-routing")}</label>
+                        <input
+                          id={`cash-routing-in-${acc.id}`}
+                          type="text"
+                          value={draft.routing_number}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { routing_number: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-last4-in-${acc.id}`}>{t("col-last4")}</label>
+                        <input
+                          id={`cash-last4-in-${acc.id}`}
+                          type="text"
+                          value={draft.last4}
+                          onChange={(e) => updateCashDraft(acc.id, { last4: e.target.value })}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-minbal-in-${acc.id}`}>
+                          {t("cc-cash-min-balance-waive")}
+                        </label>
+                        <input
+                          id={`cash-minbal-in-${acc.id}`}
+                          type="text"
+                          value={draft.min_balance_waive_fee}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { min_balance_waive_fee: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-fee-in-${acc.id}`}>{t("cc-cash-monthly-fee")}</label>
+                        <input
+                          id={`cash-fee-in-${acc.id}`}
+                          type="text"
+                          value={draft.monthly_fee}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { monthly_fee: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-waive-in-${acc.id}`}>
+                          {t("cc-cash-fee-waived-when")}
+                        </label>
+                        <input
+                          id={`cash-waive-in-${acc.id}`}
+                          type="text"
+                          value={draft.fee_waived_when}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { fee_waived_when: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-dd-in-${acc.id}`}>{t("cc-cash-direct-deposit")}</label>
+                        <input
+                          id={`cash-dd-in-${acc.id}`}
+                          type="text"
+                          value={draft.direct_deposit_req}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { direct_deposit_req: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-od-in-${acc.id}`}>{t("cc-cash-overdraft-limit")}</label>
+                        <input
+                          id={`cash-od-in-${acc.id}`}
+                          type="text"
+                          value={draft.overdraft_limit}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { overdraft_limit: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-promo-in-${acc.id}`}>{t("cc-cash-promo-text")}</label>
+                        <input
+                          id={`cash-promo-in-${acc.id}`}
+                          type="text"
+                          value={draft.promo_text}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { promo_text: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-promo-end-in-${acc.id}`}>
+                          {t("cc-cash-promo-ends")}
+                        </label>
+                        <input
+                          id={`cash-promo-end-in-${acc.id}`}
+                          type="text"
+                          placeholder="YYYY-MM-DD"
+                          value={draft.promo_ends_on}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { promo_ends_on: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-atm-in-${acc.id}`}>{t("cc-cash-atm-rebate")}</label>
+                        <input
+                          id={`cash-atm-in-${acc.id}`}
+                          type="text"
+                          value={draft.atm_rebate}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { atm_rebate: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-acctnum-in-${acc.id}`}>
+                          {t("cc-cash-account-number-input")}
+                        </label>
+                        <input
+                          id={`cash-acctnum-in-${acc.id}`}
+                          type="password"
+                          autoComplete="off"
+                          value={draft.account_number}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { account_number: e.target.value })
+                          }
+                        />
+                        {row.has_account_number && (
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={draft.clear_account_number}
+                              onChange={(e) =>
+                                updateCashDraft(acc.id, { clear_account_number: e.target.checked })
+                              }
+                            />
+                            <span>{t("cc-cash-account-number-clear")}</span>
+                          </label>
+                        )}
+                      </div>
+                      <div className="field-group">
+                        <label htmlFor={`cash-mbrnum-in-${acc.id}`}>
+                          {t("cc-cash-member-number-input")}
+                        </label>
+                        <input
+                          id={`cash-mbrnum-in-${acc.id}`}
+                          type="password"
+                          autoComplete="off"
+                          value={draft.member_number}
+                          onChange={(e) =>
+                            updateCashDraft(acc.id, { member_number: e.target.value })
+                          }
+                        />
+                        {row.has_member_number && (
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={draft.clear_member_number}
+                              onChange={(e) =>
+                                updateCashDraft(acc.id, { clear_member_number: e.target.checked })
+                              }
+                            />
+                            <span>{t("cc-cash-member-number-clear")}</span>
+                          </label>
+                        )}
+                      </div>
+
+                      <button type="submit" className="btn-primary" disabled={busy}>
+                        {t("cc-cash-save-extras")}
+                      </button>
+                    </form>
+                  </article>
+                );
+              })
+            )}
+          </div>
+
+          <FooterAndSnapshot
+            footer={cashView.footer}
+            snapshot={cashView.snapshot}
+            rows={cashView.rows.map((r) => r.account)}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            isFiltered={false}
+            showCardTotals={false}
+          />
+        </>
+      )}
+    </section>
+  );
+}

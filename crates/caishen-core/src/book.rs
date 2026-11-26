@@ -1561,6 +1561,12 @@ impl Book {
             | ("account", "account_number") => ("retirement_education_detail", "account_number"),
             ("policy", "policy_number") => ("policy", "policy_number"),
             ("vehicle", "vin") => ("vehicle", "vin"),
+            ("card_extras", "full_number") => ("card_extras", "full_number"),
+            ("card_extras", "expiration") => ("card_extras", "expiration"),
+            ("card_extras", "cvv") => ("card_extras", "cvv"),
+            ("card_extras", "pin") => ("card_extras", "pin"),
+            ("cash_account_extras", "account_number") => ("cash_account_extras", "account_number"),
+            ("cash_account_extras", "member_number") => ("cash_account_extras", "member_number"),
             _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
         };
 

@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -115,6 +115,22 @@ pub const CADENCE_NAMES: &[&str] = &[
 
 /// Seeded insurance policy types (`SPEC.md` section 11); user-extensible free text in storage.
 pub const SEEDED_POLICY_TYPES: &[&str] = &["home", "auto", "umbrella", "life", "renters", "other"];
+
+/// Credit-card signup bonus status values (`SPEC.md` section 8).
+pub const SIGNUP_BONUS_STATUSES: &[&str] = &[
+    "unknown",
+    "in_progress",
+    "met",
+    "posted",
+    "expired",
+    "not_applicable",
+];
+
+/// Card account kinds (`SPEC.md` section 8).
+pub const CARD_KINDS: &[&str] = &["credit_card", "debit_card"];
+
+/// Cash account kinds (`SPEC.md` section 8).
+pub const CASH_KINDS: &[&str] = &["checking", "savings", "cash", "gift_card"];
 
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
@@ -339,6 +355,39 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
         ],
         "vehicle_warranty" => &["id", "vehicle_id", "name", "end_date", "mileage_cap", "notes"],
         "policy_vehicle_link" => &["id", "policy_id", "vehicle_id"],
+        "card_extras" => &[
+            "account_id",
+            "network",
+            "product",
+            "annual_fee_due_on",
+            "promo_apr_ends_on",
+            "payoff_payment_amount",
+            "payoff_cadence",
+            "payoff_target_date",
+            "signup_bonus_status",
+            "signup_bonus_spend_required",
+            "signup_bonus_spend_so_far",
+            "signup_bonus_deadline",
+            "signup_bonus_reward_text",
+            "autopay_day",
+            "debit_draws_from_account_id",
+        ],
+        "card_prior_product" => &["id", "account_id", "changed_on", "prior_name"],
+        "card_authorized_user" => &["id", "account_id", "person_id"],
+        "card_reward_rule" => &["id", "account_id", "category", "rate_bps", "cap_amount", "ends_on"],
+        "cash_account_extras" => &[
+            "account_id",
+            "apy_bps",
+            "routing_number",
+            "min_balance_waive_fee",
+            "monthly_fee",
+            "fee_waived_when",
+            "direct_deposit_req",
+            "overdraft_limit",
+            "promo_text",
+            "promo_ends_on",
+            "atm_rebate",
+        ],
         _ => &[],
     }
 }
@@ -356,6 +405,12 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("retirement_education_detail", "account_number")
             | ("policy", "policy_number")
             | ("vehicle", "vin")
+            | ("card_extras", "full_number")
+            | ("card_extras", "expiration")
+            | ("card_extras", "cvv")
+            | ("card_extras", "pin")
+            | ("cash_account_extras", "account_number")
+            | ("cash_account_extras", "member_number")
     )
 }
 
@@ -370,7 +425,8 @@ mod engine_schema {
     use super::{
         ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, CADENCE_NAMES, EXPECTED_INFLOW_STATUSES,
         OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
-        SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+        SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
+        TAX_ID_KINDS,
     };
 
     /// MongrelDB Kit schema type used when creating or migrating a book.
@@ -1575,6 +1631,191 @@ mod engine_schema {
         }
     }
 
+    fn card_extras_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 37,
+            name: "card_extras".to_string(),
+            columns: vec![
+                account_id,
+                secret_col(2, "full_number", ColumnType::Text, true),
+                secret_col(3, "expiration", ColumnType::Text, true),
+                secret_col(4, "cvv", ColumnType::Text, true),
+                secret_col(5, "pin", ColumnType::Text, true),
+                nullable_col(6, "network", ColumnType::Text),
+                nullable_col(7, "product", ColumnType::Text),
+                nullable_col(8, "annual_fee_due_on", ColumnType::Date),
+                nullable_col(9, "promo_apr_ends_on", ColumnType::Date),
+                nullable_col(10, "payoff_payment_amount", ColumnType::Int64),
+                with_enum(
+                    nullable_col(11, "payoff_cadence", ColumnType::Text),
+                    CADENCE_NAMES,
+                ),
+                nullable_col(12, "payoff_target_date", ColumnType::Date),
+                with_enum(
+                    with_default(
+                        col(13, "signup_bonus_status", ColumnType::Text),
+                        Value::from("not_applicable"),
+                    ),
+                    SIGNUP_BONUS_STATUSES,
+                ),
+                nullable_col(14, "signup_bonus_spend_required", ColumnType::Int64),
+                nullable_col(15, "signup_bonus_spend_so_far", ColumnType::Int64),
+                nullable_col(16, "signup_bonus_deadline", ColumnType::Date),
+                nullable_col(17, "signup_bonus_reward_text", ColumnType::Text),
+                nullable_col(18, "autopay_day", ColumnType::Int64),
+                nullable_col(19, "debit_draws_from_account_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_card_extras_account", "account_id", "account", "id"),
+                fk_restrict(
+                    "fk_card_extras_debit_draws",
+                    "debit_draws_from_account_id",
+                    "account",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("card_extras_account_pos", "account_id > 0"),
+                check("card_extras_payoff_nonneg", "payoff_payment_amount >= 0"),
+                check(
+                    "card_extras_bonus_req_nonneg",
+                    "signup_bonus_spend_required >= 0",
+                ),
+                check(
+                    "card_extras_bonus_sofar_nonneg",
+                    "signup_bonus_spend_so_far >= 0",
+                ),
+                check(
+                    "card_extras_autopay_day_range",
+                    "autopay_day >= 1 AND autopay_day <= 31",
+                ),
+            ],
+        }
+    }
+
+    fn card_prior_product_table() -> Table {
+        Table {
+            id: 38,
+            name: "card_prior_product".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "card_prior_product_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "changed_on", ColumnType::Date),
+                col(4, "prior_name", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_card_prior_product_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("card_prior_product_account_pos", "account_id > 0"),
+                check("card_prior_product_name_nonempty", "prior_name != ''"),
+            ],
+        }
+    }
+
+    fn card_authorized_user_table() -> Table {
+        Table {
+            id: 39,
+            name: "card_authorized_user".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "card_authorized_user_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "person_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_card_auth_user_account", "account_id", "account", "id"),
+                fk_restrict("fk_card_auth_user_person", "person_id", "person", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_card_authorized_user_pair",
+                &["account_id", "person_id"],
+            )],
+            check_constraints: vec![check("card_auth_user_account_pos", "account_id > 0")],
+        }
+    }
+
+    fn card_reward_rule_table() -> Table {
+        Table {
+            id: 40,
+            name: "card_reward_rule".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "card_reward_rule_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "category", ColumnType::Text),
+                col(4, "rate_bps", ColumnType::Int64),
+                nullable_col(5, "cap_amount", ColumnType::Int64),
+                nullable_col(6, "ends_on", ColumnType::Date),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_card_reward_rule_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("card_reward_rule_cat_nonempty", "category != ''"),
+                check("card_reward_rule_rate_nonneg", "rate_bps >= 0"),
+                check("card_reward_rule_cap_nonneg", "cap_amount >= 0"),
+            ],
+        }
+    }
+
+    fn cash_account_extras_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 41,
+            name: "cash_account_extras".to_string(),
+            columns: vec![
+                account_id,
+                nullable_col(2, "apy_bps", ColumnType::Int64),
+                secret_col(3, "account_number", ColumnType::Text, true),
+                nullable_col(4, "routing_number", ColumnType::Text),
+                secret_col(5, "member_number", ColumnType::Text, true),
+                nullable_col(6, "min_balance_waive_fee", ColumnType::Int64),
+                nullable_col(7, "monthly_fee", ColumnType::Int64),
+                nullable_col(8, "fee_waived_when", ColumnType::Text),
+                nullable_col(9, "direct_deposit_req", ColumnType::Text),
+                nullable_col(10, "overdraft_limit", ColumnType::Int64),
+                nullable_col(11, "promo_text", ColumnType::Text),
+                nullable_col(12, "promo_ends_on", ColumnType::Date),
+                nullable_col(13, "atm_rebate", ColumnType::Text),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_cash_extras_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("cash_extras_account_pos", "account_id > 0"),
+                check("cash_extras_apy_nonneg", "apy_bps >= 0"),
+                check("cash_extras_min_bal_nonneg", "min_balance_waive_fee >= 0"),
+                check("cash_extras_monthly_fee_nonneg", "monthly_fee >= 0"),
+                check("cash_extras_overdraft_nonneg", "overdraft_limit >= 0"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -1614,6 +1855,11 @@ mod engine_schema {
             vehicle_value_observation_table(),
             vehicle_warranty_table(),
             policy_vehicle_link_table(),
+            card_extras_table(),
+            card_prior_product_table(),
+            card_authorized_user_table(),
+            card_reward_rule_table(),
+            cash_account_extras_table(),
         ])
         .expect("valid book schema")
     }
@@ -1632,6 +1878,7 @@ mod engine_schema {
     /// - Version 4: Task 8 Commit 2 retirement, education, and benefits tables.
     /// - Version 5: Task 8 Commit 3 loans and property tables.
     /// - Version 6: Task 8 Commit 5 insurance and vehicles tables.
+    /// - Version 7: Task 8 Commit 6 card extras and cash account extras tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -1702,6 +1949,17 @@ mod engine_schema {
                     create_op("vehicle_value_observation"),
                     create_op("vehicle_warranty"),
                     create_op("policy_vehicle_link"),
+                ],
+            },
+            Migration {
+                version: 7,
+                name: "card_and_cash_extras".to_string(),
+                ops: vec![
+                    create_op("card_extras"),
+                    create_op("card_prior_product"),
+                    create_op("card_authorized_user"),
+                    create_op("card_reward_rule"),
+                    create_op("cash_account_extras"),
                 ],
             },
         ]

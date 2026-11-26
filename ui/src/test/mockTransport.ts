@@ -9,6 +9,13 @@ import type {
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
+  CardAuthorizedUserDto,
+  CardPriorProductDto,
+  CardRewardRuleDto,
+  CardRowDto,
+  CardsViewDto,
+  CashAccountRowDto,
+  CashAccountsViewDto,
   CopySecretDto,
   CreateAccountReq,
   CreateBenefitsRecordReq,
@@ -54,6 +61,11 @@ import type {
   SearchHitDto,
   SecretFieldReq,
   SetAccountBeneficiariesReq,
+  SetCardAuthorizedUsersReq,
+  SetCardExtrasReq,
+  SetCardPriorProductsReq,
+  SetCardRewardRulesReq,
+  SetCashAccountExtrasReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
   SetPolicyBeneficiariesReq,
@@ -290,6 +302,83 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         warranties: v.warranties.map((w) => ({ ...w })),
       }))
     : [];
+  const cardExtrasByAccount: Record<number, Omit<SetCardExtrasReq, "account_id">> = {};
+  const cardPriorProductsByAccount: Record<number, CardPriorProductDto[]> = {};
+  const cardAuthorizedUsersByAccount: Record<number, CardAuthorizedUserDto[]> = {};
+  const cardRewardRulesByAccount: Record<number, CardRewardRuleDto[]> = {};
+  const cashExtrasByAccount: Record<number, Omit<SetCashAccountExtrasReq, "account_id">> = {};
+
+  function civilDaysDiff(targetIso: string, baseIso: string): number | null {
+    const parseIso = (s: string): number | null => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim());
+      if (!m) return null;
+      return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000);
+    };
+    const t = parseIso(targetIso);
+    const b = parseIso(baseIso);
+    return t !== null && b !== null ? t - b : null;
+  }
+
+  function buildCardRow(a: AccountRowDto): CardRowDto {
+    const ex = cardExtrasByAccount[a.id];
+    const status = ex?.signup_bonus_status ?? "not_applicable";
+    const deadline = ex?.signup_bonus_deadline ?? null;
+    const daysLeft = deadline ? civilDaysDiff(deadline, today) : null;
+    const urgent = status === "in_progress" && daysLeft !== null && daysLeft >= 0 && daysLeft <= 45;
+    const payFromId = ex?.pay_from_account_id ?? null;
+    const debitFromId = ex?.debit_draws_from_account_id ?? null;
+    return {
+      account: { ...a },
+      has_full_number: Boolean(secrets[`card_extras:${a.id}:full_number`]),
+      has_expiration: Boolean(secrets[`card_extras:${a.id}:expiration`]),
+      has_cvv: Boolean(secrets[`card_extras:${a.id}:cvv`]),
+      has_pin: Boolean(secrets[`card_extras:${a.id}:pin`]),
+      network: ex?.network ?? null,
+      product: ex?.product ?? null,
+      annual_fee_due_on: ex?.annual_fee_due_on ?? null,
+      promo_apr_ends_on: ex?.promo_apr_ends_on ?? null,
+      payoff_payment_amount_minor: ex?.payoff_payment_amount_minor ?? null,
+      payoff_cadence: ex?.payoff_cadence ?? null,
+      payoff_target_date: ex?.payoff_target_date ?? null,
+      signup_bonus_status: status,
+      signup_bonus_spend_required_minor: ex?.signup_bonus_spend_required_minor ?? null,
+      signup_bonus_spend_so_far_minor: ex?.signup_bonus_spend_so_far_minor ?? null,
+      signup_bonus_deadline: deadline,
+      signup_bonus_reward_text: ex?.signup_bonus_reward_text ?? null,
+      signup_bonus_urgent: urgent,
+      signup_bonus_days_left: daysLeft,
+      autopay_kind: ex?.autopay_kind ?? null,
+      autopay_day: ex?.autopay_day ?? null,
+      pay_from_account_id: payFromId,
+      pay_from_account_name:
+        payFromId != null ? (accounts.find((x) => x.id === payFromId)?.name ?? null) : null,
+      debit_draws_from_account_id: debitFromId,
+      debit_draws_from_account_name:
+        debitFromId != null ? (accounts.find((x) => x.id === debitFromId)?.name ?? null) : null,
+      prior_products: (cardPriorProductsByAccount[a.id] ?? []).map((p) => ({ ...p })),
+      authorized_users: (cardAuthorizedUsersByAccount[a.id] ?? []).map((u) => ({ ...u })),
+      reward_rules: (cardRewardRulesByAccount[a.id] ?? []).map((r) => ({ ...r })),
+    };
+  }
+
+  function buildCashRow(a: AccountRowDto): CashAccountRowDto {
+    const ex = cashExtrasByAccount[a.id];
+    return {
+      account: { ...a },
+      apy_bps: ex?.apy_bps ?? null,
+      has_account_number: Boolean(secrets[`cash_account_extras:${a.id}:account_number`]),
+      has_member_number: Boolean(secrets[`cash_account_extras:${a.id}:member_number`]),
+      routing_number: ex?.routing_number ?? null,
+      min_balance_waive_fee_minor: ex?.min_balance_waive_fee_minor ?? null,
+      monthly_fee_minor: ex?.monthly_fee_minor ?? null,
+      fee_waived_when: ex?.fee_waived_when ?? null,
+      direct_deposit_req: ex?.direct_deposit_req ?? null,
+      overdraft_limit_minor: ex?.overdraft_limit_minor ?? null,
+      promo_text: ex?.promo_text ?? null,
+      promo_ends_on: ex?.promo_ends_on ?? null,
+      atm_rebate: ex?.atm_rebate ?? null,
+    };
+  }
   let defaultIncludeEntities = opts.defaultIncludeEntities ?? true;
   const storedSnapshots: SnapshotDto[] = opts.snapshots
     ? opts.snapshots.map((s) => ({
@@ -1666,6 +1755,138 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           }));
           v.warranties = saved;
           return saved.map((w) => ({ ...w })) as T;
+        }
+
+        case "list_cards": {
+          ensureUnlocked();
+          const cardAccounts = accounts.filter(
+            (a) => !a.closed_on && (a.kind === "credit_card" || a.kind === "debit_card"),
+          );
+          const { footer, snapshot } = computeFooterAndSnapshot(cardAccounts);
+          return {
+            rows: cardAccounts.map(buildCardRow),
+            footer,
+            snapshot,
+          } satisfies CardsViewDto as T;
+        }
+
+        case "set_card_extras": {
+          ensureUnlocked();
+          const req = args?.req as SetCardExtrasReq;
+          const acct = accounts.find((a) => a.id === req.account_id);
+          if (!acct) throw new IpcClientError("not_found");
+          const setOrClearSecret = (field: string, value: string | null | undefined, clear?: boolean) => {
+            const key = `card_extras:${req.account_id}:${field}`;
+            if (clear) {
+              delete secrets[key];
+            } else if (value) {
+              secrets[key] = value;
+            }
+          };
+          setOrClearSecret("full_number", req.full_number, req.clear_full_number);
+          setOrClearSecret("expiration", req.expiration, req.clear_expiration);
+          setOrClearSecret("cvv", req.cvv, req.clear_cvv);
+          setOrClearSecret("pin", req.pin, req.clear_pin);
+          if (req.last4) {
+            acct.last4 = req.last4;
+          } else if (req.clear_full_number) {
+            acct.last4 = null;
+          } else if (req.full_number) {
+            const digits = req.full_number.replace(/\D/g, "");
+            if (digits.length >= 4) acct.last4 = digits.slice(-4);
+          }
+          const { account_id, ...rest } = req;
+          cardExtrasByAccount[account_id] = rest;
+          return buildCardRow(acct) as T;
+        }
+
+        case "set_card_prior_products": {
+          ensureUnlocked();
+          const req = args?.req as SetCardPriorProductsReq;
+          const saved: CardPriorProductDto[] = req.items.map((item, idx) => ({
+            id: idx + 1,
+            account_id: req.account_id,
+            changed_on: item.changed_on,
+            prior_name: item.prior_name,
+          }));
+          cardPriorProductsByAccount[req.account_id] = saved;
+          return saved.map((p) => ({ ...p })) as T;
+        }
+
+        case "set_card_authorized_users": {
+          ensureUnlocked();
+          const req = args?.req as SetCardAuthorizedUsersReq;
+          const uniqueIds = [...new Set(req.person_ids)];
+          const saved: CardAuthorizedUserDto[] = uniqueIds.map((pid, idx) => ({
+            id: idx + 1,
+            account_id: req.account_id,
+            person_id: pid,
+            person_name:
+              people.find((p) => p.id === pid)?.preferred_name ?? `person-${pid}`,
+          }));
+          cardAuthorizedUsersByAccount[req.account_id] = saved;
+          return saved.map((u) => ({ ...u })) as T;
+        }
+
+        case "set_card_reward_rules": {
+          ensureUnlocked();
+          const req = args?.req as SetCardRewardRulesReq;
+          const saved: CardRewardRuleDto[] = req.rules.map((r, idx) => ({
+            id: idx + 1,
+            account_id: req.account_id,
+            category: r.category,
+            rate_bps: r.rate_bps,
+            cap_amount_minor: r.cap_amount_minor ?? null,
+            ends_on: r.ends_on ?? null,
+          }));
+          cardRewardRulesByAccount[req.account_id] = saved;
+          return saved.map((r) => ({ ...r })) as T;
+        }
+
+        case "list_cash_accounts": {
+          ensureUnlocked();
+          const cashAccounts = accounts.filter(
+            (a) =>
+              !a.closed_on &&
+              (a.kind === "checking" ||
+                a.kind === "savings" ||
+                a.kind === "cash" ||
+                a.kind === "gift_card"),
+          );
+          const { footer, snapshot } = computeFooterAndSnapshot(cashAccounts);
+          return {
+            rows: cashAccounts.map(buildCashRow),
+            footer,
+            snapshot,
+          } satisfies CashAccountsViewDto as T;
+        }
+
+        case "set_cash_account_extras": {
+          ensureUnlocked();
+          const req = args?.req as SetCashAccountExtrasReq;
+          const acct = accounts.find((a) => a.id === req.account_id);
+          if (!acct) throw new IpcClientError("not_found");
+          if (req.clear_account_number) {
+            delete secrets[`cash_account_extras:${req.account_id}:account_number`];
+          } else if (req.account_number) {
+            secrets[`cash_account_extras:${req.account_id}:account_number`] = req.account_number;
+          }
+          if (req.clear_member_number) {
+            delete secrets[`cash_account_extras:${req.account_id}:member_number`];
+          } else if (req.member_number) {
+            secrets[`cash_account_extras:${req.account_id}:member_number`] = req.member_number;
+          }
+          if (req.last4) {
+            acct.last4 = req.last4;
+          } else if (req.clear_account_number) {
+            acct.last4 = null;
+          } else if (req.account_number) {
+            const digits = req.account_number.replace(/\D/g, "");
+            if (digits.length >= 4) acct.last4 = digits.slice(-4);
+          }
+          const { account_id, ...rest } = req;
+          cashExtrasByAccount[account_id] = rest;
+          return buildCashRow(acct) as T;
         }
 
         default:

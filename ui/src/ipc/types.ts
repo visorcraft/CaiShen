@@ -251,7 +251,15 @@ export interface SearchHitDto {
 }
 
 export interface SecretFieldReq {
-  entity: "account" | "login" | "person" | "retirement_education_detail" | "policy" | "vehicle";
+  entity:
+    | "account"
+    | "login"
+    | "person"
+    | "retirement_education_detail"
+    | "policy"
+    | "vehicle"
+    | "card_extras"
+    | "cash_account_extras";
   id: number;
   field: string;
 }
@@ -869,4 +877,171 @@ export interface SaveVehicleValueResponseDto {
 export interface SetVehicleWarrantiesReq {
   vehicle_id: number;
   warranties: VehicleWarrantyInputDto[];
+}
+
+export type SignupBonusStatus =
+  | "unknown"
+  | "in_progress"
+  | "met"
+  | "posted"
+  | "expired"
+  | "not_applicable";
+
+export type AutopayKind = "minimum" | "statement" | "fixed" | "none";
+
+export interface CardPriorProductInputDto {
+  changed_on: string;
+  prior_name: string;
+}
+
+export interface CardPriorProductDto {
+  id: number;
+  account_id: number;
+  changed_on: string;
+  prior_name: string;
+}
+
+export interface CardAuthorizedUserDto {
+  id: number;
+  account_id: number;
+  person_id: number;
+  person_name: string;
+}
+
+export interface CardRewardRuleInputDto {
+  category: string;
+  rate_bps: number;
+  cap_amount_minor?: MinorUnitsString | null;
+  ends_on?: string | null;
+}
+
+export interface CardRewardRuleDto {
+  id: number;
+  account_id: number;
+  category: string;
+  rate_bps: number;
+  cap_amount_minor?: MinorUnitsString | null;
+  ends_on?: string | null;
+}
+
+export interface CardRowDto {
+  account: AccountRowDto;
+  has_full_number: boolean;
+  has_expiration: boolean;
+  has_cvv: boolean;
+  has_pin: boolean;
+  network?: string | null;
+  product?: string | null;
+  annual_fee_due_on?: string | null;
+  promo_apr_ends_on?: string | null;
+  payoff_payment_amount_minor?: MinorUnitsString | null;
+  payoff_cadence?: CadenceCode | string | null;
+  payoff_target_date?: string | null;
+  signup_bonus_status: SignupBonusStatus | string;
+  signup_bonus_spend_required_minor?: MinorUnitsString | null;
+  signup_bonus_spend_so_far_minor?: MinorUnitsString | null;
+  signup_bonus_deadline?: string | null;
+  signup_bonus_reward_text?: string | null;
+  signup_bonus_urgent: boolean;
+  signup_bonus_days_left?: number | null;
+  autopay_kind?: AutopayKind | string | null;
+  autopay_day?: number | null;
+  pay_from_account_id?: number | null;
+  pay_from_account_name?: string | null;
+  debit_draws_from_account_id?: number | null;
+  debit_draws_from_account_name?: string | null;
+  prior_products: CardPriorProductDto[];
+  authorized_users: CardAuthorizedUserDto[];
+  reward_rules: CardRewardRuleDto[];
+}
+
+export interface CardsViewDto {
+  rows: CardRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface SetCardExtrasReq {
+  account_id: number;
+  full_number?: string | null;
+  clear_full_number?: boolean;
+  expiration?: string | null;
+  clear_expiration?: boolean;
+  cvv?: string | null;
+  clear_cvv?: boolean;
+  pin?: string | null;
+  clear_pin?: boolean;
+  last4?: string | null;
+  network?: string | null;
+  product?: string | null;
+  annual_fee_due_on?: string | null;
+  promo_apr_ends_on?: string | null;
+  payoff_payment_amount_minor?: MinorUnitsString | null;
+  payoff_cadence?: string | null;
+  payoff_target_date?: string | null;
+  signup_bonus_status: SignupBonusStatus | string;
+  signup_bonus_spend_required_minor?: MinorUnitsString | null;
+  signup_bonus_spend_so_far_minor?: MinorUnitsString | null;
+  signup_bonus_deadline?: string | null;
+  signup_bonus_reward_text?: string | null;
+  autopay_kind?: string | null;
+  autopay_day?: number | null;
+  pay_from_account_id?: number | null;
+  debit_draws_from_account_id?: number | null;
+}
+
+export interface SetCardPriorProductsReq {
+  account_id: number;
+  items: CardPriorProductInputDto[];
+}
+
+export interface SetCardAuthorizedUsersReq {
+  account_id: number;
+  person_ids: number[];
+}
+
+export interface SetCardRewardRulesReq {
+  account_id: number;
+  rules: CardRewardRuleInputDto[];
+}
+
+export interface CashAccountRowDto {
+  account: AccountRowDto;
+  apy_bps?: number | null;
+  has_account_number: boolean;
+  has_member_number: boolean;
+  routing_number?: string | null;
+  min_balance_waive_fee_minor?: MinorUnitsString | null;
+  monthly_fee_minor?: MinorUnitsString | null;
+  fee_waived_when?: string | null;
+  direct_deposit_req?: string | null;
+  overdraft_limit_minor?: MinorUnitsString | null;
+  promo_text?: string | null;
+  promo_ends_on?: string | null;
+  atm_rebate?: string | null;
+}
+
+export interface CashAccountsViewDto {
+  rows: CashAccountRowDto[];
+  footer: FooterDto;
+  snapshot?: SnapshotDto | null;
+}
+
+export interface SetCashAccountExtrasReq {
+  account_id: number;
+  apy_bps?: number | null;
+  account_number?: string | null;
+  clear_account_number?: boolean;
+  last4?: string | null;
+  routing_number?: string | null;
+  member_number?: string | null;
+  clear_member_number?: boolean;
+  min_balance_waive_fee_minor?: MinorUnitsString | null;
+  monthly_fee_minor?: MinorUnitsString | null;
+  fee_waived_when?: string | null;
+  direct_deposit_req?: string | null;
+  overdraft_limit_minor?: MinorUnitsString | null;
+  promo_text?: string | null;
+  promo_ends_on?: string | null;
+  atm_rebate?: string | null;
 }

@@ -9,6 +9,13 @@ import type {
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
+  CardAuthorizedUserDto,
+  CardPriorProductDto,
+  CardRewardRuleDto,
+  CardRowDto,
+  CardsViewDto,
+  CashAccountRowDto,
+  CashAccountsViewDto,
   CopySecretDto,
   CreateAccountReq,
   CreateBenefitsRecordReq,
@@ -55,6 +62,11 @@ import type {
   SearchHitDto,
   SecretFieldReq,
   SetAccountBeneficiariesReq,
+  SetCardAuthorizedUsersReq,
+  SetCardExtrasReq,
+  SetCardPriorProductsReq,
+  SetCardRewardRulesReq,
+  SetCashAccountExtrasReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
   SetPolicyBeneficiariesReq,
@@ -190,6 +202,13 @@ export interface CaiShenClient {
   addVehicleOdometer(req: AddVehicleOdometerReq): Promise<VehicleOdometerDto>;
   saveVehicleValue(req: SaveVehicleValueReq): Promise<SaveVehicleValueResponseDto>;
   setVehicleWarranties(req: SetVehicleWarrantiesReq): Promise<VehicleWarrantyDto[]>;
+  listCards(filter?: RegisterFilterDto): Promise<CardsViewDto>;
+  setCardExtras(req: SetCardExtrasReq): Promise<CardRowDto>;
+  setCardPriorProducts(req: SetCardPriorProductsReq): Promise<CardPriorProductDto[]>;
+  setCardAuthorizedUsers(req: SetCardAuthorizedUsersReq): Promise<CardAuthorizedUserDto[]>;
+  setCardRewardRules(req: SetCardRewardRulesReq): Promise<CardRewardRuleDto[]>;
+  listCashAccounts(filter?: RegisterFilterDto): Promise<CashAccountsViewDto>;
+  setCashAccountExtras(req: SetCashAccountExtrasReq): Promise<CashAccountRowDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -285,6 +304,17 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<SaveVehicleValueResponseDto>("save_vehicle_value", { req }),
     setVehicleWarranties: (req) =>
       call<VehicleWarrantyDto[]>("set_vehicle_warranties", { req }),
+    listCards: (filter) => call<CardsViewDto>("list_cards", { filter }),
+    setCardExtras: (req) => call<CardRowDto>("set_card_extras", { req }),
+    setCardPriorProducts: (req) =>
+      call<CardPriorProductDto[]>("set_card_prior_products", { req }),
+    setCardAuthorizedUsers: (req) =>
+      call<CardAuthorizedUserDto[]>("set_card_authorized_users", { req }),
+    setCardRewardRules: (req) =>
+      call<CardRewardRuleDto[]>("set_card_reward_rules", { req }),
+    listCashAccounts: (filter) => call<CashAccountsViewDto>("list_cash_accounts", { filter }),
+    setCashAccountExtras: (req) =>
+      call<CashAccountRowDto>("set_cash_account_extras", { req }),
   };
 }
 
