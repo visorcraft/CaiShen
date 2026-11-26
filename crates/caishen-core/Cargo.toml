@@ -8,7 +8,15 @@ description = "Core household ledger rules, schema, and encrypted book session f
 
 [features]
 default = []
-engine = ["dep:mongreldb-kit"]
+engine = ["dep:mongreldb-kit", "dep:serde_json"]
 
 [dependencies]
 mongreldb-kit = { version = "0.67.1", optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "book"
+required-features = ["engine"]

@@ -340,7 +340,7 @@ impl Book {
 }
 ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```rust
 #[test]
@@ -361,23 +361,23 @@ fn create_open_round_trip_fails_closed() {
 
 The test also asserts the directory contains no file whose bytes include the passphrase.
 
-- [ ] **Step 2: Run it**
+- [x] **Step 2: Run it**
 
 Run: `cargo test -p caishen-core --test book -- --exact create_open_round_trip_fails_closed`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [ ] **Step 3: Implement** <!-- Linux verified; macOS and Windows pending before Task 6 -->
 
 `create` calls `passphrase_accepted` and requires `acknowledged_loss`. It then calls `mongreldb_kit::Database::create_encrypted(path, schema, passphrase)`. That constructor requires the schema and creates its tables. `open` calls `Database::open_encrypted` and reads the stored schema. Wrong, empty, and missing passphrases return the engine error. The handle stays open until `close` or lock. This task does not build a UI. The `book` integration test sets `required-features = ["engine"]`, so the command above enables the feature. The library still compiles with the feature off.
 
 Run the test on Linux, macOS, and Windows. Record each host and the pass result in `specs/proof/encryption.md`. Task 6 does not start while any of the three is missing. An iOS or Android engine build is not part of the proof.
 
-- [ ] **Step 4: Run it**
+- [x] **Step 4: Run it**
 
 Run: `cargo test -p caishen-core --test book`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/caishen-core specs/proof/encryption.md
