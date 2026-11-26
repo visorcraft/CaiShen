@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod commands_budget;
 pub mod commands_cards;
+pub mod commands_contributions;
 pub mod commands_policies;
 pub mod settings;
 
@@ -108,5 +109,13 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_budget::create_service,
             commands_budget::update_service,
             commands_budget::delete_service,
+            commands_contributions::get_contributions_overview,
+            commands_contributions::seed_starter_contribution_limits,
+            commands_contributions::acknowledge_contribution_starter_notice,
+            commands_contributions::upsert_contribution_limit,
+            commands_contributions::delete_contribution_limit,
+            commands_contributions::add_contribution_entry,
+            commands_contributions::update_contribution_entry,
+            commands_contributions::delete_contribution_entry,
         ])
 }

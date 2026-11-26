@@ -60,3 +60,7 @@ required-features = ["engine"]
 [[test]]
 name = "budget"
 required-features = ["engine"]
+
+[[test]]
+name = "contributions"
+required-features = ["engine"]

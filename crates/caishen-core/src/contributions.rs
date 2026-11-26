@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::time::Date;
+
 /// Stable Kit sequence id for a person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PersonId(pub i64);
@@ -51,3 +53,1161 @@ pub fn employee_room(
     let remaining = (limit as i128) - used;
     remaining.clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
+
+/// Parses a stored contribution source string into [`Source`].
+pub fn contribution_source_from_str(value: &str) -> Option<Source> {
+    match value {
+        "employee" => Some(Source::Employee),
+        "employer" => Some(Source::Employer),
+        "rollover" => Some(Source::Rollover),
+        _ => None,
+    }
+}
+
+/// Converts a [`Source`] into its stored string representation.
+pub fn contribution_source_as_str(source: Source) -> &'static str {
+    match source {
+        Source::Employee => "employee",
+        Source::Employer => "employer",
+        Source::Rollover => "rollover",
+    }
+}
+
+/// Starter US reference annual employee contribution limit in minor units (USD cents) for seeded
+/// retirement/HSA subtypes (`SPEC.md` section 14).
+///
+/// Education subtypes (`529`, `prepaid_tuition`, `other`) NEVER receive seeded caps.
+/// Starter figures are editable data, not tax advice.
+pub fn starter_us_retirement_limit_minor(
+    account_kind: &str,
+    subtype_code: &str,
+    tax_year: i32,
+) -> Option<i64> {
+    if account_kind != "retirement" {
+        return None;
+    }
+    if tax_year <= 2024 {
+        match subtype_code {
+            "traditional_ira" | "roth_ira" => Some(700_000),
+            "401k" | "403b" => Some(2_300_000),
+            "hsa" => Some(415_000),
+            _ => None,
+        }
+    } else if tax_year == 2025 {
+        match subtype_code {
+            "traditional_ira" | "roth_ira" => Some(700_000),
+            "401k" | "403b" => Some(2_350_000),
+            "hsa" => Some(430_000),
+            _ => None,
+        }
+    } else {
+        match subtype_code {
+            "traditional_ira" | "roth_ira" => Some(750_000),
+            "401k" | "403b" => Some(2_450_000),
+            "hsa" => Some(440_000),
+            _ => None,
+        }
+    }
+}
+
+/// Input for creating or updating a per-person, per-subtype, per-tax-year contribution limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpsertContributionLimit {
+    pub person_id: i64,
+    pub subtype_id: i64,
+    pub tax_year: i32,
+    pub limit_amount: i64,
+    pub note: Option<String>,
+}
+
+/// Stored contribution limit row enriched with person and subtype labels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributionLimitRow {
+    pub id: i64,
+    pub person_id: i64,
+    pub person_name: String,
+    pub subtype_id: i64,
+    pub account_kind: String,
+    pub subtype_code: String,
+    pub subtype_label: String,
+    pub tax_year: i32,
+    pub limit_amount: i64,
+    pub note: Option<String>,
+    pub seeded: bool,
+    pub version: i64,
+}
+
+/// Input for posting a contribution ledger entry (`SPEC.md` section 14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewContributionEntry {
+    pub account_id: i64,
+    pub contributed_on: Date,
+    pub tax_year: i32,
+    pub amount: i64,
+    pub source: String,
+    pub notes: Option<String>,
+}
+
+/// Input for editing an existing contribution ledger entry with optimistic concurrency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateContributionEntry {
+    pub id: i64,
+    pub expected_version: i64,
+    pub account_id: i64,
+    pub contributed_on: Date,
+    pub tax_year: i32,
+    pub amount: i64,
+    pub source: String,
+    pub notes: Option<String>,
+}
+
+/// Materialized contribution ledger entry row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributionEntryRow {
+    pub id: i64,
+    pub account_id: i64,
+    pub account_name: String,
+    pub account_kind: String,
+    pub subtype_id: Option<i64>,
+    pub subtype_label: Option<String>,
+    pub primary_owner_id: Option<i64>,
+    pub primary_owner_name: Option<String>,
+    pub contributed_on: Date,
+    pub tax_year: i32,
+    pub amount: i64,
+    pub source: String,
+    pub notes: Option<String>,
+    pub over_limit: bool,
+    pub shared_remaining_room_minor: Option<i64>,
+    pub version: i64,
+}
+
+/// Account-level contribution totals grouped inside a [`ContributionRoomRow`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributionAccountSummary {
+    pub account_id: i64,
+    pub account_name: String,
+    pub ytd_employee_minor: i64,
+    pub ytd_employer_minor: i64,
+    pub ytd_rollover_minor: i64,
+}
+
+/// Shared contribution room summary per `(person_id, subtype_id, tax_year)` (`SPEC.md` section 14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributionRoomRow {
+    pub person_id: i64,
+    pub person_name: String,
+    pub subtype_id: i64,
+    pub account_kind: String,
+    pub subtype_code: String,
+    pub subtype_label: String,
+    pub tax_year: i32,
+    pub limit_id: Option<i64>,
+    pub limit_amount: Option<i64>,
+    pub limit_note: Option<String>,
+    pub limit_seeded: bool,
+    pub employee_used_minor: i64,
+    pub employer_total_minor: i64,
+    pub rollover_total_minor: i64,
+    pub remaining_room_minor: Option<i64>,
+    pub percent_used_bps: Option<i64>,
+    pub at_90_percent: bool,
+    pub at_100_percent: bool,
+    pub over_limit: bool,
+    pub accounts: Vec<ContributionAccountSummary>,
+}
+
+/// Complete Contributions & Limits view for a tax year (`SPEC.md` section 14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributionsOverview {
+    pub tax_year: i32,
+    pub starter_notice_visible: bool,
+    pub rooms: Vec<ContributionRoomRow>,
+    pub limits: Vec<ContributionLimitRow>,
+    pub entries: Vec<ContributionEntryRow>,
+}
+
+#[cfg(feature = "engine")]
+mod engine_contributions {
+    use std::collections::{BTreeSet, HashMap};
+
+    use mongreldb_kit::{Row, Transaction};
+    use serde_json::{Map, Value};
+
+    use crate::accounts::is_retirement_or_education_kind;
+    use crate::book::map_kit_err;
+    use crate::money::MoneyError;
+    use crate::time::Date;
+    use crate::{Book, BookError, ConstraintKind};
+
+    use super::{
+        contribution_source_from_str, employee_room, starter_us_retirement_limit_minor,
+        Contribution, ContributionAccountSummary, ContributionEntryRow, ContributionLimitRow,
+        ContributionRoomRow, ContributionsOverview, NewContributionEntry, PersonId, Source,
+        SubtypeId, UpdateContributionEntry, UpsertContributionLimit,
+    };
+
+    const STARTER_LIMIT_NOTE: &str = "Starter US tax-year reference — check current IRS limit";
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct AccountContributionStats {
+        pub account_ytd_employee_minor: i64,
+        pub annual_limit_minor: Option<i64>,
+        pub shared_remaining_room_minor: Option<i64>,
+        pub over_limit: bool,
+    }
+
+    fn checked_i64(val: i128) -> Result<i64, BookError> {
+        i64::try_from(val).map_err(|_| BookError::Money(MoneyError::Overflow))
+    }
+
+    fn clean_opt(value: Option<String>) -> Option<String> {
+        value.and_then(|s| {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+    }
+
+    fn get_str(row: &Row, col: &str) -> Option<String> {
+        row.values
+            .get(col)
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+    }
+
+    fn get_i64(row: &Row, col: &str) -> Option<i64> {
+        row.values.get(col).and_then(Value::as_i64)
+    }
+
+    fn get_bool(row: &Row, col: &str) -> bool {
+        row.values
+            .get(col)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    fn get_date(row: &Row, col: &str) -> Option<Date> {
+        row.values
+            .get(col)
+            .and_then(Value::as_str)
+            .and_then(Date::parse_iso)
+    }
+
+    fn validate_tax_year(tax_year: i32) -> Result<(), BookError> {
+        if !(1900..=2200).contains(&tax_year) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        Ok(())
+    }
+
+    struct SubtypeInfo {
+        account_kind: String,
+        code: String,
+        label: String,
+    }
+
+    struct AccountMeta {
+        id: i64,
+        name: String,
+        kind: String,
+        subtype_id: Option<i64>,
+        subtype_label: Option<String>,
+        primary_owner_id: Option<i64>,
+    }
+
+    struct LimitRecord {
+        id: i64,
+        person_id: i64,
+        subtype_id: i64,
+        tax_year: i32,
+        limit_amount: i64,
+        note: Option<String>,
+        seeded: bool,
+        version: i64,
+    }
+
+    struct RawEntry {
+        id: i64,
+        account_id: i64,
+        contributed_on: Date,
+        tax_year: i32,
+        amount: i64,
+        source: Source,
+        source_str: String,
+        notes: Option<String>,
+        version: i64,
+    }
+
+    struct ContribContext {
+        people: HashMap<i64, String>,
+        subtypes_by_id: HashMap<i64, SubtypeInfo>,
+        accounts: HashMap<i64, AccountMeta>,
+        limits_by_key: HashMap<(i64, i64, i32), LimitRecord>,
+        entries: Vec<RawEntry>,
+        posted_contributions: Vec<Contribution>,
+    }
+
+    fn load_contrib_context(tx: &Transaction<'_>) -> Result<ContribContext, BookError> {
+        let mut people = HashMap::new();
+        for row in tx.all_rows("person").map_err(map_kit_err)? {
+            if let Some(id) = get_i64(&row, "id") {
+                people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
+            }
+        }
+
+        let mut subtypes_by_id = HashMap::new();
+        let mut subtype_id_by_pair: HashMap<(String, String), i64> = HashMap::new();
+        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+            if let (Some(id), Some(account_kind), Some(code), Some(label)) = (
+                get_i64(&row, "id"),
+                get_str(&row, "account_kind"),
+                get_str(&row, "code"),
+                get_str(&row, "label"),
+            ) {
+                subtype_id_by_pair.insert((account_kind.clone(), code.clone()), id);
+                subtypes_by_id.insert(
+                    id,
+                    SubtypeInfo {
+                        account_kind,
+                        code,
+                        label,
+                    },
+                );
+            }
+        }
+
+        let mut owner_pairs: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
+        for row in tx.all_rows("account_owner").map_err(map_kit_err)? {
+            if let (Some(acc_id), Some(pid)) =
+                (get_i64(&row, "account_id"), get_i64(&row, "person_id"))
+            {
+                let pos = get_i64(&row, "position").unwrap_or(0);
+                owner_pairs.entry(acc_id).or_default().push((pos, pid));
+            }
+        }
+        let mut primary_owner_by_acc = HashMap::new();
+        for (acc_id, mut list) in owner_pairs {
+            list.sort_unstable();
+            if let Some((_, pid)) = list.first() {
+                primary_owner_by_acc.insert(acc_id, *pid);
+            }
+        }
+
+        let mut accounts = HashMap::new();
+        for row in tx.all_rows("account").map_err(map_kit_err)? {
+            let Some(id) = get_i64(&row, "id") else {
+                continue;
+            };
+            let kind = get_str(&row, "kind").unwrap_or_default();
+            if !is_retirement_or_education_kind(&kind) {
+                continue;
+            }
+            let subtype_code = get_str(&row, "subtype");
+            let subtype_id = subtype_code
+                .as_ref()
+                .and_then(|code| subtype_id_by_pair.get(&(kind.clone(), code.clone())).copied());
+            let subtype_label = subtype_id
+                .and_then(|sid| subtypes_by_id.get(&sid))
+                .map(|s| s.label.clone());
+            accounts.insert(
+                id,
+                AccountMeta {
+                    id,
+                    name: get_str(&row, "name").unwrap_or_default(),
+                    kind,
+                    subtype_id,
+                    subtype_label,
+                    primary_owner_id: primary_owner_by_acc.get(&id).copied(),
+                },
+            );
+        }
+
+        let mut limits_by_key = HashMap::new();
+        if let Ok(rows) = tx.all_rows("contribution_limit") {
+            for row in rows {
+                if let (Some(id), Some(person_id), Some(subtype_id), Some(ty), Some(limit_amount)) = (
+                    get_i64(&row, "id"),
+                    get_i64(&row, "person_id"),
+                    get_i64(&row, "subtype_id"),
+                    get_i64(&row, "tax_year"),
+                    get_i64(&row, "limit_amount"),
+                ) {
+                    let tax_year = ty as i32;
+                    limits_by_key.insert(
+                        (person_id, subtype_id, tax_year),
+                        LimitRecord {
+                            id,
+                            person_id,
+                            subtype_id,
+                            tax_year,
+                            limit_amount,
+                            note: get_str(&row, "note"),
+                            seeded: get_bool(&row, "seeded"),
+                            version: get_i64(&row, "version").unwrap_or(1),
+                        },
+                    );
+                }
+            }
+        }
+
+        let mut entries = Vec::new();
+        let mut posted_contributions = Vec::new();
+        if let Ok(rows) = tx.all_rows("contribution_entry") {
+            for row in rows {
+                let (Some(id), Some(account_id), Some(contributed_on), Some(ty), Some(amount), Some(source_str)) = (
+                    get_i64(&row, "id"),
+                    get_i64(&row, "account_id"),
+                    get_date(&row, "contributed_on"),
+                    get_i64(&row, "tax_year"),
+                    get_i64(&row, "amount"),
+                    get_str(&row, "source"),
+                ) else {
+                    continue;
+                };
+                let Some(source) = contribution_source_from_str(&source_str) else {
+                    continue;
+                };
+                let tax_year = ty as i32;
+                if let Some(acc) = accounts.get(&account_id) {
+                    if let (Some(owner), Some(subtype_id)) = (acc.primary_owner_id, acc.subtype_id)
+                    {
+                        posted_contributions.push(Contribution {
+                            primary_owner: PersonId(owner),
+                            subtype: SubtypeId(subtype_id),
+                            tax_year,
+                            source,
+                            amount,
+                        });
+                    }
+                }
+                entries.push(RawEntry {
+                    id,
+                    account_id,
+                    contributed_on,
+                    tax_year,
+                    amount,
+                    source,
+                    source_str,
+                    notes: get_str(&row, "notes"),
+                    version: get_i64(&row, "version").unwrap_or(1),
+                });
+            }
+        }
+
+        Ok(ContribContext {
+            people,
+            subtypes_by_id,
+            accounts,
+            limits_by_key,
+            entries,
+            posted_contributions,
+        })
+    }
+
+    fn room_thresholds(limit: i64, used: i64) -> (Option<i64>, bool, bool, bool) {
+        if limit == 0 {
+            let over = used > 0;
+            return (Some(if over { 10_000 } else { 0 }), over, over, over);
+        }
+        let pct_bps = ((used as i128) * 10_000) / (limit as i128);
+        let clamped_bps = pct_bps.clamp(0, i64::MAX as i128) as i64;
+        let at_90 = (used as i128) * 10 >= (limit as i128) * 9;
+        let at_100 = used >= limit;
+        let over = used > limit;
+        (Some(clamped_bps), at_90, at_100, over)
+    }
+
+    fn ensure_notice_row_in_txn(tx: &mut Transaction<'_>, tax_year: i32) -> Result<(), BookError> {
+        let existing = match tx.get_by_pk("contribution_starter_notice", &Value::from(tax_year)) {
+            Ok(v) => v,
+            Err(_) => return Ok(()),
+        };
+        if existing.is_none() {
+            let mut rec = Map::new();
+            rec.insert("tax_year".to_string(), Value::from(tax_year));
+            rec.insert("acknowledged".to_string(), Value::from(false));
+            tx.insert("contribution_starter_notice", rec)
+                .map_err(map_kit_err)?;
+        }
+        Ok(())
+    }
+
+    /// Idempotently seeds starter US retirement/HSA limits for one non-entity person and `tax_year`.
+    /// Never overwrites existing limits and NEVER seeds education caps.
+    pub(crate) fn seed_starter_limits_for_person_in_txn(
+        tx: &mut Transaction<'_>,
+        person_id: i64,
+        tax_year: i32,
+    ) -> Result<usize, BookError> {
+        let Ok(subtypes) = tx.all_rows("account_subtype") else {
+            return Ok(0);
+        };
+        let Ok(existing_rows) = tx.all_rows("contribution_limit") else {
+            return Ok(0);
+        };
+
+        let mut existing_keys: BTreeSet<(i64, i64, i32)> = BTreeSet::new();
+        for row in existing_rows {
+            if let (Some(pid), Some(sid), Some(ty)) = (
+                get_i64(&row, "person_id"),
+                get_i64(&row, "subtype_id"),
+                get_i64(&row, "tax_year"),
+            ) {
+                existing_keys.insert((pid, sid, ty as i32));
+            }
+        }
+
+        let mut inserted_count = 0usize;
+        for row in subtypes {
+            let (Some(subtype_id), Some(account_kind), Some(code)) = (
+                get_i64(&row, "id"),
+                get_str(&row, "account_kind"),
+                get_str(&row, "code"),
+            ) else {
+                continue;
+            };
+            let Some(limit_amount) =
+                starter_us_retirement_limit_minor(&account_kind, &code, tax_year)
+            else {
+                continue;
+            };
+            if existing_keys.contains(&(person_id, subtype_id, tax_year)) {
+                continue;
+            }
+            let mut rec = Map::new();
+            rec.insert("person_id".to_string(), Value::from(person_id));
+            rec.insert("subtype_id".to_string(), Value::from(subtype_id));
+            rec.insert("tax_year".to_string(), Value::from(tax_year));
+            rec.insert("limit_amount".to_string(), Value::from(limit_amount));
+            rec.insert("note".to_string(), Value::from(STARTER_LIMIT_NOTE));
+            rec.insert("seeded".to_string(), Value::from(true));
+            rec.insert("version".to_string(), Value::from(1));
+            tx.insert("contribution_limit", rec).map_err(map_kit_err)?;
+            inserted_count += 1;
+        }
+
+        if inserted_count > 0 {
+            ensure_notice_row_in_txn(tx, tax_year)?;
+        }
+        Ok(inserted_count)
+    }
+
+    /// Computes live per-account YTD employee contributions and shared owner remaining room for
+    /// `tax_year`, used by both Retirement/Education register and Budget fact panel.
+    pub(crate) fn compute_account_contribution_stats_in_txn(
+        tx: &Transaction<'_>,
+        tax_year: i32,
+    ) -> Result<HashMap<i64, AccountContributionStats>, BookError> {
+        let ctx = load_contrib_context(tx)?;
+
+        let mut ytd_by_account: HashMap<i64, i128> = HashMap::new();
+        for entry in &ctx.entries {
+            if entry.tax_year == tax_year && entry.source == Source::Employee {
+                *ytd_by_account.entry(entry.account_id).or_default() += entry.amount as i128;
+            }
+        }
+
+        let mut out = HashMap::with_capacity(ctx.accounts.len());
+        for (&acc_id, acc) in &ctx.accounts {
+            let account_ytd_employee_minor =
+                checked_i64(ytd_by_account.get(&acc_id).copied().unwrap_or(0))?;
+            let (annual_limit_minor, shared_remaining_room_minor, over_limit) =
+                match (acc.primary_owner_id, acc.subtype_id) {
+                    (Some(owner), Some(subtype_id)) => {
+                        if let Some(lim) = ctx.limits_by_key.get(&(owner, subtype_id, tax_year)) {
+                            let rem = employee_room(
+                                lim.limit_amount,
+                                &ctx.posted_contributions,
+                                PersonId(owner),
+                                SubtypeId(subtype_id),
+                                tax_year,
+                            );
+                            (Some(lim.limit_amount), Some(rem), rem < 0)
+                        } else {
+                            (None, None, false)
+                        }
+                    }
+                    _ => (None, None, false),
+                };
+            out.insert(
+                acc_id,
+                AccountContributionStats {
+                    account_ytd_employee_minor,
+                    annual_limit_minor,
+                    shared_remaining_room_minor,
+                    over_limit,
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    fn build_limit_row(lim: &LimitRecord, ctx: &ContribContext) -> ContributionLimitRow {
+        let person_name = ctx.people.get(&lim.person_id).cloned().unwrap_or_default();
+        let (account_kind, subtype_code, subtype_label) = ctx
+            .subtypes_by_id
+            .get(&lim.subtype_id)
+            .map(|s| {
+                (
+                    s.account_kind.clone(),
+                    s.code.clone(),
+                    s.label.clone(),
+                )
+            })
+            .unwrap_or_default();
+        ContributionLimitRow {
+            id: lim.id,
+            person_id: lim.person_id,
+            person_name,
+            subtype_id: lim.subtype_id,
+            account_kind,
+            subtype_code,
+            subtype_label,
+            tax_year: lim.tax_year,
+            limit_amount: lim.limit_amount,
+            note: lim.note.clone(),
+            seeded: lim.seeded,
+            version: lim.version,
+        }
+    }
+
+    fn build_entry_row(entry: &RawEntry, ctx: &ContribContext) -> ContributionEntryRow {
+        let acc = ctx.accounts.get(&entry.account_id);
+        let account_name = acc.map(|a| a.name.clone()).unwrap_or_default();
+        let account_kind = acc.map(|a| a.kind.clone()).unwrap_or_default();
+        let subtype_id = acc.and_then(|a| a.subtype_id);
+        let subtype_label = acc.and_then(|a| a.subtype_label.clone());
+        let primary_owner_id = acc.and_then(|a| a.primary_owner_id);
+        let primary_owner_name =
+            primary_owner_id.and_then(|pid| ctx.people.get(&pid).cloned());
+
+        let shared_remaining_room_minor = match (primary_owner_id, subtype_id) {
+            (Some(owner), Some(sid)) => ctx
+                .limits_by_key
+                .get(&(owner, sid, entry.tax_year))
+                .map(|lim| {
+                    employee_room(
+                        lim.limit_amount,
+                        &ctx.posted_contributions,
+                        PersonId(owner),
+                        SubtypeId(sid),
+                        entry.tax_year,
+                    )
+                }),
+            _ => None,
+        };
+        let over_limit = entry.source == Source::Employee
+            && shared_remaining_room_minor.is_some_and(|rem| rem < 0);
+
+        ContributionEntryRow {
+            id: entry.id,
+            account_id: entry.account_id,
+            account_name,
+            account_kind,
+            subtype_id,
+            subtype_label,
+            primary_owner_id,
+            primary_owner_name,
+            contributed_on: entry.contributed_on,
+            tax_year: entry.tax_year,
+            amount: entry.amount,
+            source: entry.source_str.clone(),
+            notes: entry.notes.clone(),
+            over_limit,
+            shared_remaining_room_minor,
+            version: entry.version,
+        }
+    }
+
+    impl Book {
+        /// Idempotently seeds starter US retirement/HSA contribution limits for all active
+        /// non-entity people in `tax_year`, and ensures the first-use "check these numbers" notice
+        /// exists for that year (`SPEC.md` section 14). Never overwrites existing limits and never
+        /// seeds education caps.
+        pub fn seed_starter_contribution_limits(
+            &mut self,
+            tax_year: i32,
+        ) -> Result<usize, BookError> {
+            validate_tax_year(tax_year)?;
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let mut person_ids = Vec::new();
+            for row in tx.all_rows("person").map_err(map_kit_err)? {
+                let kind = get_str(&row, "kind").unwrap_or_default();
+                let archived = get_bool(&row, "archived");
+                if kind != "entity" && !archived {
+                    if let Some(pid) = get_i64(&row, "id") {
+                        person_ids.push(pid);
+                    }
+                }
+            }
+            person_ids.sort_unstable();
+
+            let mut total_inserted = 0usize;
+            for pid in person_ids {
+                total_inserted += seed_starter_limits_for_person_in_txn(&mut tx, pid, tax_year)?;
+            }
+            ensure_notice_row_in_txn(&mut tx, tax_year)?;
+            tx.commit().map_err(map_kit_err)?;
+            Ok(total_inserted)
+        }
+
+        /// Dismisses the first-use "check these numbers" starter-table notice for `tax_year`.
+        pub fn acknowledge_contribution_starter_notice(
+            &mut self,
+            tax_year: i32,
+        ) -> Result<(), BookError> {
+            validate_tax_year(tax_year)?;
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("contribution_starter_notice", &Value::from(tax_year))
+                .map_err(map_kit_err)?
+                .is_some()
+            {
+                let mut patch = Map::new();
+                patch.insert("acknowledged".to_string(), Value::from(true));
+                tx.update(
+                    "contribution_starter_notice",
+                    &Value::from(tax_year),
+                    patch,
+                )
+                .map_err(map_kit_err)?;
+            } else {
+                let mut rec = Map::new();
+                rec.insert("tax_year".to_string(), Value::from(tax_year));
+                rec.insert("acknowledged".to_string(), Value::from(true));
+                tx.insert("contribution_starter_notice", rec)
+                    .map_err(map_kit_err)?;
+            }
+            tx.commit().map_err(map_kit_err)
+        }
+
+        /// Creates or updates a contribution limit for `(person_id, subtype_id, tax_year)`
+        /// (`SPEC.md` section 14). Marks `seeded = false` because the user explicitly set it.
+        pub fn upsert_contribution_limit(
+            &mut self,
+            input: UpsertContributionLimit,
+        ) -> Result<ContributionLimitRow, BookError> {
+            validate_tax_year(input.tax_year)?;
+            if input.limit_amount < 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            if tx
+                .get_by_pk("person", &Value::from(input.person_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+            }
+            if tx
+                .get_by_pk("account_subtype", &Value::from(input.subtype_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+            }
+
+            let existing = tx
+                .all_rows("contribution_limit")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .find(|r| {
+                    get_i64(r, "person_id") == Some(input.person_id)
+                        && get_i64(r, "subtype_id") == Some(input.subtype_id)
+                        && get_i64(r, "tax_year") == Some(i64::from(input.tax_year))
+                });
+
+            let clean_note = clean_opt(input.note);
+            let saved_id = if let Some(row) = existing {
+                let id = get_i64(&row, "id").unwrap_or(0);
+                let next_ver = get_i64(&row, "version").unwrap_or(1) + 1;
+                let mut patch = Map::new();
+                patch.insert("limit_amount".to_string(), Value::from(input.limit_amount));
+                patch.insert(
+                    "note".to_string(),
+                    clean_note.map_or(Value::Null, Value::from),
+                );
+                patch.insert("seeded".to_string(), Value::from(false));
+                patch.insert("version".to_string(), Value::from(next_ver));
+                tx.update("contribution_limit", &Value::from(id), patch)
+                    .map_err(map_kit_err)?;
+                id
+            } else {
+                let mut rec = Map::new();
+                rec.insert("person_id".to_string(), Value::from(input.person_id));
+                rec.insert("subtype_id".to_string(), Value::from(input.subtype_id));
+                rec.insert("tax_year".to_string(), Value::from(input.tax_year));
+                rec.insert("limit_amount".to_string(), Value::from(input.limit_amount));
+                rec.insert(
+                    "note".to_string(),
+                    clean_note.map_or(Value::Null, Value::from),
+                );
+                rec.insert("seeded".to_string(), Value::from(false));
+                rec.insert("version".to_string(), Value::from(1));
+                let inserted = tx.insert("contribution_limit", rec).map_err(map_kit_err)?;
+                get_i64(&inserted, "id")
+                    .ok_or_else(|| BookError::Other("contribution_limit id missing".into()))?
+            };
+
+            let ctx = load_contrib_context(&tx)?;
+            let lim = ctx
+                .limits_by_key
+                .values()
+                .find(|l| l.id == saved_id)
+                .ok_or_else(|| BookError::Other("saved contribution_limit not found".into()))?;
+            let out = build_limit_row(lim, &ctx);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
+
+        /// Deletes a contribution limit by id (removes room calculation until a limit is re-added).
+        pub fn delete_contribution_limit(&mut self, id: i64) -> Result<(), BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            tx.delete("contribution_limit", &Value::from(id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
+        }
+
+        /// Posts a contribution ledger entry (`SPEC.md` section 14).
+        ///
+        /// Entries pushing total employee contributions past the annual limit ARE stored and
+        /// returned with `over_limit == true` and negative `shared_remaining_room_minor`.
+        pub fn add_contribution_entry(
+            &mut self,
+            input: NewContributionEntry,
+        ) -> Result<ContributionEntryRow, BookError> {
+            validate_tax_year(input.tax_year)?;
+            if input.amount <= 0 || contribution_source_from_str(&input.source).is_none() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let acc = tx
+                .get_by_pk("account", &Value::from(input.account_id))
+                .map_err(map_kit_err)?
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let acc_kind = get_str(&acc, "kind").unwrap_or_default();
+            if !is_retirement_or_education_kind(&acc_kind) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+
+            let mut rec = Map::new();
+            rec.insert("account_id".to_string(), Value::from(input.account_id));
+            rec.insert(
+                "contributed_on".to_string(),
+                Value::from(input.contributed_on.to_string()),
+            );
+            rec.insert("tax_year".to_string(), Value::from(input.tax_year));
+            rec.insert("amount".to_string(), Value::from(input.amount));
+            rec.insert("source".to_string(), Value::from(input.source));
+            rec.insert(
+                "notes".to_string(),
+                clean_opt(input.notes).map_or(Value::Null, Value::from),
+            );
+            rec.insert("version".to_string(), Value::from(1));
+
+            let inserted = tx.insert("contribution_entry", rec).map_err(map_kit_err)?;
+            let id = get_i64(&inserted, "id")
+                .ok_or_else(|| BookError::Other("contribution_entry id missing".into()))?;
+
+            let ctx = load_contrib_context(&tx)?;
+            let raw = ctx
+                .entries
+                .iter()
+                .find(|e| e.id == id)
+                .ok_or_else(|| BookError::Other("saved contribution_entry not found".into()))?;
+            let out = build_entry_row(raw, &ctx);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
+
+        /// Updates an existing contribution ledger entry with optimistic concurrency.
+        pub fn update_contribution_entry(
+            &mut self,
+            input: UpdateContributionEntry,
+        ) -> Result<ContributionEntryRow, BookError> {
+            validate_tax_year(input.tax_year)?;
+            if input.amount <= 0 || contribution_source_from_str(&input.source).is_none() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let existing = tx
+                .get_by_pk("contribution_entry", &Value::from(input.id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| {
+                    BookError::Other(format!("contribution_entry {} not found", input.id))
+                })?;
+            let current_version = get_i64(&existing, "version").unwrap_or(1);
+            if current_version != input.expected_version {
+                return Err(BookError::Conflict);
+            }
+
+            let acc = tx
+                .get_by_pk("account", &Value::from(input.account_id))
+                .map_err(map_kit_err)?
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let acc_kind = get_str(&acc, "kind").unwrap_or_default();
+            if !is_retirement_or_education_kind(&acc_kind) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+
+            let mut patch = Map::new();
+            patch.insert("account_id".to_string(), Value::from(input.account_id));
+            patch.insert(
+                "contributed_on".to_string(),
+                Value::from(input.contributed_on.to_string()),
+            );
+            patch.insert("tax_year".to_string(), Value::from(input.tax_year));
+            patch.insert("amount".to_string(), Value::from(input.amount));
+            patch.insert("source".to_string(), Value::from(input.source));
+            patch.insert(
+                "notes".to_string(),
+                clean_opt(input.notes).map_or(Value::Null, Value::from),
+            );
+            patch.insert("version".to_string(), Value::from(current_version + 1));
+
+            tx.update("contribution_entry", &Value::from(input.id), patch)
+                .map_err(map_kit_err)?;
+
+            let ctx = load_contrib_context(&tx)?;
+            let raw = ctx
+                .entries
+                .iter()
+                .find(|e| e.id == input.id)
+                .ok_or_else(|| BookError::Other("updated contribution_entry not found".into()))?;
+            let out = build_entry_row(raw, &ctx);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
+
+        /// Deletes a contribution ledger entry by id.
+        pub fn delete_contribution_entry(&mut self, id: i64) -> Result<(), BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            tx.delete("contribution_entry", &Value::from(id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
+        }
+
+        /// Computes the full Contributions & Limits overview for `tax_year` (`SPEC.md` section 14).
+        pub fn contributions_overview(
+            &self,
+            tax_year: i32,
+        ) -> Result<ContributionsOverview, BookError> {
+            validate_tax_year(tax_year)?;
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let ctx = load_contrib_context(&tx)?;
+
+            let starter_notice_visible = match tx
+                .get_by_pk("contribution_starter_notice", &Value::from(tax_year))
+                .map_err(map_kit_err)?
+            {
+                Some(row) => !get_bool(&row, "acknowledged"),
+                None => true,
+            };
+
+            // Group per-account totals for this tax_year.
+            let mut acc_totals: HashMap<i64, (i128, i128, i128)> = HashMap::new();
+            for e in &ctx.entries {
+                if e.tax_year != tax_year {
+                    continue;
+                }
+                let totals = acc_totals.entry(e.account_id).or_default();
+                match e.source {
+                    Source::Employee => totals.0 += e.amount as i128,
+                    Source::Employer => totals.1 += e.amount as i128,
+                    Source::Rollover => totals.2 += e.amount as i128,
+                }
+            }
+
+            // Collect every `(person_id, subtype_id)` key that has either a limit or an account.
+            let mut keys: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for &(pid, sid, ty) in ctx.limits_by_key.keys() {
+                if ty == tax_year {
+                    keys.insert((pid, sid));
+                }
+            }
+            for acc in ctx.accounts.values() {
+                if let (Some(pid), Some(sid)) = (acc.primary_owner_id, acc.subtype_id) {
+                    keys.insert((pid, sid));
+                }
+            }
+
+            let mut rooms = Vec::with_capacity(keys.len());
+            for (person_id, subtype_id) in keys {
+                let person_name = ctx.people.get(&person_id).cloned().unwrap_or_default();
+                let (account_kind, subtype_code, subtype_label) = ctx
+                    .subtypes_by_id
+                    .get(&subtype_id)
+                    .map(|s| (s.account_kind.clone(), s.code.clone(), s.label.clone()))
+                    .unwrap_or_default();
+
+                let mut group_accounts: Vec<ContributionAccountSummary> = ctx
+                    .accounts
+                    .values()
+                    .filter(|a| {
+                        a.primary_owner_id == Some(person_id) && a.subtype_id == Some(subtype_id)
+                    })
+                    .map(|a| {
+                        let (emp, emr, rol) = acc_totals.get(&a.id).copied().unwrap_or((0, 0, 0));
+                        Ok(ContributionAccountSummary {
+                            account_id: a.id,
+                            account_name: a.name.clone(),
+                            ytd_employee_minor: checked_i64(emp)?,
+                            ytd_employer_minor: checked_i64(emr)?,
+                            ytd_rollover_minor: checked_i64(rol)?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, BookError>>()?;
+                group_accounts.sort_by(|a, b| {
+                    (&a.account_name, a.account_id).cmp(&(&b.account_name, b.account_id))
+                });
+
+                let emp_sum: i128 = group_accounts
+                    .iter()
+                    .map(|a| a.ytd_employee_minor as i128)
+                    .sum();
+                let emr_sum: i128 = group_accounts
+                    .iter()
+                    .map(|a| a.ytd_employer_minor as i128)
+                    .sum();
+                let rol_sum: i128 = group_accounts
+                    .iter()
+                    .map(|a| a.ytd_rollover_minor as i128)
+                    .sum();
+                let employee_used_minor = checked_i64(emp_sum)?;
+                let employer_total_minor = checked_i64(emr_sum)?;
+                let rollover_total_minor = checked_i64(rol_sum)?;
+
+                let limit_rec = ctx.limits_by_key.get(&(person_id, subtype_id, tax_year));
+                let (
+                    limit_id,
+                    limit_amount,
+                    limit_note,
+                    limit_seeded,
+                    remaining_room_minor,
+                    percent_used_bps,
+                    at_90_percent,
+                    at_100_percent,
+                    over_limit,
+                ) = if let Some(lim) = limit_rec {
+                    let rem = employee_room(
+                        lim.limit_amount,
+                        &ctx.posted_contributions,
+                        PersonId(person_id),
+                        SubtypeId(subtype_id),
+                        tax_year,
+                    );
+                    let (pct_bps, at_90, at_100, over) =
+                        room_thresholds(lim.limit_amount, employee_used_minor);
+                    (
+                        Some(lim.id),
+                        Some(lim.limit_amount),
+                        lim.note.clone(),
+                        lim.seeded,
+                        Some(rem),
+                        pct_bps,
+                        at_90,
+                        at_100,
+                        over,
+                    )
+                } else {
+                    (None, None, None, false, None, None, false, false, false)
+                };
+
+                rooms.push(ContributionRoomRow {
+                    person_id,
+                    person_name,
+                    subtype_id,
+                    account_kind,
+                    subtype_code,
+                    subtype_label,
+                    tax_year,
+                    limit_id,
+                    limit_amount,
+                    limit_note,
+                    limit_seeded,
+                    employee_used_minor,
+                    employer_total_minor,
+                    rollover_total_minor,
+                    remaining_room_minor,
+                    percent_used_bps,
+                    at_90_percent,
+                    at_100_percent,
+                    over_limit,
+                    accounts: group_accounts,
+                });
+            }
+            rooms.sort_by(|a, b| {
+                (
+                    &a.person_name,
+                    &a.account_kind,
+                    &a.subtype_label,
+                    a.person_id,
+                    a.subtype_id,
+                )
+                    .cmp(&(
+                        &b.person_name,
+                        &b.account_kind,
+                        &b.subtype_label,
+                        b.person_id,
+                        b.subtype_id,
+                    ))
+            });
+
+            let mut limits: Vec<ContributionLimitRow> = ctx
+                .limits_by_key
+                .values()
+                .filter(|l| l.tax_year == tax_year)
+                .map(|l| build_limit_row(l, &ctx))
+                .collect();
+            limits.sort_by(|a, b| {
+                (&a.person_name, &a.account_kind, &a.subtype_label, a.id).cmp(&(
+                    &b.person_name,
+                    &b.account_kind,
+                    &b.subtype_label,
+                    b.id,
+                ))
+            });
+
+            let mut entries: Vec<ContributionEntryRow> = ctx
+                .entries
+                .iter()
+                .filter(|e| e.tax_year == tax_year)
+                .map(|e| build_entry_row(e, &ctx))
+                .collect();
+            entries.sort_by(|a, b| {
+                b.contributed_on
+                    .cmp(&a.contributed_on)
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+
+            Ok(ContributionsOverview {
+                tax_year,
+                starter_notice_visible,
+                rooms,
+                limits,
+                entries,
+            })
+        }
+    }
+}
+
+#[cfg(feature = "engine")]
+pub(crate) use engine_contributions::{
+    compute_account_contribution_stats_in_txn, seed_starter_limits_for_person_in_txn,
+};

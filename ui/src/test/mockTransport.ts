@@ -4,6 +4,7 @@ import type {
   AccountSubtypeDto,
   AccountsViewDto,
   AddAccountSubtypeReq,
+  AddContributionEntryReq,
   AddQuoteReq,
   AddVehicleOdometerReq,
   BeneficiaryDto,
@@ -20,6 +21,11 @@ import type {
   CardsViewDto,
   CashAccountRowDto,
   CashAccountsViewDto,
+  ContributionAccountSummaryDto,
+  ContributionEntryDto,
+  ContributionLimitDto,
+  ContributionRoomDto,
+  ContributionsOverviewDto,
   CopyBudgetLineSourceReq,
   CopySecretDto,
   CreateAccountReq,
@@ -73,6 +79,7 @@ import type {
   SaveVehicleValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  SeedStarterLimitsDto,
   ServiceDto,
   SetAccountBeneficiariesReq,
   SetCardAuthorizedUsersReq,
@@ -94,12 +101,14 @@ import type {
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
+  UpdateContributionEntryReq,
   UpdateEmploymentReq,
   UpdateIncomeLineReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
   UpdateServiceReq,
   UpdateVehicleReq,
+  UpsertContributionLimitReq,
   UpsertCurrencyReq,
   VehicleOdometerDto,
   VehicleRowDto,
@@ -401,6 +410,153 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const employments: StoredEmployment[] = [];
   const incomeLines: StoredIncomeLine[] = [];
   const services: ServiceDto[] = [];
+
+  interface StoredContributionLimit {
+    id: number;
+    person_id: number;
+    subtype_id: number;
+    tax_year: number;
+    limit_amount_minor: string;
+    note: string | null;
+    seeded: boolean;
+    version: number;
+  }
+
+  interface StoredContributionEntry {
+    id: number;
+    account_id: number;
+    contributed_on: string;
+    tax_year: number;
+    amount_minor: string;
+    source: string;
+    notes: string | null;
+    version: number;
+  }
+
+  const contributionLimits: StoredContributionLimit[] = [];
+  const contributionEntries: StoredContributionEntry[] = [];
+  const starterNoticeVisibleByYear = new Map<number, boolean>();
+
+  function accountSubtypeRecord(acct: AccountRowDto): AccountSubtypeDto | undefined {
+    if (!acct.subtype) return undefined;
+    return subtypes.find((s) => s.account_kind === acct.kind && s.code === acct.subtype);
+  }
+
+  function computeSharedRoomStats(personId: number, subtypeId: number, taxYear: number) {
+    const limit = contributionLimits.find(
+      (l) => l.person_id === personId && l.subtype_id === subtypeId && l.tax_year === taxYear,
+    );
+    const matchingAccounts = accounts.filter((a) => {
+      if (a.kind !== "retirement" && a.kind !== "education") return false;
+      const st = accountSubtypeRecord(a);
+      return st?.id === subtypeId && a.owner_ids[0] === personId;
+    });
+    const acctIds = new Set(matchingAccounts.map((a) => a.id));
+    let empUsed = 0n;
+    let erTotal = 0n;
+    let roTotal = 0n;
+    const perAcct = new Map<number, { emp: bigint; er: bigint; ro: bigint }>();
+    for (const a of matchingAccounts) {
+      perAcct.set(a.id, { emp: 0n, er: 0n, ro: 0n });
+    }
+    for (const e of contributionEntries) {
+      if (e.tax_year !== taxYear || !acctIds.has(e.account_id)) continue;
+      const amt = BigInt(e.amount_minor);
+      const slot = perAcct.get(e.account_id);
+      if (e.source === "employee") {
+        empUsed += amt;
+        if (slot) slot.emp += amt;
+      } else if (e.source === "employer") {
+        erTotal += amt;
+        if (slot) slot.er += amt;
+      } else if (e.source === "rollover") {
+        roTotal += amt;
+        if (slot) slot.ro += amt;
+      }
+    }
+    const limitMinor = limit ? BigInt(limit.limit_amount_minor) : null;
+    const remainingMinor = limitMinor !== null ? limitMinor - empUsed : null;
+    const percentUsedBps =
+      limitMinor !== null && limitMinor > 0n
+        ? Number((empUsed * 10000n) / limitMinor)
+        : null;
+    const overLimit = remainingMinor !== null && remainingMinor < 0n;
+    const at100 = limitMinor !== null && limitMinor > 0n && empUsed >= limitMinor;
+    const at90 = percentUsedBps !== null && percentUsedBps >= 9000;
+    const accountSummaries: ContributionAccountSummaryDto[] = matchingAccounts.map((a) => {
+      const s = perAcct.get(a.id) ?? { emp: 0n, er: 0n, ro: 0n };
+      return {
+        account_id: a.id,
+        account_name: a.name,
+        ytd_employee_minor: s.emp.toString(),
+        ytd_employer_minor: s.er.toString(),
+        ytd_rollover_minor: s.ro.toString(),
+      };
+    });
+    return {
+      limit,
+      empUsed,
+      erTotal,
+      roTotal,
+      remainingMinor,
+      percentUsedBps,
+      overLimit,
+      at100,
+      at90,
+      accountSummaries,
+    };
+  }
+
+  function materializeLimit(l: StoredContributionLimit): ContributionLimitDto {
+    const person = people.find((p) => p.id === l.person_id);
+    const st = subtypes.find((s) => s.id === l.subtype_id);
+    return {
+      id: l.id,
+      person_id: l.person_id,
+      person_name: person?.preferred_name ?? `person-${l.person_id}`,
+      subtype_id: l.subtype_id,
+      account_kind: st?.account_kind ?? "retirement",
+      subtype_code: st?.code ?? "other",
+      subtype_label: st?.label ?? "Other",
+      tax_year: l.tax_year,
+      limit_amount_minor: l.limit_amount_minor,
+      note: l.note,
+      seeded: l.seeded,
+      version: l.version,
+    };
+  }
+
+  function materializeContributionEntry(e: StoredContributionEntry): ContributionEntryDto {
+    const acct = accounts.find((a) => a.id === e.account_id);
+    const st = acct ? accountSubtypeRecord(acct) : undefined;
+    const ownerId = acct?.owner_ids[0] ?? null;
+    const ownerName = acct?.owner_names[0] ?? null;
+    let overLimit = false;
+    let remStr: string | null = null;
+    if (ownerId != null && st) {
+      const stats = computeSharedRoomStats(ownerId, st.id, e.tax_year);
+      overLimit = stats.overLimit;
+      remStr = stats.remainingMinor !== null ? stats.remainingMinor.toString() : null;
+    }
+    return {
+      id: e.id,
+      account_id: e.account_id,
+      account_name: acct?.name ?? `account-${e.account_id}`,
+      account_kind: acct?.kind ?? "retirement",
+      subtype_id: st?.id ?? null,
+      subtype_label: st?.label ?? acct?.subtype ?? null,
+      primary_owner_id: ownerId,
+      primary_owner_name: ownerName,
+      contributed_on: e.contributed_on,
+      tax_year: e.tax_year,
+      amount_minor: e.amount_minor,
+      source: e.source,
+      notes: e.notes,
+      over_limit: overLimit,
+      shared_remaining_room_minor: remStr,
+      version: e.version,
+    };
+  }
 
   function divRoundHalfUp(num: bigint, den: bigint): bigint {
     if (den === 0n) return 0n;
@@ -1471,6 +1627,18 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
                 ? (people.find((p) => p.id === custId)?.preferred_name ?? null)
                 : null;
             const st = subtypes.find((s) => s.account_kind === a.kind && s.code === a.subtype);
+            const currentYear = Number(today.slice(0, 4)) || 2026;
+            const ytdEmp = contributionEntries
+              .filter(
+                (e) =>
+                  e.account_id === a.id &&
+                  e.tax_year === currentYear &&
+                  e.source === "employee",
+              )
+              .reduce((acc, e) => acc + BigInt(e.amount_minor), 0n);
+            const ownerId = a.owner_ids[0];
+            const sharedStats =
+              ownerId != null && st ? computeSharedRoomStats(ownerId, st.id, currentYear) : null;
             return {
               account: { ...a },
               subtype_id: st?.id ?? null,
@@ -1482,8 +1650,11 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
               custodian_name: custName,
               accepts_employer_contributions: Boolean(det?.accepts_employer_contributions),
               beneficiaries: (beneficiariesByAccount[a.id] ?? []).map((b) => ({ ...b })),
-              ytd_employee_contributions_minor: "0",
-              shared_owner_room_minor: null,
+              ytd_employee_contributions_minor: ytdEmp.toString(),
+              shared_owner_room_minor:
+                sharedStats?.remainingMinor != null
+                  ? sharedStats.remainingMinor.toString()
+                  : null,
             };
           });
           const { footer, snapshot } = computeFooterAndSnapshot(retAccounts);
@@ -2292,18 +2463,29 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
                   planned += BigInt(l.effective_monthly_minor);
                 }
               }
+              const st = accountSubtypeRecord(a);
+              const ownerId = a.owner_ids[0] ?? null;
+              const ytdEmp = contributionEntries
+                .filter(
+                  (e) =>
+                    e.account_id === a.id && e.tax_year === yr && e.source === "employee",
+                )
+                .reduce((acc, e) => acc + BigInt(e.amount_minor), 0n);
+              const stats =
+                ownerId != null && st ? computeSharedRoomStats(ownerId, st.id, yr) : null;
               return {
                 account_id: a.id,
                 account_name: a.name,
                 account_kind: a.kind,
                 subtype: a.subtype ?? null,
-                primary_owner_id: a.owner_ids[0] ?? null,
+                primary_owner_id: ownerId,
                 primary_owner_name: a.owner_names[0] ?? null,
                 planned_monthly_minor: planned.toString(),
-                ytd_employee_minor: null,
-                annual_limit_minor: null,
-                shared_remaining_room_minor: null,
-                over_limit: false,
+                ytd_employee_minor: ytdEmp.toString(),
+                annual_limit_minor: stats?.limit?.limit_amount_minor ?? null,
+                shared_remaining_room_minor:
+                  stats?.remainingMinor != null ? stats.remainingMinor.toString() : null,
+                over_limit: Boolean(stats?.overLimit),
               };
             });
 
@@ -2693,6 +2875,209 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const id = Number(args?.id);
           const idx = services.findIndex((s) => s.id === id);
           if (idx >= 0) services.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "get_contributions_overview": {
+          ensureUnlocked();
+          const yr = Number(args?.tax_year ?? 2026);
+          const pairSet = new Map<string, { personId: number; subtypeId: number }>();
+          for (const l of contributionLimits) {
+            if (l.tax_year === yr) {
+              pairSet.set(`${l.person_id}:${l.subtype_id}`, {
+                personId: l.person_id,
+                subtypeId: l.subtype_id,
+              });
+            }
+          }
+          for (const a of accounts) {
+            if (a.closed_on || (a.kind !== "retirement" && a.kind !== "education")) continue;
+            const st = accountSubtypeRecord(a);
+            const ownerId = a.owner_ids[0];
+            if (st && ownerId != null) {
+              pairSet.set(`${ownerId}:${st.id}`, { personId: ownerId, subtypeId: st.id });
+            }
+          }
+          const rooms: ContributionRoomDto[] = [];
+          for (const { personId, subtypeId } of pairSet.values()) {
+            const person = people.find((p) => p.id === personId);
+            const st = subtypes.find((s) => s.id === subtypeId);
+            if (!person || !st) continue;
+            const stats = computeSharedRoomStats(personId, subtypeId, yr);
+            rooms.push({
+              person_id: personId,
+              person_name: person.preferred_name,
+              subtype_id: subtypeId,
+              account_kind: st.account_kind,
+              subtype_code: st.code,
+              subtype_label: st.label,
+              tax_year: yr,
+              limit_id: stats.limit?.id ?? null,
+              limit_amount_minor: stats.limit?.limit_amount_minor ?? null,
+              limit_note: stats.limit?.note ?? null,
+              limit_seeded: Boolean(stats.limit?.seeded),
+              employee_used_minor: stats.empUsed.toString(),
+              employer_total_minor: stats.erTotal.toString(),
+              rollover_total_minor: stats.roTotal.toString(),
+              remaining_room_minor:
+                stats.remainingMinor != null ? stats.remainingMinor.toString() : null,
+              percent_used_bps: stats.percentUsedBps,
+              at_90_percent: stats.at90,
+              at_100_percent: stats.at100,
+              over_limit: stats.overLimit,
+              accounts: stats.accountSummaries,
+            });
+          }
+          return {
+            tax_year: yr,
+            starter_notice_visible: Boolean(starterNoticeVisibleByYear.get(yr)),
+            rooms,
+            limits: contributionLimits.filter((l) => l.tax_year === yr).map(materializeLimit),
+            entries: contributionEntries
+              .filter((e) => e.tax_year === yr)
+              .map(materializeContributionEntry),
+          } satisfies ContributionsOverviewDto as T;
+        }
+
+        case "seed_starter_contribution_limits": {
+          ensureUnlocked();
+          const yr = Number(args?.tax_year ?? 2026);
+          const starterByCode: Record<string, string> = {
+            traditional_ira: "700000",
+            roth_ira: "700000",
+            "401k": "2350000",
+          };
+          let inserted = 0;
+          for (const p of people.filter((x) => !x.archived && x.kind !== "entity")) {
+            for (const st of subtypes) {
+              const amt = starterByCode[st.code];
+              if (!amt) continue;
+              const exists = contributionLimits.some(
+                (l) => l.person_id === p.id && l.subtype_id === st.id && l.tax_year === yr,
+              );
+              if (exists) continue;
+              const nextId = contributionLimits.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+              contributionLimits.push({
+                id: nextId,
+                person_id: p.id,
+                subtype_id: st.id,
+                tax_year: yr,
+                limit_amount_minor: amt,
+                note: "Starter US reference limit",
+                seeded: true,
+                version: 1,
+              });
+              inserted += 1;
+            }
+          }
+          if (inserted > 0 && !starterNoticeVisibleByYear.has(yr)) {
+            starterNoticeVisibleByYear.set(yr, true);
+          }
+          return {
+            tax_year: yr,
+            inserted_count: inserted,
+          } satisfies SeedStarterLimitsDto as T;
+        }
+
+        case "acknowledge_contribution_starter_notice": {
+          ensureUnlocked();
+          const yr = Number(args?.tax_year ?? 2026);
+          starterNoticeVisibleByYear.set(yr, false);
+          return undefined as T;
+        }
+
+        case "upsert_contribution_limit": {
+          ensureUnlocked();
+          const req = args?.req as UpsertContributionLimitReq;
+          const person = people.find((p) => p.id === req.person_id);
+          if (!person || person.kind === "entity") {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const existing = contributionLimits.find(
+            (l) =>
+              l.person_id === req.person_id &&
+              l.subtype_id === req.subtype_id &&
+              l.tax_year === req.tax_year,
+          );
+          if (existing) {
+            existing.limit_amount_minor = req.limit_amount_minor;
+            existing.note = req.note ?? null;
+            existing.seeded = false;
+            existing.version += 1;
+            return materializeLimit(existing) as T;
+          }
+          const nextId = contributionLimits.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+          const created: StoredContributionLimit = {
+            id: nextId,
+            person_id: req.person_id,
+            subtype_id: req.subtype_id,
+            tax_year: req.tax_year,
+            limit_amount_minor: req.limit_amount_minor,
+            note: req.note ?? null,
+            seeded: false,
+            version: 1,
+          };
+          contributionLimits.push(created);
+          return materializeLimit(created) as T;
+        }
+
+        case "delete_contribution_limit": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = contributionLimits.findIndex((l) => l.id === id);
+          if (idx >= 0) contributionLimits.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "add_contribution_entry": {
+          ensureUnlocked();
+          const req = args?.req as AddContributionEntryReq;
+          const acct = accounts.find((a) => a.id === req.account_id);
+          if (!acct || (acct.kind !== "retirement" && acct.kind !== "education")) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          if (!["employee", "employer", "rollover"].includes(req.source)) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const nextId = contributionEntries.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+          const created: StoredContributionEntry = {
+            id: nextId,
+            account_id: req.account_id,
+            contributed_on: req.contributed_on,
+            tax_year: req.tax_year,
+            amount_minor: req.amount_minor,
+            source: req.source,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          contributionEntries.push(created);
+          return materializeContributionEntry(created) as T;
+        }
+
+        case "update_contribution_entry": {
+          ensureUnlocked();
+          const req = args?.req as UpdateContributionEntryReq;
+          const existing = contributionEntries.find((e) => e.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          const acct = accounts.find((a) => a.id === req.account_id);
+          if (!acct || (acct.kind !== "retirement" && acct.kind !== "education")) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          existing.account_id = req.account_id;
+          existing.contributed_on = req.contributed_on;
+          existing.tax_year = req.tax_year;
+          existing.amount_minor = req.amount_minor;
+          existing.source = req.source;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return materializeContributionEntry(existing) as T;
+        }
+
+        case "delete_contribution_entry": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = contributionEntries.findIndex((e) => e.id === id);
+          if (idx >= 0) contributionEntries.splice(idx, 1);
           return undefined as T;
         }
 

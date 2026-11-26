@@ -15,6 +15,9 @@ use caishen_desktop::commands_cards::{
     CardPriorProductInputDto, CardRewardRuleInputDto, SetCardAuthorizedUsersReq, SetCardExtrasReq,
     SetCardPriorProductsReq, SetCardRewardRulesReq, SetCashAccountExtrasReq,
 };
+use caishen_desktop::commands_contributions::{
+    AddContributionEntryReq, UpsertContributionLimitReq,
+};
 use caishen_desktop::commands_policies::{
     AddVehicleOdometerReq, CreatePolicyReq, CreateVehicleReq, PolicyCoverageInputDto,
     SavePolicyCashValueReq, SaveVehicleValueReq, SetPolicyCoveragesReq, SetVehicleWarrantiesReq,
@@ -1629,4 +1632,134 @@ fn desktop_budget_ipc_loop() {
         view.stated_annual_after_tax_income_minor.as_deref(),
         Some("9000000")
     );
+}
+
+#[test]
+fn desktop_contributions_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-contrib-book");
+    let today = Date::from_ymd(2026, 6, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-contrib-legal".to_string(),
+            preferred_name: "qa-verify-contrib".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let roth1 = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-roth-a".to_string(),
+            kind: "retirement".to_string(),
+            subtype: Some("roth_ira".to_string()),
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let roth2 = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-roth-b".to_string(),
+            kind: "retirement".to_string(),
+            subtype: Some("roth_ira".to_string()),
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let ov0 = svc.get_contributions_overview(2026).unwrap();
+    assert!(ov0.starter_notice_visible);
+    svc.acknowledge_contribution_starter_notice(2026).unwrap();
+
+    let roth_lim = ov0
+        .limits
+        .iter()
+        .find(|l| l.person_id == p.id && l.subtype_code == "roth_ira")
+        .unwrap();
+    svc.upsert_contribution_limit(UpsertContributionLimitReq {
+        person_id: p.id,
+        subtype_id: roth_lim.subtype_id,
+        tax_year: 2026,
+        limit_amount_minor: "700000".to_string(),
+        note: Some("qa-verify-cap".to_string()),
+    })
+    .unwrap();
+
+    svc.add_contribution_entry(AddContributionEntryReq {
+        account_id: roth1.id,
+        contributed_on: "2026-03-01".to_string(),
+        tax_year: 2026,
+        amount_minor: "400000".to_string(),
+        source: "employee".to_string(),
+        notes: None,
+    })
+    .unwrap();
+    let over = svc
+        .add_contribution_entry(AddContributionEntryReq {
+            account_id: roth2.id,
+            contributed_on: "2026-04-01".to_string(),
+            tax_year: 2026,
+            amount_minor: "400000".to_string(),
+            source: "employee".to_string(),
+            notes: None,
+        })
+        .unwrap();
+    assert!(over.over_limit);
+    assert_eq!(over.shared_remaining_room_minor.as_deref(), Some("-100000"));
+
+    // Retirement register & Budget fact panel reflect live shared negative room and per-account YTD.
+    let ret = svc.list_retirement_and_education(None).unwrap();
+    let ra = ret.rows.iter().find(|r| r.account.id == roth1.id).unwrap();
+    let rb = ret.rows.iter().find(|r| r.account.id == roth2.id).unwrap();
+    assert_eq!(ra.ytd_employee_contributions_minor, "400000");
+    assert_eq!(rb.ytd_employee_contributions_minor, "400000");
+    assert_eq!(ra.shared_owner_room_minor.as_deref(), Some("-100000"));
+    assert_eq!(rb.shared_owner_room_minor.as_deref(), Some("-100000"));
+
+    let bgt = svc.get_budget_view(2026, 6).unwrap();
+    let bf = bgt
+        .contribution_facts
+        .iter()
+        .find(|f| f.account_id == roth1.id)
+        .unwrap();
+    assert!(bf.over_limit);
+    assert_eq!(bf.shared_remaining_room_minor.as_deref(), Some("-100000"));
 }

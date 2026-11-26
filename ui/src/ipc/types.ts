@@ -1394,3 +1394,105 @@ export interface StatedAnnualIncomeDto {
   amount_minor?: MinorUnitsString | null;
   version: number;
 }
+
+export type ContributionSource = "employee" | "employer" | "rollover";
+
+export interface ContributionLimitDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  subtype_id: number;
+  account_kind: string;
+  subtype_code: string;
+  subtype_label: string;
+  tax_year: number;
+  limit_amount_minor: MinorUnitsString;
+  note?: string | null;
+  seeded: boolean;
+  version: number;
+}
+
+export interface UpsertContributionLimitReq {
+  person_id: number;
+  subtype_id: number;
+  tax_year: number;
+  limit_amount_minor: MinorUnitsString;
+  note?: string | null;
+}
+
+export interface ContributionEntryDto {
+  id: number;
+  account_id: number;
+  account_name: string;
+  account_kind: string;
+  subtype_id?: number | null;
+  subtype_label?: string | null;
+  primary_owner_id?: number | null;
+  primary_owner_name?: string | null;
+  contributed_on: string;
+  tax_year: number;
+  amount_minor: MinorUnitsString;
+  source: ContributionSource | string;
+  notes?: string | null;
+  over_limit: boolean;
+  shared_remaining_room_minor?: MinorUnitsString | null;
+  version: number;
+}
+
+export interface AddContributionEntryReq {
+  account_id: number;
+  contributed_on: string;
+  tax_year: number;
+  amount_minor: MinorUnitsString;
+  source: ContributionSource | string;
+  notes?: string | null;
+}
+
+export interface UpdateContributionEntryReq extends AddContributionEntryReq {
+  id: number;
+  expected_version: number;
+}
+
+export interface ContributionAccountSummaryDto {
+  account_id: number;
+  account_name: string;
+  ytd_employee_minor: MinorUnitsString;
+  ytd_employer_minor: MinorUnitsString;
+  ytd_rollover_minor: MinorUnitsString;
+}
+
+export interface ContributionRoomDto {
+  person_id: number;
+  person_name: string;
+  subtype_id: number;
+  account_kind: string;
+  subtype_code: string;
+  subtype_label: string;
+  tax_year: number;
+  limit_id?: number | null;
+  limit_amount_minor?: MinorUnitsString | null;
+  limit_note?: string | null;
+  limit_seeded: boolean;
+  employee_used_minor: MinorUnitsString;
+  employer_total_minor: MinorUnitsString;
+  rollover_total_minor: MinorUnitsString;
+  remaining_room_minor?: MinorUnitsString | null;
+  percent_used_bps?: number | null;
+  at_90_percent: boolean;
+  at_100_percent: boolean;
+  over_limit: boolean;
+  accounts: ContributionAccountSummaryDto[];
+}
+
+export interface ContributionsOverviewDto {
+  tax_year: number;
+  starter_notice_visible: boolean;
+  rooms: ContributionRoomDto[];
+  limits: ContributionLimitDto[];
+  entries: ContributionEntryDto[];
+}
+
+export interface SeedStarterLimitsDto {
+  tax_year: number;
+  inserted_count: number;
+}

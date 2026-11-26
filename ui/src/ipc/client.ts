@@ -4,6 +4,7 @@ import type {
   AccountSubtypeDto,
   AccountsViewDto,
   AddAccountSubtypeReq,
+  AddContributionEntryReq,
   AddQuoteReq,
   AddVehicleOdometerReq,
   BeneficiaryDto,
@@ -18,6 +19,9 @@ import type {
   CardsViewDto,
   CashAccountRowDto,
   CashAccountsViewDto,
+  ContributionEntryDto,
+  ContributionLimitDto,
+  ContributionsOverviewDto,
   CopyBudgetLineSourceReq,
   CopySecretDto,
   CreateAccountReq,
@@ -71,6 +75,7 @@ import type {
   SaveVehicleValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  SeedStarterLimitsDto,
   ServiceDto,
   SetAccountBeneficiariesReq,
   SetCardAuthorizedUsersReq,
@@ -92,12 +97,14 @@ import type {
   UndoResponseDto,
   UpdateBenefitsRecordReq,
   UpdateBudgetLineReq,
+  UpdateContributionEntryReq,
   UpdateEmploymentReq,
   UpdateIncomeLineReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
   UpdateServiceReq,
   UpdateVehicleReq,
+  UpsertContributionLimitReq,
   UpsertCurrencyReq,
   VehicleOdometerDto,
   VehicleRowDto,
@@ -244,6 +251,14 @@ export interface CaiShenClient {
   createService(req: CreateServiceReq): Promise<ServiceDto>;
   updateService(req: UpdateServiceReq): Promise<ServiceDto>;
   deleteService(id: number): Promise<void>;
+  getContributionsOverview(taxYear: number): Promise<ContributionsOverviewDto>;
+  seedStarterContributionLimits(taxYear: number): Promise<SeedStarterLimitsDto>;
+  acknowledgeContributionStarterNotice(taxYear: number): Promise<void>;
+  upsertContributionLimit(req: UpsertContributionLimitReq): Promise<ContributionLimitDto>;
+  deleteContributionLimit(id: number): Promise<void>;
+  addContributionEntry(req: AddContributionEntryReq): Promise<ContributionEntryDto>;
+  updateContributionEntry(req: UpdateContributionEntryReq): Promise<ContributionEntryDto>;
+  deleteContributionEntry(id: number): Promise<void>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -369,6 +384,20 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createService: (req) => call<ServiceDto>("create_service", { req }),
     updateService: (req) => call<ServiceDto>("update_service", { req }),
     deleteService: (id) => call<void>("delete_service", { id }),
+    getContributionsOverview: (taxYear) =>
+      call<ContributionsOverviewDto>("get_contributions_overview", { tax_year: taxYear }),
+    seedStarterContributionLimits: (taxYear) =>
+      call<SeedStarterLimitsDto>("seed_starter_contribution_limits", { tax_year: taxYear }),
+    acknowledgeContributionStarterNotice: (taxYear) =>
+      call<void>("acknowledge_contribution_starter_notice", { tax_year: taxYear }),
+    upsertContributionLimit: (req) =>
+      call<ContributionLimitDto>("upsert_contribution_limit", { req }),
+    deleteContributionLimit: (id) => call<void>("delete_contribution_limit", { id }),
+    addContributionEntry: (req) =>
+      call<ContributionEntryDto>("add_contribution_entry", { req }),
+    updateContributionEntry: (req) =>
+      call<ContributionEntryDto>("update_contribution_entry", { req }),
+    deleteContributionEntry: (id) => call<void>("delete_contribution_entry", { id }),
   };
 }
 

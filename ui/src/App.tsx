@@ -11,6 +11,7 @@ import type {
   BudgetViewDto,
   CardsViewDto,
   CashAccountsViewDto,
+  ContributionsOverviewDto,
   CurrencyDto,
   DeviceSettingsDto,
   InvestmentsViewDto,
@@ -37,6 +38,7 @@ import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
+import { ContributionsScreen } from "./components/ContributionsScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
@@ -134,6 +136,16 @@ function emptyBudgetView(year: number, month: number): BudgetViewDto {
   };
 }
 
+function emptyContributionsOverview(taxYear: number): ContributionsOverviewDto {
+  return {
+    tax_year: taxYear,
+    starter_notice_visible: false,
+    rooms: [],
+    limits: [],
+    entries: [],
+  };
+}
+
 type ActiveScreen =
   | "needs-review"
   | "register"
@@ -143,7 +155,8 @@ type ActiveScreen =
   | "loans-property"
   | "insurance-vehicles"
   | "cards-cash"
-  | "budget";
+  | "budget"
+  | "contributions";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -229,6 +242,14 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [budgetView, setBudgetView] = useState<BudgetViewDto>(() =>
     emptyBudgetView(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1),
   );
+  const [contributionTaxYear, setContributionTaxYear] = useState<number | null>(null);
+  const effectiveContributionYear = useMemo(
+    () => contributionTaxYear ?? parseYearMonth(bookStatus.today).year,
+    [contributionTaxYear, bookStatus.today],
+  );
+  const [contributionsOverview, setContributionsOverview] = useState<ContributionsOverviewDto>(() =>
+    emptyContributionsOverview(new Date().getUTCFullYear()),
+  );
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -303,6 +324,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     });
     setBudgetMonth(null);
     setBudgetView(emptyBudgetView(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1));
+    setContributionTaxYear(null);
+    setContributionsOverview(emptyContributionsOverview(new Date().getUTCFullYear()));
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -357,6 +380,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         cards,
         cashAccounts,
         budget,
+        contributions,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -376,6 +400,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listCards(),
         client.listCashAccounts(),
         client.getBudgetView(effectiveBudgetYm.year, effectiveBudgetYm.month),
+        client.getContributionsOverview(effectiveContributionYear),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -403,6 +428,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setCardsView(cards);
       setCashView(cashAccounts);
       setBudgetView(budget);
+      setContributionsOverview(contributions);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -418,6 +444,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     netWorthFilter,
     effectiveBudgetYm.year,
     effectiveBudgetYm.month,
+    effectiveContributionYear,
     formatError,
     handleLockedError,
     purgeBookMemory,
@@ -682,6 +709,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             <span>{t("nav-budget")}</span>
             <span className="nav-count-pill">{budgetView.lines.length}</span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "contributions" ? "page" : undefined}
+            onClick={() => setScreen("contributions")}
+          >
+            <span>{t("nav-contributions")}</span>
+            <span className="nav-count-pill">{contributionsOverview.entries.length}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -864,6 +901,21 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               policies={policies}
               today={today}
               lockEpoch={lockEpoch}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
+            />
+          ) : screen === "contributions" ? (
+            <ContributionsScreen
+              client={client}
+              overview={contributionsOverview}
+              taxYear={effectiveContributionYear}
+              onChangeTaxYear={setContributionTaxYear}
+              people={people}
+              accounts={accountsView.rows}
+              subtypes={subtypes}
+              today={today}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
               onDataUpdated={refreshBookData}

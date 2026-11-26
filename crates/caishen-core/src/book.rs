@@ -1277,6 +1277,14 @@ impl Book {
             .get("id")
             .and_then(Value::as_i64)
             .ok_or_else(|| BookError::Other("person.id missing".to_string()))?;
+        if req.kind != "entity" {
+            let today = self.today()?;
+            let _ = crate::contributions::seed_starter_limits_for_person_in_txn(
+                &mut tx,
+                id,
+                today.year(),
+            )?;
+        }
         tx.commit().map_err(map_kit_err)?;
 
         Ok(PersonRecord {

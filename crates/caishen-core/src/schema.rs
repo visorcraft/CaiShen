@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -184,6 +184,9 @@ pub const PAY_BASIS_KINDS: &[&str] = &["gross", "net"];
 /// Payroll deposit split kinds (`SPEC.md` section 13).
 pub const PAYROLL_SPLIT_KINDS: &[&str] = &["percent", "fixed", "remainder"];
 
+/// Contribution ledger entry sources (`SPEC.md` section 14).
+pub const CONTRIBUTION_SOURCES: &[&str] = &["employee", "employer", "rollover"];
+
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
@@ -191,6 +194,8 @@ pub const REGISTER_NAMES: &[&str] = &[
     "balance_observation",
     "benefits_record",
     "budget_line",
+    "contribution_entry",
+    "contribution_limit",
     "employment",
     "income_line",
     "institution",
@@ -536,6 +541,27 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "version",
         ],
         "budget_settings" => &["id", "stated_annual_after_tax_income", "version"],
+        "contribution_limit" => &[
+            "id",
+            "person_id",
+            "subtype_id",
+            "tax_year",
+            "limit_amount",
+            "note",
+            "seeded",
+            "version",
+        ],
+        "contribution_entry" => &[
+            "id",
+            "account_id",
+            "contributed_on",
+            "tax_year",
+            "amount",
+            "source",
+            "notes",
+            "version",
+        ],
+        "contribution_starter_notice" => &["tax_year", "acknowledged"],
         _ => &[],
     }
 }
@@ -574,8 +600,8 @@ mod engine_schema {
     use super::{
         ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES,
         BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES,
-        EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
-        PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS,
+        PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
         SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
         TAX_ID_KINDS,
     };
@@ -2273,6 +2299,101 @@ mod engine_schema {
         }
     }
 
+    fn contribution_limit_table() -> Table {
+        Table {
+            id: 49,
+            name: "contribution_limit".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "contribution_limit_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "subtype_id", ColumnType::Int64),
+                col(4, "tax_year", ColumnType::Int64),
+                col(5, "limit_amount", ColumnType::Int64),
+                nullable_col(6, "note", ColumnType::Text),
+                with_default(col(7, "seeded", ColumnType::Bool), Value::from(false)),
+                with_default(col(8, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_contrib_limit_person", "person_id", "person", "id"),
+                fk_restrict(
+                    "fk_contrib_limit_subtype",
+                    "subtype_id",
+                    "account_subtype",
+                    "id",
+                ),
+            ],
+            unique_constraints: vec![unique(
+                "uq_contribution_limit_key",
+                &["person_id", "subtype_id", "tax_year"],
+            )],
+            check_constraints: vec![
+                check(
+                    "contrib_limit_year_range",
+                    "tax_year >= 1900 AND tax_year <= 2200",
+                ),
+                check("contrib_limit_amount_nonneg", "limit_amount >= 0"),
+                check("contrib_limit_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn contribution_entry_table() -> Table {
+        Table {
+            id: 50,
+            name: "contribution_entry".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "contribution_entry_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "contributed_on", ColumnType::Date),
+                col(4, "tax_year", ColumnType::Int64),
+                col(5, "amount", ColumnType::Int64),
+                with_enum(col(6, "source", ColumnType::Text), CONTRIBUTION_SOURCES),
+                nullable_col(7, "notes", ColumnType::Text),
+                with_default(col(8, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_contrib_entry_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check(
+                    "contrib_entry_year_range",
+                    "tax_year >= 1900 AND tax_year <= 2200",
+                ),
+                check("contrib_entry_amount_pos", "amount > 0"),
+                check("contrib_entry_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn contribution_starter_notice_table() -> Table {
+        let mut tax_year = col(1, "tax_year", ColumnType::Int64);
+        tax_year.primary_key = true;
+        Table {
+            id: 51,
+            name: "contribution_starter_notice".to_string(),
+            columns: vec![
+                tax_year,
+                with_default(col(2, "acknowledged", ColumnType::Bool), Value::from(false)),
+            ],
+            primary_key: vec!["tax_year".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check(
+                "contrib_notice_year_range",
+                "tax_year >= 1900 AND tax_year <= 2200",
+            )],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -2324,6 +2445,9 @@ mod engine_schema {
             payroll_split_table(),
             income_line_table(),
             budget_settings_table(),
+            contribution_limit_table(),
+            contribution_entry_table(),
+            contribution_starter_notice_table(),
         ])
         .expect("valid book schema")
     }
@@ -2344,6 +2468,7 @@ mod engine_schema {
     /// - Version 6: Task 8 Commit 5 insurance and vehicles tables.
     /// - Version 7: Task 8 Commit 6 card extras and cash account extras tables.
     /// - Version 8: Task 8 Commit 7 budget, employment, income lines, and services tables.
+    /// - Version 9: Task 8 Commit 8 contributions and limits tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -2438,6 +2563,15 @@ mod engine_schema {
                     create_op("payroll_split"),
                     create_op("income_line"),
                     create_op("budget_settings"),
+                ],
+            },
+            Migration {
+                version: 9,
+                name: "contributions_and_limits".to_string(),
+                ops: vec![
+                    create_op("contribution_limit"),
+                    create_op("contribution_entry"),
+                    create_op("contribution_starter_notice"),
                 ],
             },
         ]

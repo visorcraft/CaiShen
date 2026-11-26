@@ -1544,9 +1544,13 @@ mod engine_budget {
     }
 
     fn build_contribution_facts(
+        tx: &Transaction<'_>,
+        year: i32,
         ctx: &BudgetContext,
         lines: &[BudgetLineRow],
     ) -> Result<Vec<BudgetContributionFactRow>, BookError> {
+        let contrib_stats =
+            crate::contributions::compute_account_contribution_stats_in_txn(tx, year)?;
         let mut planned_by_account: HashMap<i64, i128> = HashMap::new();
         for line in lines {
             if line.link_kind.as_deref() == Some("retirement_education") {
@@ -1572,6 +1576,7 @@ mod engine_budget {
                 primary_owner_id.and_then(|pid| ctx.people.get(&pid).cloned());
             let planned_monthly_minor =
                 checked_i64(planned_by_account.get(&acc_id).copied().unwrap_or(0))?;
+            let stats = contrib_stats.get(&acc_id);
             facts.push(BudgetContributionFactRow {
                 account_id: acc_id,
                 account_name: acc.name.clone(),
@@ -1580,10 +1585,10 @@ mod engine_budget {
                 primary_owner_id,
                 primary_owner_name,
                 planned_monthly_minor,
-                ytd_employee_minor: None,
-                annual_limit_minor: None,
-                shared_remaining_room_minor: None,
-                over_limit: false,
+                ytd_employee_minor: stats.map(|s| s.account_ytd_employee_minor),
+                annual_limit_minor: stats.and_then(|s| s.annual_limit_minor),
+                shared_remaining_room_minor: stats.and_then(|s| s.shared_remaining_room_minor),
+                over_limit: stats.is_some_and(|s| s.over_limit),
             });
         }
         Ok(facts)
@@ -1753,7 +1758,7 @@ mod engine_budget {
             services.sort_by(|a, b| (&a.name, &a.provider_name, a.id).cmp(&(&b.name, &b.provider_name, b.id)));
 
             let housing_facts = build_housing_facts(&ctx)?;
-            let contribution_facts = build_contribution_facts(&ctx, &lines)?;
+            let contribution_facts = build_contribution_facts(&tx, year, &ctx, &lines)?;
             let links = build_links_panel(&ctx, &lines, &employments, &services);
 
             let income_monthly_minor = checked_i64(income_sum)?;

@@ -920,6 +920,12 @@ mod engine_accounts {
                 });
             }
 
+            let today = self.today()?;
+            let contrib_stats = crate::contributions::compute_account_contribution_stats_in_txn(
+                &tx,
+                today.year(),
+            )?;
+
             let mut out = Vec::with_capacity(accounts.len());
             for account in accounts {
                 let subtype_meta = account
@@ -932,6 +938,7 @@ mod engine_accounts {
                 let beneficiaries = beneficiaries_by_acc
                     .remove(&account.id)
                     .unwrap_or_default();
+                let stats = contrib_stats.get(&account.id);
                 out.push(RetirementEducationRow {
                     subtype_id: subtype_meta.map(|(id, _)| *id),
                     subtype_label: subtype_meta.map(|(_, label)| label.clone()),
@@ -940,8 +947,9 @@ mod engine_accounts {
                     custodian_name,
                     accepts_employer_contributions,
                     beneficiaries,
-                    ytd_employee_contributions_minor: 0,
-                    shared_owner_room_minor: None,
+                    ytd_employee_contributions_minor: stats
+                        .map_or(0, |s| s.account_ytd_employee_minor),
+                    shared_owner_room_minor: stats.and_then(|s| s.shared_remaining_room_minor),
                     account,
                 });
             }
