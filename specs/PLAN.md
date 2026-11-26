@@ -366,7 +366,7 @@ The test also asserts the directory contains no file whose bytes include the pas
 Run: `cargo test -p caishen-core --test book -- --exact create_open_round_trip_fails_closed`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** <!-- Linux verified; macOS and Windows pending before Task 6 -->
+- [x] **Step 3: Implement**
 
 `create` calls `passphrase_accepted` and requires `acknowledged_loss`. It then calls `mongreldb_kit::Database::create_encrypted(path, schema, passphrase)`. That constructor requires the schema and creates its tables. `open` calls `Database::open_encrypted` and reads the stored schema. Wrong, empty, and missing passphrases return the engine error. The handle stays open until `close` or lock. This task does not build a UI. The `book` integration test sets `required-features = ["engine"]`, so the command above enables the feature. The library still compiles with the feature off.
 
