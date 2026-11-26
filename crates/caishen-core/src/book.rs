@@ -9,6 +9,7 @@ use crate::money::{split_joint, MoneyError};
 use crate::passphrase::passphrase_accepted;
 use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
 pub use crate::schema::{proof_schema, KitSchema};
+use crate::search::search_in_txn;
 use crate::snapshot::{
     convert_to_reporting, is_debt_kind, latest_balance_as_of, load_currency_scales,
     load_observations, load_quotes, load_snapshot_in_txn, parse_row_date, replace_snapshot_in_txn,
@@ -200,6 +201,8 @@ pub fn apply_balance_edit_in_txn(
                     previous_last_checked,
                     inserted_observation_id: None,
                     edit_as_of: None,
+                    previous_notes: None,
+                    previous_secret_note: None,
                 }),
                 should_replace_today_snapshot: false,
                 edit_as_of: None,
@@ -243,6 +246,8 @@ pub fn apply_balance_edit_in_txn(
                     previous_last_checked,
                     inserted_observation_id: Some(obs_id),
                     edit_as_of: Some(as_of),
+                    previous_notes: None,
+                    previous_secret_note: None,
                 }),
                 should_replace_today_snapshot: changes_current_as_of_today,
                 edit_as_of: Some(as_of),
@@ -742,6 +747,18 @@ impl Book {
             edit.previous_last_checked
                 .map_or(Value::Null, |d| Value::from(d.to_string())),
         );
+        if let Some(prev_notes) = edit.previous_notes {
+            patch.insert(
+                "notes".to_string(),
+                prev_notes.map_or(Value::Null, Value::from),
+            );
+        }
+        if let Some(prev_secret_note) = edit.previous_secret_note {
+            patch.insert(
+                "secret_note".to_string(),
+                prev_secret_note.map_or(Value::Null, Value::from),
+            );
+        }
         let updated_acc = tx
             .update("account", &Value::from(edit.account_id), patch)
             .map_err(map_kit_err)?;
@@ -813,6 +830,7 @@ impl Book {
     /// Computes register footer totals for `filter`.
     pub fn footer(&self, filter: RegisterFilter) -> Result<Footer, BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        filter.validate("account")?;
         let today = self.today()?;
         let as_of = filter.as_of.unwrap_or(today);
         let tx = db.begin().map_err(map_kit_err)?;
@@ -1005,100 +1023,215 @@ impl Book {
         Ok(rows)
     }
 
-    /// Searches non-secret text fields (preferred names, institutions, account names, ordinary
-    /// notes, and `last4`). Secret columns and `secret_note` are never read or matched.
+    /// Searches non-secret text fields (names, institution names, ordinary notes, and `last4`).
+    /// Secret columns and `secret_note` are never read or matched.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
-            return Ok(Vec::new());
-        }
-
         let tx = db.begin().map_err(map_kit_err)?;
-        let mut hits = Vec::new();
-
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-            if let Some(name) = row.values.get("preferred_name").and_then(Value::as_str) {
-                if name.to_lowercase().contains(&needle) {
-                    hits.push(SearchHit {
-                        table: "person".to_string(),
-                        record_id: id,
-                        field: "preferred_name".to_string(),
-                        label: name.to_string(),
-                    });
-                }
-            }
-        }
-
-        for row in tx.all_rows("institution").map_err(map_kit_err)? {
-            let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-            if let Some(name) = row.values.get("name").and_then(Value::as_str) {
-                if name.to_lowercase().contains(&needle) {
-                    hits.push(SearchHit {
-                        table: "institution".to_string(),
-                        record_id: id,
-                        field: "name".to_string(),
-                        label: name.to_string(),
-                    });
-                }
-            }
-        }
-
-        for row in tx.all_rows("account").map_err(map_kit_err)? {
-            let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-            let label = row
-                .values
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            for field in ["name", "notes", "last4"] {
-                if let Some(val) = row.values.get(field).and_then(Value::as_str) {
-                    if val.to_lowercase().contains(&needle) {
-                        hits.push(SearchHit {
-                            table: "account".to_string(),
-                            record_id: id,
-                            field: field.to_string(),
-                            label: label.clone(),
-                        });
-                    }
-                }
-            }
-        }
-
-        for row in tx.all_rows("login").map_err(map_kit_err)? {
-            let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-            let label = row
-                .values
-                .get("username")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            if let Some(val) = row.values.get("last4").and_then(Value::as_str) {
-                if val.to_lowercase().contains(&needle) {
-                    hits.push(SearchHit {
-                        table: "login".to_string(),
-                        record_id: id,
-                        field: "last4".to_string(),
-                        label,
-                    });
-                }
-            }
-        }
-
-        Ok(hits)
+        search_in_txn(&tx, query)
     }
 
-    /// Locks the book by closing and dropping the underlying database handle so no query can run
-    /// until reopened.
-    pub fn lock(&mut self) -> Result<(), BookError> {
-        let Some(db) = self.db.take() else {
+    /// Reads an account's `(notes, secret_note)` pair.
+    pub fn account_notes(
+        &self,
+        account_id: i64,
+    ) -> Result<(Option<String>, Option<String>), BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+        let notes = row
+            .values
+            .get("notes")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let secret_note = row
+            .values
+            .get("secret_note")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        Ok((notes, secret_note))
+    }
+
+    /// Moves `account.secret_note` into ordinary `account.notes`, clears `secret_note`, and bumps
+    /// `version` so the moved text becomes findable by search (`SPEC.md` section 17).
+    pub fn move_secret_note_to_notes(
+        &mut self,
+        account_id: i64,
+        session: Option<&Session>,
+    ) -> Result<(), BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+
+        let prev_secret = row
+            .values
+            .get("secret_note")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let Some(secret_text) = prev_secret.clone() else {
             return Ok(());
         };
-        let result = db.close().map_err(map_kit_err);
-        drop(db);
-        result
+        let prev_notes = row
+            .values
+            .get("notes")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let prev_version = row
+            .values
+            .get("version")
+            .and_then(Value::as_i64)
+            .unwrap_or(1);
+        let prev_last_checked = parse_row_date(&row, "last_checked")?;
+        let next_version = prev_version
+            .checked_add(1)
+            .ok_or(BookError::Money(MoneyError::Overflow))?;
+
+        let combined_notes = match prev_notes.as_deref() {
+            Some(existing) if !existing.is_empty() => format!("{existing}\n{secret_text}"),
+            _ => secret_text,
+        };
+
+        let mut patch = Map::new();
+        patch.insert("notes".to_string(), Value::from(combined_notes));
+        patch.insert("secret_note".to_string(), Value::Null);
+        patch.insert("version".to_string(), Value::from(next_version));
+        tx.update("account", &Value::from(account_id), patch)
+            .map_err(map_kit_err)?;
+        tx.commit().map_err(map_kit_err)?;
+
+        if let Some(s) = session {
+            s.note_edit(SessionEdit {
+                account_id,
+                previous_version: prev_version,
+                written_version: next_version,
+                previous_last_checked: prev_last_checked,
+                inserted_observation_id: None,
+                edit_as_of: None,
+                previous_notes: Some(prev_notes),
+                previous_secret_note: Some(prev_secret),
+            });
+        }
+        Ok(())
+    }
+
+    /// Deletes `account.secret_note` and bumps `version`.
+    pub fn delete_secret_note(
+        &mut self,
+        account_id: i64,
+        session: Option<&Session>,
+    ) -> Result<(), BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+
+        let prev_secret = row
+            .values
+            .get("secret_note")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let prev_version = row
+            .values
+            .get("version")
+            .and_then(Value::as_i64)
+            .unwrap_or(1);
+        let prev_last_checked = parse_row_date(&row, "last_checked")?;
+        let next_version = prev_version
+            .checked_add(1)
+            .ok_or(BookError::Money(MoneyError::Overflow))?;
+
+        let mut patch = Map::new();
+        patch.insert("secret_note".to_string(), Value::Null);
+        patch.insert("version".to_string(), Value::from(next_version));
+        tx.update("account", &Value::from(account_id), patch)
+            .map_err(map_kit_err)?;
+        tx.commit().map_err(map_kit_err)?;
+
+        if let Some(s) = session {
+            s.note_edit(SessionEdit {
+                account_id,
+                previous_version: prev_version,
+                written_version: next_version,
+                previous_last_checked: prev_last_checked,
+                inserted_observation_id: None,
+                edit_as_of: None,
+                previous_notes: None,
+                previous_secret_note: Some(prev_secret),
+            });
+        }
+        Ok(())
+    }
+
+    /// Updates or clears ordinary `account.notes` and bumps `version`.
+    pub fn update_account_notes(
+        &mut self,
+        account_id: i64,
+        notes: Option<&str>,
+        session: Option<&Session>,
+    ) -> Result<(), BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+
+        let prev_notes = row
+            .values
+            .get("notes")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let prev_version = row
+            .values
+            .get("version")
+            .and_then(Value::as_i64)
+            .unwrap_or(1);
+        let prev_last_checked = parse_row_date(&row, "last_checked")?;
+        let next_version = prev_version
+            .checked_add(1)
+            .ok_or(BookError::Money(MoneyError::Overflow))?;
+
+        let mut patch = Map::new();
+        patch.insert(
+            "notes".to_string(),
+            notes.map_or(Value::Null, Value::from),
+        );
+        patch.insert("version".to_string(), Value::from(next_version));
+        tx.update("account", &Value::from(account_id), patch)
+            .map_err(map_kit_err)?;
+        tx.commit().map_err(map_kit_err)?;
+
+        if let Some(s) = session {
+            s.note_edit(SessionEdit {
+                account_id,
+                previous_version: prev_version,
+                written_version: next_version,
+                previous_last_checked: prev_last_checked,
+                inserted_observation_id: None,
+                edit_as_of: None,
+                previous_notes: Some(prev_notes),
+                previous_secret_note: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// Locks the book by closing (best-effort) and dropping the underlying Kit database handle so
+    /// directory locks release immediately and no query can run until reopened.
+    pub fn lock(&mut self) {
+        if let Some(db) = self.db.take() {
+            let _ = db.close();
+            drop(db);
+        }
+        self.fail_after_observation_insert = false;
     }
 
     /// Flushes all tables and rotates the WAL to a clean segment so a directory copy is stable.
@@ -1110,7 +1243,12 @@ impl Book {
     /// Flushes and closes the underlying database, dropping the handle so directory locks release
     /// immediately.
     pub fn close(mut self) -> Result<(), BookError> {
-        self.lock()
+        let Some(db) = self.db.take() else {
+            return Ok(());
+        };
+        let result = db.close().map_err(map_kit_err);
+        drop(db);
+        result
     }
 
     /// Returns the civil time zone identifier configured for this book session.

@@ -13,6 +13,7 @@ pub mod contributions;
 pub mod money;
 pub mod passphrase;
 pub mod schema;
+pub mod search;
 pub mod snapshot;
 pub mod staleness;
 pub mod tax;
@@ -34,6 +35,9 @@ pub use schema::{
     OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE, REGISTER_NAMES, SCHEMA_VERSION,
     SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
 };
+#[cfg(feature = "engine")]
+pub use search::search_in_txn;
+pub use search::SearchHit;
 #[cfg(feature = "engine")]
 pub use snapshot::{
     load_snapshot_in_txn, replace_snapshot_in_txn, save_imported_snapshot_in_txn,
@@ -90,7 +94,7 @@ pub enum SaveOutcome {
     Conflict { current_version: i64 },
 }
 
-/// Filter options for register footers and views.
+/// Filter and sort options for register footers and views.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterFilter {
     pub person_id: Option<i64>,
@@ -99,6 +103,49 @@ pub struct RegisterFilter {
     pub kinds: Option<Vec<String>>,
     pub bucket: Option<Bucket>,
     pub as_of: Option<Date>,
+    pub filter_field: Option<String>,
+    pub sort_by: Option<String>,
+}
+
+impl RegisterFilter {
+    /// Returns the non-secret filterable/sortable column names for `register`.
+    ///
+    /// Sourced from [`schema::filterable_columns`], omitting every `encrypted` column and
+    /// `secret_note`.
+    pub fn field_names(register: &str) -> &'static [&'static str] {
+        filterable_columns(register)
+    }
+
+    /// Returns `(register, field_names)` pairs for every product register.
+    pub fn all_field_names() -> Vec<(&'static str, &'static [&'static str])> {
+        REGISTER_NAMES
+            .iter()
+            .copied()
+            .map(|reg| (reg, filterable_columns(reg)))
+            .collect()
+    }
+
+    /// Validates that `field` is an allowed non-secret filter/sort column on `register`.
+    pub fn validate_field(register: &str, field: &str) -> Result<(), BookError> {
+        if is_secret_column(register, field) {
+            return Err(BookError::SecretFieldNotFilterable);
+        }
+        if !Self::field_names(register).contains(&field) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        Ok(())
+    }
+
+    /// Validates any `filter_field` and `sort_by` fields configured on this filter.
+    pub fn validate(&self, register: &str) -> Result<(), BookError> {
+        if let Some(ref field) = self.filter_field {
+            Self::validate_field(register, field)?;
+        }
+        if let Some(ref field) = self.sort_by {
+            Self::validate_field(register, field)?;
+        }
+        Ok(())
+    }
 }
 
 /// Totals footer for a register view (`SPEC.md` sections 6 and 8).
@@ -153,16 +200,7 @@ impl AccountRow {
     }
 }
 
-/// Non-secret match returned by [`Book::search`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchHit {
-    pub table: String,
-    pub record_id: i64,
-    pub field: String,
-    pub label: String,
-}
-
-/// One reversible balance edit recorded by a [`Session`].
+/// One reversible edit recorded by a [`Session`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionEdit {
     pub account_id: i64,
@@ -171,6 +209,10 @@ pub struct SessionEdit {
     pub previous_last_checked: Option<Date>,
     pub inserted_observation_id: Option<i64>,
     pub edit_as_of: Option<Date>,
+    #[serde(default)]
+    pub previous_notes: Option<Option<String>>,
+    #[serde(default)]
+    pub previous_secret_note: Option<Option<String>>,
 }
 
 /// Per-session bounded undo history (keeps up to [`MAX_UNDO_HISTORY`] edits).
@@ -241,6 +283,7 @@ pub enum BookError {
     BookBusy,
     Conflict,
     PersonInUse,
+    SecretFieldNotFilterable,
     InvalidConstraint(ConstraintKind),
     Migration(String),
     Money(MoneyError),
@@ -259,6 +302,9 @@ impl fmt::Display for BookError {
             BookError::BookBusy => write!(f, "book is already open by another session"),
             BookError::Conflict => write!(f, "concurrent update conflict"),
             BookError::PersonInUse => write!(f, "person is referenced by existing records"),
+            BookError::SecretFieldNotFilterable => {
+                write!(f, "secret column cannot be filtered or sorted")
+            }
             BookError::InvalidConstraint(kind) => write!(f, "constraint violation: {kind:?}"),
             BookError::Migration(detail) => write!(f, "migration error: {detail}"),
             BookError::Money(err) => write!(f, "{err}"),

@@ -1041,7 +1041,7 @@ fn snapshot_include_entities_follows_business_flag() {
 fn locked_book_rejects_footer_needs_review_and_search() {
     let today = Date::from_ymd(2026, 3, 15);
     let (_dir, mut book) = open_migrated_book(today);
-    book.lock().unwrap();
+    book.lock();
     assert_eq!(book.footer(RegisterFilter::default()).err(), Some(BookError::Locked));
     assert_eq!(book.needs_review(today).err(), Some(BookError::Locked));
     assert_eq!(book.search("qa-verify").err(), Some(BookError::Locked));

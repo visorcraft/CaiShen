@@ -521,27 +521,27 @@ git commit -m "feat: save a balance and today's snapshot together"
 - Consumes: `Book`
 - Produces: `Book::lock(&mut self)`, `Book::search` returning `Result<Vec<SearchHit>, BookError>`, `Session::note_edit`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - After `lock`, `search`, `footer`, and `needs_review` each return `BookError::Locked` and the handle is closed.
 - Search finds a preferred name, an institution name, an ordinary note, and a `last4`. It does not find a password, a tax id, or a secret note.
 - A secret note moved into ordinary notes becomes findable. Deleting it removes it.
 - Secret columns are absent from `RegisterFilter` field names.
 
-- [ ] **Step 2: Run and confirm failure**
+- [x] **Step 2: Run and confirm failure**
 
 Run: `cargo test -p caishen-core --test lock_search`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `lock` drops the Kit handle. The UI task later masks the window. Search reads only the four allowed sources. Filter metadata comes from a list in `schema` that omits every `encrypted` column and `secret_note`.
 
-- [ ] **Step 4: Run**
+- [x] **Step 4: Run**
 
 Run: `cargo test -p caishen-core --test lock_search`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/caishen-core
