@@ -9,6 +9,8 @@ export interface RowDetailDrawerProps {
   client: CaiShenClient;
   row: AccountRowDto | null;
   lockEpoch: number;
+  attachmentCount?: number;
+  onOpenAttachments?: (row: AccountRowDto) => void;
   onClose: () => void;
   onLockedError: () => void;
 }
@@ -17,6 +19,8 @@ export function RowDetailDrawer({
   client,
   row,
   lockEpoch,
+  attachmentCount = 0,
+  onOpenAttachments,
   onClose,
   onLockedError,
 }: RowDetailDrawerProps) {
@@ -127,6 +131,19 @@ export function RowDetailDrawer({
           {row.is_joint && <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>}
           {row.business && <span className="tag-badge">{t("badge-business")}</span>}
           {row.closed_on && <span className="tag-badge">{t("badge-closed")}</span>}
+          {onOpenAttachments && (
+            <button
+              type="button"
+              className="btn-sm"
+              style={{ marginLeft: "auto" }}
+              data-testid="detail-open-attachments-btn"
+              onClick={() => onOpenAttachments(row)}
+            >
+              {attachmentCount > 0
+                ? t("att-open-button-count", { count: attachmentCount })
+                : t("att-open-button")}
+            </button>
+          )}
         </div>
 
         <div className="secret-box">

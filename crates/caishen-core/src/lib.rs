@@ -12,6 +12,7 @@ pub mod agenda;
 pub mod book;
 pub mod budget;
 pub mod contributions;
+pub mod custom;
 pub mod identity;
 pub mod loyalty;
 pub mod money;
@@ -55,6 +56,12 @@ pub use contributions::{
     NewContributionEntry, PersonId, Source, SubtypeId, UpdateContributionEntry,
     UpsertContributionLimit,
 };
+pub use custom::{
+    decode_base64, encode_base64, validate_custom_column_type, validate_custom_column_value,
+    validate_register_name, AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow,
+    CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
+    UpdateCustomColumnDef,
+};
 pub use identity::{
     CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument, UpdateCreditScore,
     UpdateIdentityDocument,
@@ -88,7 +95,8 @@ pub use schema::{
     filterable_columns, is_secret_column, ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES,
     BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_CATEGORIES,
     BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS,
-    CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES,
+    CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS,
+    LOAN_SUBTYPES,
     LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES,
     PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS,
     REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_CREDIT_BUREAUS,

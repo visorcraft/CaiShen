@@ -1899,3 +1899,68 @@ export interface NotificationSyncDto {
   dispatched_count: number;
   dispatched_keys: string[];
 }
+
+export type CustomColumnType = "text" | "money" | "date" | "url" | "boolean";
+
+export interface CustomColumnDefDto {
+  id: number;
+  register: string;
+  name: string;
+  col_type: CustomColumnType | string;
+  sort_order: number;
+  version: number;
+}
+
+export interface CreateCustomColumnDefReq {
+  register: string;
+  name: string;
+  col_type: CustomColumnType | string;
+  sort_order?: number;
+}
+
+export interface UpdateCustomColumnDefReq {
+  id: number;
+  expected_version: number;
+  name: string;
+  sort_order?: number;
+}
+
+export interface CustomColumnValueDto {
+  id: number;
+  column_def_id: number;
+  record_id: number;
+  value_text?: string | null;
+  version: number;
+}
+
+export interface SetCustomColumnValueReq {
+  column_def_id: number;
+  record_id: number;
+  value_text?: string | null;
+}
+
+export interface AttachmentMetaDto {
+  id: number;
+  record_table: string;
+  record_id: number;
+  filename: string;
+  mime_type: string;
+  byte_len: number;
+  created_at: number;
+  notes?: string | null;
+  version: number;
+}
+
+export interface AddAttachmentReq {
+  record_table: string;
+  record_id: number;
+  filename: string;
+  mime_type: string;
+  bytes_base64: string;
+  notes?: string | null;
+}
+
+export interface AttachmentPayloadDto {
+  meta: AttachmentMetaDto;
+  bytes_base64: string;
+}

@@ -1,0 +1,671 @@
+use serde::{Deserialize, Serialize};
+
+use crate::schema::{CUSTOM_COLUMN_TYPES, REGISTER_NAMES};
+use crate::time::Date;
+use crate::{BookError, ConstraintKind};
+
+/// Input for defining a new custom column on a register (`SPEC.md` section 6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewCustomColumnDef {
+    pub register: String,
+    pub name: String,
+    pub col_type: String,
+    pub sort_order: i64,
+}
+
+/// Input for renaming or reordering a custom column definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCustomColumnDef {
+    pub id: i64,
+    pub expected_version: i64,
+    pub name: String,
+    pub sort_order: i64,
+}
+
+/// Stored custom column definition row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColumnDefRow {
+    pub id: i64,
+    pub register: String,
+    pub name: String,
+    pub col_type: String,
+    pub sort_order: i64,
+    pub version: i64,
+}
+
+/// Input for setting or clearing one custom column cell (`value_text: None` clears the cell).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetCustomColumnValue {
+    pub column_def_id: i64,
+    pub record_id: i64,
+    pub value_text: Option<String>,
+}
+
+/// Stored custom column cell value row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColumnValueRow {
+    pub id: i64,
+    pub column_def_id: i64,
+    pub record_id: i64,
+    pub value_text: Option<String>,
+    pub version: i64,
+}
+
+/// Input for storing a binary attachment on any register record (`SPEC.md` sections 5 & 19).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAttachment {
+    pub record_table: String,
+    pub record_id: i64,
+    pub filename: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+    pub notes: Option<String>,
+}
+
+/// Non-blob metadata for an attachment. Listing metadata NEVER reads `attachment_blob`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentMetaRow {
+    pub id: i64,
+    pub record_table: String,
+    pub record_id: i64,
+    pub filename: String,
+    pub mime_type: String,
+    pub byte_len: i64,
+    pub created_at: i64,
+    pub notes: Option<String>,
+    pub version: i64,
+}
+
+/// Full attachment payload returned only by explicit single-item reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentPayload {
+    pub meta: AttachmentMetaRow,
+    pub bytes: Vec<u8>,
+}
+
+/// Validates and canonicalizes a custom column value according to its declared `col_type`.
+///
+/// - `text`: trimmed non-empty text
+/// - `money`: exact `i64` integer minor units (no floats)
+/// - `date`: civil ISO date (`YYYY-MM-DD`)
+/// - `url`: `http://` or `https://` URL with non-empty host and no whitespace
+/// - `boolean`: `"true"` or `"false"`
+pub fn validate_custom_column_value(col_type: &str, raw: &str) -> Result<String, BookError> {
+    let trimmed = raw.trim();
+    match col_type {
+        "text" => Ok(trimmed.to_string()),
+        "money" => {
+            let parsed: i64 = trimmed
+                .parse()
+                .map_err(|_| BookError::InvalidConstraint(ConstraintKind::Validation))?;
+            Ok(parsed.to_string())
+        }
+        "date" => {
+            let parsed = Date::parse_iso(trimmed)
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
+            Ok(parsed.to_string())
+        }
+        "url" => {
+            let rest = trimmed
+                .strip_prefix("https://")
+                .or_else(|| trimmed.strip_prefix("http://"))
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
+            let host = rest.split('/').next().unwrap_or("");
+            if host.is_empty() || trimmed.chars().any(char::is_whitespace) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            Ok(trimmed.to_string())
+        }
+        "boolean" => match trimmed {
+            "true" | "false" => Ok(trimmed.to_string()),
+            _ => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+        },
+        _ => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+    }
+}
+
+/// Validates that `register` is a known product register name.
+pub fn validate_register_name(register: &str) -> Result<String, BookError> {
+    let trimmed = register.trim();
+    if REGISTER_NAMES.contains(&trimmed) {
+        Ok(trimmed.to_string())
+    } else {
+        Err(BookError::InvalidConstraint(ConstraintKind::Validation))
+    }
+}
+
+/// Validates that `col_type` is one of [`CUSTOM_COLUMN_TYPES`].
+pub fn validate_custom_column_type(col_type: &str) -> Result<String, BookError> {
+    let trimmed = col_type.trim();
+    if CUSTOM_COLUMN_TYPES.contains(&trimmed) {
+        Ok(trimmed.to_string())
+    } else {
+        Err(BookError::InvalidConstraint(ConstraintKind::Validation))
+    }
+}
+
+const B64_TABLE: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Standard RFC 4648 base64 encoder with `=` padding (dependency-free).
+pub fn encode_base64(input: &[u8]) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(B64_TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(B64_TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(B64_TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Standard RFC 4648 base64 decoder (ignores ASCII whitespace, validates length and padding).
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, BookError> {
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !cleaned.len().is_multiple_of(4) {
+        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+    }
+
+    let decode_val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for (idx, chunk) in cleaned.as_chunks::<4>().0.iter().enumerate() {
+        let is_last = (idx + 1) * 4 == cleaned.len();
+        let pad1 = chunk[2] == b'=';
+        let pad2 = chunk[3] == b'=';
+        if (pad1 && !pad2) || ((pad1 || pad2) && !is_last) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        let v0 = decode_val(chunk[0])
+            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32;
+        let v1 = decode_val(chunk[1])
+            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32;
+        let v2 = if pad1 {
+            0
+        } else {
+            decode_val(chunk[2])
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32
+        };
+        let v3 = if pad2 {
+            0
+        } else {
+            decode_val(chunk[3])
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32
+        };
+        let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if !pad1 {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if !pad2 {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "engine")]
+mod engine_custom {
+    use std::collections::HashSet;
+    use std::sync::atomic::Ordering;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use mongreldb_kit::Row;
+    use serde_json::{Map, Value};
+
+    use crate::book::map_kit_err;
+    use crate::{Book, BookError, ConstraintKind};
+
+    use super::{
+        validate_custom_column_type, validate_custom_column_value, validate_register_name,
+        AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow, CustomColumnValueRow,
+        NewAttachment, NewCustomColumnDef, SetCustomColumnValue, UpdateCustomColumnDef,
+    };
+
+    fn clean_opt(value: Option<String>) -> Option<String> {
+        value.and_then(|s| {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+    }
+
+    fn get_str(row: &Row, col: &str) -> Option<String> {
+        row.values
+            .get(col)
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+    }
+
+    fn get_i64(row: &Row, col: &str) -> Option<i64> {
+        row.values.get(col).and_then(Value::as_i64)
+    }
+
+    fn now_unix_secs() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs().min(i64::MAX as u64) as i64)
+            .unwrap_or(0)
+    }
+
+    fn build_def_row(row: &Row) -> CustomColumnDefRow {
+        CustomColumnDefRow {
+            id: get_i64(row, "id").unwrap_or(0),
+            register: get_str(row, "register").unwrap_or_default(),
+            name: get_str(row, "name").unwrap_or_default(),
+            col_type: get_str(row, "col_type").unwrap_or_default(),
+            sort_order: get_i64(row, "sort_order").unwrap_or(0),
+            version: get_i64(row, "version").unwrap_or(1),
+        }
+    }
+
+    fn build_val_row(row: &Row) -> CustomColumnValueRow {
+        CustomColumnValueRow {
+            id: get_i64(row, "id").unwrap_or(0),
+            column_def_id: get_i64(row, "column_def_id").unwrap_or(0),
+            record_id: get_i64(row, "record_id").unwrap_or(0),
+            value_text: get_str(row, "value_text"),
+            version: get_i64(row, "version").unwrap_or(1),
+        }
+    }
+
+    fn build_att_meta_row(row: &Row) -> AttachmentMetaRow {
+        AttachmentMetaRow {
+            id: get_i64(row, "id").unwrap_or(0),
+            record_table: get_str(row, "record_table").unwrap_or_default(),
+            record_id: get_i64(row, "record_id").unwrap_or(0),
+            filename: get_str(row, "filename").unwrap_or_default(),
+            mime_type: get_str(row, "mime_type").unwrap_or_default(),
+            byte_len: get_i64(row, "byte_len").unwrap_or(0),
+            created_at: get_i64(row, "created_at").unwrap_or(0),
+            notes: get_str(row, "notes"),
+            version: get_i64(row, "version").unwrap_or(1),
+        }
+    }
+
+    fn bytes_to_json_array(bytes: &[u8]) -> Value {
+        Value::Array(bytes.iter().map(|b| Value::Number((*b).into())).collect())
+    }
+
+    fn json_value_to_bytes(value: &Value) -> Result<Vec<u8>, BookError> {
+        let arr = value
+            .as_array()
+            .ok_or_else(|| BookError::Other("attachment_blob.bytes is not a byte array".into()))?;
+        let mut out = Vec::with_capacity(arr.len());
+        for v in arr {
+            let b = v
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| BookError::Other("malformed byte in attachment_blob".into()))?;
+            out.push(b);
+        }
+        Ok(out)
+    }
+
+    impl Book {
+        /// Lists custom column definitions, optionally filtered by `register`.
+        pub fn list_custom_column_defs(
+            &self,
+            register: Option<&str>,
+        ) -> Result<Vec<CustomColumnDefRow>, BookError> {
+            let filter_reg = match register {
+                Some(r) => Some(validate_register_name(r)?),
+                None => None,
+            };
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let mut out = Vec::new();
+            for row in tx.all_rows("custom_column_def").map_err(map_kit_err)? {
+                let def = build_def_row(&row);
+                if let Some(ref reg) = filter_reg {
+                    if &def.register != reg {
+                        continue;
+                    }
+                }
+                out.push(def);
+            }
+            out.sort_by(|a, b| {
+                (&a.register, a.sort_order, &a.name, a.id).cmp(&(
+                    &b.register,
+                    b.sort_order,
+                    &b.name,
+                    b.id,
+                ))
+            });
+            Ok(out)
+        }
+
+        /// Creates a new custom column definition on a register without altering any register table.
+        pub fn create_custom_column_def(
+            &mut self,
+            input: NewCustomColumnDef,
+        ) -> Result<CustomColumnDefRow, BookError> {
+            let register = validate_register_name(&input.register)?;
+            let name = input.name.trim();
+            if name.is_empty() || input.sort_order < 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let col_type = validate_custom_column_type(&input.col_type)?;
+
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let mut rec = Map::new();
+            rec.insert("register".to_string(), Value::from(register));
+            rec.insert("name".to_string(), Value::from(name));
+            rec.insert("col_type".to_string(), Value::from(col_type));
+            rec.insert("sort_order".to_string(), Value::from(input.sort_order));
+            rec.insert("version".to_string(), Value::from(1));
+
+            let inserted = tx.insert("custom_column_def", rec).map_err(map_kit_err)?;
+            let out = build_def_row(&inserted);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
+
+        /// Renames or reorders a custom column definition with optimistic concurrency.
+        pub fn update_custom_column_def(
+            &mut self,
+            input: UpdateCustomColumnDef,
+        ) -> Result<CustomColumnDefRow, BookError> {
+            let name = input.name.trim();
+            if name.is_empty() || input.sort_order < 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let existing = tx
+                .get_by_pk("custom_column_def", &Value::from(input.id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| {
+                    BookError::Other(format!("custom_column_def {} not found", input.id))
+                })?;
+            let current_version = get_i64(&existing, "version").unwrap_or(1);
+            if current_version != input.expected_version {
+                return Err(BookError::Conflict);
+            }
+
+            let mut patch = Map::new();
+            patch.insert("name".to_string(), Value::from(name));
+            patch.insert("sort_order".to_string(), Value::from(input.sort_order));
+            patch.insert("version".to_string(), Value::from(current_version + 1));
+
+            let updated = tx
+                .update("custom_column_def", &Value::from(input.id), patch)
+                .map_err(map_kit_err)?;
+            let out = build_def_row(&updated);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
+
+        /// Deletes a custom column definition and all of its stored cell values in one transaction.
+        pub fn delete_custom_column_def(&mut self, id: i64) -> Result<(), BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let value_ids: Vec<i64> = tx
+                .all_rows("custom_column_value")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter(|r| get_i64(r, "column_def_id") == Some(id))
+                .filter_map(|r| get_i64(&r, "id"))
+                .collect();
+            for vid in value_ids {
+                tx.delete("custom_column_value", &Value::from(vid))
+                    .map_err(map_kit_err)?;
+            }
+            tx.delete("custom_column_def", &Value::from(id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
+        }
+
+        /// Lists stored custom column values for a register, optionally filtered to one `record_id`.
+        pub fn list_custom_column_values(
+            &self,
+            register: &str,
+            record_id: Option<i64>,
+        ) -> Result<Vec<CustomColumnValueRow>, BookError> {
+            let reg = validate_register_name(register)?;
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let def_ids: HashSet<i64> = tx
+                .all_rows("custom_column_def")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter(|r| get_str(r, "register").as_deref() == Some(reg.as_str()))
+                .filter_map(|r| get_i64(&r, "id"))
+                .collect();
+
+            let mut out = Vec::new();
+            for row in tx.all_rows("custom_column_value").map_err(map_kit_err)? {
+                let val = build_val_row(&row);
+                if !def_ids.contains(&val.column_def_id) {
+                    continue;
+                }
+                if let Some(rid) = record_id {
+                    if val.record_id != rid {
+                        continue;
+                    }
+                }
+                out.push(val);
+            }
+            out.sort_by_key(|v| (v.record_id, v.column_def_id, v.id));
+            Ok(out)
+        }
+
+        /// Sets or clears a typed custom column value cell.
+        ///
+        /// Passing `None` or whitespace clears (deletes) the cell row and returns `Ok(None)`.
+        pub fn set_custom_column_value(
+            &mut self,
+            input: SetCustomColumnValue,
+        ) -> Result<Option<CustomColumnValueRow>, BookError> {
+            if input.record_id <= 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let def_row = tx
+                .get_by_pk("custom_column_def", &Value::from(input.column_def_id))
+                .map_err(map_kit_err)?
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let col_type = get_str(&def_row, "col_type").unwrap_or_default();
+
+            let existing = tx
+                .all_rows("custom_column_value")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .find(|r| {
+                    get_i64(r, "column_def_id") == Some(input.column_def_id)
+                        && get_i64(r, "record_id") == Some(input.record_id)
+                });
+
+            let cleaned = clean_opt(input.value_text);
+            let Some(raw) = cleaned else {
+                if let Some(prev) = existing {
+                    if let Some(prev_id) = get_i64(&prev, "id") {
+                        tx.delete("custom_column_value", &Value::from(prev_id))
+                            .map_err(map_kit_err)?;
+                    }
+                }
+                tx.commit().map_err(map_kit_err)?;
+                return Ok(None);
+            };
+
+            let canonical = validate_custom_column_value(&col_type, &raw)?;
+            let saved = if let Some(prev) = existing {
+                let prev_id = get_i64(&prev, "id")
+                    .ok_or_else(|| BookError::Other("custom_column_value.id missing".into()))?;
+                let next_ver = get_i64(&prev, "version").unwrap_or(1) + 1;
+                let mut patch = Map::new();
+                patch.insert("value_text".to_string(), Value::from(canonical));
+                patch.insert("version".to_string(), Value::from(next_ver));
+                tx.update("custom_column_value", &Value::from(prev_id), patch)
+                    .map_err(map_kit_err)?
+            } else {
+                let mut rec = Map::new();
+                rec.insert("column_def_id".to_string(), Value::from(input.column_def_id));
+                rec.insert("record_id".to_string(), Value::from(input.record_id));
+                rec.insert("value_text".to_string(), Value::from(canonical));
+                rec.insert("version".to_string(), Value::from(1));
+                tx.insert("custom_column_value", rec).map_err(map_kit_err)?
+            };
+
+            let out = build_val_row(&saved);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(Some(out))
+        }
+
+        /// Lists attachment metadata rows without ever touching `attachment_blob`.
+        pub fn list_attachments_meta(
+            &self,
+            record_table: Option<&str>,
+            record_id: Option<i64>,
+        ) -> Result<Vec<AttachmentMetaRow>, BookError> {
+            let filter_table = match record_table {
+                Some(t) => Some(validate_register_name(t)?),
+                None => None,
+            };
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let mut out = Vec::new();
+            for row in tx.all_rows("attachment_meta").map_err(map_kit_err)? {
+                let meta = build_att_meta_row(&row);
+                if let Some(ref t) = filter_table {
+                    if &meta.record_table != t {
+                        continue;
+                    }
+                }
+                if let Some(rid) = record_id {
+                    if meta.record_id != rid {
+                        continue;
+                    }
+                }
+                out.push(meta);
+            }
+            out.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+            Ok(out)
+        }
+
+        /// Stores attachment metadata and binary payload atomically across `attachment_meta` and
+        /// `attachment_blob`.
+        pub fn add_attachment(
+            &mut self,
+            input: NewAttachment,
+        ) -> Result<AttachmentMetaRow, BookError> {
+            let record_table = validate_register_name(&input.record_table)?;
+            let filename = input.filename.trim();
+            let mime_type = input.mime_type.trim();
+            if input.record_id <= 0 || filename.is_empty() || mime_type.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let byte_len = i64::try_from(input.bytes.len())
+                .map_err(|_| BookError::InvalidConstraint(ConstraintKind::Validation))?;
+
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let mut meta_rec = Map::new();
+            meta_rec.insert("record_table".to_string(), Value::from(record_table));
+            meta_rec.insert("record_id".to_string(), Value::from(input.record_id));
+            meta_rec.insert("filename".to_string(), Value::from(filename));
+            meta_rec.insert("mime_type".to_string(), Value::from(mime_type));
+            meta_rec.insert("byte_len".to_string(), Value::from(byte_len));
+            meta_rec.insert("created_at".to_string(), Value::from(now_unix_secs()));
+            meta_rec.insert(
+                "notes".to_string(),
+                clean_opt(input.notes).map_or(Value::Null, Value::from),
+            );
+            meta_rec.insert("version".to_string(), Value::from(1));
+
+            let inserted_meta = tx.insert("attachment_meta", meta_rec).map_err(map_kit_err)?;
+            let meta = build_att_meta_row(&inserted_meta);
+
+            let mut blob_rec = Map::new();
+            blob_rec.insert("attachment_id".to_string(), Value::from(meta.id));
+            blob_rec.insert("bytes".to_string(), bytes_to_json_array(&input.bytes));
+            tx.insert("attachment_blob", blob_rec).map_err(map_kit_err)?;
+
+            tx.commit().map_err(map_kit_err)?;
+            Ok(meta)
+        }
+
+        /// Reads one attachment's raw bytes from `attachment_blob` and increments the blob-read
+        /// instrumentation counter.
+        pub fn read_attachment_bytes(
+            &self,
+            attachment_id: i64,
+        ) -> Result<AttachmentPayload, BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let meta_row = tx
+                .get_by_pk("attachment_meta", &Value::from(attachment_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| {
+                    BookError::Other(format!("attachment_meta {attachment_id} not found"))
+                })?;
+            let meta = build_att_meta_row(&meta_row);
+
+            self.attachment_blob_reads.fetch_add(1, Ordering::Relaxed);
+            let blob_row = tx
+                .get_by_pk("attachment_blob", &Value::from(attachment_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| {
+                    BookError::Other(format!("attachment_blob {attachment_id} not found"))
+                })?;
+            let bytes_val = blob_row
+                .values
+                .get("bytes")
+                .ok_or_else(|| BookError::Other("attachment_blob.bytes missing".into()))?;
+            let bytes = json_value_to_bytes(bytes_val)?;
+            Ok(AttachmentPayload { meta, bytes })
+        }
+
+        /// Deletes an attachment's blob and metadata rows atomically in one transaction.
+        pub fn delete_attachment(&mut self, attachment_id: i64) -> Result<(), BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("attachment_blob", &Value::from(attachment_id))
+                .map_err(map_kit_err)?
+                .is_some()
+            {
+                tx.delete("attachment_blob", &Value::from(attachment_id))
+                    .map_err(map_kit_err)?;
+            }
+            tx.delete("attachment_meta", &Value::from(attachment_id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
+        }
+    }
+}

@@ -2241,3 +2241,128 @@ fn desktop_agenda_and_notifications_ipc_loop() {
     assert!(!sync3.notifications_enabled);
     assert_eq!(sync3.dispatched_count, 0);
 }
+
+#[test]
+fn desktop_custom_columns_and_attachments_ipc_loop() {
+    use caishen_core::{decode_base64, encode_base64};
+    use caishen_desktop::commands_custom::{
+        AddAttachmentReq, CreateCustomColumnDefReq, SetCustomColumnValueReq,
+        UpdateCustomColumnDefReq,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("qa-verify-custom-book");
+    let svc = DesktopService::new(tmp.path().join("settings.json"));
+    svc.set_today_override(Some(Date::from_ymd(2026, 4, 1)));
+
+    svc.create_book(CreateBookReq {
+        path: book_dir.to_string_lossy().to_string(),
+        passphrase: "qa-verify-passphrase-1234".to_string(),
+        confirmed: "qa-verify-passphrase-1234".to_string(),
+        acknowledged_loss: true,
+        time_zone: "UTC".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-custom-ipc".to_string(),
+            preferred_name: "qa-verify-custom".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let acc = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-custom-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    let col = svc
+        .create_custom_column_def(CreateCustomColumnDefReq {
+            register: "account".to_string(),
+            name: "qa-verify-tag".to_string(),
+            col_type: "text".to_string(),
+            sort_order: 0,
+        })
+        .unwrap();
+    let col2 = svc
+        .update_custom_column_def(UpdateCustomColumnDefReq {
+            id: col.id,
+            expected_version: col.version,
+            name: "qa-verify-tier".to_string(),
+            sort_order: 1,
+        })
+        .unwrap();
+    assert_eq!(col2.name, "qa-verify-tier");
+
+    let cell = svc
+        .set_custom_column_value(SetCustomColumnValueReq {
+            column_def_id: col2.id,
+            record_id: acc.id,
+            value_text: Some("Gold".to_string()),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(cell.value_text.as_deref(), Some("Gold"));
+    assert_eq!(
+        svc.list_custom_column_values("account".to_string(), Some(acc.id))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let raw = vec![0x25, 0x50, 0x44, 0x46, 0x00, 0xFF, 0x42, 0x10];
+    let meta = svc
+        .add_attachment(AddAttachmentReq {
+            record_table: "account".to_string(),
+            record_id: acc.id,
+            filename: "qa-verify-doc.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            bytes_base64: encode_base64(&raw),
+            notes: Some("qa-verify-note".to_string()),
+        })
+        .unwrap();
+    assert_eq!(meta.byte_len, raw.len() as i64);
+
+    svc.reset_attachment_blob_read_count().unwrap();
+    let _ = svc.list_accounts(None).unwrap();
+    let _ = svc.needs_review().unwrap();
+    let metas = svc
+        .list_attachments_meta(Some("account".to_string()), Some(acc.id))
+        .unwrap();
+    assert_eq!(metas.len(), 1);
+    assert_eq!(svc.attachment_blob_read_count().unwrap(), 0);
+
+    let payload = svc.read_attachment_bytes(meta.id).unwrap();
+    assert_eq!(svc.attachment_blob_read_count().unwrap(), 1);
+    assert_eq!(decode_base64(&payload.bytes_base64).unwrap(), raw);
+
+    svc.delete_attachment(meta.id).unwrap();
+    assert!(svc
+        .list_attachments_meta(Some("account".to_string()), Some(acc.id))
+        .unwrap()
+        .is_empty());
+    svc.delete_custom_column_def(col2.id).unwrap();
+    assert!(svc
+        .list_custom_column_defs(Some("account".to_string()))
+        .unwrap()
+        .is_empty());
+}

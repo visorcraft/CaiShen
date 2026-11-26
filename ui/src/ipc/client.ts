@@ -4,6 +4,7 @@ import type {
   AccountSubtypeDto,
   AccountsViewDto,
   AddAccountSubtypeReq,
+  AddAttachmentReq,
   AddContributionEntryReq,
   AddCreditScoreReq,
   AddQuoteReq,
@@ -12,6 +13,8 @@ import type {
   AddVehicleOdometerReq,
   AgendaSettingsDto,
   AgendaViewDto,
+  AttachmentMetaDto,
+  AttachmentPayloadDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -33,6 +36,7 @@ import type {
   CreateBenefitsRecordReq,
   CreateBookReq,
   CreateBudgetLineReq,
+  CreateCustomColumnDefReq,
   CreateEmploymentReq,
   CreateIdentityDocumentReq,
   CreateIncomeLineReq,
@@ -46,6 +50,8 @@ import type {
   CreateVehicleReq,
   CreditScoreDto,
   CurrencyDto,
+  CustomColumnDefDto,
+  CustomColumnValueDto,
   DeviceSettingsDto,
   EmploymentDto,
   ExpectedInflowUpdateDto,
@@ -101,6 +107,7 @@ import type {
   SetCardPriorProductsReq,
   SetCardRewardRulesReq,
   SetCashAccountExtrasReq,
+  SetCustomColumnValueReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
   SetPayrollSplitsReq,
@@ -122,6 +129,7 @@ import type {
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateCreditScoreReq,
+  UpdateCustomColumnDefReq,
   UpdateEmploymentReq,
   UpdateIdentityDocumentReq,
   UpdateIncomeLineReq,
@@ -323,6 +331,22 @@ export interface CaiShenClient {
   getAgendaSettings(): Promise<AgendaSettingsDto>;
   updateAgendaSettings(req: UpdateAgendaSettingsReq): Promise<AgendaSettingsDto>;
   syncAgendaNotifications(asOf?: string | null): Promise<NotificationSyncDto>;
+  listCustomColumnDefs(register?: string | null): Promise<CustomColumnDefDto[]>;
+  createCustomColumnDef(req: CreateCustomColumnDefReq): Promise<CustomColumnDefDto>;
+  updateCustomColumnDef(req: UpdateCustomColumnDefReq): Promise<CustomColumnDefDto>;
+  deleteCustomColumnDef(id: number): Promise<void>;
+  listCustomColumnValues(
+    register: string,
+    recordId?: number | null,
+  ): Promise<CustomColumnValueDto[]>;
+  setCustomColumnValue(req: SetCustomColumnValueReq): Promise<CustomColumnValueDto | null>;
+  listAttachmentsMeta(
+    recordTable?: string | null,
+    recordId?: number | null,
+  ): Promise<AttachmentMetaDto[]>;
+  addAttachment(req: AddAttachmentReq): Promise<AttachmentMetaDto>;
+  readAttachmentBytes(attachmentId: number): Promise<AttachmentPayloadDto>;
+  deleteAttachment(attachmentId: number): Promise<void>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -510,6 +534,30 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     updateAgendaSettings: (req) => call<AgendaSettingsDto>("update_agenda_settings", { req }),
     syncAgendaNotifications: (asOf) =>
       call<NotificationSyncDto>("sync_agenda_notifications", { as_of: asOf ?? null }),
+    listCustomColumnDefs: (register) =>
+      call<CustomColumnDefDto[]>("list_custom_column_defs", { register: register ?? null }),
+    createCustomColumnDef: (req) =>
+      call<CustomColumnDefDto>("create_custom_column_def", { req }),
+    updateCustomColumnDef: (req) =>
+      call<CustomColumnDefDto>("update_custom_column_def", { req }),
+    deleteCustomColumnDef: (id) => call<void>("delete_custom_column_def", { id }),
+    listCustomColumnValues: (register, recordId) =>
+      call<CustomColumnValueDto[]>("list_custom_column_values", {
+        register,
+        record_id: recordId ?? null,
+      }),
+    setCustomColumnValue: (req) =>
+      call<CustomColumnValueDto | null>("set_custom_column_value", { req }),
+    listAttachmentsMeta: (recordTable, recordId) =>
+      call<AttachmentMetaDto[]>("list_attachments_meta", {
+        record_table: recordTable ?? null,
+        record_id: recordId ?? null,
+      }),
+    addAttachment: (req) => call<AttachmentMetaDto>("add_attachment", { req }),
+    readAttachmentBytes: (attachmentId) =>
+      call<AttachmentPayloadDto>("read_attachment_bytes", { attachment_id: attachmentId }),
+    deleteAttachment: (attachmentId) =>
+      call<void>("delete_attachment", { attachment_id: attachmentId }),
   };
 }
 

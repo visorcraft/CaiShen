@@ -20,6 +20,9 @@ import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/i
 import type {
   AccountRowDto,
   AccountsViewDto,
+  AttachmentMetaDto,
+  CustomColumnDefDto,
+  CustomColumnValueDto,
   PersonDto,
   RegisterFilterDto,
   RegisterLayoutDto,
@@ -39,15 +42,31 @@ const SECRET_COLUMN_BLOCKLIST = new Set([
 
 interface ColumnDef {
   readonly id: string;
-  readonly labelKey: StaticMessageId;
+  readonly labelKey?: StaticMessageId;
+  readonly customLabel?: string;
   readonly defaultWidth: number;
   readonly frozen?: boolean;
   readonly numeric?: boolean;
   readonly sortField?: string;
+  readonly customDef?: CustomColumnDefDto;
+}
+
+const CUSTOM_COL_PREFIX = "custom:";
+
+function customColumnId(defId: number): string {
+  return `${CUSTOM_COL_PREFIX}${defId}`;
+}
+
+function parseCustomColumnId(id: string): number | null {
+  if (!id.startsWith(CUSTOM_COL_PREFIX)) {
+    return null;
+  }
+  const num = Number(id.slice(CUSTOM_COL_PREFIX.length));
+  return Number.isInteger(num) && num > 0 ? num : null;
 }
 
 const ALL_COLUMNS: readonly ColumnDef[] = [
-  { id: "name", labelKey: "col-name", defaultWidth: 230, frozen: true, sortField: "name" },
+  { id: "name", labelKey: "col-name", defaultWidth: 265, frozen: true, sortField: "name" },
   { id: "owners", labelKey: "col-owners", defaultWidth: 165 },
   { id: "balance", labelKey: "col-balance", defaultWidth: 145, numeric: true },
   { id: "staleness", labelKey: "col-staleness", defaultWidth: 120 },
@@ -64,8 +83,6 @@ const ALL_COLUMNS: readonly ColumnDef[] = [
   { id: "login", labelKey: "col-login", defaultWidth: 165 },
   { id: "notes", labelKey: "col-notes", defaultWidth: 220, sortField: "notes" },
 ] as const;
-
-const COLUMN_BY_ID = new Map(ALL_COLUMNS.map((c) => [c.id, c]));
 
 export type RegisterTabId = "all" | "cards" | "cash" | "investments" | "retirement" | "loans";
 
@@ -86,41 +103,103 @@ export const REGISTER_TABS: readonly {
   { id: "loans", labelKey: "register-loans", kinds: ["loan"] },
 ] as const;
 
-function defaultLayout(): RegisterLayoutDto {
+function buildAllColumns(customDefs: readonly CustomColumnDefDto[]): ColumnDef[] {
+  const customCols: ColumnDef[] = [...customDefs]
+    .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name) || a.id - b.id)
+    .map((def) => {
+      const colId = customColumnId(def.id);
+      return {
+        id: colId,
+        customLabel: def.name,
+        defaultWidth: 145,
+        numeric: def.col_type === "money",
+        sortField: colId,
+        customDef: def,
+      };
+    });
+  return [...ALL_COLUMNS, ...customCols];
+}
+
+function defaultLayout(columns: readonly ColumnDef[]): RegisterLayoutDto {
   return {
-    order: ALL_COLUMNS.map((c) => c.id),
+    order: columns.map((c) => c.id),
     hidden: [],
-    widths: Object.fromEntries(ALL_COLUMNS.map((c) => [c.id, c.defaultWidth])),
+    widths: Object.fromEntries(columns.map((c) => [c.id, c.defaultWidth])),
   };
 }
 
-function normalizeLayout(saved?: RegisterLayoutDto | null): RegisterLayoutDto {
-  const base = defaultLayout();
+function normalizeLayout(
+  columns: readonly ColumnDef[],
+  saved?: RegisterLayoutDto | null,
+): RegisterLayoutDto {
+  const colById = new Map(columns.map((c) => [c.id, c]));
+  const base = defaultLayout(columns);
   if (!saved) {
     return base;
   }
   const seen = new Set<string>(["name"]);
   const order: string[] = ["name"];
   for (const id of saved.order ?? []) {
-    if (COLUMN_BY_ID.has(id) && !seen.has(id)) {
+    if (colById.has(id) && !seen.has(id)) {
       seen.add(id);
       order.push(id);
     }
   }
-  for (const col of ALL_COLUMNS) {
+  for (const col of columns) {
     if (!seen.has(col.id)) {
       seen.add(col.id);
       order.push(col.id);
     }
   }
-  const hidden = (saved.hidden ?? []).filter((id) => id !== "name" && COLUMN_BY_ID.has(id));
+  const hidden = (saved.hidden ?? []).filter((id) => id !== "name" && colById.has(id));
   const widths: Record<string, number> = { ...base.widths };
   for (const [k, v] of Object.entries(saved.widths ?? {})) {
-    if (COLUMN_BY_ID.has(k) && typeof v === "number" && Number.isFinite(v) && v >= 70 && v <= 600) {
+    if (colById.has(k) && typeof v === "number" && Number.isFinite(v) && v >= 70 && v <= 600) {
       widths[k] = Math.round(v);
     }
   }
   return { order, hidden, widths };
+}
+
+function compareByCustomDef(
+  a: AccountRowDto,
+  b: AccountRowDto,
+  def: CustomColumnDefDto,
+  valueMap: Map<string, string>,
+  desc: boolean,
+  locale: string,
+): number {
+  const factor = desc ? -1 : 1;
+  const aRaw = valueMap.get(`${def.id}:${a.id}`) ?? null;
+  const bRaw = valueMap.get(`${def.id}:${b.id}`) ?? null;
+  let cmp = 0;
+
+  if (aRaw === null && bRaw === null) {
+    cmp = 0;
+  } else if (aRaw === null) {
+    cmp = 1;
+  } else if (bRaw === null) {
+    cmp = -1;
+  } else if (def.col_type === "money") {
+    try {
+      const aBig = BigInt(aRaw);
+      const bBig = BigInt(bRaw);
+      cmp = aBig < bBig ? -1 : aBig > bBig ? 1 : 0;
+    } catch {
+      cmp = aRaw.localeCompare(bRaw, locale);
+    }
+  } else if (def.col_type === "boolean") {
+    const aNum = aRaw === "true" ? 1 : 0;
+    const bNum = bRaw === "true" ? 1 : 0;
+    cmp = aNum - bNum;
+  } else {
+    cmp = aRaw.localeCompare(bRaw, locale);
+  }
+
+  if (cmp !== 0) {
+    return cmp * factor;
+  }
+  return a.name.localeCompare(b.name, locale);
 }
 
 function compareByField(
@@ -195,6 +274,13 @@ interface EditingState {
   invalid: boolean;
 }
 
+interface CustomEditingState {
+  rowId: number;
+  defId: number;
+  value: string;
+  invalid: boolean;
+}
+
 export interface RegisterGridProps {
   client: CaiShenClient;
   registerTab: RegisterTabId;
@@ -213,6 +299,11 @@ export interface RegisterGridProps {
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
   highlightedRowId?: number | null;
+  customColumnDefs?: CustomColumnDefDto[];
+  customColumnValues?: CustomColumnValueDto[];
+  attachmentsMeta?: AttachmentMetaDto[];
+  onOpenCustomColumns?: () => void;
+  onOpenAttachments?: (row: AccountRowDto) => void;
 }
 
 export function RegisterGrid({
@@ -233,15 +324,47 @@ export function RegisterGrid({
   onLockedError,
   onSelectRow,
   highlightedRowId,
+  customColumnDefs = [],
+  customColumnValues = [],
+  attachmentsMeta = [],
+  onOpenCustomColumns,
+  onOpenAttachments,
 }: RegisterGridProps) {
   const { locale, t, formatMoney, formatDate, formatPercent, formatError, sanitizeMoneyInput } =
     useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const cancelBlurRef = useRef(false);
+  const cancelCustomBlurRef = useRef(false);
   const editorInputRef = useRef<HTMLInputElement | null>(null);
+  const customEditorRef = useRef<HTMLInputElement | null>(null);
+
+  const accountCustomDefs = useMemo(
+    () => customColumnDefs.filter((d) => d.register === "account"),
+    [customColumnDefs],
+  );
+  const allColumns = useMemo(() => buildAllColumns(accountCustomDefs), [accountCustomDefs]);
+  const columnById = useMemo(() => new Map(allColumns.map((c) => [c.id, c])), [allColumns]);
+  const customValueMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const v of customColumnValues) {
+      if (v.value_text != null) {
+        m.set(`${v.column_def_id}:${v.record_id}`, v.value_text);
+      }
+    }
+    return m;
+  }, [customColumnValues]);
+  const attachmentCountByAccount = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const att of attachmentsMeta) {
+      if (att.record_table === "account") {
+        counts.set(att.record_id, (counts.get(att.record_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [attachmentsMeta]);
 
   const registerKey = `register:${registerTab}`;
-  const layout = useMemo(() => normalizeLayout(savedLayout), [savedLayout]);
+  const layout = useMemo(() => normalizeLayout(allColumns, savedLayout), [allColumns, savedLayout]);
   const [showColumnMenu, setShowColumnMenu] = useState(false);
 
   const [activeCell, setActiveCell] = useState<{ rowIndex: number; colIndex: number }>({
@@ -249,6 +372,9 @@ export function RegisterGrid({
     colIndex: 0,
   });
   const [editing, setEditing] = useState<EditingState | null>(null);
+  const [customEditing, setCustomEditing] = useState<CustomEditingState | null>(null);
+  const [customSort, setCustomSort] = useState<{ defId: number; desc: boolean } | null>(null);
+  const [customFilter, setCustomFilter] = useState<{ defId: number; query: string } | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
@@ -266,22 +392,79 @@ export function RegisterGrid({
     const hiddenSet = new Set(layout.hidden);
     return layout.order
       .filter((id) => id === "name" || !hiddenSet.has(id))
-      .map((id) => COLUMN_BY_ID.get(id))
+      .map((id) => columnById.get(id))
       .filter((c): c is ColumnDef => Boolean(c));
-  }, [layout]);
+  }, [layout, columnById]);
 
   const totalWidth = useMemo(
     () => visibleColumns.reduce((sum, col) => sum + (layout.widths[col.id] ?? col.defaultWidth), 0),
     [visibleColumns, layout.widths],
   );
 
+  const activeCustomSortDef = useMemo(
+    () => (customSort ? accountCustomDefs.find((d) => d.id === customSort.defId) ?? null : null),
+    [accountCustomDefs, customSort],
+  );
+
+  const activeCustomFilterDef = useMemo(
+    () => (customFilter ? accountCustomDefs.find((d) => d.id === customFilter.defId) ?? null : null),
+    [accountCustomDefs, customFilter],
+  );
+
   const sortedRows = useMemo(() => {
+    let rows = [...view.rows];
+    if (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) {
+      const needle = customFilter.query.trim().toLowerCase();
+      rows = rows.filter((row) => {
+        const raw = customValueMap.get(`${activeCustomFilterDef.id}:${row.id}`);
+        if (raw == null) {
+          return false;
+        }
+        if (activeCustomFilterDef.col_type === "money") {
+          const formatted = formatMoney(raw, reportingCurrency, reportingScale).toLowerCase();
+          const editable = minorUnitsToEditableString(raw, reportingScale).toLowerCase();
+          return (
+            raw.toLowerCase().includes(needle) ||
+            formatted.includes(needle) ||
+            editable.includes(needle)
+          );
+        }
+        if (activeCustomFilterDef.col_type === "boolean") {
+          const localized = (
+            raw === "true" ? t("ccol-bool-true") : t("ccol-bool-false")
+          ).toLowerCase();
+          return raw.toLowerCase() === needle || localized.includes(needle);
+        }
+        return raw.toLowerCase().includes(needle);
+      });
+    }
+
+    if (activeCustomSortDef && customSort) {
+      return rows.sort((a, b) =>
+        compareByCustomDef(a, b, activeCustomSortDef, customValueMap, customSort.desc, locale),
+      );
+    }
+
     const sortField = filter.sort_by && !SECRET_COLUMN_BLOCKLIST.has(filter.sort_by)
       ? filter.sort_by
       : "name";
     const desc = Boolean(filter.sort_desc);
-    return [...view.rows].sort((a, b) => compareByField(a, b, sortField, desc, locale));
-  }, [view.rows, filter.sort_by, filter.sort_desc, locale]);
+    return rows.sort((a, b) => compareByField(a, b, sortField, desc, locale));
+  }, [
+    view.rows,
+    activeCustomFilterDef,
+    customFilter,
+    activeCustomSortDef,
+    customSort,
+    customValueMap,
+    filter.sort_by,
+    filter.sort_desc,
+    locale,
+    formatMoney,
+    reportingCurrency,
+    reportingScale,
+    t,
+  ]);
 
   const rowHeight = DENSITY_ROW_HEIGHTS[density];
 
@@ -313,6 +496,12 @@ export function RegisterGrid({
     }
   }, [editing?.rowId]);
 
+  useEffect(() => {
+    if (customEditing && customEditorRef.current) {
+      customEditorRef.current.focus();
+    }
+  }, [customEditing?.rowId, customEditing?.defId]);
+
   const activePerson = useMemo(
     () => people.find((p) => p.id === filter.person_id) ?? null,
     [people, filter.person_id],
@@ -321,6 +510,7 @@ export function RegisterGrid({
   const isFiltered = Boolean(
     filter.person_id != null ||
       (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
+      (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) ||
       (filter.kinds && filter.kinds.length > 0) ||
       filter.include_closed ||
       filter.include_entities === false,
@@ -372,6 +562,16 @@ export function RegisterGrid({
     if (!sortField || SECRET_COLUMN_BLOCKLIST.has(sortField)) {
       return;
     }
+    const customDefId = parseCustomColumnId(sortField);
+    if (customDefId !== null) {
+      setCustomSort((prev) =>
+        prev && prev.defId === customDefId
+          ? { defId: customDefId, desc: !prev.desc }
+          : { defId: customDefId, desc: false },
+      );
+      return;
+    }
+    setCustomSort(null);
     const current = filter.sort_by ?? "name";
     const nextDesc = current === sortField ? !filter.sort_desc : false;
     onFilterChange({
@@ -380,6 +580,91 @@ export function RegisterGrid({
       sort_desc: nextDesc,
     });
   };
+
+  const startCustomEdit = useCallback(
+    (row: AccountRowDto, def: CustomColumnDefDto, seedValue?: string) => {
+      const currentRaw = customValueMap.get(`${def.id}:${row.id}`) ?? "";
+      const initial =
+        seedValue !== undefined
+          ? seedValue
+          : def.col_type === "money" && currentRaw
+            ? minorUnitsToEditableString(currentRaw, reportingScale)
+            : currentRaw;
+      setEditing(null);
+      setCustomEditing({ rowId: row.id, defId: def.id, value: initial, invalid: false });
+      setBanner(null);
+    },
+    [customValueMap, reportingScale],
+  );
+
+  const commitCustomEdit = useCallback(
+    async (
+      row: AccountRowDto,
+      def: CustomColumnDefDto,
+      rawValue: string,
+    ): Promise<boolean> => {
+      const trimmed = rawValue.trim();
+      let payloadText: string | null = null;
+
+      if (trimmed.length > 0) {
+        if (def.col_type === "money") {
+          const sanitized = sanitizeMoneyInput(trimmed);
+          try {
+            payloadText = await client.parseMoneyInput(sanitized, reportingCurrency);
+          } catch (err) {
+            const ipcErr = normalizeIpcError(err);
+            if (ipcErr.code === "locked") {
+              onLockedError();
+              return false;
+            }
+            setCustomEditing({
+              rowId: row.id,
+              defId: def.id,
+              value: rawValue,
+              invalid: true,
+            });
+            setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
+            return false;
+          }
+        } else {
+          payloadText = trimmed;
+        }
+      }
+
+      try {
+        await client.setCustomColumnValue({
+          column_def_id: def.id,
+          record_id: row.id,
+          value_text: payloadText,
+        });
+        setCustomEditing(null);
+        setBanner({
+          kind: "success",
+          text:
+            payloadText === null
+              ? t("ccol-value-cleared", { column: def.name, row: row.name })
+              : t("ccol-value-saved", { column: def.name, row: row.name }),
+        });
+        await onDataUpdated();
+        return true;
+      } catch (err) {
+        const ipcErr = normalizeIpcError(err);
+        if (ipcErr.code === "locked") {
+          onLockedError();
+          return false;
+        }
+        setCustomEditing({
+          rowId: row.id,
+          defId: def.id,
+          value: rawValue,
+          invalid: true,
+        });
+        setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
+        return false;
+      }
+    },
+    [client, onDataUpdated, onLockedError, reportingCurrency, sanitizeMoneyInput, t],
+  );
 
   const startBalanceEdit = useCallback(
     (row: AccountRowDto, seedValue?: string) => {
@@ -546,7 +831,7 @@ export function RegisterGrid({
     }
 
     // Undo shortcut when not actively typing in an input.
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !editing) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !editing && !customEditing) {
       e.preventDefault();
       void handleUndo();
       return;
@@ -562,7 +847,7 @@ export function RegisterGrid({
     }
 
     // If an input is currently open, let the input's own key handler run.
-    if (editing) {
+    if (editing || customEditing) {
       return;
     }
 
@@ -602,6 +887,8 @@ export function RegisterGrid({
         e.preventDefault();
         if (activeCol.id === "balance") {
           startBalanceEdit(activeRow);
+        } else if (activeCol.customDef && activeCol.customDef.col_type !== "boolean") {
+          startCustomEdit(activeRow, activeCol.customDef);
         } else if (activeCol.id === "login" && activeRow.login_url) {
           void handleOpenLogin(activeRow.login_url);
         } else if (activeCol.id === "name") {
@@ -616,11 +903,14 @@ export function RegisterGrid({
         return;
       }
       default: {
-        // Printable key starts inline balance edit (spreadsheet interaction).
+        // Printable key starts inline edit (spreadsheet interaction).
         if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
           if (activeCol.id === "balance") {
             e.preventDefault();
             startBalanceEdit(activeRow, e.key);
+          } else if (activeCol.customDef && activeCol.customDef.col_type !== "boolean") {
+            e.preventDefault();
+            startCustomEdit(activeRow, activeCol.customDef, e.key);
           } else if (/^[0-9\-.$฿€£¥]$/.test(e.key)) {
             const balColIdx = visibleColumns.findIndex((c) => c.id === "balance");
             if (balColIdx >= 0) {
@@ -690,6 +980,16 @@ export function RegisterGrid({
             >
               {t("register-columns-button")}
             </button>
+            {onOpenCustomColumns && (
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="register-custom-columns-btn"
+                onClick={onOpenCustomColumns}
+              >
+                {t("ccol-open-button")}
+              </button>
+            )}
           </div>
         </div>
 
@@ -732,13 +1032,27 @@ export function RegisterGrid({
 
           <select
             aria-label={t("register-filter-field")}
-            value={filter.filter_field ?? ""}
-            onChange={(e) =>
-              onFilterChange({
-                ...filter,
-                filter_field: e.target.value || null,
-              })
+            value={
+              activeCustomFilterDef
+                ? customColumnId(activeCustomFilterDef.id)
+                : (filter.filter_field ?? "")
             }
+            onChange={(e) => {
+              const selected = e.target.value;
+              const customId = parseCustomColumnId(selected);
+              if (customId !== null) {
+                setCustomFilter({ defId: customId, query: "" });
+                if (filter.filter_field || filter.filter_value) {
+                  onFilterChange({ ...filter, filter_field: null, filter_value: null });
+                }
+              } else {
+                setCustomFilter(null);
+                onFilterChange({
+                  ...filter,
+                  filter_field: selected || null,
+                });
+              }
+            }}
           >
             <option value="">{t("register-filter-none")}</option>
             {safeFilterableFields.map((field) => (
@@ -746,9 +1060,24 @@ export function RegisterGrid({
                 {field}
               </option>
             ))}
+            {accountCustomDefs.map((def) => (
+              <option key={customColumnId(def.id)} value={customColumnId(def.id)}>
+                {t("ccol-filter-prefix", { name: def.name })}
+              </option>
+            ))}
           </select>
 
-          {filter.filter_field && (
+          {activeCustomFilterDef && customFilter ? (
+            <input
+              type="text"
+              aria-label={t("register-filter-value")}
+              placeholder={t("register-filter-value-placeholder")}
+              value={customFilter.query}
+              onChange={(e) =>
+                setCustomFilter({ defId: activeCustomFilterDef.id, query: e.target.value })
+              }
+            />
+          ) : filter.filter_field ? (
             <input
               type="text"
               aria-label={t("register-filter-value")}
@@ -761,7 +1090,7 @@ export function RegisterGrid({
                 })
               }
             />
-          )}
+          ) : null}
 
           <label className="checkbox-field" style={{ alignItems: "center" }}>
             <input
@@ -785,7 +1114,8 @@ export function RegisterGrid({
             <button
               type="button"
               className="btn-sm btn-subtle"
-              onClick={() =>
+              onClick={() => {
+                setCustomFilter(null);
                 onFilterChange({
                   ...filter,
                   person_id: null,
@@ -793,8 +1123,8 @@ export function RegisterGrid({
                   filter_value: null,
                   include_closed: false,
                   include_entities: true,
-                })
-              }
+                });
+              }}
             >
               {t("register-filter-clear")}
             </button>
@@ -810,7 +1140,7 @@ export function RegisterGrid({
               <button
                 type="button"
                 className="btn-sm"
-                onClick={() => updateLayout(defaultLayout())}
+                onClick={() => updateLayout(defaultLayout(allColumns))}
               >
                 {t("register-columns-reset")}
               </button>
@@ -826,10 +1156,11 @@ export function RegisterGrid({
 
           <div className="column-layout-list">
             {layout.order.map((colId, index) => {
-              const col = COLUMN_BY_ID.get(colId);
+              const col = columnById.get(colId);
               if (!col) {
                 return null;
               }
+              const colLabel = col.labelKey ? t(col.labelKey) : (col.customLabel ?? col.id);
               const isHidden = layout.hidden.includes(colId);
               const width = layout.widths[colId] ?? col.defaultWidth;
               return (
@@ -841,7 +1172,7 @@ export function RegisterGrid({
                       disabled={col.frozen}
                       onChange={() => toggleColumnVisibility(colId)}
                     />
-                    <span>{t(col.labelKey)}</span>
+                    <span>{colLabel}</span>
                   </label>
                   <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                     <label style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
@@ -909,14 +1240,20 @@ export function RegisterGrid({
             <div className="grid-header" role="row" aria-rowindex={1}>
               {visibleColumns.map((col, colIndex) => {
                 const width = layout.widths[col.id] ?? col.defaultWidth;
-                const isSorted = (filter.sort_by ?? "name") === col.sortField;
+                const colLabel = col.labelKey ? t(col.labelKey) : (col.customLabel ?? col.id);
+                const isSorted = activeCustomSortDef
+                  ? col.id === customColumnId(activeCustomSortDef.id)
+                  : (filter.sort_by ?? "name") === col.sortField;
+                const isSortDesc = activeCustomSortDef
+                  ? Boolean(customSort?.desc)
+                  : Boolean(filter.sort_desc);
                 return (
                   <div
                     key={col.id}
                     role="columnheader"
                     aria-colindex={colIndex + 1}
                     aria-sort={
-                      isSorted ? (filter.sort_desc ? "descending" : "ascending") : "none"
+                      isSorted ? (isSortDesc ? "descending" : "ascending") : "none"
                     }
                     className={`grid-header-cell ${col.frozen ? "grid-header-cell--frozen" : ""}`}
                     style={{ width: `${width}px` }}
@@ -925,21 +1262,22 @@ export function RegisterGrid({
                       <button
                         type="button"
                         className="grid-header-sort-btn"
+                        data-testid={col.customDef ? `sort-custom-col-${col.customDef.id}` : undefined}
                         onClick={() => handleSortClick(col.sortField)}
                       >
-                        <span>{t(col.labelKey)}</span>
+                        <span>{colLabel}</span>
                         {isSorted && (
                           <span
                             aria-label={
-                              filter.sort_desc ? t("register-sort-desc") : t("register-sort-asc")
+                              isSortDesc ? t("register-sort-desc") : t("register-sort-asc")
                             }
                           >
-                            {filter.sort_desc ? "↓" : "↑"}
+                            {isSortDesc ? "↓" : "↑"}
                           </span>
                         )}
                       </button>
                     ) : (
-                      <span>{t(col.labelKey)}</span>
+                      <span>{colLabel}</span>
                     )}
                   </div>
                 );
@@ -1013,6 +1351,8 @@ export function RegisterGrid({
                             onDoubleClick={() => {
                               if (col.id === "balance") {
                                 startBalanceEdit(row);
+                              } else if (col.customDef && col.customDef.col_type !== "boolean") {
+                                startCustomEdit(row, col.customDef);
                               } else if (col.id === "name") {
                                 onSelectRow(row);
                               }
@@ -1038,17 +1378,35 @@ export function RegisterGrid({
                                 {row.closed_on && (
                                   <span className="tag-badge">{t("badge-closed")}</span>
                                 )}
-                                <button
-                                  type="button"
-                                  className="btn-sm btn-subtle"
-                                  style={{ marginLeft: "auto" }}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSelectRow(row);
-                                  }}
-                                >
-                                  {t("register-inspect-row")}
-                                </button>
+                                <div style={{ marginLeft: "auto", display: "inline-flex", gap: "4px" }}>
+                                  {onOpenAttachments && (
+                                    <button
+                                      type="button"
+                                      className="btn-sm btn-subtle"
+                                      data-testid={`row-attachments-btn-${row.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenAttachments(row);
+                                      }}
+                                    >
+                                      {(attachmentCountByAccount.get(row.id) ?? 0) > 0
+                                        ? t("att-open-button-count", {
+                                            count: attachmentCountByAccount.get(row.id) ?? 0,
+                                          })
+                                        : t("att-open-button")}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn-sm btn-subtle"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectRow(row);
+                                    }}
+                                  >
+                                    {t("register-inspect-row")}
+                                  </button>
+                                </div>
                               </>
                             )}
 
@@ -1163,6 +1521,147 @@ export function RegisterGrid({
                             {col.id === "notes" && (
                               <span title={row.notes ?? ""}>{row.notes ?? ""}</span>
                             )}
+
+                            {col.customDef && (() => {
+                              const def = col.customDef;
+                              const rawVal = customValueMap.get(`${def.id}:${row.id}`) ?? null;
+                              const isEditingCustom =
+                                customEditing?.rowId === row.id &&
+                                customEditing?.defId === def.id;
+
+                              if (def.col_type === "boolean") {
+                                return (
+                                  <select
+                                    aria-label={`${row.name} ${def.name}`}
+                                    data-testid={`custom-cell-bool-${def.id}-${row.id}`}
+                                    value={rawVal ?? ""}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onChange={(e) =>
+                                      void commitCustomEdit(row, def, e.target.value)
+                                    }
+                                  >
+                                    <option value="">{t("ccol-bool-unset")}</option>
+                                    <option value="true">{t("ccol-bool-true")}</option>
+                                    <option value="false">{t("ccol-bool-false")}</option>
+                                  </select>
+                                );
+                              }
+
+                              if (isEditingCustom) {
+                                return (
+                                  <input
+                                    ref={customEditorRef}
+                                    type="text"
+                                    className="grid-cell-editor"
+                                    aria-label={`${row.name} ${def.name}`}
+                                    aria-invalid={customEditing.invalid}
+                                    data-testid={`custom-cell-editor-${def.id}-${row.id}`}
+                                    placeholder={def.col_type === "date" ? "YYYY-MM-DD" : undefined}
+                                    value={customEditing.value}
+                                    onChange={(e) =>
+                                      setCustomEditing((prev) =>
+                                        prev
+                                          ? { ...prev, value: e.target.value, invalid: false }
+                                          : null,
+                                      )
+                                    }
+                                    onPaste={(e) => {
+                                      if (def.col_type !== "money") return;
+                                      const pasted = e.clipboardData.getData("text");
+                                      if (!pasted) return;
+                                      e.preventDefault();
+                                      const cleaned = sanitizeMoneyInput(pasted);
+                                      setCustomEditing((prev) =>
+                                        prev ? { ...prev, value: cleaned, invalid: false } : null,
+                                      );
+                                    }}
+                                    onBlur={() => {
+                                      if (cancelCustomBlurRef.current) {
+                                        cancelCustomBlurRef.current = false;
+                                        return;
+                                      }
+                                      if (
+                                        customEditing &&
+                                        customEditing.rowId === row.id &&
+                                        customEditing.defId === def.id
+                                      ) {
+                                        void commitCustomEdit(row, def, customEditing.value);
+                                      }
+                                    }}
+                                    onKeyDown={(e) => {
+                                      e.stopPropagation();
+                                      if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        cancelCustomBlurRef.current = true;
+                                        setCustomEditing(null);
+                                        setBanner(null);
+                                      } else if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void commitCustomEdit(row, def, customEditing.value);
+                                      } else if (e.key === "Tab") {
+                                        e.preventDefault();
+                                        const delta = e.shiftKey ? -1 : 1;
+                                        void commitCustomEdit(row, def, customEditing.value).then(
+                                          (ok) => {
+                                            if (ok) {
+                                              moveSelection(vRow.index, colIndex + delta);
+                                            }
+                                          },
+                                        );
+                                      }
+                                    }}
+                                  />
+                                );
+                              }
+
+                              if (def.col_type === "url" && rawVal) {
+                                return (
+                                  <div
+                                    style={{ display: "inline-flex", alignItems: "center", gap: "4px", maxWidth: "100%" }}
+                                    data-testid={`custom-cell-${def.id}-${row.id}`}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="btn-sm btn-subtle"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleOpenLogin(rawVal);
+                                      }}
+                                    >
+                                      {t("ccol-open-url")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-sm btn-subtle"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        startCustomEdit(row, def);
+                                      }}
+                                    >
+                                      {t("ccol-edit-cell")}
+                                    </button>
+                                  </div>
+                                );
+                              }
+
+                              const displayVal =
+                                rawVal == null
+                                  ? t("balance-unknown-dash")
+                                  : def.col_type === "money"
+                                    ? formatMoney(rawVal, reportingCurrency, reportingScale)
+                                    : def.col_type === "date"
+                                      ? formatDate(rawVal)
+                                      : rawVal;
+
+                              return (
+                                <span
+                                  className={def.col_type === "date" ? "mono-num" : undefined}
+                                  data-testid={`custom-cell-${def.id}-${row.id}`}
+                                >
+                                  {displayVal}
+                                </span>
+                              );
+                            })()}
                           </div>
                         );
                       })}

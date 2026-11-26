@@ -646,15 +646,15 @@ Build in this order. Each row is one commit. The test named must pass before the
 
 Card payoff fields are payment amount, cadence, and target date, the same three a loan stores. Promo APR end is `promo_apr_ends_on` on the card. Cash accounts store their promo end date, which the Agenda commit reads.
 
-- [ ] **Step 1: For each row, write the test named above, watch it fail, then implement**
+- [x] **Step 1: For each row, write the test named above, watch it fail, then implement**
 
 Run: `cargo test -p caishen-core --test <module>`
 
-- [ ] **Step 2: Add the desktop screen for that row**
+- [x] **Step 2: Add the desktop screen for that row**
 
 The screen is a register as specified in section 6. Phone layout is Task 12.
 
-- [ ] **Step 3: Commit that row alone**
+- [x] **Step 3: Commit that row alone**
 
 ```bash
 git commit -m "feat: add <register>"

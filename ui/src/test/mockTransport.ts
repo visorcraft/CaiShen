@@ -4,6 +4,7 @@ import type {
   AccountSubtypeDto,
   AccountsViewDto,
   AddAccountSubtypeReq,
+  AddAttachmentReq,
   AddContributionEntryReq,
   AddCreditScoreReq,
   AddQuoteReq,
@@ -13,6 +14,8 @@ import type {
   AgendaItemDto,
   AgendaSettingsDto,
   AgendaViewDto,
+  AttachmentMetaDto,
+  AttachmentPayloadDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -38,6 +41,7 @@ import type {
   CreateBenefitsRecordReq,
   CreateBookReq,
   CreateBudgetLineReq,
+  CreateCustomColumnDefReq,
   CreateEmploymentReq,
   CreateIdentityDocumentReq,
   CreateIncomeLineReq,
@@ -51,6 +55,8 @@ import type {
   CreateVehicleReq,
   CreditScoreDto,
   CurrencyDto,
+  CustomColumnDefDto,
+  CustomColumnValueDto,
   DeviceSettingsDto,
   EmploymentDto,
   ExpectedInflowDetailDto,
@@ -106,6 +112,7 @@ import type {
   SetCardPriorProductsReq,
   SetCardRewardRulesReq,
   SetCashAccountExtrasReq,
+  SetCustomColumnValueReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
   SetPayrollSplitsReq,
@@ -127,6 +134,7 @@ import type {
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateCreditScoreReq,
+  UpdateCustomColumnDefReq,
   UpdateEmploymentReq,
   UpdateIdentityDocumentReq,
   UpdateIncomeLineReq,
@@ -554,6 +562,77 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     version: 1,
   };
   const dispatchedAgendaKeys = new Set<string>();
+  const customColumnDefsStore: CustomColumnDefDto[] = [];
+  const customColumnValuesStore: CustomColumnValueDto[] = [];
+  const attachmentsMetaStore: AttachmentMetaDto[] = [];
+  const attachmentBlobsStore = new Map<number, string>();
+  const VALID_CUSTOM_REGISTERS = new Set([
+    "account",
+    "balance_observation",
+    "benefits_record",
+    "budget_line",
+    "contribution_entry",
+    "contribution_limit",
+    "credit_score",
+    "employment",
+    "identity_document",
+    "income_line",
+    "institution",
+    "login",
+    "loyalty_activity",
+    "loyalty_program",
+    "person",
+    "pinned_link",
+    "policy",
+    "property",
+    "quote",
+    "service",
+    "snapshot",
+    "tax_installment",
+    "tax_payment",
+    "tax_year",
+    "vehicle",
+  ]);
+  const VALID_CUSTOM_TYPES = new Set(["text", "money", "date", "url", "boolean"]);
+
+  function validateCustomValue(colType: string, raw: string): string {
+    const trimmed = raw.trim();
+    if (colType === "text") return trimmed;
+    if (colType === "money") {
+      if (!/^[+-]?\d+$/.test(trimmed)) throw new IpcClientError("invalid_constraint");
+      return BigInt(trimmed).toString();
+    }
+    if (colType === "date") {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) throw new IpcClientError("invalid_constraint");
+      return trimmed;
+    }
+    if (colType === "url") {
+      if (
+        (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) ||
+        /\s/.test(trimmed)
+      ) {
+        throw new IpcClientError("invalid_constraint");
+      }
+      const rest = trimmed.replace(/^https?:\/\//, "");
+      if (!rest.split("/")[0]) throw new IpcClientError("invalid_constraint");
+      return trimmed;
+    }
+    if (colType === "boolean") {
+      if (trimmed !== "true" && trimmed !== "false") {
+        throw new IpcClientError("invalid_constraint");
+      }
+      return trimmed;
+    }
+    throw new IpcClientError("invalid_constraint");
+  }
+
+  function decodeBase64Len(b64: string): number {
+    const cleaned = b64.replace(/\s+/g, "");
+    if (!cleaned) return 0;
+    if (cleaned.length % 4 !== 0) throw new IpcClientError("invalid_constraint");
+    const pad = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0;
+    return (cleaned.length / 4) * 3 - pad;
+  }
 
   function deriveDocLast4(docNumber?: string | null): string | null {
     if (!docNumber) return null;
@@ -4476,6 +4555,208 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             dispatched_count: dispatchedKeys.length,
             dispatched_keys: dispatchedKeys,
           } satisfies NotificationSyncDto as T;
+        }
+
+        case "list_custom_column_defs": {
+          ensureUnlocked();
+          const reg = args?.register as string | null | undefined;
+          if (reg != null && !VALID_CUSTOM_REGISTERS.has(reg)) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          return customColumnDefsStore
+            .filter((d) => reg == null || d.register === reg)
+            .sort(
+              (a, b) =>
+                a.register.localeCompare(b.register) ||
+                a.sort_order - b.sort_order ||
+                a.name.localeCompare(b.name) ||
+                a.id - b.id,
+            )
+            .map((d) => ({ ...d })) as T;
+        }
+
+        case "create_custom_column_def": {
+          ensureUnlocked();
+          const req = args?.req as CreateCustomColumnDefReq;
+          const reg = req.register.trim();
+          const name = req.name.trim();
+          const sortOrder = req.sort_order ?? 0;
+          if (
+            !VALID_CUSTOM_REGISTERS.has(reg) ||
+            !name ||
+            !VALID_CUSTOM_TYPES.has(req.col_type) ||
+            !Number.isInteger(sortOrder) ||
+            sortOrder < 0
+          ) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const nextId = customColumnDefsStore.reduce((m, d) => Math.max(m, d.id), 0) + 1;
+          const created: CustomColumnDefDto = {
+            id: nextId,
+            register: reg,
+            name,
+            col_type: req.col_type,
+            sort_order: sortOrder,
+            version: 1,
+          };
+          customColumnDefsStore.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_custom_column_def": {
+          ensureUnlocked();
+          const req = args?.req as UpdateCustomColumnDefReq;
+          const existing = customColumnDefsStore.find((d) => d.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          if (existing.version !== req.expected_version) throw new IpcClientError("conflict");
+          const name = req.name.trim();
+          const sortOrder = req.sort_order ?? existing.sort_order;
+          if (!name || !Number.isInteger(sortOrder) || sortOrder < 0) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          existing.name = name;
+          existing.sort_order = sortOrder;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_custom_column_def": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          for (let i = customColumnValuesStore.length - 1; i >= 0; i -= 1) {
+            if (customColumnValuesStore[i]?.column_def_id === id) {
+              customColumnValuesStore.splice(i, 1);
+            }
+          }
+          const idx = customColumnDefsStore.findIndex((d) => d.id === id);
+          if (idx >= 0) customColumnDefsStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_custom_column_values": {
+          ensureUnlocked();
+          const reg = String(args?.register ?? "").trim();
+          const recordId = args?.record_id as number | null | undefined;
+          if (!VALID_CUSTOM_REGISTERS.has(reg)) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const defIds = new Set(
+            customColumnDefsStore.filter((d) => d.register === reg).map((d) => d.id),
+          );
+          return customColumnValuesStore
+            .filter(
+              (v) =>
+                defIds.has(v.column_def_id) && (recordId == null || v.record_id === recordId),
+            )
+            .map((v) => ({ ...v })) as T;
+        }
+
+        case "set_custom_column_value": {
+          ensureUnlocked();
+          const req = args?.req as SetCustomColumnValueReq;
+          if (!Number.isInteger(req.record_id) || req.record_id <= 0) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const def = customColumnDefsStore.find((d) => d.id === req.column_def_id);
+          if (!def) throw new IpcClientError("invalid_constraint");
+          const existingIdx = customColumnValuesStore.findIndex(
+            (v) => v.column_def_id === req.column_def_id && v.record_id === req.record_id,
+          );
+          const cleaned = req.value_text?.trim() ?? "";
+          if (!cleaned) {
+            if (existingIdx >= 0) customColumnValuesStore.splice(existingIdx, 1);
+            return null as T;
+          }
+          const canonical = validateCustomValue(def.col_type, cleaned);
+          if (existingIdx >= 0) {
+            const existing = customColumnValuesStore[existingIdx]!;
+            existing.value_text = canonical;
+            existing.version += 1;
+            return { ...existing } as T;
+          }
+          const nextId = customColumnValuesStore.reduce((m, v) => Math.max(m, v.id), 0) + 1;
+          const created: CustomColumnValueDto = {
+            id: nextId,
+            column_def_id: req.column_def_id,
+            record_id: req.record_id,
+            value_text: canonical,
+            version: 1,
+          };
+          customColumnValuesStore.push(created);
+          return { ...created } as T;
+        }
+
+        case "list_attachments_meta": {
+          ensureUnlocked();
+          const table = args?.record_table as string | null | undefined;
+          const recordId = args?.record_id as number | null | undefined;
+          if (table != null && !VALID_CUSTOM_REGISTERS.has(table)) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          return attachmentsMetaStore
+            .filter(
+              (m) =>
+                (table == null || m.record_table === table) &&
+                (recordId == null || m.record_id === recordId),
+            )
+            .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+            .map((m) => ({ ...m })) as T;
+        }
+
+        case "add_attachment": {
+          ensureUnlocked();
+          const req = args?.req as AddAttachmentReq;
+          const table = req.record_table.trim();
+          const filename = req.filename.trim();
+          const mimeType = req.mime_type.trim();
+          if (
+            !VALID_CUSTOM_REGISTERS.has(table) ||
+            !Number.isInteger(req.record_id) ||
+            req.record_id <= 0 ||
+            !filename ||
+            !mimeType
+          ) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const byteLen = decodeBase64Len(req.bytes_base64);
+          const nextId = attachmentsMetaStore.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+          const meta: AttachmentMetaDto = {
+            id: nextId,
+            record_table: table,
+            record_id: req.record_id,
+            filename,
+            mime_type: mimeType,
+            byte_len: byteLen,
+            created_at: 1795700000 + nextId,
+            notes: req.notes?.trim() || null,
+            version: 1,
+          };
+          attachmentsMetaStore.push(meta);
+          attachmentBlobsStore.set(nextId, req.bytes_base64);
+          return { ...meta } as T;
+        }
+
+        case "read_attachment_bytes": {
+          ensureUnlocked();
+          const id = Number(args?.attachment_id);
+          const meta = attachmentsMetaStore.find((m) => m.id === id);
+          const bytesBase64 = attachmentBlobsStore.get(id);
+          if (!meta || bytesBase64 === undefined) {
+            throw new IpcClientError("not_found");
+          }
+          return {
+            meta: { ...meta },
+            bytes_base64: bytesBase64,
+          } satisfies AttachmentPayloadDto as T;
+        }
+
+        case "delete_attachment": {
+          ensureUnlocked();
+          const id = Number(args?.attachment_id);
+          attachmentBlobsStore.delete(id);
+          const idx = attachmentsMetaStore.findIndex((m) => m.id === id);
+          if (idx >= 0) attachmentsMetaStore.splice(idx, 1);
+          return undefined as T;
         }
 
         default:

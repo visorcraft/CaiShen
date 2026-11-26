@@ -387,3 +387,339 @@ fn secret_columns_are_encrypted_non_indexable_and_excluded_from_filters() {
         );
     }
 }
+
+#[test]
+fn custom_columns_leave_account_column_ids_and_migrations_unchanged_and_calculations_unaffected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("qa-verify-custom-cols");
+
+    let mut book = Book::create(
+        &path,
+        &book_schema(),
+        "correct-horse",
+        "correct-horse",
+        true,
+        "UTC",
+    )
+    .unwrap();
+    book.migrate().unwrap();
+    let today = Date::from_ymd(2026, 4, 1);
+    book.set_today_override(Some(today));
+
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "QA Verify Custom Owner".to_string(),
+            preferred_name: "qa-verify-custom".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2563eb".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+    let acc = book
+        .create_account(NewAccount {
+            name: "qa-verify-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: acc.id,
+        expected_version: acc.version,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(100_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Capture account table column ids, migration history, footer, and live net worth BEFORE adding custom columns.
+    let schema_before = book_schema();
+    let account_cols_before: Vec<(u32, String)> = schema_before
+        .table("account")
+        .unwrap()
+        .columns
+        .iter()
+        .map(|c| (c.id, c.name.clone()))
+        .collect();
+    let migrations_before = book.applied_migration_versions().unwrap();
+    let footer_before = book.footer(RegisterFilter::default()).unwrap();
+    let nw_before = book.live_net_worth(None, true).unwrap();
+
+    // Create custom columns covering all 5 SPEC.md section 6 types: text, money, date, url, boolean.
+    let c_text = book
+        .create_custom_column_def(NewCustomColumnDef {
+            register: "account".to_string(),
+            name: "qa-verify-tier".to_string(),
+            col_type: "text".to_string(),
+            sort_order: 0,
+        })
+        .unwrap();
+    let c_money = book
+        .create_custom_column_def(NewCustomColumnDef {
+            register: "account".to_string(),
+            name: "qa-verify-target-min".to_string(),
+            col_type: "money".to_string(),
+            sort_order: 1,
+        })
+        .unwrap();
+    let c_date = book
+        .create_custom_column_def(NewCustomColumnDef {
+            register: "account".to_string(),
+            name: "qa-verify-review-date".to_string(),
+            col_type: "date".to_string(),
+            sort_order: 2,
+        })
+        .unwrap();
+    let c_url = book
+        .create_custom_column_def(NewCustomColumnDef {
+            register: "account".to_string(),
+            name: "qa-verify-support-url".to_string(),
+            col_type: "url".to_string(),
+            sort_order: 3,
+        })
+        .unwrap();
+    let c_bool = book
+        .create_custom_column_def(NewCustomColumnDef {
+            register: "account".to_string(),
+            name: "qa-verify-joint-paperless".to_string(),
+            col_type: "boolean".to_string(),
+            sort_order: 4,
+        })
+        .unwrap();
+
+    // Set valid values on all 5 custom columns (money uses integer minor units, never floats!).
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: c_text.id,
+        record_id: acc.id,
+        value_text: Some("Platinum".to_string()),
+    })
+    .unwrap();
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: c_money.id,
+        record_id: acc.id,
+        value_text: Some("99999999".to_string()),
+    })
+    .unwrap();
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: c_date.id,
+        record_id: acc.id,
+        value_text: Some("2026-06-30".to_string()),
+    })
+    .unwrap();
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: c_url.id,
+        record_id: acc.id,
+        value_text: Some("https://bank.example.invalid/support".to_string()),
+    })
+    .unwrap();
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: c_bool.id,
+        record_id: acc.id,
+        value_text: Some("true".to_string()),
+    })
+    .unwrap();
+
+    // Typed validation rejects invalid money float, invalid date, javascript: URL, invalid boolean.
+    assert!(matches!(
+        book.set_custom_column_value(SetCustomColumnValue {
+            column_def_id: c_money.id,
+            record_id: acc.id,
+            value_text: Some("12.34".to_string()),
+        }),
+        Err(BookError::InvalidConstraint(_))
+    ));
+    assert!(matches!(
+        book.set_custom_column_value(SetCustomColumnValue {
+            column_def_id: c_date.id,
+            record_id: acc.id,
+            value_text: Some("2026-99-99".to_string()),
+        }),
+        Err(BookError::InvalidConstraint(_))
+    ));
+    assert!(matches!(
+        book.set_custom_column_value(SetCustomColumnValue {
+            column_def_id: c_url.id,
+            record_id: acc.id,
+            value_text: Some("javascript:alert(1)".to_string()),
+        }),
+        Err(BookError::InvalidConstraint(_))
+    ));
+    assert!(matches!(
+        book.set_custom_column_value(SetCustomColumnValue {
+            column_def_id: c_bool.id,
+            record_id: acc.id,
+            value_text: Some("yes".to_string()),
+        }),
+        Err(BookError::InvalidConstraint(_))
+    ));
+
+    // account column IDs and applied migrations MUST NOT change!
+    let account_cols_after: Vec<(u32, String)> = book_schema()
+        .table("account")
+        .unwrap()
+        .columns
+        .iter()
+        .map(|c| (c.id, c.name.clone()))
+        .collect();
+    assert_eq!(account_cols_before, account_cols_after);
+    assert_eq!(migrations_before, book.applied_migration_versions().unwrap());
+
+    // Calculations MUST completely ignore custom columns (even a 99999999 money column).
+    let footer_after = book.footer(RegisterFilter::default()).unwrap();
+    let nw_after = book.live_net_worth(None, true).unwrap();
+    assert_eq!(footer_before, footer_after);
+    assert_eq!(nw_before.total_minor, nw_after.total_minor);
+    assert_eq!(nw_after.total_minor, 100_000);
+
+    // Listing values returns all 5 cells; clearing a cell removes it; deleting def removes its cells.
+    assert_eq!(
+        book.list_custom_column_values("account", Some(acc.id))
+            .unwrap()
+            .len(),
+        5
+    );
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: c_text.id,
+        record_id: acc.id,
+        value_text: None,
+    })
+    .unwrap();
+    assert_eq!(
+        book.list_custom_column_values("account", Some(acc.id))
+            .unwrap()
+            .len(),
+        4
+    );
+    book.delete_custom_column_def(c_money.id).unwrap();
+    assert_eq!(
+        book.list_custom_column_defs(Some("account")).unwrap().len(),
+        4
+    );
+    assert_eq!(
+        book.list_custom_column_values("account", Some(acc.id))
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn register_queries_and_attachment_meta_never_read_attachment_blob_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("qa-verify-attachments");
+
+    let mut book = Book::create(
+        &path,
+        &book_schema(),
+        "correct-horse",
+        "correct-horse",
+        true,
+        "UTC",
+    )
+    .unwrap();
+    book.migrate().unwrap();
+    let today = Date::from_ymd(2026, 4, 1);
+    book.set_today_override(Some(today));
+
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "QA Verify Attach Owner".to_string(),
+            preferred_name: "qa-verify-attach".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let acc = book
+        .create_account(NewAccount {
+            name: "qa-verify-attach-account".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    // 16 KiB binary payload containing NULs and non-UTF8 bytes.
+    let mut payload = Vec::with_capacity(16_384);
+    for i in 0..16_384usize {
+        payload.push((i % 256) as u8);
+    }
+
+    let meta = book
+        .add_attachment(NewAttachment {
+            record_table: "account".to_string(),
+            record_id: acc.id,
+            filename: "qa-verify-statement.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            bytes: payload.clone(),
+            notes: Some("qa-verify-q1-statement".to_string()),
+        })
+        .unwrap();
+    assert_eq!(meta.filename, "qa-verify-statement.pdf");
+    assert_eq!(meta.mime_type, "application/pdf");
+    assert_eq!(meta.byte_len, payload.len() as i64);
+
+    // Reset blob-read instrumentation counter and execute every register / metadata / search query.
+    book.reset_attachment_blob_read_count();
+    let accounts = book.list_accounts(RegisterFilter::default()).unwrap();
+    assert_eq!(accounts.len(), 1);
+    let _ = book.needs_review(today).unwrap();
+    let _ = book.footer(RegisterFilter::default()).unwrap();
+    let _ = book.live_net_worth(None, true).unwrap();
+    let _ = book.search("qa-verify").unwrap();
+    let metas = book
+        .list_attachments_meta(Some("account"), Some(acc.id))
+        .unwrap();
+    assert_eq!(metas.len(), 1);
+    assert_eq!(metas[0].id, meta.id);
+    assert_eq!(metas[0].byte_len, 16_384);
+
+    // ZERO reads of attachment_blob bytes across all register, footer, review, search, and metadata queries!
+    assert_eq!(
+        book.attachment_blob_read_count(),
+        0,
+        "register queries and metadata listing must perform ZERO attachment_blob reads"
+    );
+
+    // Explicit read_attachment_bytes fetches exact bytes and increments counter to 1.
+    let fetched = book.read_attachment_bytes(meta.id).unwrap();
+    assert_eq!(book.attachment_blob_read_count(), 1);
+    assert_eq!(fetched.meta.id, meta.id);
+    assert_eq!(fetched.bytes, payload);
+
+    // Deleting the attachment removes both blob and metadata atomically.
+    book.delete_attachment(meta.id).unwrap();
+    assert!(book
+        .list_attachments_meta(Some("account"), Some(acc.id))
+        .unwrap()
+        .is_empty());
+    assert!(book.read_attachment_bytes(meta.id).is_err());
+}

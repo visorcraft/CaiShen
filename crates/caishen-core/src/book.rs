@@ -579,6 +579,7 @@ pub struct Book {
     today_override: Option<Date>,
     fail_after_observation_insert: bool,
     pub(crate) fail_after_loyalty_transfer_debit: bool,
+    pub(crate) attachment_blob_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Book {
@@ -605,6 +606,7 @@ impl Book {
             today_override: None,
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
+            attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -622,7 +624,20 @@ impl Book {
             today_override: None,
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
+            attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// Number of `attachment_blob` payload reads performed on this open handle.
+    pub fn attachment_blob_read_count(&self) -> usize {
+        self.attachment_blob_reads
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Resets the `attachment_blob` read instrumentation counter to zero.
+    pub fn reset_attachment_blob_read_count(&self) {
+        self.attachment_blob_reads
+            .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Overrides the book's civil "today" for deterministic tests.

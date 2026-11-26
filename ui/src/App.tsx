@@ -8,6 +8,7 @@ import type {
   AccountsViewDto,
   AgendaSettingsDto,
   AgendaViewDto,
+  AttachmentMetaDto,
   BenefitsRecordDto,
   BookStatusDto,
   BudgetViewDto,
@@ -16,6 +17,8 @@ import type {
   ContributionsOverviewDto,
   CreditScoreDto,
   CurrencyDto,
+  CustomColumnDefDto,
+  CustomColumnValueDto,
   DeviceSettingsDto,
   IdentityDocumentDto,
   InvestmentsViewDto,
@@ -46,9 +49,11 @@ import {
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
+import { AttachmentsDrawer, type AttachmentTarget } from "./components/AttachmentsDrawer";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { ContributionsScreen } from "./components/ContributionsScreen";
+import { CustomColumnsModal } from "./components/CustomColumnsModal";
 import { IdentityScoresScreen } from "./components/IdentityScoresScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
@@ -299,12 +304,17 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [lastNotificationSync, setLastNotificationSync] = useState<NotificationSyncDto | null>(
     null,
   );
+  const [customColumnDefs, setCustomColumnDefs] = useState<CustomColumnDefDto[]>([]);
+  const [customColumnValues, setCustomColumnValues] = useState<CustomColumnValueDto[]>([]);
+  const [accountAttachmentsMeta, setAccountAttachmentsMeta] = useState<AttachmentMetaDto[]>([]);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addPersonOpen, setAddPersonOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [customColumnsOpen, setCustomColumnsOpen] = useState(false);
+  const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
   const [lockCurtain, setLockCurtain] = useState<{ reason: "idle" | "manual" } | null>(null);
   const [lockEpoch, setLockEpoch] = useState(0);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -384,10 +394,15 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setLatestCreditScores([]);
     setAgendaView(EMPTY_AGENDA_VIEW);
     setLastNotificationSync(null);
+    setCustomColumnDefs([]);
+    setCustomColumnValues([]);
+    setAccountAttachmentsMeta([]);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
     setAddAccountOpen(false);
+    setCustomColumnsOpen(false);
+    setAttachmentTarget(null);
     setGlobalError(null);
     setLockEpoch((n) => n + 1);
   }, []);
@@ -448,6 +463,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         latestScoreList,
         agendaData,
         notifSync,
+        customDefsList,
+        accountCustomVals,
+        accountAttMetaList,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -477,6 +495,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listLatestCreditScores(),
         client.getAgenda(),
         client.syncAgendaNotifications(),
+        client.listCustomColumnDefs(),
+        client.listCustomColumnValues("account"),
+        client.listAttachmentsMeta("account"),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -514,6 +535,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setLatestCreditScores(latestScoreList);
       setAgendaView(agendaData);
       setLastNotificationSync(notifSync);
+      setCustomColumnDefs(customDefsList);
+      setCustomColumnValues(accountCustomVals);
+      setAccountAttachmentsMeta(accountAttMetaList);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -1116,6 +1140,17 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
               highlightedRowId={highlightedRowId}
+              customColumnDefs={customColumnDefs}
+              customColumnValues={customColumnValues}
+              attachmentsMeta={accountAttachmentsMeta}
+              onOpenCustomColumns={() => setCustomColumnsOpen(true)}
+              onOpenAttachments={(row) =>
+                setAttachmentTarget({
+                  recordTable: "account",
+                  recordId: row.id,
+                  recordLabel: row.name,
+                })
+              }
             />
           )}
         </main>
@@ -1125,7 +1160,40 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client={client}
         row={selectedRow}
         lockEpoch={lockEpoch}
+        attachmentCount={
+          selectedRow
+            ? accountAttachmentsMeta.filter(
+                (att) => att.record_table === "account" && att.record_id === selectedRow.id,
+              ).length
+            : 0
+        }
+        onOpenAttachments={(row) => {
+          setSelectedRowId(null);
+          setAttachmentTarget({
+            recordTable: "account",
+            recordId: row.id,
+            recordLabel: row.name,
+          });
+        }}
         onClose={() => setSelectedRowId(null)}
+        onLockedError={handleLockedError}
+      />
+
+      <CustomColumnsModal
+        open={customColumnsOpen}
+        client={client}
+        definitions={customColumnDefs}
+        onClose={() => setCustomColumnsOpen(false)}
+        onDataUpdated={refreshBookData}
+        onLockedError={handleLockedError}
+      />
+
+      <AttachmentsDrawer
+        client={client}
+        target={attachmentTarget}
+        lockEpoch={lockEpoch}
+        onClose={() => setAttachmentTarget(null)}
+        onDataUpdated={refreshBookData}
         onLockedError={handleLockedError}
       />
 

@@ -1,0 +1,355 @@
+use caishen_core::{
+    decode_base64, encode_base64, AttachmentMetaRow, CustomColumnDefRow, CustomColumnValueRow,
+    NewAttachment, NewCustomColumnDef, SetCustomColumnValue, UpdateCustomColumnDef,
+};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::commands::{map_book_error, DesktopService, IpcError};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColumnDefDto {
+    pub id: i64,
+    pub register: String,
+    pub name: String,
+    pub col_type: String,
+    pub sort_order: i64,
+    pub version: i64,
+}
+
+impl From<CustomColumnDefRow> for CustomColumnDefDto {
+    fn from(r: CustomColumnDefRow) -> Self {
+        Self {
+            id: r.id,
+            register: r.register,
+            name: r.name,
+            col_type: r.col_type,
+            sort_order: r.sort_order,
+            version: r.version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateCustomColumnDefReq {
+    pub register: String,
+    pub name: String,
+    pub col_type: String,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCustomColumnDefReq {
+    pub id: i64,
+    pub expected_version: i64,
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColumnValueDto {
+    pub id: i64,
+    pub column_def_id: i64,
+    pub record_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_text: Option<String>,
+    pub version: i64,
+}
+
+impl From<CustomColumnValueRow> for CustomColumnValueDto {
+    fn from(r: CustomColumnValueRow) -> Self {
+        Self {
+            id: r.id,
+            column_def_id: r.column_def_id,
+            record_id: r.record_id,
+            value_text: r.value_text,
+            version: r.version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetCustomColumnValueReq {
+    pub column_def_id: i64,
+    pub record_id: i64,
+    #[serde(default)]
+    pub value_text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentMetaDto {
+    pub id: i64,
+    pub record_table: String,
+    pub record_id: i64,
+    pub filename: String,
+    pub mime_type: String,
+    pub byte_len: i64,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub version: i64,
+}
+
+impl From<AttachmentMetaRow> for AttachmentMetaDto {
+    fn from(r: AttachmentMetaRow) -> Self {
+        Self {
+            id: r.id,
+            record_table: r.record_table,
+            record_id: r.record_id,
+            filename: r.filename,
+            mime_type: r.mime_type,
+            byte_len: r.byte_len,
+            created_at: r.created_at,
+            notes: r.notes,
+            version: r.version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddAttachmentReq {
+    pub record_table: String,
+    pub record_id: i64,
+    pub filename: String,
+    pub mime_type: String,
+    pub bytes_base64: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentPayloadDto {
+    pub meta: AttachmentMetaDto,
+    pub bytes_base64: String,
+}
+
+impl DesktopService {
+    pub fn attachment_blob_read_count(&self) -> Result<usize, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        Ok(book.attachment_blob_read_count())
+    }
+
+    pub fn reset_attachment_blob_read_count(&self) -> Result<(), IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        book.reset_attachment_blob_read_count();
+        Ok(())
+    }
+
+    pub fn list_custom_column_defs(
+        &self,
+        register: Option<String>,
+    ) -> Result<Vec<CustomColumnDefDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let rows = book
+            .list_custom_column_defs(register.as_deref())
+            .map_err(map_book_error)?;
+        Ok(rows.into_iter().map(CustomColumnDefDto::from).collect())
+    }
+
+    pub fn create_custom_column_def(
+        &self,
+        req: CreateCustomColumnDefReq,
+    ) -> Result<CustomColumnDefDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let saved = book
+            .create_custom_column_def(NewCustomColumnDef {
+                register: req.register,
+                name: req.name,
+                col_type: req.col_type,
+                sort_order: req.sort_order,
+            })
+            .map_err(map_book_error)?;
+        Ok(CustomColumnDefDto::from(saved))
+    }
+
+    pub fn update_custom_column_def(
+        &self,
+        req: UpdateCustomColumnDefReq,
+    ) -> Result<CustomColumnDefDto, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let saved = book
+            .update_custom_column_def(UpdateCustomColumnDef {
+                id: req.id,
+                expected_version: req.expected_version,
+                name: req.name,
+                sort_order: req.sort_order,
+            })
+            .map_err(map_book_error)?;
+        Ok(CustomColumnDefDto::from(saved))
+    }
+
+    pub fn delete_custom_column_def(&self, id: i64) -> Result<(), IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        book.delete_custom_column_def(id).map_err(map_book_error)
+    }
+
+    pub fn list_custom_column_values(
+        &self,
+        register: String,
+        record_id: Option<i64>,
+    ) -> Result<Vec<CustomColumnValueDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let rows = book
+            .list_custom_column_values(&register, record_id)
+            .map_err(map_book_error)?;
+        Ok(rows.into_iter().map(CustomColumnValueDto::from).collect())
+    }
+
+    pub fn set_custom_column_value(
+        &self,
+        req: SetCustomColumnValueReq,
+    ) -> Result<Option<CustomColumnValueDto>, IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let saved = book
+            .set_custom_column_value(SetCustomColumnValue {
+                column_def_id: req.column_def_id,
+                record_id: req.record_id,
+                value_text: req.value_text,
+            })
+            .map_err(map_book_error)?;
+        Ok(saved.map(CustomColumnValueDto::from))
+    }
+
+    pub fn list_attachments_meta(
+        &self,
+        record_table: Option<String>,
+        record_id: Option<i64>,
+    ) -> Result<Vec<AttachmentMetaDto>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let rows = book
+            .list_attachments_meta(record_table.as_deref(), record_id)
+            .map_err(map_book_error)?;
+        Ok(rows.into_iter().map(AttachmentMetaDto::from).collect())
+    }
+
+    pub fn add_attachment(&self, req: AddAttachmentReq) -> Result<AttachmentMetaDto, IpcError> {
+        let bytes = decode_base64(&req.bytes_base64).map_err(map_book_error)?;
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let saved = book
+            .add_attachment(NewAttachment {
+                record_table: req.record_table,
+                record_id: req.record_id,
+                filename: req.filename,
+                mime_type: req.mime_type,
+                bytes,
+                notes: req.notes,
+            })
+            .map_err(map_book_error)?;
+        Ok(AttachmentMetaDto::from(saved))
+    }
+
+    pub fn read_attachment_bytes(
+        &self,
+        attachment_id: i64,
+    ) -> Result<AttachmentPayloadDto, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+        let payload = book
+            .read_attachment_bytes(attachment_id)
+            .map_err(map_book_error)?;
+        Ok(AttachmentPayloadDto {
+            meta: AttachmentMetaDto::from(payload.meta),
+            bytes_base64: encode_base64(&payload.bytes),
+        })
+    }
+
+    pub fn delete_attachment(&self, attachment_id: i64) -> Result<(), IpcError> {
+        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        book.delete_attachment(attachment_id).map_err(map_book_error)
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_custom_column_defs(
+    state: State<'_, DesktopService>,
+    register: Option<String>,
+) -> Result<Vec<CustomColumnDefDto>, IpcError> {
+    state.list_custom_column_defs(register)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn create_custom_column_def(
+    state: State<'_, DesktopService>,
+    req: CreateCustomColumnDefReq,
+) -> Result<CustomColumnDefDto, IpcError> {
+    state.create_custom_column_def(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_custom_column_def(
+    state: State<'_, DesktopService>,
+    req: UpdateCustomColumnDefReq,
+) -> Result<CustomColumnDefDto, IpcError> {
+    state.update_custom_column_def(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_custom_column_def(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    state.delete_custom_column_def(id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_custom_column_values(
+    state: State<'_, DesktopService>,
+    register: String,
+    record_id: Option<i64>,
+) -> Result<Vec<CustomColumnValueDto>, IpcError> {
+    state.list_custom_column_values(register, record_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_custom_column_value(
+    state: State<'_, DesktopService>,
+    req: SetCustomColumnValueReq,
+) -> Result<Option<CustomColumnValueDto>, IpcError> {
+    state.set_custom_column_value(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_attachments_meta(
+    state: State<'_, DesktopService>,
+    record_table: Option<String>,
+    record_id: Option<i64>,
+) -> Result<Vec<AttachmentMetaDto>, IpcError> {
+    state.list_attachments_meta(record_table, record_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn add_attachment(
+    state: State<'_, DesktopService>,
+    req: AddAttachmentReq,
+) -> Result<AttachmentMetaDto, IpcError> {
+    state.add_attachment(req)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn read_attachment_bytes(
+    state: State<'_, DesktopService>,
+    attachment_id: i64,
+) -> Result<AttachmentPayloadDto, IpcError> {
+    state.read_attachment_bytes(attachment_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_attachment(
+    state: State<'_, DesktopService>,
+    attachment_id: i64,
+) -> Result<(), IpcError> {
+    state.delete_attachment(attachment_id)
+}

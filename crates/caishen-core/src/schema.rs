@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -211,6 +211,9 @@ pub const SEEDED_DOCUMENT_TYPES: &[&str] = &[
 
 /// Seeded credit score bureau/model suggestions (`SPEC.md` section 17); user-extensible free text.
 pub const SEEDED_CREDIT_BUREAUS: &[&str] = &["Experian", "Equifax", "TransUnion", "FICO"];
+
+/// Custom column value types (`SPEC.md` section 6).
+pub const CUSTOM_COLUMN_TYPES: &[&str] = &["text", "money", "date", "url", "boolean"];
 
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
@@ -701,7 +704,7 @@ mod engine_schema {
     use super::{
         ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES,
         BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES,
-        CONTRIBUTION_SOURCES, EXPECTED_INFLOW_STATUSES, LOYALTY_ACTIVITY_KINDS,
+        CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES, LOYALTY_ACTIVITY_KINDS,
         LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
         PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
         SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
@@ -2908,6 +2911,115 @@ mod engine_schema {
         }
     }
 
+    fn custom_column_def_table() -> Table {
+        Table {
+            id: 64,
+            name: "custom_column_def".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "custom_column_def_id"),
+                col(2, "register", ColumnType::Text),
+                col(3, "name", ColumnType::Text),
+                with_enum(col(4, "col_type", ColumnType::Text), CUSTOM_COLUMN_TYPES),
+                with_default(col(5, "sort_order", ColumnType::Int64), Value::from(0)),
+                with_default(col(6, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: vec![unique(
+                "uq_custom_col_def_reg_name",
+                &["register", "name"],
+            )],
+            check_constraints: vec![
+                check("custom_col_def_reg_nonempty", "register != ''"),
+                check("custom_col_def_name_nonempty", "name != ''"),
+                check("custom_col_def_sort_nonneg", "sort_order >= 0"),
+                check("custom_col_def_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn custom_column_value_table() -> Table {
+        Table {
+            id: 65,
+            name: "custom_column_value".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "custom_column_value_id"),
+                col(2, "column_def_id", ColumnType::Int64),
+                col(3, "record_id", ColumnType::Int64),
+                nullable_col(4, "value_text", ColumnType::Text),
+                with_default(col(5, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_custom_col_val_def",
+                "column_def_id",
+                "custom_column_def",
+                "id",
+            )],
+            unique_constraints: vec![unique(
+                "uq_custom_col_val_cell",
+                &["column_def_id", "record_id"],
+            )],
+            check_constraints: vec![
+                check("custom_col_val_record_pos", "record_id > 0"),
+                check("custom_col_val_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn attachment_meta_table() -> Table {
+        Table {
+            id: 66,
+            name: "attachment_meta".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "attachment_meta_id"),
+                col(2, "record_table", ColumnType::Text),
+                col(3, "record_id", ColumnType::Int64),
+                col(4, "filename", ColumnType::Text),
+                col(5, "mime_type", ColumnType::Text),
+                col(6, "byte_len", ColumnType::Int64),
+                col(7, "created_at", ColumnType::Int64),
+                nullable_col(8, "notes", ColumnType::Text),
+                with_default(col(9, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("att_meta_table_nonempty", "record_table != ''"),
+                check("att_meta_record_pos", "record_id > 0"),
+                check("att_meta_filename_nonempty", "filename != ''"),
+                check("att_meta_mime_nonempty", "mime_type != ''"),
+                check("att_meta_byte_len_nonneg", "byte_len >= 0"),
+                check("att_meta_created_nonneg", "created_at >= 0"),
+                check("att_meta_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn attachment_blob_table() -> Table {
+        let mut attachment_id = col(1, "attachment_id", ColumnType::Int64);
+        attachment_id.primary_key = true;
+        Table {
+            id: 67,
+            name: "attachment_blob".to_string(),
+            columns: vec![attachment_id, col(2, "bytes", ColumnType::Bytes)],
+            primary_key: vec!["attachment_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_attachment_blob_meta",
+                "attachment_id",
+                "attachment_meta",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![check("att_blob_id_pos", "attachment_id > 0")],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -2974,6 +3086,10 @@ mod engine_schema {
             identity_document_table(),
             credit_score_table(),
             agenda_settings_table(),
+            custom_column_def_table(),
+            custom_column_value_table(),
+            attachment_meta_table(),
+            attachment_blob_table(),
         ])
         .expect("valid book schema")
     }
@@ -2999,6 +3115,7 @@ mod engine_schema {
     /// - Version 11: Task 8 Commit 10 loyalty programs, links, observations, and activities tables.
     /// - Version 12: Task 8 Commit 11 identity documents and credit scores tables.
     /// - Version 13: Task 8 Commit 12 agenda lead-time and notification settings table.
+    /// - Version 14: Task 8 Commit 13 custom columns and separated attachment metadata/blob tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3134,6 +3251,16 @@ mod engine_schema {
                 version: 13,
                 name: "agenda_settings".to_string(),
                 ops: vec![create_op("agenda_settings")],
+            },
+            Migration {
+                version: 14,
+                name: "custom_columns_and_attachments".to_string(),
+                ops: vec![
+                    create_op("custom_column_def"),
+                    create_op("custom_column_value"),
+                    create_op("attachment_meta"),
+                    create_op("attachment_blob"),
+                ],
             },
         ]
     }

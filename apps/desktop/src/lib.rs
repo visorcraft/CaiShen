@@ -3,6 +3,7 @@ pub mod commands_agenda;
 pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_contributions;
+pub mod commands_custom;
 pub mod commands_identity;
 pub mod commands_loyalty;
 pub mod commands_policies;
@@ -156,5 +157,15 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_agenda::get_agenda_settings,
             commands_agenda::update_agenda_settings,
             commands_agenda::sync_agenda_notifications,
+            commands_custom::list_custom_column_defs,
+            commands_custom::create_custom_column_def,
+            commands_custom::update_custom_column_def,
+            commands_custom::delete_custom_column_def,
+            commands_custom::list_custom_column_values,
+            commands_custom::set_custom_column_value,
+            commands_custom::list_attachments_meta,
+            commands_custom::add_attachment,
+            commands_custom::read_attachment_bytes,
+            commands_custom::delete_attachment,
         ])
 }
