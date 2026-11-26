@@ -48,6 +48,7 @@ export interface UnlockScreenProps {
   settings: DeviceSettingsDto;
   onUpdateSettings: (next: DeviceSettingsDto) => void;
   onOpenSettings: () => void;
+  onOpenAbout?: () => void;
   onUnlocked: (status: BookStatusDto) => void;
 }
 
@@ -57,6 +58,7 @@ export function UnlockScreen({
   settings,
   onUpdateSettings,
   onOpenSettings,
+  onOpenAbout,
   onUnlocked,
 }: UnlockScreenProps) {
   const { t, formatError } = useI18n();
@@ -339,7 +341,20 @@ export function UnlockScreen({
         </section>
       </main>
 
-      <footer className="auth-origin">{t("app-about-origin")}</footer>
+      <footer className="auth-origin">
+        <span>{t("app-about-origin")}</span>
+        {onOpenAbout && (
+          <button
+            type="button"
+            className="btn-sm btn-subtle"
+            style={{ marginLeft: "10px" }}
+            data-testid="unlock-about-btn"
+            onClick={onOpenAbout}
+          >
+            {t("nav-about")}
+          </button>
+        )}
+      </footer>
     </div>
   );
 }

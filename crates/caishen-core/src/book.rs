@@ -575,11 +575,26 @@ fn build_account_row(
 /// Intentionally not `Clone`: embedded mode has one writer per open directory.
 pub struct Book {
     pub(crate) db: Option<Database>,
+    pub(crate) book_path: std::path::PathBuf,
     time_zone: String,
     today_override: Option<Date>,
     fail_after_observation_insert: bool,
     pub(crate) fail_after_loyalty_transfer_debit: bool,
     pub(crate) attachment_blob_reads: std::sync::atomic::AtomicUsize,
+    pub(crate) backup_gate: std::sync::Arc<crate::backup::BackupGate>,
+    pub(crate) in_flight_write_hook:
+        std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+    pub(crate) backup_copy_hook:
+        std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+}
+
+impl std::fmt::Debug for Book {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Book")
+            .field("locked", &self.db.is_none())
+            .field("time_zone", &self.time_zone)
+            .finish()
+    }
 }
 
 impl Book {
@@ -602,11 +617,15 @@ impl Book {
             Database::create_encrypted(path, schema.clone(), passphrase).map_err(map_kit_err)?;
         Ok(Self {
             db: Some(db),
+            book_path: path.to_path_buf(),
             time_zone: time_zone.to_string(),
             today_override: None,
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
             attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
+            backup_gate: std::sync::Arc::new(crate::backup::BackupGate::new()),
+            in_flight_write_hook: std::sync::Mutex::new(None),
+            backup_copy_hook: std::sync::Mutex::new(None),
         })
     }
 
@@ -620,11 +639,15 @@ impl Book {
         let time_zone = load_time_zone(&db).unwrap_or_else(|| String::from("UTC"));
         Ok(Self {
             db: Some(db),
+            book_path: path.to_path_buf(),
             time_zone,
             today_override: None,
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
             attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
+            backup_gate: std::sync::Arc::new(crate::backup::BackupGate::new()),
+            in_flight_write_hook: std::sync::Mutex::new(None),
+            backup_copy_hook: std::sync::Mutex::new(None),
         })
     }
 
@@ -819,6 +842,7 @@ impl Book {
     where
         F: FnOnce(&mut Transaction<'_>) -> mongreldb_kit::Result<T>,
     {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let mut tx = db.begin().map_err(map_kit_err)?;
         let output = f(&mut tx).map_err(map_kit_err)?;
@@ -839,6 +863,12 @@ impl Book {
     /// Saves a balance observation or confirms unchanged, updating today's snapshot in the same
     /// transaction when applicable.
     pub fn save_balance(&mut self, cmd: SaveBalance) -> Result<SaveOutcome, BookError> {
+        self.save_balance_shared(cmd)
+    }
+
+    /// Concurrent `&self` variant of [`Book::save_balance`] coordinated through [`BackupGate`] for
+    /// multi-threaded tests and `caishen host`.
+    pub fn save_balance_shared(&self, cmd: SaveBalance) -> Result<SaveOutcome, BookError> {
         let (outcome, _) = self.save_balance_internal(cmd)?;
         Ok(outcome)
     }
@@ -857,9 +887,10 @@ impl Book {
     }
 
     fn save_balance_internal(
-        &mut self,
+        &self,
         cmd: SaveBalance,
     ) -> Result<(SaveOutcome, Option<SessionEdit>), BookError> {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let today = self.today()?;
         let key_str = cmd.idempotency_key.to_string();
@@ -921,6 +952,15 @@ impl Book {
             Err(other) => return Err(map_kit_err(other)),
         }
 
+        let hook = self
+            .in_flight_write_hook
+            .lock()
+            .expect("in_flight_write_hook lock poisoned")
+            .clone();
+        if let Some(cb) = hook {
+            cb();
+        }
+
         match tx.commit() {
             Ok(()) => Ok((applied.outcome, applied.session_edit)),
             Err(KitError::Duplicate(_) | KitError::Conflict(_)) => {
@@ -940,6 +980,7 @@ impl Book {
     /// Undoes the most recent edit in `session` if the account's current version still matches the
     /// version written by this session. Otherwise refuses and returns the refreshed current row.
     pub fn undo_last(&mut self, session: &Session) -> Result<UndoOutcome, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let today = self.today()?;
         let Some(edit) = session.pop_last() else {
@@ -1896,6 +1937,14 @@ impl Book {
             drop(db);
         }
         self.fail_after_observation_insert = false;
+        *self
+            .in_flight_write_hook
+            .lock()
+            .expect("in_flight_write_hook lock poisoned") = None;
+        *self
+            .backup_copy_hook
+            .lock()
+            .expect("backup_copy_hook lock poisoned") = None;
     }
 
     /// Flushes all tables and rotates the WAL to a clean segment so a directory copy is stable.

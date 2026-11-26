@@ -80,3 +80,7 @@ required-features = ["engine"]
 [[test]]
 name = "agenda"
 required-features = ["engine"]
+
+[[test]]
+name = "backup"
+required-features = ["engine"]

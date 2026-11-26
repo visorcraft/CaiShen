@@ -2366,3 +2366,147 @@ fn desktop_custom_columns_and_attachments_ipc_loop() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn desktop_about_csv_and_backup_ipc_loop() {
+    use caishen_core::Book;
+    use caishen_desktop::commands_backup::ExportRegisterCsvReq;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("qa-verify-ledger");
+    let backup_dir = tmp.path().join("qa-verify-backup-copy");
+    let csv_file = tmp.path().join("qa-verify-accounts.csv");
+    let passphrase = "qa-verify-passphrase-1234";
+    let svc = DesktopService::new(tmp.path().join("settings.json"));
+    svc.set_today_override(Some(Date::from_ymd(2026, 4, 1)));
+
+    // About info is available even before unlocking a book.
+    let about = svc.get_about_info();
+    assert_eq!(about.product_name, "Cai Shen");
+    assert_eq!(about.technical_id, "caishen");
+    assert_eq!(about.pronunciation, "cash in");
+    assert_eq!(about.license, "MIT OR Apache-2.0");
+    assert!(about.origin.contains("ไฉ่ซิงเอี๊ย"));
+
+    svc.create_book(CreateBookReq {
+        path: book_dir.to_string_lossy().to_string(),
+        passphrase: passphrase.to_string(),
+        confirmed: passphrase.to_string(),
+        acknowledged_loss: true,
+        time_zone: "UTC".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-csv-person".to_string(),
+            preferred_name: "qa-verify-csv".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let acc = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-export-card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: Some("500000".to_string()),
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: Some("qa-verify-public-note".to_string()),
+            secret_note: Some("QA-SECRET-NOTE-9090".to_string()),
+            last4: Some("9090".to_string()),
+            business: Some(false),
+        })
+        .unwrap();
+    svc.save_balance(SaveBalanceReq {
+        account_id: acc.id,
+        expected_version: acc.version,
+        idempotency_key: uuid::Uuid::new_v4().to_string(),
+        edit: BalanceEditDto::Set {
+            amount_minor: Some("42000".to_string()),
+            as_of: "2026-04-01".to_string(),
+        },
+    })
+    .unwrap();
+
+    // Exportable registers include account and exclude all __kit_* tables.
+    let exportable = svc.list_exportable_registers().unwrap();
+    assert_eq!(exportable.book_name, "qa-verify-ledger");
+    assert!(exportable.registers.iter().any(|r| r == "account"));
+    assert!(!exportable.registers.iter().any(|r| r.starts_with("__kit_")));
+
+    // Default CSV (include_secrets=false) omits secret_note.
+    let safe_csv = svc
+        .export_register_csv(ExportRegisterCsvReq {
+            register: "account".to_string(),
+            include_secrets: false,
+            typed_book_name: None,
+            plaintext_confirmed: false,
+            output_path: None,
+        })
+        .unwrap();
+    assert!(!safe_csv.csv.contains("QA-SECRET-NOTE-9090"));
+    assert!(safe_csv.csv.contains("qa-verify-public-note"));
+
+    // include_secrets=true MUST be rejected when typed_book_name mismatches or plaintext not confirmed.
+    assert_eq!(
+        svc.export_register_csv(ExportRegisterCsvReq {
+            register: "account".to_string(),
+            include_secrets: true,
+            typed_book_name: Some("wrong-name".to_string()),
+            plaintext_confirmed: true,
+            output_path: None,
+        })
+        .unwrap_err()
+        .code,
+        "secrets_export_confirmation_required"
+    );
+    assert_eq!(
+        svc.export_register_csv(ExportRegisterCsvReq {
+            register: "account".to_string(),
+            include_secrets: true,
+            typed_book_name: Some("qa-verify-ledger".to_string()),
+            plaintext_confirmed: false,
+            output_path: None,
+        })
+        .unwrap_err()
+        .code,
+        "secrets_export_confirmation_required"
+    );
+
+    // Matching book name + plaintext confirmation succeeds and writes optional output_path.
+    let full_csv = svc
+        .export_register_csv(ExportRegisterCsvReq {
+            register: "account".to_string(),
+            include_secrets: true,
+            typed_book_name: Some("qa-verify-ledger".to_string()),
+            plaintext_confirmed: true,
+            output_path: Some(csv_file.to_string_lossy().to_string()),
+        })
+        .unwrap();
+    assert!(full_csv.csv.contains("QA-SECRET-NOTE-9090"));
+    assert_eq!(
+        std::fs::read_to_string(&csv_file).unwrap(),
+        full_csv.csv
+    );
+
+    // Encrypted backup succeeds, opens with same passphrase, and writes no passphrase file.
+    let backup = svc
+        .backup_book(backup_dir.to_string_lossy().to_string())
+        .unwrap();
+    assert!(backup.files_copied > 0);
+    let reopened = Book::open(&backup_dir, passphrase).unwrap();
+    let rows = reopened.list_accounts(caishen_core::RegisterFilter::default()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].balance_minor, Some(42_000));
+    reopened.close().unwrap();
+}

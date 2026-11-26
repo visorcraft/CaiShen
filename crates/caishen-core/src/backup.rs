@@ -1,0 +1,496 @@
+use std::sync::{Condvar, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::schema::SCHEMA_VERSION;
+
+/// Official product name (`SPEC.md` section 2).
+pub const ABOUT_PRODUCT_NAME: &str = "Cai Shen";
+
+/// Technical identifier (`SPEC.md` header).
+pub const ABOUT_TECHNICAL_ID: &str = "caishen";
+
+/// English pronunciation shown on the About screen (`SPEC.md` section 2).
+pub const ABOUT_PRONUNCIATION: &str = "cash in";
+
+/// Exact one-line origin statement from `SPEC.md` section 2.
+pub const ABOUT_ORIGIN: &str = "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.";
+
+/// Open-source license identifier (`SPEC.md` section 5, `PLAN.md` Task 1).
+pub const ABOUT_LICENSE: &str = "MIT OR Apache-2.0";
+
+/// Engine-free About metadata shared by desktop and mobile shells (`SPEC.md` section 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AboutInfo {
+    pub product_name: String,
+    pub technical_id: String,
+    pub pronunciation: String,
+    pub origin: String,
+    pub license: String,
+    pub version: String,
+    pub schema_version: i64,
+}
+
+/// Returns the canonical About metadata for Cai Shen.
+pub fn about_info() -> AboutInfo {
+    AboutInfo {
+        product_name: ABOUT_PRODUCT_NAME.to_string(),
+        technical_id: ABOUT_TECHNICAL_ID.to_string(),
+        pronunciation: ABOUT_PRONUNCIATION.to_string(),
+        origin: ABOUT_ORIGIN.to_string(),
+        license: ABOUT_LICENSE.to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        schema_version: SCHEMA_VERSION,
+    }
+}
+
+/// Summary returned after an encrypted backup copy finishes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupReport {
+    pub files_copied: usize,
+    pub bytes_copied: u64,
+}
+
+#[derive(Debug, Default)]
+struct GateState {
+    active_writes: usize,
+    active_compactions: usize,
+    backup_waiting: bool,
+    backup_active: bool,
+}
+
+/// Reusable write/compaction/backup concurrency gate shared by embedded desktop books and hosted
+/// `caishen host` servers (`SPEC.md` section 19, `PLAN.md` Tasks 9 & 11).
+///
+/// Semantics:
+/// - Writes and compactions enter concurrently when no backup is waiting or active.
+/// - [`BackupGate::enter_backup`] immediately blocks *new* writes and compactions, drains every
+///   write/compaction already in flight, and holds exclusive access until [`BackupGuard`] drops.
+#[derive(Debug, Default)]
+pub struct BackupGate {
+    state: Mutex<GateState>,
+    cv: Condvar,
+}
+
+/// RAII guard held while a book mutation is in flight.
+pub struct WriteGuard<'a> {
+    gate: &'a BackupGate,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self.gate.state.lock().expect("backup gate lock poisoned");
+        st.active_writes = st.active_writes.saturating_sub(1);
+        if st.active_writes == 0 && st.active_compactions == 0 {
+            self.gate.cv.notify_all();
+        }
+    }
+}
+
+/// RAII guard held while compaction is in flight.
+pub struct CompactionGuard<'a> {
+    gate: &'a BackupGate,
+}
+
+impl Drop for CompactionGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self.gate.state.lock().expect("backup gate lock poisoned");
+        st.active_compactions = st.active_compactions.saturating_sub(1);
+        if st.active_writes == 0 && st.active_compactions == 0 {
+            self.gate.cv.notify_all();
+        }
+    }
+}
+
+/// RAII guard held exclusively during checkpoint + directory copy.
+pub struct BackupGuard<'a> {
+    gate: &'a BackupGate,
+}
+
+impl Drop for BackupGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self.gate.state.lock().expect("backup gate lock poisoned");
+        st.backup_active = false;
+        self.gate.cv.notify_all();
+    }
+}
+
+impl BackupGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Acquires shared write access, blocking if a backup is draining or actively copying.
+    pub fn enter_write(&self) -> WriteGuard<'_> {
+        let mut st = self.state.lock().expect("backup gate lock poisoned");
+        while st.backup_waiting || st.backup_active {
+            st = self.cv.wait(st).expect("backup gate condvar poisoned");
+        }
+        st.active_writes += 1;
+        WriteGuard { gate: self }
+    }
+
+    /// Acquires shared compaction access, blocking if a backup is draining or actively copying.
+    pub fn enter_compaction(&self) -> CompactionGuard<'_> {
+        let mut st = self.state.lock().expect("backup gate lock poisoned");
+        while st.backup_waiting || st.backup_active {
+            st = self.cv.wait(st).expect("backup gate condvar poisoned");
+        }
+        st.active_compactions += 1;
+        CompactionGuard { gate: self }
+    }
+
+    /// Blocks new writes and compactions, drains any currently in flight, and acquires exclusive
+    /// backup access until the returned [`BackupGuard`] is dropped.
+    pub fn enter_backup(&self) -> BackupGuard<'_> {
+        let mut st = self.state.lock().expect("backup gate lock poisoned");
+        while st.backup_waiting || st.backup_active {
+            st = self.cv.wait(st).expect("backup gate condvar poisoned");
+        }
+        st.backup_waiting = true;
+        while st.active_writes > 0 || st.active_compactions > 0 {
+            st = self.cv.wait(st).expect("backup gate condvar poisoned");
+        }
+        st.backup_waiting = false;
+        st.backup_active = true;
+        BackupGuard { gate: self }
+    }
+}
+
+/// Escapes one CSV cell per RFC 4180.
+pub fn escape_csv_field(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        let mut out = String::with_capacity(field.len() + 2);
+        out.push('"');
+        for ch in field.chars() {
+            if ch == '"' {
+                out.push('"');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+        out
+    } else {
+        field.to_string()
+    }
+}
+
+#[cfg(feature = "engine")]
+mod engine_backup {
+    use std::collections::{HashMap, HashSet};
+    use std::fs;
+    use std::path::{Component, Path, PathBuf};
+    use std::sync::Arc;
+
+    use serde_json::Value;
+
+    use crate::book::map_kit_err;
+    use crate::schema::{book_schema, is_secret_column, REGISTER_NAMES};
+    use crate::{Book, BookError, ConstraintKind};
+
+    use super::{escape_csv_field, BackupGate, BackupReport};
+
+    fn normalize_lexical(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
+    }
+
+    fn resolve_for_prefix_check(path: &Path) -> PathBuf {
+        if let Ok(canon) = fs::canonicalize(path) {
+            return canon;
+        }
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            let parent_resolved = if parent.as_os_str().is_empty() {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            } else {
+                resolve_for_prefix_check(parent)
+            };
+            return parent_resolved.join(name);
+        }
+        normalize_lexical(path)
+    }
+
+    fn is_excluded_backup_entry(rel_path: &Path, name: &str) -> bool {
+        if name == "_cache"
+            || name == "_txn"
+            || name == "backup-pins"
+            || name == ".lock"
+            || name.ends_with(".lock")
+        {
+            return true;
+        }
+        rel_path.components().any(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            s == "_cache" || s == "_txn" || s == "backup-pins"
+        })
+    }
+
+    fn copy_dir_filtered(
+        src_root: &Path,
+        src_dir: &Path,
+        dst_dir: &Path,
+        report: &mut BackupReport,
+    ) -> Result<(), BookError> {
+        fs::create_dir_all(dst_dir).map_err(|e| BookError::Other(e.to_string()))?;
+        let entries = fs::read_dir(src_dir).map_err(|e| BookError::Other(e.to_string()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| BookError::Other(e.to_string()))?;
+            let src_path = entry.path();
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+            let rel_path = src_path
+                .strip_prefix(src_root)
+                .unwrap_or(src_path.as_path());
+            if is_excluded_backup_entry(rel_path, &name_str) {
+                continue;
+            }
+            let meta = fs::symlink_metadata(&src_path).map_err(|e| BookError::Other(e.to_string()))?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let dst_path = dst_dir.join(&file_name);
+            if meta.is_dir() {
+                copy_dir_filtered(src_root, &src_path, &dst_path, report)?;
+            } else if meta.is_file() {
+                let bytes = fs::copy(&src_path, &dst_path)
+                    .map_err(|e| BookError::Other(e.to_string()))?;
+                report.files_copied += 1;
+                report.bytes_copied = report.bytes_copied.saturating_add(bytes);
+            }
+        }
+        Ok(())
+    }
+
+    fn value_to_csv_cell(value: Option<&Value>) -> String {
+        match value {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::Bool(b)) => b.to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+        }
+    }
+
+    fn row_sort_key(row: &mongreldb_kit::Row, pk_cols: &[String]) -> (i64, String) {
+        if let Some(first_pk) = pk_cols.first() {
+            match row.values.get(first_pk) {
+                Some(Value::Number(n)) => (n.as_i64().unwrap_or(i64::MAX), String::new()),
+                Some(Value::String(s)) => (i64::MAX, s.clone()),
+                _ => (i64::MAX, String::new()),
+            }
+        } else {
+            (i64::MAX, String::new())
+        }
+    }
+
+    impl Book {
+        /// Returns the shared concurrency gate coordinating writes, compaction, and backups.
+        pub fn backup_gate(&self) -> Arc<BackupGate> {
+            Arc::clone(&self.backup_gate)
+        }
+
+        /// Returns the on-disk directory path of this book.
+        pub fn book_path(&self) -> &Path {
+            &self.book_path
+        }
+
+        /// Registers an optional test hook invoked inside `save_balance` while holding the write
+        /// gate before committing.
+        pub fn set_in_flight_write_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+            *self
+                .in_flight_write_hook
+                .lock()
+                .expect("in_flight_write_hook lock poisoned") = hook;
+        }
+
+        /// Registers an optional test hook invoked inside `backup_to` after checkpoint while
+        /// holding the exclusive backup gate during the directory copy.
+        pub fn set_backup_copy_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+            *self
+                .backup_copy_hook
+                .lock()
+                .expect("backup_copy_hook lock poisoned") = hook;
+        }
+
+        /// Runs database compaction under the shared [`BackupGate`] so maintenance compaction
+        /// waits for any active backup copy to finish.
+        pub fn compact_for_maintenance(&self) -> Result<(usize, usize), BookError> {
+            let _guard = self.backup_gate.enter_compaction();
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            db.compact_all().map_err(map_kit_err)
+        }
+
+        /// Checkpoints the open encrypted book and writes an encrypted backup copy to `dest`,
+        /// draining in-flight writes before checkpoint and holding the write/compaction gate until
+        /// the copy finishes (`SPEC.md` section 19, `PLAN.md` Task 9).
+        ///
+        /// The passphrase is never written inside or beside `dest`.
+        pub fn backup_to(&mut self, dest: &Path) -> Result<(), BookError> {
+            self.backup_to_shared(dest).map(|_| ())
+        }
+
+        /// Concurrent `&self` variant of [`Book::backup_to`] returning [`BackupReport`] for
+        /// multi-threaded tests and `caishen host`.
+        pub fn backup_to_shared(&self, dest: &Path) -> Result<BackupReport, BookError> {
+            if dest.as_os_str().is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            if self.db.is_none() {
+                return Err(BookError::Locked);
+            }
+
+            let src_resolved = resolve_for_prefix_check(&self.book_path);
+            let dst_resolved = resolve_for_prefix_check(dest);
+            if dst_resolved == src_resolved || dst_resolved.starts_with(&src_resolved) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+
+            let existed_before = dest.exists();
+            if existed_before {
+                if !dest.is_dir() {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                let mut iter = fs::read_dir(dest).map_err(|e| BookError::Other(e.to_string()))?;
+                if iter.next().is_some() {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+            }
+
+            // Drain all in-flight writes and block any new writes or compactions until copy ends.
+            let _backup_guard = self.backup_gate.enter_backup();
+            self.checkpoint_for_backup()?;
+
+            let hook = self
+                .backup_copy_hook
+                .lock()
+                .expect("backup_copy_hook lock poisoned")
+                .clone();
+            if let Some(cb) = hook {
+                cb();
+            }
+
+            let mut report = BackupReport {
+                files_copied: 0,
+                bytes_copied: 0,
+            };
+            if let Err(err) = copy_dir_filtered(&self.book_path, &self.book_path, dest, &mut report)
+            {
+                if !existed_before {
+                    let _ = fs::remove_dir_all(dest);
+                }
+                return Err(err);
+            }
+
+            Ok(report)
+        }
+
+        /// Returns the product register names eligible for per-register CSV export.
+        ///
+        /// Excludes all `__kit_*`, `proof_note`, `idempotency_key`, `attachment_blob`, and
+        /// internal settings/join tables (`SPEC.md` section 19, `PLAN.md` Task 9).
+        pub fn exportable_registers(&self) -> Result<Vec<String>, BookError> {
+            self.register_names()
+        }
+
+        /// Exports one product register as RFC 4180 CSV (`SPEC.md` sections 6 & 19).
+        ///
+        /// - Rejects locked books, `__kit_*` tables, and non-exportable internal tables.
+        /// - When `include_secrets == false`, omits every encrypted secret column and `secret_note`.
+        /// - When `include_secrets == true`, includes secret columns and `secret_note`.
+        /// - Appends any custom columns defined on `register` (`SPEC.md` section 6).
+        /// - Never reads `attachment_blob`.
+        pub fn export_csv(
+            &self,
+            register: &str,
+            include_secrets: bool,
+        ) -> Result<String, BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let reg = register.trim();
+            if reg.starts_with("__kit_") || !REGISTER_NAMES.contains(&reg) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let schema = book_schema();
+            let table = schema
+                .table(reg)
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
+
+            let mut col_names: Vec<String> = Vec::new();
+            for col in &table.columns {
+                let is_secret =
+                    col.encrypted || is_secret_column(reg, &col.name) || col.name == "secret_note";
+                if !include_secrets && is_secret {
+                    continue;
+                }
+                col_names.push(col.name.clone());
+            }
+
+            let tx = db.begin().map_err(map_kit_err)?;
+            let mut rows = tx.all_rows(reg).map_err(map_kit_err)?;
+            rows.sort_by_key(|r| row_sort_key(r, &table.primary_key));
+
+            // Load custom columns defined on this register (SPEC.md section 6).
+            let custom_defs = self.list_custom_column_defs(Some(reg))?;
+            let custom_values = if custom_defs.is_empty() {
+                Vec::new()
+            } else {
+                self.list_custom_column_values(reg, None)?
+            };
+            let mut custom_cell_map: HashMap<(i64, i64), String> = HashMap::new();
+            for cv in custom_values {
+                if let Some(text) = cv.value_text {
+                    custom_cell_map.insert((cv.record_id, cv.column_def_id), text);
+                }
+            }
+
+            let builtin_set: HashSet<&str> = col_names.iter().map(String::as_str).collect();
+            let mut headers: Vec<String> = col_names.clone();
+            for def in &custom_defs {
+                if builtin_set.contains(def.name.as_str()) {
+                    headers.push(format!("custom:{}", def.name));
+                } else {
+                    headers.push(def.name.clone());
+                }
+            }
+
+            let mut csv = String::new();
+            for (idx, h) in headers.iter().enumerate() {
+                if idx > 0 {
+                    csv.push(',');
+                }
+                csv.push_str(&escape_csv_field(h));
+            }
+            csv.push('\n');
+
+            for row in &rows {
+                let record_id = row.values.get("id").and_then(Value::as_i64);
+                for (idx, col) in col_names.iter().enumerate() {
+                    if idx > 0 {
+                        csv.push(',');
+                    }
+                    let cell = value_to_csv_cell(row.values.get(col));
+                    csv.push_str(&escape_csv_field(&cell));
+                }
+                for def in &custom_defs {
+                    csv.push(',');
+                    let cell = record_id
+                        .and_then(|rid| custom_cell_map.get(&(rid, def.id)))
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    csv.push_str(&escape_csv_field(cell));
+                }
+                csv.push('\n');
+            }
+
+            Ok(csv)
+        }
+    }
+}

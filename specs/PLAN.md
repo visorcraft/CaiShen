@@ -671,13 +671,13 @@ git commit -m "feat: add <register>"
 - Consumes: `Book::checkpoint_for_backup`
 - Produces: `Book::backup_to(&mut self, dest: &Path) -> Result<()>`, `Book::export_csv(&self, register: &str, include_secrets: bool) -> String`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - A write already inside `save_balance` is drained before checkpoint. `backup_to` then holds a gate over new writes and compaction until the copy returns. A write started during the copy waits. The copy opens with the same passphrase. The passphrase is not a file beside the copy.
 - CSV omits secret columns and secret notes when `include_secrets` is false, and includes them when it is true.
 - `__kit_*` tables are absent from the CSV list.
 
-- [ ] **Step 2: Implement and run**
+- [x] **Step 2: Implement and run**
 
 Run: `cargo test -p caishen-core --test backup`
 Expected: PASS.
@@ -686,7 +686,7 @@ The about screen shows Cai Shen, "cash in", and the section 2 origin sentence. I
 
 The export screen defaults to omitting secrets. Turning on "include secrets" requires the user to type the book name, and the confirmation says the CSV file is plaintext. The export button stays disabled until that name matches and the confirmation is accepted. The screen does not call `export_csv` with `include_secrets` true before both have happened.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add crates/caishen-core apps/desktop

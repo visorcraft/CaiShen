@@ -8,6 +8,7 @@ pub use uuid::Uuid;
 
 pub mod accounts;
 pub mod agenda;
+pub mod backup;
 #[cfg(feature = "engine")]
 pub mod book;
 pub mod budget;
@@ -39,6 +40,11 @@ pub use accounts::{
 pub use agenda::{
     next_annual_fee_anniversary, AgendaItem, AgendaKind, AgendaSettings, AgendaView,
     UpdateAgendaSettings,
+};
+pub use backup::{
+    about_info, escape_csv_field, AboutInfo, BackupGate, BackupGuard, BackupReport,
+    CompactionGuard, WriteGuard, ABOUT_LICENSE, ABOUT_ORIGIN, ABOUT_PRODUCT_NAME,
+    ABOUT_PRONUNCIATION, ABOUT_TECHNICAL_ID,
 };
 #[cfg(feature = "engine")]
 pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBalanceEdit, Book};

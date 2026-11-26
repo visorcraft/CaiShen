@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AboutInfoDto,
   AccountRowDto,
   AccountSubtypeDto,
   AccountsViewDto,
@@ -15,6 +16,7 @@ import type {
   AgendaViewDto,
   AttachmentMetaDto,
   AttachmentPayloadDto,
+  BackupResultDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -55,6 +57,9 @@ import type {
   DeviceSettingsDto,
   EmploymentDto,
   ExpectedInflowUpdateDto,
+  ExportRegisterCsvDto,
+  ExportRegisterCsvReq,
+  ExportableRegistersDto,
   IdentityDocumentDto,
   IncomeLineDto,
   InvestmentsViewDto,
@@ -347,6 +352,10 @@ export interface CaiShenClient {
   addAttachment(req: AddAttachmentReq): Promise<AttachmentMetaDto>;
   readAttachmentBytes(attachmentId: number): Promise<AttachmentPayloadDto>;
   deleteAttachment(attachmentId: number): Promise<void>;
+  getAboutInfo(): Promise<AboutInfoDto>;
+  backupBook(destPath: string): Promise<BackupResultDto>;
+  listExportableRegisters(): Promise<ExportableRegistersDto>;
+  exportRegisterCsv(req: ExportRegisterCsvReq): Promise<ExportRegisterCsvDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -558,6 +567,11 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<AttachmentPayloadDto>("read_attachment_bytes", { attachment_id: attachmentId }),
     deleteAttachment: (attachmentId) =>
       call<void>("delete_attachment", { attachment_id: attachmentId }),
+    getAboutInfo: () => call<AboutInfoDto>("get_about_info"),
+    backupBook: (destPath) => call<BackupResultDto>("backup_book", { dest_path: destPath }),
+    listExportableRegisters: () =>
+      call<ExportableRegistersDto>("list_exportable_registers"),
+    exportRegisterCsv: (req) => call<ExportRegisterCsvDto>("export_register_csv", { req }),
   };
 }
 

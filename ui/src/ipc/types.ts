@@ -1964,3 +1964,39 @@ export interface AttachmentPayloadDto {
   meta: AttachmentMetaDto;
   bytes_base64: string;
 }
+
+export interface AboutInfoDto {
+  product_name: string;
+  technical_id: string;
+  pronunciation: string;
+  origin: string;
+  license: string;
+  version: string;
+  schema_version: number;
+}
+
+export interface BackupResultDto {
+  dest_path: string;
+  files_copied: number;
+  bytes_copied: number;
+}
+
+export interface ExportableRegistersDto {
+  book_name: string;
+  registers: string[];
+}
+
+export interface ExportRegisterCsvReq {
+  register: string;
+  include_secrets: boolean;
+  typed_book_name?: string | null;
+  plaintext_confirmed?: boolean;
+  output_path?: string | null;
+}
+
+export interface ExportRegisterCsvDto {
+  register: string;
+  include_secrets: boolean;
+  csv: string;
+  saved_path?: string | null;
+}

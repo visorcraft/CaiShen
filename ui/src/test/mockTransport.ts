@@ -1,5 +1,6 @@
 import { createClient, IpcClientError, type CaiShenClient, type IpcTransport } from "@/ipc/client";
 import type {
+  AboutInfoDto,
   AccountRowDto,
   AccountSubtypeDto,
   AccountsViewDto,
@@ -16,6 +17,7 @@ import type {
   AgendaViewDto,
   AttachmentMetaDto,
   AttachmentPayloadDto,
+  BackupResultDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
@@ -61,6 +63,9 @@ import type {
   EmploymentDto,
   ExpectedInflowDetailDto,
   ExpectedInflowUpdateDto,
+  ExportRegisterCsvDto,
+  ExportRegisterCsvReq,
+  ExportableRegistersDto,
   FooterDto,
   HousingFactDto,
   IdentityDocumentDto,
@@ -4757,6 +4762,90 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const idx = attachmentsMetaStore.findIndex((m) => m.id === id);
           if (idx >= 0) attachmentsMetaStore.splice(idx, 1);
           return undefined as T;
+        }
+
+        case "get_about_info": {
+          // Available even while locked!
+          return {
+            product_name: "Cai Shen",
+            technical_id: "caishen",
+            pronunciation: "cash in",
+            origin:
+              "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
+            license: "MIT OR Apache-2.0",
+            version: "0.1.0",
+            schema_version: 14,
+          } satisfies AboutInfoDto as T;
+        }
+
+        case "backup_book": {
+          ensureUnlocked();
+          const destPath = String(args?.dest_path ?? "").trim();
+          if (!destPath) throw new IpcClientError("invalid_constraint");
+          return {
+            dest_path: destPath,
+            files_copied: 12,
+            bytes_copied: 65536,
+          } satisfies BackupResultDto as T;
+        }
+
+        case "list_exportable_registers": {
+          ensureUnlocked();
+          const baseName =
+            bookPath
+              .split(/[\\/]/)
+              .filter((s) => s.length > 0)
+              .pop() ?? "caishen";
+          return {
+            book_name: baseName,
+            registers: Array.from(VALID_CUSTOM_REGISTERS),
+          } satisfies ExportableRegistersDto as T;
+        }
+
+        case "export_register_csv": {
+          ensureUnlocked();
+          const req = args?.req as ExportRegisterCsvReq;
+          const reg = req.register.trim();
+          if (reg.startsWith("__kit_") || !VALID_CUSTOM_REGISTERS.has(reg)) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const baseName =
+            bookPath
+              .split(/[\\/]/)
+              .filter((s) => s.length > 0)
+              .pop() ?? "caishen";
+          if (req.include_secrets) {
+            const typed = (req.typed_book_name ?? "").trim();
+            if (!req.plaintext_confirmed || !typed || typed !== baseName) {
+              throw new IpcClientError("secrets_export_confirmation_required");
+            }
+          }
+          const csvEscape = (v: string) =>
+            /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+          let csv = "";
+          if (reg === "account") {
+            const headers = req.include_secrets
+              ? ["id", "name", "kind", "notes", "secret_note"]
+              : ["id", "name", "kind", "notes"];
+            const lines = [headers.join(",")];
+            for (const a of accounts) {
+              const cols = [String(a.id), a.name, a.kind, a.notes ?? ""];
+              if (req.include_secrets) {
+                cols.push(secrets[`account:${a.id}:secret_note`] ?? "");
+              }
+              lines.push(cols.map(csvEscape).join(","));
+            }
+            csv = `${lines.join("\r\n")}\r\n`;
+          } else {
+            csv = `id,register\r\n1,${csvEscape(reg)}\r\n`;
+          }
+          const trimmedOut = req.output_path?.trim() || null;
+          return {
+            register: reg,
+            include_secrets: Boolean(req.include_secrets),
+            csv,
+            saved_path: trimmedOut,
+          } satisfies ExportRegisterCsvDto as T;
         }
 
         default:

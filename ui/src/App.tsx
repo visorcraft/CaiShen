@@ -20,6 +20,7 @@ import type {
   CustomColumnDefDto,
   CustomColumnValueDto,
   DeviceSettingsDto,
+  ExportableRegistersDto,
   IdentityDocumentDto,
   InvestmentsViewDto,
   LoansViewDto,
@@ -46,10 +47,12 @@ import {
   normalizeDensity,
   normalizeThemeId,
 } from "@/themes/themes";
+import { AboutModal } from "./components/AboutModal";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
 import { AttachmentsDrawer, type AttachmentTarget } from "./components/AttachmentsDrawer";
+import { BackupExportScreen } from "./components/BackupExportScreen";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { ContributionsScreen } from "./components/ContributionsScreen";
@@ -133,6 +136,11 @@ const EMPTY_AGENDA_VIEW: AgendaViewDto = {
   items: [],
 };
 
+const EMPTY_EXPORTABLE: ExportableRegistersDto = {
+  book_name: "",
+  registers: [],
+};
+
 function parseYearMonth(iso?: string | null): { year: number; month: number } {
   if (iso) {
     const match = /^(\d{4})-(\d{2})/.exec(iso.trim());
@@ -199,7 +207,8 @@ type ActiveScreen =
   | "contributions"
   | "tax"
   | "loyalty"
-  | "identity";
+  | "identity"
+  | "backup-export";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -307,10 +316,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [customColumnDefs, setCustomColumnDefs] = useState<CustomColumnDefDto[]>([]);
   const [customColumnValues, setCustomColumnValues] = useState<CustomColumnValueDto[]>([]);
   const [accountAttachmentsMeta, setAccountAttachmentsMeta] = useState<AttachmentMetaDto[]>([]);
+  const [exportableRegisters, setExportableRegisters] =
+    useState<ExportableRegistersDto>(EMPTY_EXPORTABLE);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [addPersonOpen, setAddPersonOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [customColumnsOpen, setCustomColumnsOpen] = useState(false);
@@ -397,6 +409,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setCustomColumnDefs([]);
     setCustomColumnValues([]);
     setAccountAttachmentsMeta([]);
+    setExportableRegisters(EMPTY_EXPORTABLE);
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -466,6 +479,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         customDefsList,
         accountCustomVals,
         accountAttMetaList,
+        exportableRegs,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -498,6 +512,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listCustomColumnDefs(),
         client.listCustomColumnValues("account"),
         client.listAttachmentsMeta("account"),
+        client.listExportableRegisters(),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -538,6 +553,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setCustomColumnDefs(customDefsList);
       setCustomColumnValues(accountCustomVals);
       setAccountAttachmentsMeta(accountAttMetaList);
+      setExportableRegisters(exportableRegs);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -698,6 +714,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenAbout={() => setAboutOpen(true)}
           onUnlocked={(status) => {
             setBookStatus(status);
             if (status.path) {
@@ -711,6 +728,11 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           onClose={() => setSettingsOpen(false)}
+        />
+        <AboutModal
+          open={aboutOpen}
+          client={client}
+          onClose={() => setAboutOpen(false)}
         />
       </>
     );
@@ -870,6 +892,15 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               {identityDocuments.length + latestCreditScores.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "backup-export" ? "page" : undefined}
+            onClick={() => setScreen("backup-export")}
+          >
+            <span>{t("nav-backup-export")}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -906,6 +937,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         <div className="sidebar-footer">
           <button type="button" onClick={() => setSettingsOpen(true)}>
             {t("nav-settings")}
+          </button>
+          <button
+            type="button"
+            data-testid="sidebar-about-btn"
+            onClick={() => setAboutOpen(true)}
+          >
+            {t("nav-about")}
           </button>
           <button
             type="button"
@@ -1121,6 +1159,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
             />
+          ) : screen === "backup-export" ? (
+            <BackupExportScreen
+              client={client}
+              exportable={exportableRegisters}
+              lockEpoch={lockEpoch}
+              onLockedError={handleLockedError}
+            />
           ) : (
             <RegisterGrid
               client={client}
@@ -1202,6 +1247,12 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         settings={settings}
         onUpdateSettings={onUpdateSettings}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <AboutModal
+        open={aboutOpen}
+        client={client}
+        onClose={() => setAboutOpen(false)}
       />
 
       <AddPersonDialog

@@ -20,6 +20,8 @@ export interface MessageVariableMap {
   "nav-tax": undefined;
   "nav-loyalty": undefined;
   "nav-identity": undefined;
+  "nav-backup-export": undefined;
+  "nav-about": undefined;
   "nav-people": undefined;
   "nav-settings": undefined;
   "nav-lock": undefined;
@@ -1169,6 +1171,57 @@ export interface MessageVariableMap {
   "att-size-bytes": { value: string };
   "att-size-kb": { value: string };
   "att-size-mb": { value: string };
+
+  "error-secrets-export-confirmation-required": undefined;
+  "about-title": undefined;
+  "about-pronunciation": { pronunciation: string };
+  "about-origin-sentence": undefined;
+  "about-ledger-note": undefined;
+  "about-technical-id": undefined;
+  "about-license": undefined;
+  "about-version": undefined;
+  "about-schema-version": undefined;
+  "about-schema-value": { version: number };
+
+  "bk-title": undefined;
+  "bk-subtitle": undefined;
+  "bk-policy-note": undefined;
+  "bk-backup-title": undefined;
+  "bk-backup-security-note": undefined;
+  "bk-dest-path-label": undefined;
+  "bk-dest-path-placeholder": undefined;
+  "bk-run-backup": undefined;
+  "bk-backup-success": { path: string; files: number; size: string };
+
+  "bk-csv-title": undefined;
+  "bk-register-label": undefined;
+  "bk-output-path-label": undefined;
+  "bk-output-path-placeholder": undefined;
+  "bk-include-secrets": undefined;
+  "bk-secrets-omitted-note": undefined;
+  "bk-plaintext-warning": undefined;
+  "bk-plaintext-confirm": undefined;
+  "bk-type-book-name": { bookName: string };
+  "bk-type-book-name-placeholder": { bookName: string };
+  "bk-export-csv": undefined;
+  "bk-export-csv-with-secrets": undefined;
+  "bk-csv-saved": { register: string; path: string; rows: number };
+  "bk-csv-downloaded": { register: string; rows: number };
+  "bk-csv-preview-label": { register: string };
+  "bk-reg-balance-observation": undefined;
+  "bk-reg-benefits-record": undefined;
+  "bk-reg-contribution-entry": undefined;
+  "bk-reg-contribution-limit": undefined;
+  "bk-reg-credit-score": undefined;
+  "bk-reg-income-line": undefined;
+  "bk-reg-institution": undefined;
+  "bk-reg-login": undefined;
+  "bk-reg-loyalty-activity": undefined;
+  "bk-reg-pinned-link": undefined;
+  "bk-reg-quote": undefined;
+  "bk-reg-snapshot": undefined;
+  "bk-reg-tax-installment": undefined;
+  "bk-reg-tax-payment": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
