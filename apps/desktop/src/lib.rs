@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_policies;
 pub mod settings;
@@ -90,5 +91,22 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_cards::set_card_reward_rules,
             commands_cards::list_cash_accounts,
             commands_cards::set_cash_account_extras,
+            commands_budget::get_budget_view,
+            commands_budget::set_stated_annual_after_tax_income,
+            commands_budget::create_budget_line,
+            commands_budget::update_budget_line,
+            commands_budget::delete_budget_line,
+            commands_budget::copy_budget_line_from_source,
+            commands_budget::create_employment,
+            commands_budget::update_employment,
+            commands_budget::delete_employment,
+            commands_budget::set_payroll_splits,
+            commands_budget::create_income_line,
+            commands_budget::update_income_line,
+            commands_budget::delete_income_line,
+            commands_budget::list_services,
+            commands_budget::create_service,
+            commands_budget::update_service,
+            commands_budget::delete_service,
         ])
 }

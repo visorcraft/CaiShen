@@ -8,6 +8,7 @@ import type {
   AccountsViewDto,
   BenefitsRecordDto,
   BookStatusDto,
+  BudgetViewDto,
   CardsViewDto,
   CashAccountsViewDto,
   CurrencyDto,
@@ -34,6 +35,7 @@ import {
 } from "@/themes/themes";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
+import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
@@ -90,6 +92,48 @@ const EMPTY_NET_WORTH: NetWorthOverviewDto = {
   default_include_entities: true,
 };
 
+function parseYearMonth(iso?: string | null): { year: number; month: number } {
+  if (iso) {
+    const match = /^(\d{4})-(\d{2})/.exec(iso.trim());
+    if (match) {
+      const y = Number(match[1]);
+      const m = Number(match[2]);
+      if (y >= 1970 && m >= 1 && m <= 12) {
+        return { year: y, month: m };
+      }
+    }
+  }
+  const now = new Date();
+  return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+}
+
+function emptyBudgetView(year: number, month: number): BudgetViewDto {
+  return {
+    year,
+    month,
+    month_start: "",
+    month_end: "",
+    income_monthly_minor: "0",
+    bills_monthly_minor: "0",
+    after_bills_monthly_minor: "0",
+    spending_monthly_minor: "0",
+    after_spending_monthly_minor: "0",
+    annualized_income_minor: "0",
+    annualized_bills_minor: "0",
+    annualized_after_bills_minor: "0",
+    annualized_spending_minor: "0",
+    stated_annual_after_tax_income_minor: null,
+    budget_settings_version: 0,
+    lines: [],
+    employments: [],
+    income_lines: [],
+    housing_facts: [],
+    services: [],
+    contribution_facts: [],
+    links: [],
+  };
+}
+
 type ActiveScreen =
   | "needs-review"
   | "register"
@@ -98,7 +142,8 @@ type ActiveScreen =
   | "retirement"
   | "loans-property"
   | "insurance-vehicles"
-  | "cards-cash";
+  | "cards-cash"
+  | "budget";
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -176,6 +221,14 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     footer: EMPTY_FOOTER,
     snapshot: null,
   });
+  const [budgetMonth, setBudgetMonth] = useState<{ year: number; month: number } | null>(null);
+  const effectiveBudgetYm = useMemo(
+    () => budgetMonth ?? parseYearMonth(bookStatus.today),
+    [budgetMonth, bookStatus.today],
+  );
+  const [budgetView, setBudgetView] = useState<BudgetViewDto>(() =>
+    emptyBudgetView(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1),
+  );
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -248,6 +301,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       footer: EMPTY_FOOTER,
       snapshot: null,
     });
+    setBudgetMonth(null);
+    setBudgetView(emptyBudgetView(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1));
     setSelectedRowId(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
@@ -301,6 +356,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         vehicleList,
         cards,
         cashAccounts,
+        budget,
       ] = await Promise.all([
         client.bookStatus(),
         client.listPeople(),
@@ -319,6 +375,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listVehicles(),
         client.listCards(),
         client.listCashAccounts(),
+        client.getBudgetView(effectiveBudgetYm.year, effectiveBudgetYm.month),
       ]);
       if (!status.unlocked) {
         purgeBookMemory();
@@ -345,6 +402,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setVehicles(vehicleList);
       setCardsView(cards);
       setCashView(cashAccounts);
+      setBudgetView(budget);
       setGlobalError(null);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
@@ -354,7 +412,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       }
       setGlobalError(formatError(ipcErr.code));
     }
-  }, [client, effectiveFilter, netWorthFilter, formatError, handleLockedError, purgeBookMemory]);
+  }, [
+    client,
+    effectiveFilter,
+    netWorthFilter,
+    effectiveBudgetYm.year,
+    effectiveBudgetYm.month,
+    formatError,
+    handleLockedError,
+    purgeBookMemory,
+  ]);
 
   // Initial status probe.
   useEffect(() => {
@@ -605,6 +672,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               {cardsView.rows.length + cashView.rows.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={screen === "budget" ? "page" : undefined}
+            onClick={() => setScreen("budget")}
+          >
+            <span>{t("nav-budget")}</span>
+            <span className="nav-count-pill">{budgetView.lines.length}</span>
+          </button>
         </nav>
 
         <div className="sidebar-section">
@@ -773,6 +850,24 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onDataUpdated={refreshBookData}
               onLockedError={handleLockedError}
               onSelectRow={(row) => setSelectedRowId(row.id)}
+            />
+          ) : screen === "budget" ? (
+            <BudgetScreen
+              client={client}
+              view={budgetView}
+              year={effectiveBudgetYm.year}
+              month={effectiveBudgetYm.month}
+              onChangeMonth={(y, m) => setBudgetMonth({ year: y, month: m })}
+              people={people}
+              accounts={accountsView.rows}
+              properties={propertiesView.rows}
+              policies={policies}
+              today={today}
+              lockEpoch={lockEpoch}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              onDataUpdated={refreshBookData}
+              onLockedError={handleLockedError}
             />
           ) : (
             <RegisterGrid

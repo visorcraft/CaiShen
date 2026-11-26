@@ -1,0 +1,2666 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { minorUnitsToEditableString } from "@/i18n/format";
+import type { StaticMessageId } from "@/i18n/keys";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  BudgetAmountKind,
+  BudgetCadence,
+  BudgetDueRuleKind,
+  BudgetLineDto,
+  BudgetLinkKind,
+  BudgetTag,
+  BudgetViewDto,
+  EmploymentDto,
+  IncomeLineDto,
+  PayBasis,
+  PayrollSplitKind,
+  PersonDto,
+  PolicyRowDto,
+  PropertyRowDto,
+  ServiceDto,
+} from "@/ipc/types";
+
+const BUDGET_CADENCES: readonly { readonly code: BudgetCadence; readonly labelKey: StaticMessageId }[] = [
+  { code: "weekly", labelKey: "cadence-weekly" },
+  { code: "biweekly", labelKey: "cadence-biweekly" },
+  { code: "semimonthly", labelKey: "cadence-semimonthly" },
+  { code: "monthly", labelKey: "cadence-monthly" },
+  { code: "quarterly", labelKey: "cadence-quarterly" },
+  { code: "yearly", labelKey: "bgt-cadence-yearly" },
+  { code: "annual", labelKey: "cadence-annual" },
+  { code: "times_per_year", labelKey: "bgt-cadence-times-per-year" },
+];
+
+const AMOUNT_KINDS: readonly { readonly code: BudgetAmountKind; readonly labelKey: StaticMessageId }[] = [
+  { code: "fixed", labelKey: "bgt-amount-kind-fixed" },
+  { code: "average", labelKey: "bgt-amount-kind-average" },
+  { code: "estimate", labelKey: "bgt-amount-kind-estimate" },
+];
+
+const DUE_RULES: readonly { readonly code: BudgetDueRuleKind; readonly labelKey: StaticMessageId }[] = [
+  { code: "day_of_month", labelKey: "bgt-due-rule-day-of-month" },
+  { code: "date", labelKey: "bgt-due-rule-date" },
+  { code: "prepaid_through", labelKey: "bgt-due-rule-prepaid-through" },
+];
+
+const BUDGET_TAGS: readonly { readonly code: BudgetTag; readonly labelKey: StaticMessageId }[] = [
+  { code: "debt_paydown", labelKey: "bgt-tag-debt-paydown" },
+  { code: "transfer", labelKey: "bgt-tag-transfer" },
+];
+
+const LINK_KINDS: readonly { readonly code: BudgetLinkKind; readonly labelKey: StaticMessageId }[] = [
+  { code: "loan", labelKey: "bgt-link-kind-loan" },
+  { code: "policy", labelKey: "bgt-link-kind-policy" },
+  { code: "property_hoa", labelKey: "bgt-link-kind-property-hoa" },
+  { code: "property_tax", labelKey: "bgt-link-kind-property-tax" },
+  { code: "service", labelKey: "bgt-link-kind-service" },
+  { code: "tax_year", labelKey: "bgt-link-kind-tax-year" },
+  { code: "card_payoff", labelKey: "bgt-link-kind-card-payoff" },
+  { code: "retirement_education", labelKey: "bgt-link-kind-retirement-education" },
+];
+
+const PAY_BASES: readonly { readonly code: PayBasis; readonly labelKey: StaticMessageId }[] = [
+  { code: "net", labelKey: "bgt-pay-basis-net" },
+  { code: "gross", labelKey: "bgt-pay-basis-gross" },
+];
+
+const SPLIT_KINDS: readonly { readonly code: PayrollSplitKind; readonly labelKey: StaticMessageId }[] = [
+  { code: "percent", labelKey: "bgt-split-kind-percent" },
+  { code: "fixed", labelKey: "bgt-split-kind-fixed" },
+  { code: "remainder", labelKey: "bgt-split-kind-remainder" },
+];
+
+const CATEGORY_SUGGESTIONS = [
+  "housing",
+  "utility",
+  "insurance",
+  "tax",
+  "food",
+  "transport",
+  "telecom",
+  "debt",
+  "other",
+] as const;
+
+function formatBpsPercent(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined) return "";
+  const whole = Math.trunc(bps / 100);
+  const rem = Math.abs(bps % 100);
+  if (rem === 0) return `${whole}%`;
+  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}%`;
+}
+
+function bpsToEditablePercent(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined) return "";
+  const whole = Math.trunc(bps / 100);
+  const rem = Math.abs(bps % 100);
+  if (rem === 0) return String(whole);
+  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
+}
+
+function parsePercentToBps(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return NaN;
+  const bps = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return bps >= 0 && bps <= 10000 ? bps : NaN;
+}
+
+interface SplitDraft {
+  account_id: number;
+  split_kind: PayrollSplitKind | string;
+  value: string;
+}
+
+export interface BudgetScreenProps {
+  client: CaiShenClient;
+  view: BudgetViewDto;
+  year: number;
+  month: number;
+  onChangeMonth: (year: number, month: number) => void;
+  people: PersonDto[];
+  accounts: AccountRowDto[];
+  properties: PropertyRowDto[];
+  policies: PolicyRowDto[];
+  today: string;
+  lockEpoch: number;
+  reportingCurrency: string;
+  reportingScale: number;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+}
+
+export function BudgetScreen({
+  client,
+  view,
+  year,
+  month,
+  onChangeMonth,
+  people,
+  accounts,
+  properties,
+  policies,
+  today,
+  lockEpoch,
+  reportingCurrency,
+  reportingScale,
+  onDataUpdated,
+  onLockedError,
+}: BudgetScreenProps) {
+  const { t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
+  const activePeople = people.filter((p) => !p.archived);
+  const openAccounts = accounts.filter((a) => !a.closed_on);
+  const openCashAccounts = openAccounts.filter(
+    (a) =>
+      a.kind === "checking" ||
+      a.kind === "savings" ||
+      a.kind === "cash" ||
+      a.kind === "gift_card",
+  );
+  const linkableAccountsForKind = (kind: string): AccountRowDto[] => {
+    if (kind === "card_payoff") {
+      return openAccounts.filter((a) => a.kind === "credit_card" || a.kind === "debit_card");
+    }
+    if (kind === "loan") {
+      return openAccounts.filter((a) => a.kind === "loan");
+    }
+    if (kind === "retirement_education") {
+      return openAccounts.filter((a) => a.kind === "retirement" || a.kind === "education");
+    }
+    return openAccounts;
+  };
+
+  const [tab, setTab] = useState<"bills" | "income" | "services" | "facts">("bills");
+  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
+    null,
+  );
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+
+  // Stated annual after-tax income draft
+  const [statedIncomeInput, setStatedIncomeInput] = useState("");
+  const [statedBusy, setStatedBusy] = useState(false);
+
+  // Budget Line form state
+  const [editingLineId, setEditingLineId] = useState<number | null>(null);
+  const [editingLineVersion, setEditingLineVersion] = useState(1);
+  const [lineName, setLineName] = useState("");
+  const [lineAmount, setLineAmount] = useState("");
+  const [lineAmountKind, setLineAmountKind] = useState<string>("fixed");
+  const [lineCadence, setLineCadence] = useState<string>("monthly");
+  const [lineTimesPerYear, setLineTimesPerYear] = useState("");
+  const [lineCategory, setLineCategory] = useState("housing");
+  const [lineTag, setLineTag] = useState("");
+  const [lineIncluded, setLineIncluded] = useState(true);
+  const [lineDueRule, setLineDueRule] = useState("");
+  const [lineDueDay, setLineDueDay] = useState("");
+  const [lineDueDate, setLineDueDate] = useState("");
+  const [linePrepaidThrough, setLinePrepaidThrough] = useState("");
+  const [lineAutopay, setLineAutopay] = useState(false);
+  const [linePayFromId, setLinePayFromId] = useState("");
+  const [lineUrl, setLineUrl] = useState("");
+  const [lineLinkKind, setLineLinkKind] = useState("");
+  const [lineLinkedAccountId, setLineLinkedAccountId] = useState("");
+  const [lineLinkedPropertyId, setLineLinkedPropertyId] = useState("");
+  const [lineLinkedServiceId, setLineLinkedServiceId] = useState("");
+  const [lineLinkedPolicyIds, setLineLinkedPolicyIds] = useState<number[]>([]);
+  const [lineLinkedTaxYear, setLineLinkedTaxYear] = useState("");
+  const [lineNotes, setLineNotes] = useState("");
+  const [lineBusy, setLineBusy] = useState(false);
+
+  // Employment form state
+  const [editingEmpId, setEditingEmpId] = useState<number | null>(null);
+  const [editingEmpVersion, setEditingEmpVersion] = useState(1);
+  const [empPersonId, setEmpPersonId] = useState<number>(activePeople[0]?.id ?? 0);
+  const [empEmployer, setEmpEmployer] = useState("");
+  const [empJobTitle, setEmpJobTitle] = useState("");
+  const [empHiredOn, setEmpHiredOn] = useState(today || `${year}-01-01`);
+  const [empEndedOn, setEmpEndedOn] = useState("");
+  const [empWorkPhone, setEmpWorkPhone] = useState("");
+  const [empWorkAddress, setEmpWorkAddress] = useState("");
+  const [empPayAmount, setEmpPayAmount] = useState("");
+  const [empPayCadence, setEmpPayCadence] = useState<string>("biweekly");
+  const [empTimesPerYear, setEmpTimesPerYear] = useState("");
+  const [empPayBasis, setEmpPayBasis] = useState<string>("net");
+  const [empIncluded, setEmpIncluded] = useState(true);
+  const [empPayrollUrl, setEmpPayrollUrl] = useState("");
+  const [empRetUrl, setEmpRetUrl] = useState("");
+  const [empDeferral, setEmpDeferral] = useState("");
+  const [empRetAccountId, setEmpRetAccountId] = useState("");
+  const [empMatchDesc, setEmpMatchDesc] = useState("");
+  const [empMatchPct, setEmpMatchPct] = useState("");
+  const [empMatchCap, setEmpMatchCap] = useState("");
+  const [empNotes, setEmpNotes] = useState("");
+  const [empBusy, setEmpBusy] = useState(false);
+
+  // Per-employment payroll splits drafts
+  const [splitDrafts, setSplitDrafts] = useState<Record<number, SplitDraft[]>>({});
+  const [busySplitEmpId, setBusySplitEmpId] = useState<number | null>(null);
+
+  // Non-paycheck Income Line form state
+  const [editingIncId, setEditingIncId] = useState<number | null>(null);
+  const [editingIncVersion, setEditingIncVersion] = useState(1);
+  const [incName, setIncName] = useState("");
+  const [incPersonId, setIncPersonId] = useState("");
+  const [incAmount, setIncAmount] = useState("");
+  const [incCadence, setIncCadence] = useState<string>("monthly");
+  const [incTimesPerYear, setIncTimesPerYear] = useState("");
+  const [incIncluded, setIncIncluded] = useState(true);
+  const [incNotes, setIncNotes] = useState("");
+  const [incBusy, setIncBusy] = useState(false);
+
+  // Service / Utility form state
+  const [editingSvcId, setEditingSvcId] = useState<number | null>(null);
+  const [editingSvcVersion, setEditingSvcVersion] = useState(1);
+  const [svcName, setSvcName] = useState("");
+  const [svcProvider, setSvcProvider] = useState("");
+  const [svcAcctNum, setSvcAcctNum] = useState("");
+  const [svcClearAcctNum, setSvcClearAcctNum] = useState(false);
+  const [svcLast4, setSvcLast4] = useState("");
+  const [svcLoginUrl, setSvcLoginUrl] = useState("");
+  const [svcLoginUser, setSvcLoginUser] = useState("");
+  const [svcAddress, setSvcAddress] = useState("");
+  const [svcPropertyId, setSvcPropertyId] = useState("");
+  const [svcStartedOn, setSvcStartedOn] = useState("");
+  const [svcRateText, setSvcRateText] = useState("");
+  const [svcRateDetail, setSvcRateDetail] = useState("");
+  const [svcRateNumeric, setSvcRateNumeric] = useState("");
+  const [svcRateLockEnds, setSvcRateLockEnds] = useState("");
+  const [svcAutopay, setSvcAutopay] = useState(false);
+  const [svcPayFromId, setSvcPayFromId] = useState("");
+  const [svcAutopayDay, setSvcAutopayDay] = useState("");
+  const [svcPrepaidThrough, setSvcPrepaidThrough] = useState("");
+  const [svcUrl, setSvcUrl] = useState("");
+  const [svcNotes, setSvcNotes] = useState("");
+  const [svcBusy, setSvcBusy] = useState(false);
+
+  useEffect(() => {
+    setRevealedSecrets({});
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    setStatedIncomeInput(
+      minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
+    );
+  }, [view.stated_annual_after_tax_income_minor, reportingScale]);
+
+  useEffect(() => {
+    if (activePeople.length > 0 && !activePeople.some((p) => p.id === empPersonId)) {
+      setEmpPersonId(activePeople[0]!.id);
+    }
+  }, [activePeople, empPersonId]);
+
+  useEffect(() => {
+    setSplitDrafts((prev) => {
+      const next: Record<number, SplitDraft[]> = {};
+      for (const emp of view.employments) {
+        next[emp.id] =
+          prev[emp.id] ??
+          emp.splits.map((s) => ({
+            account_id: s.account_id,
+            split_kind: s.split_kind,
+            value:
+              s.split_kind === "percent"
+                ? bpsToEditablePercent(s.amount_or_bps ? Number(s.amount_or_bps) : null)
+                : s.split_kind === "fixed"
+                  ? minorUnitsToEditableString(s.amount_or_bps, reportingScale)
+                  : "",
+          }));
+      }
+      return next;
+    });
+  }, [view.employments, reportingScale]);
+
+  const handleError = (err: unknown) => {
+    const ipcErr = normalizeIpcError(err);
+    if (ipcErr.code === "locked") {
+      onLockedError();
+      return;
+    }
+    setBanner({ kind: "error", text: formatError(ipcErr.code) });
+  };
+
+  const parseReqMoney = async (raw: string): Promise<string> => {
+    const cleaned = sanitizeMoneyInput(raw);
+    if (!cleaned) {
+      throw new Error("invalid_money");
+    }
+    return client.parseMoneyInput(cleaned, reportingCurrency);
+  };
+
+  const parseOptMoney = async (raw: string): Promise<string | null> => {
+    const cleaned = sanitizeMoneyInput(raw);
+    if (!cleaned) return null;
+    return client.parseMoneyInput(cleaned, reportingCurrency);
+  };
+
+  const stepMonth = (delta: number) => {
+    const total = year * 12 + (month - 1) + delta;
+    const nextYear = Math.floor(total / 12);
+    const nextMonth = ((total % 12) + 12) % 12 + 1;
+    onChangeMonth(nextYear, nextMonth);
+  };
+
+  const localizeCadence = (code: string): string => {
+    const found = BUDGET_CADENCES.find((c) => c.code === code);
+    return found ? t(found.labelKey) : code;
+  };
+
+  const localizeTag = (tag: string): string => {
+    const found = BUDGET_TAGS.find((item) => item.code === tag);
+    return found ? t(found.labelKey) : tag;
+  };
+
+  const localizeLinkKind = (kind: string): string => {
+    const found = LINK_KINDS.find((item) => item.code === kind);
+    return found ? t(found.labelKey) : kind;
+  };
+
+  const handleSaveStatedIncome = async (e: FormEvent) => {
+    e.preventDefault();
+    setStatedBusy(true);
+    setBanner(null);
+    try {
+      const amount = await parseOptMoney(statedIncomeInput);
+      await client.setStatedAnnualAfterTaxIncome({
+        amount_minor: amount,
+        expected_version: view.budget_settings_version,
+      });
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-stated-income-saved") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setStatedBusy(false);
+    }
+  };
+
+  const resetLineForm = () => {
+    setEditingLineId(null);
+    setEditingLineVersion(1);
+    setLineName("");
+    setLineAmount("");
+    setLineAmountKind("fixed");
+    setLineCadence("monthly");
+    setLineTimesPerYear("");
+    setLineCategory("housing");
+    setLineTag("");
+    setLineIncluded(true);
+    setLineDueRule("");
+    setLineDueDay("");
+    setLineDueDate("");
+    setLinePrepaidThrough("");
+    setLineAutopay(false);
+    setLinePayFromId("");
+    setLineUrl("");
+    setLineLinkKind("");
+    setLineLinkedAccountId("");
+    setLineLinkedPropertyId("");
+    setLineLinkedServiceId("");
+    setLineLinkedPolicyIds([]);
+    setLineLinkedTaxYear("");
+    setLineNotes("");
+  };
+
+  const startEditLine = (line: BudgetLineDto) => {
+    setEditingLineId(line.id);
+    setEditingLineVersion(line.version);
+    setLineName(line.name);
+    setLineAmount(minorUnitsToEditableString(line.amount_minor, reportingScale));
+    setLineAmountKind(line.amount_kind);
+    setLineCadence(line.cadence);
+    setLineTimesPerYear(line.times_per_year != null ? String(line.times_per_year) : "");
+    setLineCategory(line.category);
+    setLineTag(line.tag ?? "");
+    setLineIncluded(line.included);
+    setLineDueRule(line.due_rule_kind ?? "");
+    setLineDueDay(line.due_day != null ? String(line.due_day) : "");
+    setLineDueDate(line.due_date ?? "");
+    setLinePrepaidThrough(line.prepaid_through ?? "");
+    setLineAutopay(line.autopay);
+    setLinePayFromId(line.pay_from_account_id != null ? String(line.pay_from_account_id) : "");
+    setLineUrl(line.url ?? "");
+    setLineLinkKind(line.link_kind ?? "");
+    setLineLinkedAccountId(line.linked_account_id != null ? String(line.linked_account_id) : "");
+    setLineLinkedPropertyId(line.linked_property_id != null ? String(line.linked_property_id) : "");
+    setLineLinkedServiceId(line.linked_service_id != null ? String(line.linked_service_id) : "");
+    setLineLinkedPolicyIds([...line.linked_policy_ids]);
+    setLineLinkedTaxYear(line.linked_tax_year != null ? String(line.linked_tax_year) : "");
+    setLineNotes(line.notes ?? "");
+  };
+
+  const handleSubmitLine = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!lineName.trim() || !lineCategory.trim()) return;
+    setLineBusy(true);
+    setBanner(null);
+    try {
+      const amountMinor = await parseReqMoney(lineAmount);
+      const payload = {
+        name: lineName.trim(),
+        amount_minor: amountMinor,
+        amount_kind: lineAmountKind,
+        cadence: lineCadence,
+        times_per_year:
+          lineCadence === "times_per_year" && lineTimesPerYear.trim()
+            ? Number(lineTimesPerYear.trim())
+            : null,
+        due_rule_kind: lineDueRule || null,
+        due_day: lineDueDay.trim() ? Number(lineDueDay.trim()) : null,
+        due_date: lineDueDate.trim() || null,
+        pay_from_account_id: linePayFromId ? Number(linePayFromId) : null,
+        autopay: lineAutopay,
+        url: lineUrl.trim() || null,
+        category: lineCategory.trim(),
+        tag: lineTag || null,
+        included: lineIncluded,
+        prepaid_through: linePrepaidThrough.trim() || null,
+        link_kind: lineLinkKind || null,
+        linked_account_id: lineLinkedAccountId ? Number(lineLinkedAccountId) : null,
+        linked_property_id: lineLinkedPropertyId ? Number(lineLinkedPropertyId) : null,
+        linked_service_id: lineLinkedServiceId ? Number(lineLinkedServiceId) : null,
+        linked_policy_ids: lineLinkKind === "policy" ? lineLinkedPolicyIds : [],
+        linked_tax_year: lineLinkedTaxYear.trim() ? Number(lineLinkedTaxYear.trim()) : null,
+        notes: lineNotes.trim() || null,
+      };
+      if (editingLineId !== null) {
+        const updated = await client.updateBudgetLine({
+          id: editingLineId,
+          expected_version: editingLineVersion,
+          ...payload,
+        });
+        await onDataUpdated();
+        resetLineForm();
+        setBanner({ kind: "success", text: t("bgt-line-updated", { name: updated.name }) });
+      } else {
+        const created = await client.createBudgetLine(payload);
+        await onDataUpdated();
+        resetLineForm();
+        setBanner({ kind: "success", text: t("bgt-line-created", { name: created.name }) });
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === "invalid_money") {
+        setBanner({ kind: "error", text: formatError("invalid_money") });
+      } else {
+        handleError(err);
+      }
+    } finally {
+      setLineBusy(false);
+    }
+  };
+
+  const handleCopyFromSource = async (line: BudgetLineDto) => {
+    setLineBusy(true);
+    setBanner(null);
+    try {
+      const updated = await client.copyBudgetLineFromSource({
+        id: line.id,
+        expected_version: line.version,
+      });
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-line-copied-source", { name: updated.name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setLineBusy(false);
+    }
+  };
+
+  const handleDeleteLine = async (id: number) => {
+    setLineBusy(true);
+    setBanner(null);
+    try {
+      await client.deleteBudgetLine(id);
+      if (editingLineId === id) resetLineForm();
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-line-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setLineBusy(false);
+    }
+  };
+
+  const resetEmpForm = () => {
+    setEditingEmpId(null);
+    setEditingEmpVersion(1);
+    setEmpPersonId(activePeople[0]?.id ?? 0);
+    setEmpEmployer("");
+    setEmpJobTitle("");
+    setEmpHiredOn(today || `${year}-01-01`);
+    setEmpEndedOn("");
+    setEmpWorkPhone("");
+    setEmpWorkAddress("");
+    setEmpPayAmount("");
+    setEmpPayCadence("biweekly");
+    setEmpTimesPerYear("");
+    setEmpPayBasis("net");
+    setEmpIncluded(true);
+    setEmpPayrollUrl("");
+    setEmpRetUrl("");
+    setEmpDeferral("");
+    setEmpRetAccountId("");
+    setEmpMatchDesc("");
+    setEmpMatchPct("");
+    setEmpMatchCap("");
+    setEmpNotes("");
+  };
+
+  const startEditEmp = (emp: EmploymentDto) => {
+    setEditingEmpId(emp.id);
+    setEditingEmpVersion(emp.version);
+    setEmpPersonId(emp.person_id);
+    setEmpEmployer(emp.employer_name);
+    setEmpJobTitle(emp.job_title ?? "");
+    setEmpHiredOn(emp.hired_on);
+    setEmpEndedOn(emp.ended_on ?? "");
+    setEmpWorkPhone(emp.work_phone ?? "");
+    setEmpWorkAddress(emp.work_address ?? "");
+    setEmpPayAmount(minorUnitsToEditableString(emp.pay_amount_minor, reportingScale));
+    setEmpPayCadence(emp.pay_cadence);
+    setEmpTimesPerYear(emp.pay_times_per_year != null ? String(emp.pay_times_per_year) : "");
+    setEmpPayBasis(emp.pay_basis);
+    setEmpIncluded(emp.included);
+    setEmpPayrollUrl(emp.payroll_url ?? "");
+    setEmpRetUrl(emp.retirement_plan_url ?? "");
+    setEmpDeferral(bpsToEditablePercent(emp.employee_deferral_bps));
+    setEmpRetAccountId(emp.retirement_account_id != null ? String(emp.retirement_account_id) : "");
+    setEmpMatchDesc(emp.match_description ?? "");
+    setEmpMatchPct(bpsToEditablePercent(emp.match_percent_bps));
+    setEmpMatchCap(minorUnitsToEditableString(emp.annual_match_cap_minor, reportingScale));
+    setEmpNotes(emp.notes ?? "");
+  };
+
+  const handleSubmitEmp = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!empEmployer.trim() || !empHiredOn.trim() || !empPersonId) return;
+    const defBps = parsePercentToBps(empDeferral);
+    const matchBps = parsePercentToBps(empMatchPct);
+    if ((defBps !== null && Number.isNaN(defBps)) || (matchBps !== null && Number.isNaN(matchBps))) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setEmpBusy(true);
+    setBanner(null);
+    try {
+      const payMinor = await parseReqMoney(empPayAmount);
+      const matchCapMinor = await parseOptMoney(empMatchCap);
+      const payload = {
+        person_id: empPersonId,
+        employer_name: empEmployer.trim(),
+        job_title: empJobTitle.trim() || null,
+        hired_on: empHiredOn.trim(),
+        ended_on: empEndedOn.trim() || null,
+        work_phone: empWorkPhone.trim() || null,
+        work_address: empWorkAddress.trim() || null,
+        pay_amount_minor: payMinor,
+        pay_cadence: empPayCadence,
+        pay_times_per_year:
+          empPayCadence === "times_per_year" && empTimesPerYear.trim()
+            ? Number(empTimesPerYear.trim())
+            : null,
+        pay_basis: empPayBasis,
+        included: empIncluded,
+        payroll_url: empPayrollUrl.trim() || null,
+        retirement_plan_url: empRetUrl.trim() || null,
+        employee_deferral_bps: defBps,
+        retirement_account_id: empRetAccountId ? Number(empRetAccountId) : null,
+        match_description: empMatchDesc.trim() || null,
+        match_percent_bps: matchBps,
+        annual_match_cap_minor: matchCapMinor,
+        notes: empNotes.trim() || null,
+      };
+      if (editingEmpId !== null) {
+        const updated = await client.updateEmployment({
+          id: editingEmpId,
+          expected_version: editingEmpVersion,
+          ...payload,
+        });
+        await onDataUpdated();
+        resetEmpForm();
+        setBanner({ kind: "success", text: t("bgt-emp-updated", { name: updated.employer_name }) });
+      } else {
+        const created = await client.createEmployment(payload);
+        await onDataUpdated();
+        resetEmpForm();
+        setBanner({ kind: "success", text: t("bgt-emp-created", { name: created.employer_name }) });
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === "invalid_money") {
+        setBanner({ kind: "error", text: formatError("invalid_money") });
+      } else {
+        handleError(err);
+      }
+    } finally {
+      setEmpBusy(false);
+    }
+  };
+
+  const handleDeleteEmp = async (id: number) => {
+    setEmpBusy(true);
+    setBanner(null);
+    try {
+      await client.deleteEmployment(id);
+      if (editingEmpId === id) resetEmpForm();
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-emp-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setEmpBusy(false);
+    }
+  };
+
+  const handleSaveSplits = async (emp: EmploymentDto) => {
+    const drafts = splitDrafts[emp.id] ?? [];
+    setBusySplitEmpId(emp.id);
+    setBanner(null);
+    try {
+      const splits = [];
+      for (const s of drafts) {
+        if (!s.account_id) continue;
+        if (s.split_kind === "remainder") {
+          splits.push({
+            account_id: s.account_id,
+            split_kind: "remainder",
+            amount_or_bps: null,
+          });
+        } else if (s.split_kind === "percent") {
+          const bps = parsePercentToBps(s.value);
+          if (bps === null || Number.isNaN(bps) || bps <= 0) {
+            setBanner({ kind: "error", text: formatError("invalid_constraint") });
+            setBusySplitEmpId(null);
+            return;
+          }
+          splits.push({
+            account_id: s.account_id,
+            split_kind: "percent",
+            amount_or_bps: String(bps),
+          });
+        } else {
+          const amt = await parseReqMoney(s.value);
+          splits.push({
+            account_id: s.account_id,
+            split_kind: "fixed",
+            amount_or_bps: amt,
+          });
+        }
+      }
+      const saved = await client.setPayrollSplits({
+        employment_id: emp.id,
+        splits,
+      });
+      setSplitDrafts((prev) => ({
+        ...prev,
+        [emp.id]: saved.map((s) => ({
+          account_id: s.account_id,
+          split_kind: s.split_kind,
+          value:
+            s.split_kind === "percent"
+              ? bpsToEditablePercent(s.amount_or_bps ? Number(s.amount_or_bps) : null)
+              : s.split_kind === "fixed"
+                ? minorUnitsToEditableString(s.amount_or_bps, reportingScale)
+                : "",
+        })),
+      }));
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-split-saved", { name: emp.employer_name }) });
+    } catch (err) {
+      if (err instanceof Error && err.message === "invalid_money") {
+        setBanner({ kind: "error", text: formatError("invalid_money") });
+      } else {
+        handleError(err);
+      }
+    } finally {
+      setBusySplitEmpId(null);
+    }
+  };
+
+  const resetIncForm = () => {
+    setEditingIncId(null);
+    setEditingIncVersion(1);
+    setIncName("");
+    setIncPersonId("");
+    setIncAmount("");
+    setIncCadence("monthly");
+    setIncTimesPerYear("");
+    setIncIncluded(true);
+    setIncNotes("");
+  };
+
+  const startEditInc = (line: IncomeLineDto) => {
+    setEditingIncId(line.id);
+    setEditingIncVersion(line.version);
+    setIncName(line.name);
+    setIncPersonId(line.person_id != null ? String(line.person_id) : "");
+    setIncAmount(minorUnitsToEditableString(line.amount_minor, reportingScale));
+    setIncCadence(line.cadence);
+    setIncTimesPerYear(line.times_per_year != null ? String(line.times_per_year) : "");
+    setIncIncluded(line.included);
+    setIncNotes(line.notes ?? "");
+  };
+
+  const handleSubmitInc = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!incName.trim()) return;
+    setIncBusy(true);
+    setBanner(null);
+    try {
+      const amountMinor = await parseReqMoney(incAmount);
+      const payload = {
+        name: incName.trim(),
+        person_id: incPersonId ? Number(incPersonId) : null,
+        amount_minor: amountMinor,
+        cadence: incCadence,
+        times_per_year:
+          incCadence === "times_per_year" && incTimesPerYear.trim()
+            ? Number(incTimesPerYear.trim())
+            : null,
+        included: incIncluded,
+        notes: incNotes.trim() || null,
+      };
+      if (editingIncId !== null) {
+        const updated = await client.updateIncomeLine({
+          id: editingIncId,
+          expected_version: editingIncVersion,
+          ...payload,
+        });
+        await onDataUpdated();
+        resetIncForm();
+        setBanner({ kind: "success", text: t("bgt-inc-updated", { name: updated.name }) });
+      } else {
+        const created = await client.createIncomeLine(payload);
+        await onDataUpdated();
+        resetIncForm();
+        setBanner({ kind: "success", text: t("bgt-inc-created", { name: created.name }) });
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === "invalid_money") {
+        setBanner({ kind: "error", text: formatError("invalid_money") });
+      } else {
+        handleError(err);
+      }
+    } finally {
+      setIncBusy(false);
+    }
+  };
+
+  const handleDeleteInc = async (id: number) => {
+    setIncBusy(true);
+    setBanner(null);
+    try {
+      await client.deleteIncomeLine(id);
+      if (editingIncId === id) resetIncForm();
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-inc-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setIncBusy(false);
+    }
+  };
+
+  const resetSvcForm = () => {
+    setEditingSvcId(null);
+    setEditingSvcVersion(1);
+    setSvcName("");
+    setSvcProvider("");
+    setSvcAcctNum("");
+    setSvcClearAcctNum(false);
+    setSvcLast4("");
+    setSvcLoginUrl("");
+    setSvcLoginUser("");
+    setSvcAddress("");
+    setSvcPropertyId("");
+    setSvcStartedOn("");
+    setSvcRateText("");
+    setSvcRateDetail("");
+    setSvcRateNumeric("");
+    setSvcRateLockEnds("");
+    setSvcAutopay(false);
+    setSvcPayFromId("");
+    setSvcAutopayDay("");
+    setSvcPrepaidThrough("");
+    setSvcUrl("");
+    setSvcNotes("");
+  };
+
+  const startEditSvc = (svc: ServiceDto) => {
+    setEditingSvcId(svc.id);
+    setEditingSvcVersion(svc.version);
+    setSvcName(svc.name);
+    setSvcProvider(svc.provider_name);
+    setSvcAcctNum("");
+    setSvcClearAcctNum(false);
+    setSvcLast4(svc.last4 ?? "");
+    setSvcLoginUrl(svc.login_url ?? "");
+    setSvcLoginUser(svc.login_username ?? "");
+    setSvcAddress(svc.service_address ?? "");
+    setSvcPropertyId(svc.property_id != null ? String(svc.property_id) : "");
+    setSvcStartedOn(svc.started_on ?? "");
+    setSvcRateText(svc.rate_text ?? "");
+    setSvcRateDetail(svc.rate_detail ?? "");
+    setSvcRateNumeric(bpsToEditablePercent(svc.rate_numeric_bps));
+    setSvcRateLockEnds(svc.rate_lock_ends_on ?? "");
+    setSvcAutopay(svc.autopay);
+    setSvcPayFromId(svc.pay_from_account_id != null ? String(svc.pay_from_account_id) : "");
+    setSvcAutopayDay(svc.autopay_day != null ? String(svc.autopay_day) : "");
+    setSvcPrepaidThrough(svc.prepaid_through ?? "");
+    setSvcUrl(svc.url ?? "");
+    setSvcNotes(svc.notes ?? "");
+  };
+
+  const handleSubmitSvc = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!svcName.trim() || !svcProvider.trim()) return;
+    const rateBps = parsePercentToBps(svcRateNumeric);
+    if (rateBps !== null && Number.isNaN(rateBps)) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setSvcBusy(true);
+    setBanner(null);
+    try {
+      const payload = {
+        name: svcName.trim(),
+        provider_name: svcProvider.trim(),
+        account_number: svcAcctNum.trim() || null,
+        last4: svcLast4.trim() || null,
+        login_url: svcLoginUrl.trim() || null,
+        login_username: svcLoginUser.trim() || null,
+        service_address: svcAddress.trim() || null,
+        property_id: svcPropertyId ? Number(svcPropertyId) : null,
+        started_on: svcStartedOn.trim() || null,
+        rate_text: svcRateText.trim() || null,
+        rate_detail: svcRateDetail.trim() || null,
+        rate_numeric_bps: rateBps,
+        rate_lock_ends_on: svcRateLockEnds.trim() || null,
+        autopay: svcAutopay,
+        pay_from_account_id: svcPayFromId ? Number(svcPayFromId) : null,
+        autopay_day: svcAutopayDay.trim() ? Number(svcAutopayDay.trim()) : null,
+        prepaid_through: svcPrepaidThrough.trim() || null,
+        url: svcUrl.trim() || null,
+        notes: svcNotes.trim() || null,
+      };
+      if (editingSvcId !== null) {
+        const updated = await client.updateService({
+          id: editingSvcId,
+          expected_version: editingSvcVersion,
+          clear_account_number: svcClearAcctNum,
+          ...payload,
+        });
+        setRevealedSecrets((prev) => {
+          const next = { ...prev };
+          delete next[`service:${editingSvcId}:account_number`];
+          return next;
+        });
+        await onDataUpdated();
+        resetSvcForm();
+        setBanner({ kind: "success", text: t("bgt-svc-updated", { name: updated.name }) });
+      } else {
+        const created = await client.createService(payload);
+        await onDataUpdated();
+        resetSvcForm();
+        setBanner({ kind: "success", text: t("bgt-svc-created", { name: created.name }) });
+      }
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSvcBusy(false);
+    }
+  };
+
+  const handleDeleteSvc = async (id: number) => {
+    setSvcBusy(true);
+    setBanner(null);
+    try {
+      await client.deleteService(id);
+      if (editingSvcId === id) resetSvcForm();
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("bgt-svc-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSvcBusy(false);
+    }
+  };
+
+  const handleToggleServiceSecret = async (svcId: number) => {
+    const key = `service:${svcId}:account_number`;
+    if (key in revealedSecrets) {
+      setRevealedSecrets((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    try {
+      const res = await client.revealSecret({
+        entity: "service",
+        id: svcId,
+        field: "account_number",
+      });
+      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleCopyServiceSecret = async (svcId: number) => {
+    try {
+      const res = await client.copySecretToClipboard({
+        entity: "service",
+        id: svcId,
+        field: "account_number",
+      });
+      if (!res.copied) {
+        setBanner({ kind: "error", text: t("secret-copy-failed") });
+      } else if (res.auto_clear_supported) {
+        setBanner({
+          kind: "success",
+          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
+        });
+      } else {
+        setBanner({
+          kind: "warning",
+          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
+        });
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleOpenExternalUrl = async (url: string) => {
+    try {
+      await client.openLoginUrl(url);
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  return (
+    <section className="screen-shell" data-testid="budget-screen">
+      <div className="screen-header">
+        <div>
+          <h2 className="screen-title">{t("bgt-title")}</h2>
+          <p className="screen-subtitle">{t("bgt-subtitle")}</p>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => stepMonth(-1)}
+            data-testid="budget-prev-month"
+          >
+            {t("bgt-prev-month")}
+          </button>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+            <span className="field-hint">{t("bgt-year-label")}</span>
+            <input
+              type="number"
+              aria-label={t("bgt-year-label")}
+              style={{ width: "84px" }}
+              value={year}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
+                  onChangeMonth(next, month);
+                }
+              }}
+            />
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+            <span className="field-hint">{t("bgt-month-label")}</span>
+            <select
+              aria-label={t("bgt-month-label")}
+              value={month}
+              onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+            >
+              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                <option key={m} value={m}>
+                  {String(m).padStart(2, "0")}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => stepMonth(1)}
+            data-testid="budget-next-month"
+          >
+            {t("bgt-next-month")}
+          </button>
+          {view.month_start && view.month_end && (
+            <span className="field-hint mono-num" data-testid="budget-period-range">
+              {t("bgt-period-range", {
+                start: formatDate(view.month_start),
+                end: formatDate(view.month_end),
+              })}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {banner && (
+        <div className={`banner banner--${banner.kind}`} role="status" data-testid="budget-banner">
+          <span>{banner.text}</span>
+          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
+            {t("settings-close")}
+          </button>
+        </div>
+      )}
+
+      {/* Headline figures + Annualized view alongside Stated annual after-tax income */}
+      <div className="nw-chart-card" data-testid="budget-headlines">
+        <div className="footer-metrics">
+          <div className="metric-item" data-testid="budget-income-monthly">
+            <span className="metric-label">{t("bgt-headline-income")}</span>
+            <span className="metric-value">
+              {formatMoney(view.income_monthly_minor, reportingCurrency, reportingScale)}
+            </span>
+          </div>
+          <div className="metric-item" data-testid="budget-bills-monthly">
+            <span className="metric-label">{t("bgt-headline-bills")}</span>
+            <span className="metric-value">
+              {formatMoney(view.bills_monthly_minor, reportingCurrency, reportingScale)}
+            </span>
+          </div>
+          <div className="metric-item" data-testid="budget-after-bills-monthly">
+            <span className="metric-label">{t("bgt-headline-after-bills")}</span>
+            <span className="metric-value">
+              {formatMoney(view.after_bills_monthly_minor, reportingCurrency, reportingScale)}
+            </span>
+          </div>
+          <div className="metric-item" data-testid="budget-spending-monthly">
+            <span className="metric-label">{t("bgt-headline-spending")}</span>
+            <span className="metric-value">
+              {formatMoney(view.spending_monthly_minor, reportingCurrency, reportingScale)}
+            </span>
+            <span className="field-hint">{t("bgt-headline-spending-note")}</span>
+          </div>
+          <div className="metric-item" data-testid="budget-after-spending-monthly">
+            <span className="metric-label">{t("bgt-headline-after-spending")}</span>
+            <span className="metric-value">
+              {formatMoney(view.after_spending_monthly_minor, reportingCurrency, reportingScale)}
+            </span>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-end",
+            gap: "16px",
+            flexWrap: "wrap",
+            paddingTop: "8px",
+            borderTop: "1px solid var(--separator)",
+          }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <strong>{t("bgt-annualized-title")}</strong>
+            <div className="footer-metrics">
+              <div className="metric-item" data-testid="budget-annualized-income">
+                <span className="metric-label">{t("bgt-annualized-income")}</span>
+                <span className="metric-value">
+                  {formatMoney(view.annualized_income_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+              <div className="metric-item" data-testid="budget-annualized-bills">
+                <span className="metric-label">{t("bgt-annualized-bills")}</span>
+                <span className="metric-value">
+                  {formatMoney(view.annualized_bills_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+              <div className="metric-item" data-testid="budget-annualized-after-bills">
+                <span className="metric-label">{t("bgt-annualized-after-bills")}</span>
+                <span className="metric-value">
+                  {formatMoney(view.annualized_after_bills_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+              <div className="metric-item" data-testid="budget-annualized-spending">
+                <span className="metric-label">{t("bgt-annualized-spending")}</span>
+                <span className="metric-value">
+                  {formatMoney(view.annualized_spending_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <form
+            className="quotes-form-inline"
+            onSubmit={(e) => void handleSaveStatedIncome(e)}
+            data-testid="budget-stated-income-form"
+          >
+            <div className="field-group">
+              <label htmlFor="bgt-stated-income">{t("bgt-stated-income-label")}</label>
+              <input
+                id="bgt-stated-income"
+                type="text"
+                value={statedIncomeInput}
+                onChange={(e) => setStatedIncomeInput(e.target.value)}
+              />
+              <span className="field-hint">{t("bgt-stated-income-note")}</span>
+            </div>
+            <button type="submit" className="btn-primary" disabled={statedBusy}>
+              {t("bgt-stated-income-save")}
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {/* Sub-tabs */}
+      <div className="tab-row" role="tablist" aria-label={t("bgt-title")}>
+        <button
+          type="button"
+          role="tab"
+          className="tab-btn"
+          aria-selected={tab === "bills"}
+          onClick={() => setTab("bills")}
+        >
+          {t("bgt-tab-bills")} ({view.lines.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab-btn"
+          aria-selected={tab === "income"}
+          onClick={() => setTab("income")}
+        >
+          {t("bgt-tab-income")} ({view.employments.length + view.income_lines.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab-btn"
+          aria-selected={tab === "services"}
+          onClick={() => setTab("services")}
+        >
+          {t("bgt-tab-services")} ({view.services.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab-btn"
+          aria-selected={tab === "facts"}
+          onClick={() => setTab("facts")}
+        >
+          {t("bgt-tab-facts")}
+        </button>
+      </div>
+
+      <div className="nw-scroll">
+        {tab === "bills" && (
+          <>
+            <form
+              className="nw-chart-card"
+              onSubmit={(e) => void handleSubmitLine(e)}
+              data-testid="budget-line-form"
+            >
+              <strong>
+                {editingLineId !== null ? t("bgt-line-edit-title") : t("bgt-line-add-title")}
+              </strong>
+              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-name">{t("bgt-line-name")}</label>
+                  <input
+                    id="bgt-line-name"
+                    type="text"
+                    required
+                    value={lineName}
+                    onChange={(e) => setLineName(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-amount">{t("bgt-line-amount")}</label>
+                  <input
+                    id="bgt-line-amount"
+                    type="text"
+                    required
+                    value={lineAmount}
+                    onChange={(e) => setLineAmount(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-amount-kind">{t("bgt-line-amount-kind")}</label>
+                  <select
+                    id="bgt-line-amount-kind"
+                    value={lineAmountKind}
+                    onChange={(e) => setLineAmountKind(e.target.value)}
+                  >
+                    {AMOUNT_KINDS.map((k) => (
+                      <option key={k.code} value={k.code}>
+                        {t(k.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-cadence">{t("bgt-line-cadence")}</label>
+                  <select
+                    id="bgt-line-cadence"
+                    value={lineCadence}
+                    onChange={(e) => setLineCadence(e.target.value)}
+                  >
+                    {BUDGET_CADENCES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {t(c.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {lineCadence === "times_per_year" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-tpy">{t("bgt-line-times-per-year")}</label>
+                    <input
+                      id="bgt-line-tpy"
+                      type="number"
+                      min={1}
+                      max={366}
+                      value={lineTimesPerYear}
+                      onChange={(e) => setLineTimesPerYear(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field-group">
+                  <label htmlFor="bgt-line-category">{t("bgt-line-category")}</label>
+                  <input
+                    id="bgt-line-category"
+                    type="text"
+                    list="bgt-category-options"
+                    required
+                    value={lineCategory}
+                    onChange={(e) => setLineCategory(e.target.value)}
+                  />
+                  <datalist id="bgt-category-options">
+                    {CATEGORY_SUGGESTIONS.map((cat) => (
+                      <option key={cat} value={cat} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-tag">{t("bgt-line-tag")}</label>
+                  <select
+                    id="bgt-line-tag"
+                    value={lineTag}
+                    onChange={(e) => setLineTag(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {BUDGET_TAGS.map((tg) => (
+                      <option key={tg.code} value={tg.code}>
+                        {t(tg.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-due-rule">{t("bgt-line-due-rule")}</label>
+                  <select
+                    id="bgt-line-due-rule"
+                    value={lineDueRule}
+                    onChange={(e) => setLineDueRule(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {DUE_RULES.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {t(d.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {lineDueRule === "day_of_month" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-due-day">{t("bgt-line-due-day")}</label>
+                    <input
+                      id="bgt-line-due-day"
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={lineDueDay}
+                      onChange={(e) => setLineDueDay(e.target.value)}
+                    />
+                  </div>
+                )}
+                {lineDueRule === "date" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-due-date">{t("bgt-line-due-date")}</label>
+                    <input
+                      id="bgt-line-due-date"
+                      type="text"
+                      placeholder="YYYY-MM-DD"
+                      value={lineDueDate}
+                      onChange={(e) => setLineDueDate(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field-group">
+                  <label htmlFor="bgt-line-prepaid">{t("bgt-line-prepaid-through")}</label>
+                  <input
+                    id="bgt-line-prepaid"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={linePrepaidThrough}
+                    onChange={(e) => setLinePrepaidThrough(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-payfrom">{t("bgt-line-pay-from")}</label>
+                  <select
+                    id="bgt-line-payfrom"
+                    value={linePayFromId}
+                    onChange={(e) => setLinePayFromId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {openAccounts.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-url">{t("bgt-line-url")}</label>
+                  <input
+                    id="bgt-line-url"
+                    type="url"
+                    value={lineUrl}
+                    onChange={(e) => setLineUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-line-link-kind">{t("bgt-line-link-kind")}</label>
+                  <select
+                    id="bgt-line-link-kind"
+                    value={lineLinkKind}
+                    onChange={(e) => {
+                      const nextKind = e.target.value;
+                      setLineLinkKind(nextKind);
+                      if (lineLinkedAccountId) {
+                        const allowed = linkableAccountsForKind(nextKind);
+                        if (!allowed.some((a) => String(a.id) === lineLinkedAccountId)) {
+                          setLineLinkedAccountId("");
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {LINK_KINDS.map((lk) => (
+                      <option key={lk.code} value={lk.code}>
+                        {t(lk.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {(lineLinkKind === "loan" ||
+                  lineLinkKind === "card_payoff" ||
+                  lineLinkKind === "retirement_education") && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-linked-account">{t("bgt-line-linked-account")}</label>
+                    <select
+                      id="bgt-line-linked-account"
+                      value={lineLinkedAccountId}
+                      onChange={(e) => setLineLinkedAccountId(e.target.value)}
+                    >
+                      <option value="">{t("lp-loan-linked-none")}</option>
+                      {linkableAccountsForKind(lineLinkKind).map((a) => (
+                        <option key={a.id} value={String(a.id)}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {(lineLinkKind === "property_hoa" || lineLinkKind === "property_tax") && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-linked-prop">{t("bgt-line-linked-property")}</label>
+                    <select
+                      id="bgt-line-linked-prop"
+                      value={lineLinkedPropertyId}
+                      onChange={(e) => setLineLinkedPropertyId(e.target.value)}
+                    >
+                      <option value="">{t("lp-loan-linked-none")}</option>
+                      {properties.map((p) => (
+                        <option key={p.id} value={String(p.id)}>
+                          {p.nickname}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {lineLinkKind === "service" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-linked-svc">{t("bgt-line-linked-service")}</label>
+                    <select
+                      id="bgt-line-linked-svc"
+                      value={lineLinkedServiceId}
+                      onChange={(e) => setLineLinkedServiceId(e.target.value)}
+                    >
+                      <option value="">{t("lp-loan-linked-none")}</option>
+                      {view.services.map((s) => (
+                        <option key={s.id} value={String(s.id)}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {lineLinkKind === "policy" && (
+                  <div className="field-group">
+                    <span>{t("bgt-line-linked-policies")}</span>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      {policies.map((pol) => {
+                        const checked = lineLinkedPolicyIds.includes(pol.id);
+                        return (
+                          <label key={pol.id} className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setLineLinkedPolicyIds((prev) =>
+                                  e.target.checked
+                                    ? [...new Set([...prev, pol.id])]
+                                    : prev.filter((id) => id !== pol.id),
+                                )
+                              }
+                            />
+                            <span>
+                              {pol.carrier_name} ({pol.policy_type})
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {lineLinkKind === "tax_year" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-line-tax-year">{t("bgt-line-linked-tax-year")}</label>
+                    <input
+                      id="bgt-line-tax-year"
+                      type="number"
+                      value={lineLinkedTaxYear}
+                      onChange={(e) => setLineLinkedTaxYear(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field-group">
+                  <label htmlFor="bgt-line-notes">{t("col-notes")}</label>
+                  <input
+                    id="bgt-line-notes"
+                    type="text"
+                    value={lineNotes}
+                    onChange={(e) => setLineNotes(e.target.value)}
+                  />
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={lineIncluded}
+                    onChange={(e) => setLineIncluded(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-included")}</span>
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={lineAutopay}
+                    onChange={(e) => setLineAutopay(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-autopay")}</span>
+                </label>
+                <button type="submit" className="btn-primary" disabled={lineBusy}>
+                  {t("dialog-save")}
+                </button>
+                {editingLineId !== null && (
+                  <button type="button" onClick={resetLineForm}>
+                    {t("dialog-cancel")}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {view.lines.length === 0 ? (
+              <div className="empty-state">{t("bgt-lines-empty")}</div>
+            ) : (
+              view.lines.map((line) => (
+                <article
+                  key={line.id}
+                  className="inv-card"
+                  data-testid={`budget-line-row-${line.id}`}
+                >
+                  <div className="inv-card-header">
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <strong>{line.name}</strong>
+                      <span className="tag-badge">{line.category}</span>
+                      <span className="tag-badge">{localizeCadence(line.cadence)}</span>
+                      {line.tag && (
+                        <span className="tag-badge" data-testid={`budget-line-tag-${line.id}`}>
+                          {localizeTag(line.tag)}
+                        </span>
+                      )}
+                      {line.link_kind && (
+                        <span className="tag-badge">{localizeLinkKind(line.link_kind)}</span>
+                      )}
+                      {!line.included && (
+                        <span
+                          className="status-badge status-badge--unknown"
+                          data-testid={`budget-line-excluded-${line.id}`}
+                        >
+                          {t("bgt-line-badge-excluded")}
+                        </span>
+                      )}
+                      {line.prepaid_skips_this_month && line.effective_prepaid_through && (
+                        <span
+                          className="status-badge status-badge--aging"
+                          data-testid={`budget-line-prepaid-${line.id}`}
+                        >
+                          {t("bgt-line-prepaid-skip-badge", {
+                            date: formatDate(line.effective_prepaid_through),
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => startEditLine(line)}
+                      >
+                        {t("lp-prop-edit-btn")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm btn-danger"
+                        disabled={lineBusy}
+                        onClick={() => void handleDeleteLine(line.id)}
+                      >
+                        {t("nw-action-delete")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="inv-amounts-row">
+                    <div>
+                      <div className="metric-label">{t("bgt-line-amount")}</div>
+                      <div className="mono-num">
+                        {formatMoney(line.amount_minor, reportingCurrency, reportingScale)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="metric-label">{t("bgt-line-monthly-share")}</div>
+                      <div className="mono-num" data-testid={`budget-line-monthly-${line.id}`}>
+                        {formatMoney(line.monthly_share_minor, reportingCurrency, reportingScale)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
+                      <div
+                        className="mono-num"
+                        style={{ fontWeight: 700 }}
+                        data-testid={`budget-line-effective-${line.id}`}
+                      >
+                        {formatMoney(
+                          line.effective_monthly_minor,
+                          reportingCurrency,
+                          reportingScale,
+                        )}
+                      </div>
+                    </div>
+                    {line.payoff_target_date && (
+                      <div data-testid={`budget-line-payoff-target-${line.id}`}>
+                        <span className="status-badge status-badge--fresh">
+                          {t("bgt-line-payoff-target-live", {
+                            date: formatDate(line.payoff_target_date),
+                          })}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {(line.linked_service_started_on ||
+                    line.linked_service_rate_text ||
+                    line.linked_service_rate_lock_ends_on) && (
+                    <div className="field-hint">
+                      {line.linked_service_rate_text && <span>{line.linked_service_rate_text} · </span>}
+                      {line.linked_service_started_on && (
+                        <span>
+                          {t("bgt-svc-started-on")}: {formatDate(line.linked_service_started_on)} ·{" "}
+                        </span>
+                      )}
+                      {line.linked_service_rate_lock_ends_on && (
+                        <span>
+                          {t("bgt-svc-rate-lock-ends")}:{" "}
+                          {formatDate(line.linked_service_rate_lock_ends_on)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {line.source_differs && line.source_monthly_minor && (
+                    <div
+                      className="banner banner--warning"
+                      role="alert"
+                      data-testid={`budget-line-source-differs-${line.id}`}
+                    >
+                      <span>
+                        {t("bgt-line-source-differs", {
+                          sourceLabel: line.source_label ?? "",
+                          sourceMonthly: formatMoney(
+                            line.source_monthly_minor,
+                            reportingCurrency,
+                            reportingScale,
+                          ),
+                          lineMonthly: formatMoney(
+                            line.monthly_share_minor,
+                            reportingCurrency,
+                            reportingScale,
+                          ),
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-sm btn-primary"
+                        disabled={lineBusy}
+                        onClick={() => void handleCopyFromSource(line)}
+                      >
+                        {t("bgt-line-copy-source")}
+                      </button>
+                    </div>
+                  )}
+                </article>
+              ))
+            )}
+          </>
+        )}
+
+        {tab === "income" && (
+          <>
+            {/* Employment form & list */}
+            <form
+              className="nw-chart-card"
+              onSubmit={(e) => void handleSubmitEmp(e)}
+              data-testid="budget-employment-form"
+            >
+              <strong>
+                {editingEmpId !== null ? t("bgt-emp-edit-title") : t("bgt-emp-add-title")}
+              </strong>
+              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-person">{t("bgt-emp-person")}</label>
+                  <select
+                    id="bgt-emp-person"
+                    value={empPersonId}
+                    onChange={(e) => setEmpPersonId(Number(e.target.value))}
+                  >
+                    {activePeople.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.preferred_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-employer">{t("bgt-emp-employer")}</label>
+                  <input
+                    id="bgt-emp-employer"
+                    type="text"
+                    required
+                    value={empEmployer}
+                    onChange={(e) => setEmpEmployer(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-title">{t("bgt-emp-job-title")}</label>
+                  <input
+                    id="bgt-emp-title"
+                    type="text"
+                    value={empJobTitle}
+                    onChange={(e) => setEmpJobTitle(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-hired">{t("bgt-emp-hired-on")}</label>
+                  <input
+                    id="bgt-emp-hired"
+                    type="text"
+                    required
+                    placeholder="YYYY-MM-DD"
+                    value={empHiredOn}
+                    onChange={(e) => setEmpHiredOn(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-ended">{t("bgt-emp-ended-on")}</label>
+                  <input
+                    id="bgt-emp-ended"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={empEndedOn}
+                    onChange={(e) => setEmpEndedOn(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-amount">{t("bgt-emp-pay-amount")}</label>
+                  <input
+                    id="bgt-emp-amount"
+                    type="text"
+                    required
+                    value={empPayAmount}
+                    onChange={(e) => setEmpPayAmount(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-cadence">{t("bgt-emp-pay-cadence")}</label>
+                  <select
+                    id="bgt-emp-cadence"
+                    value={empPayCadence}
+                    onChange={(e) => setEmpPayCadence(e.target.value)}
+                  >
+                    {BUDGET_CADENCES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {t(c.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {empPayCadence === "times_per_year" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-emp-tpy">{t("bgt-line-times-per-year")}</label>
+                    <input
+                      id="bgt-emp-tpy"
+                      type="number"
+                      min={1}
+                      max={366}
+                      value={empTimesPerYear}
+                      onChange={(e) => setEmpTimesPerYear(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-basis">{t("bgt-emp-pay-basis")}</label>
+                  <select
+                    id="bgt-emp-basis"
+                    value={empPayBasis}
+                    onChange={(e) => setEmpPayBasis(e.target.value)}
+                  >
+                    {PAY_BASES.map((b) => (
+                      <option key={b.code} value={b.code}>
+                        {t(b.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-payroll-url">{t("bgt-emp-payroll-url")}</label>
+                  <input
+                    id="bgt-emp-payroll-url"
+                    type="url"
+                    value={empPayrollUrl}
+                    onChange={(e) => setEmpPayrollUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-ret-url">{t("bgt-emp-ret-url")}</label>
+                  <input
+                    id="bgt-emp-ret-url"
+                    type="url"
+                    value={empRetUrl}
+                    onChange={(e) => setEmpRetUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-deferral">{t("bgt-emp-deferral")}</label>
+                  <input
+                    id="bgt-emp-deferral"
+                    type="text"
+                    value={empDeferral}
+                    onChange={(e) => setEmpDeferral(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-ret-acct">{t("bgt-emp-ret-account")}</label>
+                  <select
+                    id="bgt-emp-ret-acct"
+                    value={empRetAccountId}
+                    onChange={(e) => setEmpRetAccountId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {openAccounts.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-match-desc">{t("bgt-emp-match-desc")}</label>
+                  <input
+                    id="bgt-emp-match-desc"
+                    type="text"
+                    value={empMatchDesc}
+                    onChange={(e) => setEmpMatchDesc(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-match-pct">{t("bgt-emp-match-pct")}</label>
+                  <input
+                    id="bgt-emp-match-pct"
+                    type="text"
+                    value={empMatchPct}
+                    onChange={(e) => setEmpMatchPct(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-match-cap">{t("bgt-emp-match-cap")}</label>
+                  <input
+                    id="bgt-emp-match-cap"
+                    type="text"
+                    value={empMatchCap}
+                    onChange={(e) => setEmpMatchCap(e.target.value)}
+                  />
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={empIncluded}
+                    onChange={(e) => setEmpIncluded(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-included")}</span>
+                </label>
+                <button type="submit" className="btn-primary" disabled={empBusy}>
+                  {t("dialog-save")}
+                </button>
+                {editingEmpId !== null && (
+                  <button type="button" onClick={resetEmpForm}>
+                    {t("dialog-cancel")}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {view.employments.length === 0 ? (
+              <div className="empty-state">{t("bgt-emp-empty")}</div>
+            ) : (
+              view.employments.map((emp) => {
+                const splits = splitDrafts[emp.id] ?? [];
+                return (
+                  <article
+                    key={emp.id}
+                    className="inv-card"
+                    data-testid={`budget-emp-row-${emp.id}`}
+                  >
+                    <div className="inv-card-header">
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <strong>{emp.employer_name}</strong>
+                        <span className="tag-badge">{emp.person_name}</span>
+                        {emp.job_title && <span className="tag-badge">{emp.job_title}</span>}
+                        <span className="tag-badge">{localizeCadence(emp.pay_cadence)}</span>
+                        {!emp.counts_this_month && (
+                          <span className="status-badge status-badge--unknown">
+                            {t("bgt-emp-inactive-month")}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button type="button" className="btn-sm" onClick={() => startEditEmp(emp)}>
+                          {t("lp-prop-edit-btn")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm btn-danger"
+                          disabled={empBusy}
+                          onClick={() => void handleDeleteEmp(emp.id)}
+                        >
+                          {t("nw-action-delete")}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="inv-amounts-row">
+                      <div>
+                        <div className="metric-label">{t("bgt-emp-pay-amount")}</div>
+                        <div className="mono-num">
+                          {formatMoney(emp.pay_amount_minor, reportingCurrency, reportingScale)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
+                        <div className="mono-num" style={{ fontWeight: 700 }}>
+                          {formatMoney(
+                            emp.effective_monthly_minor,
+                            reportingCurrency,
+                            reportingScale,
+                          )}
+                        </div>
+                      </div>
+                      {emp.employee_deferral_bps != null && (
+                        <div>
+                          <div className="metric-label">{t("bgt-emp-deferral")}</div>
+                          <div className="mono-num">{formatBpsPercent(emp.employee_deferral_bps)}</div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Ordered Payroll Deposit Splits */}
+                    <div className="inv-detail-editor" data-testid={`budget-emp-splits-${emp.id}`}>
+                      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <strong>{t("bgt-splits-title")}</strong>
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              onClick={() =>
+                                setSplitDrafts((prev) => ({
+                                  ...prev,
+                                  [emp.id]: [
+                                    ...(prev[emp.id] ?? []),
+                                    {
+                                      account_id: openCashAccounts[0]?.id ?? 0,
+                                      split_kind: "remainder",
+                                      value: "",
+                                    },
+                                  ],
+                                }))
+                              }
+                            >
+                              {t("bgt-split-add")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-sm btn-primary"
+                              disabled={busySplitEmpId === emp.id}
+                              onClick={() => void handleSaveSplits(emp)}
+                            >
+                              {t("bgt-split-save")}
+                            </button>
+                          </div>
+                        </div>
+                        {emp.splits.length > 0 && (
+                          <div className="field-hint" data-testid={`budget-emp-splits-summary-${emp.id}`}>
+                            {emp.splits
+                              .map((s) =>
+                                s.split_kind === "remainder"
+                                  ? `${s.position}. ${s.account_name} (${t("bgt-split-kind-remainder")})`
+                                  : s.split_kind === "percent"
+                                    ? `${s.position}. ${s.account_name} (${formatBpsPercent(
+                                        s.amount_or_bps ? Number(s.amount_or_bps) : 0,
+                                      )})`
+                                    : `${s.position}. ${s.account_name} (${formatMoney(
+                                        s.amount_or_bps ?? "0",
+                                        reportingCurrency,
+                                        reportingScale,
+                                      )})`,
+                              )
+                              .join(" → ")}
+                          </div>
+                        )}
+                        {splits.length === 0 ? (
+                          <span className="field-hint">{t("bgt-splits-empty")}</span>
+                        ) : (
+                          splits.map((sp, idx) => (
+                            <div key={idx} className="quotes-form-inline">
+                              <select
+                                aria-label={`${t("bgt-split-account")} ${idx + 1}`}
+                                value={sp.account_id}
+                                onChange={(e) =>
+                                  setSplitDrafts((prev) => ({
+                                    ...prev,
+                                    [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, account_id: Number(e.target.value) } : x,
+                                    ),
+                                  }))
+                                }
+                              >
+                                {openCashAccounts.map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                aria-label={`${t("bgt-split-kind")} ${idx + 1}`}
+                                value={sp.split_kind}
+                                onChange={(e) =>
+                                  setSplitDrafts((prev) => ({
+                                    ...prev,
+                                    [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, split_kind: e.target.value } : x,
+                                    ),
+                                  }))
+                                }
+                              >
+                                {SPLIT_KINDS.map((sk) => (
+                                  <option key={sk.code} value={sk.code}>
+                                    {t(sk.labelKey)}
+                                  </option>
+                                ))}
+                              </select>
+                              {sp.split_kind !== "remainder" && (
+                                <input
+                                  type="text"
+                                  aria-label={`${t("bgt-split-value")} ${idx + 1}`}
+                                  value={sp.value}
+                                  onChange={(e) =>
+                                    setSplitDrafts((prev) => ({
+                                      ...prev,
+                                      [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
+                                        i === idx ? { ...x, value: e.target.value } : x,
+                                      ),
+                                    }))
+                                  }
+                                />
+                              )}
+                              <button
+                                type="button"
+                                className="btn-sm"
+                                disabled={idx === 0}
+                                onClick={() =>
+                                  setSplitDrafts((prev) => {
+                                    const arr = [...(prev[emp.id] ?? [])];
+                                    const tmp = arr[idx - 1]!;
+                                    arr[idx - 1] = arr[idx]!;
+                                    arr[idx] = tmp;
+                                    return { ...prev, [emp.id]: arr };
+                                  })
+                                }
+                              >
+                                {t("bgt-split-up")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-sm"
+                                disabled={idx === splits.length - 1}
+                                onClick={() =>
+                                  setSplitDrafts((prev) => {
+                                    const arr = [...(prev[emp.id] ?? [])];
+                                    const tmp = arr[idx + 1]!;
+                                    arr[idx + 1] = arr[idx]!;
+                                    arr[idx] = tmp;
+                                    return { ...prev, [emp.id]: arr };
+                                  })
+                                }
+                              >
+                                {t("bgt-split-down")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-sm btn-subtle"
+                                onClick={() =>
+                                  setSplitDrafts((prev) => ({
+                                    ...prev,
+                                    [emp.id]: (prev[emp.id] ?? []).filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                {t("ret-beneficiary-remove")}
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+
+            {/* Non-paycheck income lines */}
+            <form
+              className="nw-chart-card"
+              onSubmit={(e) => void handleSubmitInc(e)}
+              data-testid="budget-income-line-form"
+            >
+              <strong>
+                {editingIncId !== null ? t("bgt-inc-edit-title") : t("bgt-inc-add-title")}
+              </strong>
+              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                <div className="field-group">
+                  <label htmlFor="bgt-inc-name">{t("bgt-inc-name")}</label>
+                  <input
+                    id="bgt-inc-name"
+                    type="text"
+                    required
+                    value={incName}
+                    onChange={(e) => setIncName(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-inc-person">{t("bgt-inc-person")}</label>
+                  <select
+                    id="bgt-inc-person"
+                    value={incPersonId}
+                    onChange={(e) => setIncPersonId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {activePeople.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.preferred_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-inc-amount">{t("bgt-line-amount")}</label>
+                  <input
+                    id="bgt-inc-amount"
+                    type="text"
+                    required
+                    value={incAmount}
+                    onChange={(e) => setIncAmount(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-inc-cadence">{t("bgt-line-cadence")}</label>
+                  <select
+                    id="bgt-inc-cadence"
+                    value={incCadence}
+                    onChange={(e) => setIncCadence(e.target.value)}
+                  >
+                    {BUDGET_CADENCES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {t(c.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {incCadence === "times_per_year" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-inc-tpy">{t("bgt-line-times-per-year")}</label>
+                    <input
+                      id="bgt-inc-tpy"
+                      type="number"
+                      min={1}
+                      max={366}
+                      value={incTimesPerYear}
+                      onChange={(e) => setIncTimesPerYear(e.target.value)}
+                    />
+                  </div>
+                )}
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={incIncluded}
+                    onChange={(e) => setIncIncluded(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-included")}</span>
+                </label>
+                <button type="submit" className="btn-primary" disabled={incBusy}>
+                  {t("dialog-save")}
+                </button>
+                {editingIncId !== null && (
+                  <button type="button" onClick={resetIncForm}>
+                    {t("dialog-cancel")}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {view.income_lines.length === 0 ? (
+              <div className="empty-state">{t("bgt-inc-empty")}</div>
+            ) : (
+              view.income_lines.map((inc) => (
+                <article
+                  key={inc.id}
+                  className="inv-card"
+                  data-testid={`budget-inc-row-${inc.id}`}
+                >
+                  <div className="inv-card-header">
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <strong>{inc.name}</strong>
+                      {inc.person_name && <span className="tag-badge">{inc.person_name}</span>}
+                      <span className="tag-badge">{localizeCadence(inc.cadence)}</span>
+                      {!inc.included && (
+                        <span className="status-badge status-badge--unknown">
+                          {t("bgt-line-badge-excluded")}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button type="button" className="btn-sm" onClick={() => startEditInc(inc)}>
+                        {t("lp-prop-edit-btn")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm btn-danger"
+                        disabled={incBusy}
+                        onClick={() => void handleDeleteInc(inc.id)}
+                      >
+                        {t("nw-action-delete")}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="inv-amounts-row">
+                    <div>
+                      <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
+                      <div className="mono-num" style={{ fontWeight: 700 }}>
+                        {formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale)}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))
+            )}
+          </>
+        )}
+
+        {tab === "services" && (
+          <>
+            <form
+              className="nw-chart-card"
+              onSubmit={(e) => void handleSubmitSvc(e)}
+              data-testid="budget-service-form"
+            >
+              <strong>
+                {editingSvcId !== null ? t("bgt-svc-edit-title") : t("bgt-svc-add-title")}
+              </strong>
+              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-name">{t("bgt-svc-name")}</label>
+                  <input
+                    id="bgt-svc-name"
+                    type="text"
+                    required
+                    value={svcName}
+                    onChange={(e) => setSvcName(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-provider">{t("bgt-svc-provider")}</label>
+                  <input
+                    id="bgt-svc-provider"
+                    type="text"
+                    required
+                    value={svcProvider}
+                    onChange={(e) => setSvcProvider(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-acct">{t("bgt-svc-account-number-input")}</label>
+                  <input
+                    id="bgt-svc-acct"
+                    type="password"
+                    autoComplete="off"
+                    value={svcAcctNum}
+                    onChange={(e) => setSvcAcctNum(e.target.value)}
+                  />
+                  {editingSvcId !== null && (
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={svcClearAcctNum}
+                        onChange={(e) => setSvcClearAcctNum(e.target.checked)}
+                      />
+                      <span>{t("bgt-svc-account-number-clear")}</span>
+                    </label>
+                  )}
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-last4">{t("col-last4")}</label>
+                  <input
+                    id="bgt-svc-last4"
+                    type="text"
+                    value={svcLast4}
+                    onChange={(e) => setSvcLast4(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-prop">{t("bgt-svc-property")}</label>
+                  <select
+                    id="bgt-svc-prop"
+                    value={svcPropertyId}
+                    onChange={(e) => setSvcPropertyId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {properties.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.nickname}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-started">{t("bgt-svc-started-on")}</label>
+                  <input
+                    id="bgt-svc-started"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={svcStartedOn}
+                    onChange={(e) => setSvcStartedOn(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-rate-text">{t("bgt-svc-rate-text")}</label>
+                  <input
+                    id="bgt-svc-rate-text"
+                    type="text"
+                    value={svcRateText}
+                    onChange={(e) => setSvcRateText(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-rate-lock">{t("bgt-svc-rate-lock-ends")}</label>
+                  <input
+                    id="bgt-svc-rate-lock"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={svcRateLockEnds}
+                    onChange={(e) => setSvcRateLockEnds(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-prepaid">{t("bgt-line-prepaid-through")}</label>
+                  <input
+                    id="bgt-svc-prepaid"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={svcPrepaidThrough}
+                    onChange={(e) => setSvcPrepaidThrough(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-url">{t("bgt-svc-url")}</label>
+                  <input
+                    id="bgt-svc-url"
+                    type="url"
+                    value={svcUrl}
+                    onChange={(e) => setSvcUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-payfrom">{t("bgt-line-pay-from")}</label>
+                  <select
+                    id="bgt-svc-payfrom"
+                    value={svcPayFromId}
+                    onChange={(e) => setSvcPayFromId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {openAccounts.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-apday">{t("bgt-svc-autopay-day")}</label>
+                  <input
+                    id="bgt-svc-apday"
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={svcAutopayDay}
+                    onChange={(e) => setSvcAutopayDay(e.target.value)}
+                  />
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={svcAutopay}
+                    onChange={(e) => setSvcAutopay(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-autopay")}</span>
+                </label>
+                <button type="submit" className="btn-primary" disabled={svcBusy}>
+                  {t("dialog-save")}
+                </button>
+                {editingSvcId !== null && (
+                  <button type="button" onClick={resetSvcForm}>
+                    {t("dialog-cancel")}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {view.services.length === 0 ? (
+              <div className="empty-state">{t("bgt-svc-empty")}</div>
+            ) : (
+              view.services.map((svc) => {
+                const secretKey = `service:${svc.id}:account_number`;
+                const isRevealed = secretKey in revealedSecrets;
+                return (
+                  <article
+                    key={svc.id}
+                    className="inv-card"
+                    data-testid={`budget-svc-row-${svc.id}`}
+                  >
+                    <div className="inv-card-header">
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <strong>{svc.name}</strong>
+                        <span className="tag-badge">{svc.provider_name}</span>
+                        {svc.last4 && <span className="tag-badge mono-num">•••• {svc.last4}</span>}
+                        {svc.rate_text && <span className="tag-badge">{svc.rate_text}</span>}
+                        {svc.rate_lock_ends_on && (
+                          <span className="tag-badge">
+                            {t("bgt-svc-rate-lock-ends")}: {formatDate(svc.rate_lock_ends_on)}
+                          </span>
+                        )}
+                        {svc.prepaid_through && (
+                          <span className="status-badge status-badge--aging">
+                            {t("bgt-line-prepaid-through")}: {formatDate(svc.prepaid_through)}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
+                          {t("lp-prop-edit-btn")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm btn-danger"
+                          disabled={svcBusy}
+                          onClick={() => void handleDeleteSvc(svc.id)}
+                        >
+                          {t("nw-action-delete")}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="secret-box">
+                      <div className="secret-row">
+                        <span>
+                          <strong>{t("bgt-svc-account-number")}:</strong>{" "}
+                          <span className="secret-value" data-testid={`svc-secret-${svc.id}`}>
+                            {isRevealed
+                              ? (revealedSecrets[secretKey] ?? t("detail-notes-empty"))
+                              : svc.has_account_number
+                                ? t("secret-masked")
+                                : t("detail-notes-empty")}
+                          </span>
+                        </span>
+                        {svc.has_account_number && (
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              data-testid={`reveal-svc-secret-${svc.id}`}
+                              onClick={() => void handleToggleServiceSecret(svc.id)}
+                            >
+                              {isRevealed ? t("secret-hide") : t("secret-reveal")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              onClick={() => void handleCopyServiceSecret(svc.id)}
+                            >
+                              {t("secret-copy")}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {tab === "facts" && (
+          <>
+            {/* Housing facts (read-only) */}
+            <div className="nw-chart-card" data-testid="budget-housing-facts">
+              <strong>{t("bgt-housing-title")}</strong>
+              {view.housing_facts.length === 0 ? (
+                <span className="field-hint">{t("bgt-housing-empty")}</span>
+              ) : (
+                view.housing_facts.map((hf) => (
+                  <div
+                    key={hf.property_id}
+                    className="nw-snapshot-row"
+                    data-testid={`housing-fact-${hf.property_id}`}
+                  >
+                    <strong>{hf.nickname}</strong>
+                    <div className="inv-amounts-row">
+                      <div>
+                        <div className="metric-label">{t("bgt-housing-hoa")}</div>
+                        <div className="mono-num">
+                          {hf.hoa_monthly_minor
+                            ? t("bgt-per-month", {
+                                amount: formatMoney(
+                                  hf.hoa_monthly_minor,
+                                  reportingCurrency,
+                                  reportingScale,
+                                ),
+                              })
+                            : t("balance-unknown-dash")}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="metric-label">{t("bgt-housing-tax")}</div>
+                        <div className="mono-num">
+                          {hf.property_tax_monthly_minor
+                            ? t("bgt-per-month", {
+                                amount: formatMoney(
+                                  hf.property_tax_monthly_minor,
+                                  reportingCurrency,
+                                  reportingScale,
+                                ),
+                              })
+                            : t("balance-unknown-dash")}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="metric-label">{t("bgt-housing-policy")}</div>
+                        <div className="mono-num">
+                          {hf.home_policy_carrier
+                            ? `${hf.home_policy_carrier}${
+                                hf.home_policy_monthly_minor
+                                  ? ` (${t("bgt-per-month", {
+                                      amount: formatMoney(
+                                        hf.home_policy_monthly_minor,
+                                        reportingCurrency,
+                                        reportingScale,
+                                      ),
+                                    })})`
+                                  : ""
+                              }`
+                            : t("balance-unknown-dash")}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Tax-advantaged contributions */}
+            <div className="nw-chart-card" data-testid="budget-contribution-facts">
+              <strong>{t("bgt-contrib-title")}</strong>
+              {view.contribution_facts.length === 0 ? (
+                <span className="field-hint">{t("bgt-contrib-empty")}</span>
+              ) : (
+                view.contribution_facts.map((cf) => (
+                  <div
+                    key={cf.account_id}
+                    className="nw-snapshot-row"
+                    data-testid={`contrib-fact-${cf.account_id}`}
+                  >
+                    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                      <strong>{cf.account_name}</strong>
+                      {cf.subtype && <span className="tag-badge">{cf.subtype}</span>}
+                      {cf.primary_owner_name && (
+                        <span className="field-hint">{cf.primary_owner_name}</span>
+                      )}
+                      {cf.over_limit && (
+                        <span className="status-badge status-badge--stale">
+                          {t("bgt-contrib-over-limit")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="inv-amounts-row">
+                      <div>
+                        <div className="metric-label">{t("bgt-contrib-planned")}</div>
+                        <div className="mono-num">
+                          {formatMoney(cf.planned_monthly_minor, reportingCurrency, reportingScale)}
+                        </div>
+                      </div>
+                      {cf.ytd_employee_minor && (
+                        <div>
+                          <div className="metric-label">{t("bgt-contrib-ytd")}</div>
+                          <div className="mono-num">
+                            {formatMoney(cf.ytd_employee_minor, reportingCurrency, reportingScale)}
+                          </div>
+                        </div>
+                      )}
+                      {cf.annual_limit_minor && (
+                        <div>
+                          <div className="metric-label">{t("bgt-contrib-limit")}</div>
+                          <div className="mono-num">
+                            {formatMoney(cf.annual_limit_minor, reportingCurrency, reportingScale)}
+                          </div>
+                        </div>
+                      )}
+                      {cf.shared_remaining_room_minor && (
+                        <div>
+                          <div className="metric-label">{t("bgt-contrib-room")}</div>
+                          <div className="mono-num">
+                            {formatMoney(
+                              cf.shared_remaining_room_minor,
+                              reportingCurrency,
+                              reportingScale,
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Links panel */}
+            <div className="nw-chart-card" data-testid="budget-links-panel">
+              <strong>{t("bgt-links-title")}</strong>
+              {view.links.length === 0 ? (
+                <span className="field-hint">{t("bgt-links-empty")}</span>
+              ) : (
+                view.links.map((lk, idx) => (
+                  <div key={`${lk.source_kind}-${lk.source_id}-${idx}`} className="quote-row">
+                    <div>
+                      <strong>{lk.label}</strong>{" "}
+                      <span className="field-hint mono-num">{lk.url}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={() => void handleOpenExternalUrl(lk.url)}
+                    >
+                      {t("bgt-link-open")}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

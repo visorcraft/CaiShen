@@ -9,6 +9,8 @@ import type {
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
+  BudgetLineDto,
+  BudgetViewDto,
   CardAuthorizedUserDto,
   CardPriorProductDto,
   CardRewardRuleDto,
@@ -16,17 +18,24 @@ import type {
   CardsViewDto,
   CashAccountRowDto,
   CashAccountsViewDto,
+  CopyBudgetLineSourceReq,
   CopySecretDto,
   CreateAccountReq,
   CreateBenefitsRecordReq,
   CreateBookReq,
+  CreateBudgetLineReq,
+  CreateEmploymentReq,
+  CreateIncomeLineReq,
   CreatePersonReq,
   CreatePolicyReq,
   CreatePropertyReq,
+  CreateServiceReq,
   CreateVehicleReq,
   CurrencyDto,
   DeviceSettingsDto,
+  EmploymentDto,
   ExpectedInflowUpdateDto,
+  IncomeLineDto,
   InvestmentsViewDto,
   IpcErrorPayload,
   LoanRowDto,
@@ -37,6 +46,7 @@ import type {
   NetWorthOverviewDto,
   OpenBookReq,
   PassphraseValidationDto,
+  PayrollSplitDto,
   PersonDto,
   PolicyBeneficiaryDto,
   PolicyCoverageDto,
@@ -61,6 +71,7 @@ import type {
   SaveVehicleValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  ServiceDto,
   SetAccountBeneficiariesReq,
   SetCardAuthorizedUsersReq,
   SetCardExtrasReq,
@@ -69,16 +80,23 @@ import type {
   SetCashAccountExtrasReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
+  SetPayrollSplitsReq,
   SetPolicyBeneficiariesReq,
   SetPolicyCoveragesReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
+  SetStatedAnnualIncomeReq,
   SetVehicleWarrantiesReq,
   SnapshotDto,
+  StatedAnnualIncomeDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
+  UpdateBudgetLineReq,
+  UpdateEmploymentReq,
+  UpdateIncomeLineReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
+  UpdateServiceReq,
   UpdateVehicleReq,
   UpsertCurrencyReq,
   VehicleOdometerDto,
@@ -209,6 +227,23 @@ export interface CaiShenClient {
   setCardRewardRules(req: SetCardRewardRulesReq): Promise<CardRewardRuleDto[]>;
   listCashAccounts(filter?: RegisterFilterDto): Promise<CashAccountsViewDto>;
   setCashAccountExtras(req: SetCashAccountExtrasReq): Promise<CashAccountRowDto>;
+  getBudgetView(year: number, month: number): Promise<BudgetViewDto>;
+  setStatedAnnualAfterTaxIncome(req: SetStatedAnnualIncomeReq): Promise<StatedAnnualIncomeDto>;
+  createBudgetLine(req: CreateBudgetLineReq): Promise<BudgetLineDto>;
+  updateBudgetLine(req: UpdateBudgetLineReq): Promise<BudgetLineDto>;
+  deleteBudgetLine(id: number): Promise<void>;
+  copyBudgetLineFromSource(req: CopyBudgetLineSourceReq): Promise<BudgetLineDto>;
+  createEmployment(req: CreateEmploymentReq): Promise<EmploymentDto>;
+  updateEmployment(req: UpdateEmploymentReq): Promise<EmploymentDto>;
+  deleteEmployment(id: number): Promise<void>;
+  setPayrollSplits(req: SetPayrollSplitsReq): Promise<PayrollSplitDto[]>;
+  createIncomeLine(req: CreateIncomeLineReq): Promise<IncomeLineDto>;
+  updateIncomeLine(req: UpdateIncomeLineReq): Promise<IncomeLineDto>;
+  deleteIncomeLine(id: number): Promise<void>;
+  listServices(): Promise<ServiceDto[]>;
+  createService(req: CreateServiceReq): Promise<ServiceDto>;
+  updateService(req: UpdateServiceReq): Promise<ServiceDto>;
+  deleteService(id: number): Promise<void>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -315,6 +350,25 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     listCashAccounts: (filter) => call<CashAccountsViewDto>("list_cash_accounts", { filter }),
     setCashAccountExtras: (req) =>
       call<CashAccountRowDto>("set_cash_account_extras", { req }),
+    getBudgetView: (year, month) => call<BudgetViewDto>("get_budget_view", { year, month }),
+    setStatedAnnualAfterTaxIncome: (req) =>
+      call<StatedAnnualIncomeDto>("set_stated_annual_after_tax_income", { req }),
+    createBudgetLine: (req) => call<BudgetLineDto>("create_budget_line", { req }),
+    updateBudgetLine: (req) => call<BudgetLineDto>("update_budget_line", { req }),
+    deleteBudgetLine: (id) => call<void>("delete_budget_line", { id }),
+    copyBudgetLineFromSource: (req) =>
+      call<BudgetLineDto>("copy_budget_line_from_source", { req }),
+    createEmployment: (req) => call<EmploymentDto>("create_employment", { req }),
+    updateEmployment: (req) => call<EmploymentDto>("update_employment", { req }),
+    deleteEmployment: (id) => call<void>("delete_employment", { id }),
+    setPayrollSplits: (req) => call<PayrollSplitDto[]>("set_payroll_splits", { req }),
+    createIncomeLine: (req) => call<IncomeLineDto>("create_income_line", { req }),
+    updateIncomeLine: (req) => call<IncomeLineDto>("update_income_line", { req }),
+    deleteIncomeLine: (id) => call<void>("delete_income_line", { id }),
+    listServices: () => call<ServiceDto[]>("list_services"),
+    createService: (req) => call<ServiceDto>("create_service", { req }),
+    updateService: (req) => call<ServiceDto>("update_service", { req }),
+    deleteService: (id) => call<void>("delete_service", { id }),
   };
 }
 

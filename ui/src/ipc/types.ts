@@ -259,7 +259,8 @@ export interface SecretFieldReq {
     | "policy"
     | "vehicle"
     | "card_extras"
-    | "cash_account_extras";
+    | "cash_account_extras"
+    | "service";
   id: number;
   field: string;
 }
@@ -1044,4 +1045,352 @@ export interface SetCashAccountExtrasReq {
   promo_text?: string | null;
   promo_ends_on?: string | null;
   atm_rebate?: string | null;
+}
+
+export type BudgetAmountKind = "fixed" | "average" | "estimate";
+
+export type BudgetCadence =
+  | "weekly"
+  | "biweekly"
+  | "semimonthly"
+  | "monthly"
+  | "quarterly"
+  | "yearly"
+  | "annual"
+  | "times_per_year";
+
+export type BudgetDueRuleKind = "day_of_month" | "date" | "prepaid_through";
+
+export type BudgetTag = "debt_paydown" | "transfer";
+
+export type BudgetLinkKind =
+  | "loan"
+  | "policy"
+  | "property_hoa"
+  | "property_tax"
+  | "service"
+  | "tax_year"
+  | "card_payoff"
+  | "retirement_education";
+
+export type PayBasis = "gross" | "net";
+
+export type PayrollSplitKind = "percent" | "fixed" | "remainder";
+
+export interface ServiceDto {
+  id: number;
+  name: string;
+  provider_name: string;
+  institution_id?: number | null;
+  has_account_number: boolean;
+  last4?: string | null;
+  login_id?: number | null;
+  login_username?: string | null;
+  login_url?: string | null;
+  service_address?: string | null;
+  property_id?: number | null;
+  property_nickname?: string | null;
+  started_on?: string | null;
+  rate_text?: string | null;
+  rate_detail?: string | null;
+  rate_numeric_bps?: number | null;
+  rate_lock_ends_on?: string | null;
+  autopay: boolean;
+  pay_from_account_id?: number | null;
+  pay_from_account_name?: string | null;
+  autopay_day?: number | null;
+  prepaid_through?: string | null;
+  url?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface CreateServiceReq {
+  name: string;
+  provider_name: string;
+  account_number?: string | null;
+  last4?: string | null;
+  login_url?: string | null;
+  login_username?: string | null;
+  service_address?: string | null;
+  property_id?: number | null;
+  started_on?: string | null;
+  rate_text?: string | null;
+  rate_detail?: string | null;
+  rate_numeric_bps?: number | null;
+  rate_lock_ends_on?: string | null;
+  autopay?: boolean;
+  pay_from_account_id?: number | null;
+  autopay_day?: number | null;
+  prepaid_through?: string | null;
+  url?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateServiceReq extends CreateServiceReq {
+  id: number;
+  expected_version: number;
+  clear_account_number?: boolean;
+}
+
+export interface BudgetLineDto {
+  id: number;
+  name: string;
+  amount_minor: MinorUnitsString;
+  amount_kind: BudgetAmountKind | string;
+  cadence: BudgetCadence | string;
+  times_per_year?: number | null;
+  monthly_share_minor: MinorUnitsString;
+  effective_monthly_minor: MinorUnitsString;
+  due_rule_kind?: BudgetDueRuleKind | string | null;
+  due_day?: number | null;
+  due_date?: string | null;
+  pay_from_account_id?: number | null;
+  pay_from_account_name?: string | null;
+  autopay: boolean;
+  url?: string | null;
+  category: string;
+  tag?: BudgetTag | string | null;
+  included: boolean;
+  prepaid_through?: string | null;
+  effective_prepaid_through?: string | null;
+  prepaid_skips_this_month: boolean;
+  link_kind?: BudgetLinkKind | string | null;
+  linked_account_id?: number | null;
+  linked_property_id?: number | null;
+  linked_service_id?: number | null;
+  linked_policy_ids: number[];
+  linked_tax_year?: number | null;
+  source_label?: string | null;
+  source_amount_minor?: MinorUnitsString | null;
+  source_cadence?: string | null;
+  source_monthly_minor?: MinorUnitsString | null;
+  source_differs: boolean;
+  payoff_target_date?: string | null;
+  linked_service_started_on?: string | null;
+  linked_service_rate_text?: string | null;
+  linked_service_rate_lock_ends_on?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface CreateBudgetLineReq {
+  name: string;
+  amount_minor: MinorUnitsString;
+  amount_kind: BudgetAmountKind | string;
+  cadence: BudgetCadence | string;
+  times_per_year?: number | null;
+  due_rule_kind?: BudgetDueRuleKind | string | null;
+  due_day?: number | null;
+  due_date?: string | null;
+  pay_from_account_id?: number | null;
+  autopay?: boolean;
+  url?: string | null;
+  category: string;
+  tag?: BudgetTag | string | null;
+  included?: boolean;
+  prepaid_through?: string | null;
+  link_kind?: BudgetLinkKind | string | null;
+  linked_account_id?: number | null;
+  linked_property_id?: number | null;
+  linked_service_id?: number | null;
+  linked_policy_ids?: number[];
+  linked_tax_year?: number | null;
+  notes?: string | null;
+}
+
+export interface UpdateBudgetLineReq extends CreateBudgetLineReq {
+  id: number;
+  expected_version: number;
+  included: boolean;
+}
+
+export interface CopyBudgetLineSourceReq {
+  id: number;
+  expected_version: number;
+}
+
+export interface PayrollSplitInputDto {
+  account_id: number;
+  split_kind: PayrollSplitKind | string;
+  amount_or_bps?: MinorUnitsString | null;
+}
+
+export interface PayrollSplitDto {
+  id: number;
+  employment_id: number;
+  position: number;
+  account_id: number;
+  account_name: string;
+  split_kind: PayrollSplitKind | string;
+  amount_or_bps?: MinorUnitsString | null;
+}
+
+export interface SetPayrollSplitsReq {
+  employment_id: number;
+  splits: PayrollSplitInputDto[];
+}
+
+export interface EmploymentDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  employer_name: string;
+  job_title?: string | null;
+  hired_on: string;
+  ended_on?: string | null;
+  work_phone?: string | null;
+  work_address?: string | null;
+  pay_amount_minor: MinorUnitsString;
+  pay_cadence: BudgetCadence | string;
+  pay_times_per_year?: number | null;
+  pay_basis: PayBasis | string;
+  included: boolean;
+  monthly_share_minor: MinorUnitsString;
+  counts_this_month: boolean;
+  effective_monthly_minor: MinorUnitsString;
+  payroll_url?: string | null;
+  retirement_plan_url?: string | null;
+  employee_deferral_bps?: number | null;
+  retirement_account_id?: number | null;
+  retirement_account_name?: string | null;
+  match_description?: string | null;
+  match_percent_bps?: number | null;
+  annual_match_cap_minor?: MinorUnitsString | null;
+  notes?: string | null;
+  version: number;
+  splits: PayrollSplitDto[];
+}
+
+export interface CreateEmploymentReq {
+  person_id: number;
+  employer_name: string;
+  job_title?: string | null;
+  hired_on: string;
+  ended_on?: string | null;
+  work_phone?: string | null;
+  work_address?: string | null;
+  pay_amount_minor: MinorUnitsString;
+  pay_cadence: BudgetCadence | string;
+  pay_times_per_year?: number | null;
+  pay_basis: PayBasis | string;
+  included?: boolean;
+  payroll_url?: string | null;
+  retirement_plan_url?: string | null;
+  employee_deferral_bps?: number | null;
+  retirement_account_id?: number | null;
+  match_description?: string | null;
+  match_percent_bps?: number | null;
+  annual_match_cap_minor?: MinorUnitsString | null;
+  notes?: string | null;
+}
+
+export interface UpdateEmploymentReq extends CreateEmploymentReq {
+  id: number;
+  expected_version: number;
+  included: boolean;
+}
+
+export interface IncomeLineDto {
+  id: number;
+  name: string;
+  person_id?: number | null;
+  person_name?: string | null;
+  amount_minor: MinorUnitsString;
+  cadence: BudgetCadence | string;
+  times_per_year?: number | null;
+  included: boolean;
+  monthly_share_minor: MinorUnitsString;
+  effective_monthly_minor: MinorUnitsString;
+  notes?: string | null;
+  version: number;
+}
+
+export interface CreateIncomeLineReq {
+  name: string;
+  person_id?: number | null;
+  amount_minor: MinorUnitsString;
+  cadence: BudgetCadence | string;
+  times_per_year?: number | null;
+  included?: boolean;
+  notes?: string | null;
+}
+
+export interface UpdateIncomeLineReq extends CreateIncomeLineReq {
+  id: number;
+  expected_version: number;
+  included: boolean;
+}
+
+export interface HousingFactDto {
+  property_id: number;
+  nickname: string;
+  kind: string;
+  hoa_amount_minor?: MinorUnitsString | null;
+  hoa_cadence?: string | null;
+  hoa_monthly_minor?: MinorUnitsString | null;
+  property_tax_amount_minor?: MinorUnitsString | null;
+  property_tax_cadence?: string | null;
+  property_tax_monthly_minor?: MinorUnitsString | null;
+  home_policy_id?: number | null;
+  home_policy_carrier?: string | null;
+  home_policy_premium_minor?: MinorUnitsString | null;
+  home_policy_cadence?: string | null;
+  home_policy_monthly_minor?: MinorUnitsString | null;
+}
+
+export interface BudgetContributionFactDto {
+  account_id: number;
+  account_name: string;
+  account_kind: string;
+  subtype?: string | null;
+  primary_owner_id?: number | null;
+  primary_owner_name?: string | null;
+  planned_monthly_minor: MinorUnitsString;
+  ytd_employee_minor?: MinorUnitsString | null;
+  annual_limit_minor?: MinorUnitsString | null;
+  shared_remaining_room_minor?: MinorUnitsString | null;
+  over_limit: boolean;
+}
+
+export interface BudgetLinkDto {
+  source_kind: string;
+  source_id: number;
+  label: string;
+  url: string;
+}
+
+export interface BudgetViewDto {
+  year: number;
+  month: number;
+  month_start: string;
+  month_end: string;
+  income_monthly_minor: MinorUnitsString;
+  bills_monthly_minor: MinorUnitsString;
+  after_bills_monthly_minor: MinorUnitsString;
+  spending_monthly_minor: MinorUnitsString;
+  after_spending_monthly_minor: MinorUnitsString;
+  annualized_income_minor: MinorUnitsString;
+  annualized_bills_minor: MinorUnitsString;
+  annualized_after_bills_minor: MinorUnitsString;
+  annualized_spending_minor: MinorUnitsString;
+  stated_annual_after_tax_income_minor?: MinorUnitsString | null;
+  budget_settings_version: number;
+  lines: BudgetLineDto[];
+  employments: EmploymentDto[];
+  income_lines: IncomeLineDto[];
+  housing_facts: HousingFactDto[];
+  services: ServiceDto[];
+  contribution_facts: BudgetContributionFactDto[];
+  links: BudgetLinkDto[];
+}
+
+export interface SetStatedAnnualIncomeReq {
+  amount_minor?: MinorUnitsString | null;
+  expected_version: number;
+}
+
+export interface StatedAnnualIncomeDto {
+  amount_minor?: MinorUnitsString | null;
+  version: number;
 }

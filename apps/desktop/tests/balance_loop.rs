@@ -7,6 +7,10 @@ use caishen_desktop::commands::{
     SetLoanDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
     UpdateBenefitsRecordReq, UpsertCurrencyReq,
 };
+use caishen_desktop::commands_budget::{
+    CopyBudgetLineSourceReq, CreateBudgetLineReq, CreateEmploymentReq, CreateIncomeLineReq,
+    CreateServiceReq, PayrollSplitInputDto, SetPayrollSplitsReq, SetStatedAnnualIncomeReq,
+};
 use caishen_desktop::commands_cards::{
     CardPriorProductInputDto, CardRewardRuleInputDto, SetCardAuthorizedUsersReq, SetCardExtrasReq,
     SetCardPriorProductsReq, SetCardRewardRulesReq, SetCashAccountExtrasReq,
@@ -1380,5 +1384,249 @@ fn desktop_card_and_cash_extras_ipc_loop() {
         .value
         .as_deref(),
         Some("qa-verify-acct-2233")
+    );
+}
+
+#[test]
+fn desktop_budget_ipc_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-budget-book");
+    let today = Date::from_ymd(2026, 6, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(today));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "correct-horse".to_string(),
+        confirmed: "correct-horse".to_string(),
+        acknowledged_loss: true,
+        time_zone: "America/Chicago".to_string(),
+    })
+    .unwrap();
+
+    let p = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-budget-legal".to_string(),
+            preferred_name: "qa-verify-budget".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let checking = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let card = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: p.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: Some("500000".to_string()),
+            annual_fee_minor: None,
+            due_day: Some(15),
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: Some("4242".to_string()),
+            business: None,
+        })
+        .unwrap();
+
+    svc.set_card_extras(SetCardExtrasReq {
+        account_id: card.id,
+        full_number: None,
+        clear_full_number: false,
+        expiration: None,
+        clear_expiration: false,
+        cvv: None,
+        clear_cvv: false,
+        pin: None,
+        clear_pin: false,
+        last4: Some("4242".to_string()),
+        network: Some("Visa".to_string()),
+        product: None,
+        annual_fee_due_on: None,
+        promo_apr_ends_on: None,
+        payoff_payment_amount_minor: Some("40000".to_string()),
+        payoff_cadence: Some("monthly".to_string()),
+        payoff_target_date: Some("2027-06-01".to_string()),
+        signup_bonus_status: "not_applicable".to_string(),
+        signup_bonus_spend_required_minor: None,
+        signup_bonus_spend_so_far_minor: None,
+        signup_bonus_deadline: None,
+        signup_bonus_reward_text: None,
+        autopay_kind: None,
+        autopay_day: None,
+        pay_from_account_id: None,
+        debit_draws_from_account_id: None,
+    })
+    .unwrap();
+
+    let emp = svc
+        .create_employment(CreateEmploymentReq {
+            person_id: p.id,
+            employer_name: "qa-verify-corp".to_string(),
+            job_title: Some("Lead".to_string()),
+            hired_on: "2026-06-20".to_string(),
+            ended_on: None,
+            work_phone: None,
+            work_address: None,
+            pay_amount_minor: "500000".to_string(),
+            pay_cadence: "monthly".to_string(),
+            pay_times_per_year: None,
+            pay_basis: "net".to_string(),
+            included: true,
+            payroll_url: Some("https://payroll.example.invalid".to_string()),
+            retirement_plan_url: None,
+            employee_deferral_bps: Some(600),
+            retirement_account_id: None,
+            match_description: Some("6% match".to_string()),
+            match_percent_bps: Some(600),
+            annual_match_cap_minor: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let splits = svc
+        .set_payroll_splits(SetPayrollSplitsReq {
+            employment_id: emp.id,
+            splits: vec![PayrollSplitInputDto {
+                account_id: checking.id,
+                split_kind: "remainder".to_string(),
+                amount_or_bps: None,
+            }],
+        })
+        .unwrap();
+    assert_eq!(splits.len(), 1);
+    assert_eq!(splits[0].split_kind, "remainder");
+
+    svc.create_income_line(CreateIncomeLineReq {
+        name: "qa-verify-gift".to_string(),
+        person_id: Some(p.id),
+        amount_minor: "100000".to_string(),
+        cadence: "monthly".to_string(),
+        times_per_year: None,
+        included: true,
+        notes: None,
+    })
+    .unwrap();
+
+    let svc_rec = svc
+        .create_service(CreateServiceReq {
+            name: "qa-verify-power".to_string(),
+            provider_name: "qa-verify-util".to_string(),
+            account_number: Some("UTIL-SEC-9988".to_string()),
+            last4: Some("9988".to_string()),
+            login_url: Some("https://util.example.invalid".to_string()),
+            login_username: Some("qa-verify-util-user".to_string()),
+            service_address: None,
+            property_id: None,
+            started_on: Some("2026-01-01".to_string()),
+            rate_text: Some("12c/kWh".to_string()),
+            rate_detail: None,
+            rate_numeric_bps: None,
+            rate_lock_ends_on: Some("2026-12-31".to_string()),
+            autopay: true,
+            pay_from_account_id: Some(checking.id),
+            autopay_day: Some(15),
+            prepaid_through: Some("2026-06-30".to_string()),
+            url: None,
+            notes: None,
+        })
+        .unwrap();
+    assert!(svc_rec.has_account_number);
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "service".to_string(),
+            id: svc_rec.id,
+            field: "account_number".to_string(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("UTIL-SEC-9988")
+    );
+
+    let line = svc
+        .create_budget_line(CreateBudgetLineReq {
+            name: "qa-verify-card-payoff".to_string(),
+            amount_minor: "30000".to_string(),
+            amount_kind: "fixed".to_string(),
+            cadence: "monthly".to_string(),
+            times_per_year: None,
+            due_rule_kind: None,
+            due_day: None,
+            due_date: None,
+            pay_from_account_id: Some(checking.id),
+            autopay: true,
+            url: None,
+            category: "debt".to_string(),
+            tag: Some("debt_paydown".to_string()),
+            included: true,
+            prepaid_through: None,
+            link_kind: Some("card_payoff".to_string()),
+            linked_account_id: Some(card.id),
+            linked_property_id: None,
+            linked_service_id: None,
+            linked_policy_ids: Vec::new(),
+            linked_tax_year: None,
+            notes: None,
+        })
+        .unwrap();
+    assert!(line.source_differs);
+    assert_eq!(line.source_monthly_minor.as_deref(), Some("40000"));
+    assert_eq!(line.payoff_target_date.as_deref(), Some("2027-06-01"));
+
+    let copied = svc
+        .copy_budget_line_from_source(CopyBudgetLineSourceReq {
+            id: line.id,
+            expected_version: line.version,
+        })
+        .unwrap();
+    assert_eq!(copied.amount_minor, "40000");
+    assert!(!copied.source_differs);
+
+    svc.set_stated_annual_after_tax_income(SetStatedAnnualIncomeReq {
+        amount_minor: Some("9000000".to_string()),
+        expected_version: 1,
+    })
+    .unwrap();
+
+    let view = svc.get_budget_view(2026, 6).unwrap();
+    assert_eq!(view.income_monthly_minor, "600000");
+    assert_eq!(view.bills_monthly_minor, "40000");
+    assert_eq!(view.spending_monthly_minor, "0");
+    assert_eq!(view.after_bills_monthly_minor, "560000");
+    assert_eq!(view.annualized_income_minor, "7200000");
+    assert_eq!(
+        view.stated_annual_after_tax_income_minor.as_deref(),
+        Some("9000000")
     );
 }

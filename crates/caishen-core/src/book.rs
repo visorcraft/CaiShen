@@ -574,7 +574,7 @@ fn build_account_row(
 ///
 /// Intentionally not `Clone`: embedded mode has one writer per open directory.
 pub struct Book {
-    db: Option<Database>,
+    pub(crate) db: Option<Database>,
     time_zone: String,
     today_override: Option<Date>,
     fail_after_observation_insert: bool,
@@ -680,6 +680,18 @@ impl Book {
         }
 
         crate::accounts::seed_account_subtypes_in_txn(&mut tx)?;
+
+        if tx
+            .get_by_pk("budget_settings", &Value::from(1))
+            .map_err(map_kit_err)?
+            .is_none()
+        {
+            let mut bsettings = Map::new();
+            bsettings.insert("id".to_string(), Value::from(1));
+            bsettings.insert("version".to_string(), Value::from(1));
+            tx.insert("budget_settings", bsettings)
+                .map_err(map_kit_err)?;
+        }
 
         tx.commit().map_err(map_kit_err)
     }
@@ -1567,6 +1579,7 @@ impl Book {
             ("card_extras", "pin") => ("card_extras", "pin"),
             ("cash_account_extras", "account_number") => ("cash_account_extras", "account_number"),
             ("cash_account_extras", "member_number") => ("cash_account_extras", "member_number"),
+            ("service", "account_number") => ("service", "account_number"),
             _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
         };
 

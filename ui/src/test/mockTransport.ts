@@ -9,6 +9,10 @@ import type {
   BeneficiaryDto,
   BenefitsRecordDto,
   BookStatusDto,
+  BudgetContributionFactDto,
+  BudgetLineDto,
+  BudgetLinkDto,
+  BudgetViewDto,
   CardAuthorizedUserDto,
   CardPriorProductDto,
   CardRewardRuleDto,
@@ -16,19 +20,27 @@ import type {
   CardsViewDto,
   CashAccountRowDto,
   CashAccountsViewDto,
+  CopyBudgetLineSourceReq,
   CopySecretDto,
   CreateAccountReq,
   CreateBenefitsRecordReq,
   CreateBookReq,
+  CreateBudgetLineReq,
+  CreateEmploymentReq,
+  CreateIncomeLineReq,
   CreatePersonReq,
   CreatePolicyReq,
   CreatePropertyReq,
+  CreateServiceReq,
   CreateVehicleReq,
   CurrencyDto,
   DeviceSettingsDto,
+  EmploymentDto,
   ExpectedInflowDetailDto,
   ExpectedInflowUpdateDto,
   FooterDto,
+  HousingFactDto,
+  IncomeLineDto,
   InvestmentRowDto,
   InvestmentsViewDto,
   LoanRowDto,
@@ -37,6 +49,7 @@ import type {
   NetWorthFilterDto,
   NetWorthOverviewDto,
   OpenBookReq,
+  PayrollSplitDto,
   PersonDto,
   PolicyBeneficiaryDto,
   PolicyCoverageDto,
@@ -60,6 +73,7 @@ import type {
   SaveVehicleValueResponseDto,
   SearchHitDto,
   SecretFieldReq,
+  ServiceDto,
   SetAccountBeneficiariesReq,
   SetCardAuthorizedUsersReq,
   SetCardExtrasReq,
@@ -68,16 +82,23 @@ import type {
   SetCashAccountExtrasReq,
   SetExpectedInflowDetailReq,
   SetLoanDetailReq,
+  SetPayrollSplitsReq,
   SetPolicyBeneficiariesReq,
   SetPolicyCoveragesReq,
   SetReceivableDetailReq,
   SetRetirementEducationDetailReq,
+  SetStatedAnnualIncomeReq,
   SetVehicleWarrantiesReq,
   SnapshotDto,
+  StatedAnnualIncomeDto,
   UndoResponseDto,
   UpdateBenefitsRecordReq,
+  UpdateBudgetLineReq,
+  UpdateEmploymentReq,
+  UpdateIncomeLineReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
+  UpdateServiceReq,
   UpdateVehicleReq,
   UpsertCurrencyReq,
   VehicleOdometerDto,
@@ -307,6 +328,317 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const cardAuthorizedUsersByAccount: Record<number, CardAuthorizedUserDto[]> = {};
   const cardRewardRulesByAccount: Record<number, CardRewardRuleDto[]> = {};
   const cashExtrasByAccount: Record<number, Omit<SetCashAccountExtrasReq, "account_id">> = {};
+
+  let statedAnnualAfterTaxIncomeMinor: string | null = null;
+  let budgetSettingsVersion = 0;
+
+  interface StoredBudgetLine {
+    id: number;
+    name: string;
+    amount_minor: string;
+    amount_kind: string;
+    cadence: string;
+    times_per_year: number | null;
+    due_rule_kind: string | null;
+    due_day: number | null;
+    due_date: string | null;
+    pay_from_account_id: number | null;
+    autopay: boolean;
+    url: string | null;
+    category: string;
+    tag: string | null;
+    included: boolean;
+    prepaid_through: string | null;
+    link_kind: string | null;
+    linked_account_id: number | null;
+    linked_property_id: number | null;
+    linked_service_id: number | null;
+    linked_policy_ids: number[];
+    linked_tax_year: number | null;
+    notes: string | null;
+    version: number;
+  }
+
+  interface StoredEmployment {
+    id: number;
+    person_id: number;
+    employer_name: string;
+    job_title: string | null;
+    hired_on: string;
+    ended_on: string | null;
+    work_phone: string | null;
+    work_address: string | null;
+    pay_amount_minor: string;
+    pay_cadence: string;
+    pay_times_per_year: number | null;
+    pay_basis: string;
+    included: boolean;
+    payroll_url: string | null;
+    retirement_plan_url: string | null;
+    employee_deferral_bps: number | null;
+    retirement_account_id: number | null;
+    match_description: string | null;
+    match_percent_bps: number | null;
+    annual_match_cap_minor: string | null;
+    notes: string | null;
+    version: number;
+    splits: PayrollSplitDto[];
+  }
+
+  interface StoredIncomeLine {
+    id: number;
+    name: string;
+    person_id: number | null;
+    amount_minor: string;
+    cadence: string;
+    times_per_year: number | null;
+    included: boolean;
+    notes: string | null;
+    version: number;
+  }
+
+  const budgetLines: StoredBudgetLine[] = [];
+  const employments: StoredEmployment[] = [];
+  const incomeLines: StoredIncomeLine[] = [];
+  const services: ServiceDto[] = [];
+
+  function divRoundHalfUp(num: bigint, den: bigint): bigint {
+    if (den === 0n) return 0n;
+    const sign = num < 0n ? -1n : 1n;
+    const abs = num < 0n ? -num : num;
+    return sign * ((abs * 2n + den) / (2n * den));
+  }
+
+  function monthlyShareMinor(amountMinor: string, cadence: string, timesPerYear?: number | null): bigint {
+    const amt = BigInt(amountMinor);
+    switch (cadence) {
+      case "weekly":
+        return divRoundHalfUp(amt * 52n, 12n);
+      case "biweekly":
+        return divRoundHalfUp(amt * 26n, 12n);
+      case "semimonthly":
+        return amt * 2n;
+      case "monthly":
+        return amt;
+      case "quarterly":
+        return divRoundHalfUp(amt * 4n, 12n);
+      case "yearly":
+      case "annual":
+        return divRoundHalfUp(amt, 12n);
+      case "times_per_year":
+        return divRoundHalfUp(amt * BigInt(timesPerYear ?? 1), 12n);
+      default:
+        return amt;
+    }
+  }
+
+  function monthBounds(year: number, month: number): { start: string; end: string } {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return {
+      start: `${year}-${pad(month)}-01`,
+      end: `${year}-${pad(month)}-${pad(lastDay)}`,
+    };
+  }
+
+  function resolveBudgetLineSource(line: StoredBudgetLine): {
+    label: string | null;
+    amountMinor: string | null;
+    cadence: string | null;
+    monthlyMinor: string | null;
+    payoffTargetDate: string | null;
+    svc: ServiceDto | null;
+  } {
+    if (line.link_kind === "card_payoff" && line.linked_account_id != null) {
+      const acct = accounts.find((a) => a.id === line.linked_account_id);
+      const ex = cardExtrasByAccount[line.linked_account_id];
+      const srcAmt = ex?.payoff_payment_amount_minor ?? null;
+      const srcCad = ex?.payoff_cadence ?? "monthly";
+      return {
+        label: acct?.name ?? null,
+        amountMinor: srcAmt,
+        cadence: srcAmt ? srcCad : null,
+        monthlyMinor: srcAmt ? monthlyShareMinor(srcAmt, srcCad).toString() : null,
+        payoffTargetDate: ex?.payoff_target_date ?? null,
+        svc: null,
+      };
+    }
+    if (line.link_kind === "loan" && line.linked_account_id != null) {
+      const acct = accounts.find((a) => a.id === line.linked_account_id);
+      const det = loanDetails[line.linked_account_id];
+      const srcAmt = det?.payoff_payment_amount_minor ?? det?.payment_amount_minor ?? null;
+      const srcCad = det?.payoff_cadence ?? det?.payment_cadence ?? "monthly";
+      return {
+        label: acct?.name ?? null,
+        amountMinor: srcAmt,
+        cadence: srcAmt ? srcCad : null,
+        monthlyMinor: srcAmt ? monthlyShareMinor(srcAmt, srcCad).toString() : null,
+        payoffTargetDate: det?.payoff_target_date ?? null,
+        svc: null,
+      };
+    }
+    if (line.link_kind === "property_hoa" && line.linked_property_id != null) {
+      const prop = properties.find((p) => p.id === line.linked_property_id);
+      const srcAmt = prop?.hoa_amount_minor ?? null;
+      const srcCad = prop?.hoa_cadence ?? "monthly";
+      return {
+        label: prop?.nickname ?? null,
+        amountMinor: srcAmt,
+        cadence: srcAmt ? srcCad : null,
+        monthlyMinor: srcAmt ? monthlyShareMinor(srcAmt, srcCad).toString() : null,
+        payoffTargetDate: null,
+        svc: null,
+      };
+    }
+    if (line.link_kind === "property_tax" && line.linked_property_id != null) {
+      const prop = properties.find((p) => p.id === line.linked_property_id);
+      const srcAmt = prop?.property_tax_amount_minor ?? null;
+      const srcCad = prop?.property_tax_cadence ?? "annual";
+      return {
+        label: prop?.nickname ?? null,
+        amountMinor: srcAmt,
+        cadence: srcAmt ? srcCad : null,
+        monthlyMinor: srcAmt ? monthlyShareMinor(srcAmt, srcCad).toString() : null,
+        payoffTargetDate: null,
+        svc: null,
+      };
+    }
+    if (line.link_kind === "service" && line.linked_service_id != null) {
+      const svc = services.find((s) => s.id === line.linked_service_id) ?? null;
+      return {
+        label: svc?.name ?? null,
+        amountMinor: null,
+        cadence: null,
+        monthlyMinor: null,
+        payoffTargetDate: null,
+        svc,
+      };
+    }
+    return {
+      label: null,
+      amountMinor: null,
+      cadence: null,
+      monthlyMinor: null,
+      payoffTargetDate: null,
+      svc: null,
+    };
+  }
+
+  function materializeBudgetLine(line: StoredBudgetLine, monthEnd: string): BudgetLineDto {
+    const share = monthlyShareMinor(line.amount_minor, line.cadence, line.times_per_year);
+    const src = resolveBudgetLineSource(line);
+    const effPrepaid = line.prepaid_through ?? src.svc?.prepaid_through ?? null;
+    const prepaidSkips = Boolean(effPrepaid && effPrepaid >= monthEnd);
+    const effMonthly = !line.included || prepaidSkips ? 0n : share;
+    const sourceDiffers = Boolean(
+      src.monthlyMinor != null && BigInt(src.monthlyMinor) !== share,
+    );
+    return {
+      id: line.id,
+      name: line.name,
+      amount_minor: line.amount_minor,
+      amount_kind: line.amount_kind,
+      cadence: line.cadence,
+      times_per_year: line.times_per_year,
+      monthly_share_minor: share.toString(),
+      effective_monthly_minor: effMonthly.toString(),
+      due_rule_kind: line.due_rule_kind,
+      due_day: line.due_day,
+      due_date: line.due_date,
+      pay_from_account_id: line.pay_from_account_id,
+      pay_from_account_name:
+        line.pay_from_account_id != null
+          ? (accounts.find((a) => a.id === line.pay_from_account_id)?.name ?? null)
+          : null,
+      autopay: line.autopay,
+      url: line.url,
+      category: line.category,
+      tag: line.tag,
+      included: line.included,
+      prepaid_through: line.prepaid_through,
+      effective_prepaid_through: effPrepaid,
+      prepaid_skips_this_month: prepaidSkips,
+      link_kind: line.link_kind,
+      linked_account_id: line.linked_account_id,
+      linked_property_id: line.linked_property_id,
+      linked_service_id: line.linked_service_id,
+      linked_policy_ids: [...line.linked_policy_ids],
+      linked_tax_year: line.linked_tax_year,
+      source_label: src.label,
+      source_amount_minor: src.amountMinor,
+      source_cadence: src.cadence,
+      source_monthly_minor: src.monthlyMinor,
+      source_differs: sourceDiffers,
+      payoff_target_date: src.payoffTargetDate,
+      linked_service_started_on: src.svc?.started_on ?? null,
+      linked_service_rate_text: src.svc?.rate_text ?? null,
+      linked_service_rate_lock_ends_on: src.svc?.rate_lock_ends_on ?? null,
+      notes: line.notes,
+      version: line.version,
+    };
+  }
+
+  function materializeEmployment(emp: StoredEmployment, monthStart: string, monthEnd: string): EmploymentDto {
+    const share = monthlyShareMinor(emp.pay_amount_minor, emp.pay_cadence, emp.pay_times_per_year);
+    const activeInMonth = emp.hired_on <= monthEnd && (!emp.ended_on || emp.ended_on >= monthStart);
+    const countsThisMonth = emp.included && activeInMonth;
+    const eff = countsThisMonth ? share : 0n;
+    return {
+      id: emp.id,
+      person_id: emp.person_id,
+      person_name: people.find((p) => p.id === emp.person_id)?.preferred_name ?? `person-${emp.person_id}`,
+      employer_name: emp.employer_name,
+      job_title: emp.job_title,
+      hired_on: emp.hired_on,
+      ended_on: emp.ended_on,
+      work_phone: emp.work_phone,
+      work_address: emp.work_address,
+      pay_amount_minor: emp.pay_amount_minor,
+      pay_cadence: emp.pay_cadence,
+      pay_times_per_year: emp.pay_times_per_year,
+      pay_basis: emp.pay_basis,
+      included: emp.included,
+      monthly_share_minor: share.toString(),
+      counts_this_month: countsThisMonth,
+      effective_monthly_minor: eff.toString(),
+      payroll_url: emp.payroll_url,
+      retirement_plan_url: emp.retirement_plan_url,
+      employee_deferral_bps: emp.employee_deferral_bps,
+      retirement_account_id: emp.retirement_account_id,
+      retirement_account_name:
+        emp.retirement_account_id != null
+          ? (accounts.find((a) => a.id === emp.retirement_account_id)?.name ?? null)
+          : null,
+      match_description: emp.match_description,
+      match_percent_bps: emp.match_percent_bps,
+      annual_match_cap_minor: emp.annual_match_cap_minor,
+      notes: emp.notes,
+      version: emp.version,
+      splits: emp.splits.map((s) => ({ ...s })),
+    };
+  }
+
+  function materializeIncomeLine(inc: StoredIncomeLine): IncomeLineDto {
+    const share = monthlyShareMinor(inc.amount_minor, inc.cadence, inc.times_per_year);
+    const eff = inc.included ? share : 0n;
+    return {
+      id: inc.id,
+      name: inc.name,
+      person_id: inc.person_id,
+      person_name:
+        inc.person_id != null
+          ? (people.find((p) => p.id === inc.person_id)?.preferred_name ?? null)
+          : null,
+      amount_minor: inc.amount_minor,
+      cadence: inc.cadence,
+      times_per_year: inc.times_per_year,
+      included: inc.included,
+      monthly_share_minor: share.toString(),
+      effective_monthly_minor: eff.toString(),
+      notes: inc.notes,
+      version: inc.version,
+    };
+  }
 
   function civilDaysDiff(targetIso: string, baseIso: string): number | null {
     const parseIso = (s: string): number | null => {
@@ -1887,6 +2219,481 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const { account_id, ...rest } = req;
           cashExtrasByAccount[account_id] = rest;
           return buildCashRow(acct) as T;
+        }
+
+        case "get_budget_view": {
+          ensureUnlocked();
+          const yr = Number(args?.year ?? 2026);
+          const mo = Number(args?.month ?? 11);
+          const { start, end } = monthBounds(yr, mo);
+          const linesDto = budgetLines.map((l) => materializeBudgetLine(l, end));
+          const empsDto = employments.map((e) => materializeEmployment(e, start, end));
+          const incsDto = incomeLines.map(materializeIncomeLine);
+
+          let incomeMonthly = 0n;
+          for (const e of empsDto) incomeMonthly += BigInt(e.effective_monthly_minor);
+          for (const i of incsDto) incomeMonthly += BigInt(i.effective_monthly_minor);
+
+          let billsMonthly = 0n;
+          let spendingMonthly = 0n;
+          for (const l of linesDto) {
+            const eff = BigInt(l.effective_monthly_minor);
+            billsMonthly += eff;
+            if (l.tag !== "debt_paydown" && l.tag !== "transfer") {
+              spendingMonthly += eff;
+            }
+          }
+          const afterBills = incomeMonthly - billsMonthly;
+          const afterSpending = incomeMonthly - spendingMonthly;
+
+          const housingFacts: HousingFactDto[] = properties
+            .filter((p) => !p.closed_on)
+            .map((p) => {
+              const pol =
+                p.linked_policy_id != null
+                  ? policies.find((x) => x.id === p.linked_policy_id)
+                  : policies.find((x) => x.linked_property_id === p.id);
+              return {
+                property_id: p.id,
+                nickname: p.nickname,
+                kind: p.kind,
+                hoa_amount_minor: p.hoa_amount_minor ?? null,
+                hoa_cadence: p.hoa_cadence ?? null,
+                hoa_monthly_minor: p.hoa_amount_minor
+                  ? monthlyShareMinor(p.hoa_amount_minor, p.hoa_cadence ?? "monthly").toString()
+                  : null,
+                property_tax_amount_minor: p.property_tax_amount_minor ?? null,
+                property_tax_cadence: p.property_tax_cadence ?? null,
+                property_tax_monthly_minor: p.property_tax_amount_minor
+                  ? monthlyShareMinor(
+                      p.property_tax_amount_minor,
+                      p.property_tax_cadence ?? "annual",
+                    ).toString()
+                  : null,
+                home_policy_id: pol?.id ?? null,
+                home_policy_carrier: pol?.carrier_name ?? null,
+                home_policy_premium_minor: pol?.premium_amount_minor ?? null,
+                home_policy_cadence: pol?.premium_cadence ?? null,
+                home_policy_monthly_minor: pol?.premium_amount_minor
+                  ? monthlyShareMinor(
+                      pol.premium_amount_minor,
+                      pol.premium_cadence ?? "annual",
+                    ).toString()
+                  : null,
+              };
+            });
+
+          const contributionFacts: BudgetContributionFactDto[] = accounts
+            .filter((a) => !a.closed_on && (a.kind === "retirement" || a.kind === "education"))
+            .map((a) => {
+              let planned = 0n;
+              for (const l of linesDto) {
+                if (l.link_kind === "retirement_education" && l.linked_account_id === a.id) {
+                  planned += BigInt(l.effective_monthly_minor);
+                }
+              }
+              return {
+                account_id: a.id,
+                account_name: a.name,
+                account_kind: a.kind,
+                subtype: a.subtype ?? null,
+                primary_owner_id: a.owner_ids[0] ?? null,
+                primary_owner_name: a.owner_names[0] ?? null,
+                planned_monthly_minor: planned.toString(),
+                ytd_employee_minor: null,
+                annual_limit_minor: null,
+                shared_remaining_room_minor: null,
+                over_limit: false,
+              };
+            });
+
+          const links: BudgetLinkDto[] = [];
+          for (const l of linesDto) {
+            if (l.url) {
+              links.push({ source_kind: "budget_line", source_id: l.id, label: l.name, url: l.url });
+            }
+          }
+          for (const e of empsDto) {
+            if (e.payroll_url) {
+              links.push({
+                source_kind: "employment_payroll",
+                source_id: e.id,
+                label: e.employer_name,
+                url: e.payroll_url,
+              });
+            }
+            if (e.retirement_plan_url) {
+              links.push({
+                source_kind: "employment_retirement",
+                source_id: e.id,
+                label: e.employer_name,
+                url: e.retirement_plan_url,
+              });
+            }
+          }
+          for (const s of services) {
+            if (s.url) {
+              links.push({ source_kind: "service", source_id: s.id, label: s.name, url: s.url });
+            }
+            if (s.login_url) {
+              links.push({
+                source_kind: "service_login",
+                source_id: s.id,
+                label: s.name,
+                url: s.login_url,
+              });
+            }
+          }
+
+          return {
+            year: yr,
+            month: mo,
+            month_start: start,
+            month_end: end,
+            income_monthly_minor: incomeMonthly.toString(),
+            bills_monthly_minor: billsMonthly.toString(),
+            after_bills_monthly_minor: afterBills.toString(),
+            spending_monthly_minor: spendingMonthly.toString(),
+            after_spending_monthly_minor: afterSpending.toString(),
+            annualized_income_minor: (incomeMonthly * 12n).toString(),
+            annualized_bills_minor: (billsMonthly * 12n).toString(),
+            annualized_after_bills_minor: (afterBills * 12n).toString(),
+            annualized_spending_minor: (spendingMonthly * 12n).toString(),
+            stated_annual_after_tax_income_minor: statedAnnualAfterTaxIncomeMinor,
+            budget_settings_version: budgetSettingsVersion,
+            lines: linesDto,
+            employments: empsDto,
+            income_lines: incsDto,
+            housing_facts: housingFacts,
+            services: services.map((s) => ({ ...s })),
+            contribution_facts: contributionFacts,
+            links,
+          } satisfies BudgetViewDto as T;
+        }
+
+        case "set_stated_annual_after_tax_income": {
+          ensureUnlocked();
+          const req = args?.req as SetStatedAnnualIncomeReq;
+          statedAnnualAfterTaxIncomeMinor = req.amount_minor ?? null;
+          budgetSettingsVersion += 1;
+          return {
+            amount_minor: statedAnnualAfterTaxIncomeMinor,
+            version: budgetSettingsVersion,
+          } satisfies StatedAnnualIncomeDto as T;
+        }
+
+        case "create_budget_line": {
+          ensureUnlocked();
+          const req = args?.req as CreateBudgetLineReq;
+          const nextId = budgetLines.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+          const created: StoredBudgetLine = {
+            id: nextId,
+            name: req.name,
+            amount_minor: req.amount_minor,
+            amount_kind: req.amount_kind,
+            cadence: req.cadence,
+            times_per_year: req.times_per_year ?? null,
+            due_rule_kind: req.due_rule_kind ?? null,
+            due_day: req.due_day ?? null,
+            due_date: req.due_date ?? null,
+            pay_from_account_id: req.pay_from_account_id ?? null,
+            autopay: Boolean(req.autopay),
+            url: req.url ?? null,
+            category: req.category,
+            tag: req.tag ?? null,
+            included: req.included ?? true,
+            prepaid_through: req.prepaid_through ?? null,
+            link_kind: req.link_kind ?? null,
+            linked_account_id: req.linked_account_id ?? null,
+            linked_property_id: req.linked_property_id ?? null,
+            linked_service_id: req.linked_service_id ?? null,
+            linked_policy_ids: req.linked_policy_ids ?? [],
+            linked_tax_year: req.linked_tax_year ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          budgetLines.push(created);
+          return materializeBudgetLine(created, today) as T;
+        }
+
+        case "update_budget_line": {
+          ensureUnlocked();
+          const req = args?.req as UpdateBudgetLineReq;
+          const existing = budgetLines.find((l) => l.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.name = req.name;
+          existing.amount_minor = req.amount_minor;
+          existing.amount_kind = req.amount_kind;
+          existing.cadence = req.cadence;
+          existing.times_per_year = req.times_per_year ?? null;
+          existing.due_rule_kind = req.due_rule_kind ?? null;
+          existing.due_day = req.due_day ?? null;
+          existing.due_date = req.due_date ?? null;
+          existing.pay_from_account_id = req.pay_from_account_id ?? null;
+          existing.autopay = Boolean(req.autopay);
+          existing.url = req.url ?? null;
+          existing.category = req.category;
+          existing.tag = req.tag ?? null;
+          existing.included = req.included;
+          existing.prepaid_through = req.prepaid_through ?? null;
+          existing.link_kind = req.link_kind ?? null;
+          existing.linked_account_id = req.linked_account_id ?? null;
+          existing.linked_property_id = req.linked_property_id ?? null;
+          existing.linked_service_id = req.linked_service_id ?? null;
+          existing.linked_policy_ids = req.linked_policy_ids ?? [];
+          existing.linked_tax_year = req.linked_tax_year ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return materializeBudgetLine(existing, today) as T;
+        }
+
+        case "delete_budget_line": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = budgetLines.findIndex((l) => l.id === id);
+          if (idx >= 0) budgetLines.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "copy_budget_line_from_source": {
+          ensureUnlocked();
+          const req = args?.req as CopyBudgetLineSourceReq;
+          const existing = budgetLines.find((l) => l.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          const src = resolveBudgetLineSource(existing);
+          if (!src.amountMinor || !src.cadence) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          existing.amount_minor = src.amountMinor;
+          existing.cadence = src.cadence;
+          existing.times_per_year = null;
+          existing.version += 1;
+          return materializeBudgetLine(existing, today) as T;
+        }
+
+        case "create_employment": {
+          ensureUnlocked();
+          const req = args?.req as CreateEmploymentReq;
+          const nextId = employments.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+          const created: StoredEmployment = {
+            id: nextId,
+            person_id: req.person_id,
+            employer_name: req.employer_name,
+            job_title: req.job_title ?? null,
+            hired_on: req.hired_on,
+            ended_on: req.ended_on ?? null,
+            work_phone: req.work_phone ?? null,
+            work_address: req.work_address ?? null,
+            pay_amount_minor: req.pay_amount_minor,
+            pay_cadence: req.pay_cadence,
+            pay_times_per_year: req.pay_times_per_year ?? null,
+            pay_basis: req.pay_basis,
+            included: req.included ?? true,
+            payroll_url: req.payroll_url ?? null,
+            retirement_plan_url: req.retirement_plan_url ?? null,
+            employee_deferral_bps: req.employee_deferral_bps ?? null,
+            retirement_account_id: req.retirement_account_id ?? null,
+            match_description: req.match_description ?? null,
+            match_percent_bps: req.match_percent_bps ?? null,
+            annual_match_cap_minor: req.annual_match_cap_minor ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+            splits: [],
+          };
+          employments.push(created);
+          return materializeEmployment(created, today, today) as T;
+        }
+
+        case "update_employment": {
+          ensureUnlocked();
+          const req = args?.req as UpdateEmploymentReq;
+          const existing = employments.find((e) => e.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.person_id = req.person_id;
+          existing.employer_name = req.employer_name;
+          existing.job_title = req.job_title ?? null;
+          existing.hired_on = req.hired_on;
+          existing.ended_on = req.ended_on ?? null;
+          existing.work_phone = req.work_phone ?? null;
+          existing.work_address = req.work_address ?? null;
+          existing.pay_amount_minor = req.pay_amount_minor;
+          existing.pay_cadence = req.pay_cadence;
+          existing.pay_times_per_year = req.pay_times_per_year ?? null;
+          existing.pay_basis = req.pay_basis;
+          existing.included = req.included;
+          existing.payroll_url = req.payroll_url ?? null;
+          existing.retirement_plan_url = req.retirement_plan_url ?? null;
+          existing.employee_deferral_bps = req.employee_deferral_bps ?? null;
+          existing.retirement_account_id = req.retirement_account_id ?? null;
+          existing.match_description = req.match_description ?? null;
+          existing.match_percent_bps = req.match_percent_bps ?? null;
+          existing.annual_match_cap_minor = req.annual_match_cap_minor ?? null;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return materializeEmployment(existing, today, today) as T;
+        }
+
+        case "delete_employment": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = employments.findIndex((e) => e.id === id);
+          if (idx >= 0) employments.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "set_payroll_splits": {
+          ensureUnlocked();
+          const req = args?.req as SetPayrollSplitsReq;
+          const existing = employments.find((e) => e.id === req.employment_id);
+          if (!existing) throw new IpcClientError("not_found");
+          const cashKinds = new Set(["checking", "savings", "cash", "gift_card"]);
+          for (const s of req.splits) {
+            const acct = accounts.find((a) => a.id === s.account_id);
+            if (!acct || !cashKinds.has(acct.kind)) {
+              throw new IpcClientError("invalid_constraint");
+            }
+          }
+          const saved: PayrollSplitDto[] = req.splits.map((s, idx) => ({
+            id: idx + 1,
+            employment_id: req.employment_id,
+            position: idx + 1,
+            account_id: s.account_id,
+            account_name:
+              accounts.find((a) => a.id === s.account_id)?.name ?? `account-${s.account_id}`,
+            split_kind: s.split_kind,
+            amount_or_bps: s.amount_or_bps ?? null,
+          }));
+          existing.splits = saved;
+          return saved.map((s) => ({ ...s })) as T;
+        }
+
+        case "create_income_line": {
+          ensureUnlocked();
+          const req = args?.req as CreateIncomeLineReq;
+          const nextId = incomeLines.reduce((m, i) => Math.max(m, i.id), 0) + 1;
+          const created: StoredIncomeLine = {
+            id: nextId,
+            name: req.name,
+            person_id: req.person_id ?? null,
+            amount_minor: req.amount_minor,
+            cadence: req.cadence,
+            times_per_year: req.times_per_year ?? null,
+            included: req.included ?? true,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          incomeLines.push(created);
+          return materializeIncomeLine(created) as T;
+        }
+
+        case "update_income_line": {
+          ensureUnlocked();
+          const req = args?.req as UpdateIncomeLineReq;
+          const existing = incomeLines.find((i) => i.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          existing.name = req.name;
+          existing.person_id = req.person_id ?? null;
+          existing.amount_minor = req.amount_minor;
+          existing.cadence = req.cadence;
+          existing.times_per_year = req.times_per_year ?? null;
+          existing.included = req.included;
+          existing.notes = req.notes ?? null;
+          existing.version += 1;
+          return materializeIncomeLine(existing) as T;
+        }
+
+        case "delete_income_line": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = incomeLines.findIndex((i) => i.id === id);
+          if (idx >= 0) incomeLines.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_services":
+          ensureUnlocked();
+          return services.map((s) => ({ ...s })) as T;
+
+        case "create_service": {
+          ensureUnlocked();
+          const req = args?.req as CreateServiceReq;
+          const nextId = services.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+          if (req.account_number) {
+            secrets[`service:${nextId}:account_number`] = req.account_number;
+          }
+          const created: ServiceDto = {
+            id: nextId,
+            name: req.name,
+            provider_name: req.provider_name,
+            institution_id: null,
+            has_account_number: Boolean(req.account_number),
+            last4:
+              req.last4 ??
+              (req.account_number && req.account_number.replace(/\D/g, "").length >= 4
+                ? req.account_number.replace(/\D/g, "").slice(-4)
+                : null),
+            login_id: null,
+            login_username: req.login_username ?? null,
+            login_url: req.login_url ?? null,
+            service_address: req.service_address ?? null,
+            property_id: req.property_id ?? null,
+            property_nickname:
+              req.property_id != null
+                ? (properties.find((p) => p.id === req.property_id)?.nickname ?? null)
+                : null,
+            started_on: req.started_on ?? null,
+            rate_text: req.rate_text ?? null,
+            rate_detail: req.rate_detail ?? null,
+            rate_numeric_bps: req.rate_numeric_bps ?? null,
+            rate_lock_ends_on: req.rate_lock_ends_on ?? null,
+            autopay: Boolean(req.autopay),
+            pay_from_account_id: req.pay_from_account_id ?? null,
+            pay_from_account_name:
+              req.pay_from_account_id != null
+                ? (accounts.find((a) => a.id === req.pay_from_account_id)?.name ?? null)
+                : null,
+            autopay_day: req.autopay_day ?? null,
+            prepaid_through: req.prepaid_through ?? null,
+            url: req.url ?? null,
+            notes: req.notes ?? null,
+            version: 1,
+          };
+          services.push(created);
+          return { ...created } as T;
+        }
+
+        case "update_service": {
+          ensureUnlocked();
+          const req = args?.req as UpdateServiceReq;
+          const existing = services.find((s) => s.id === req.id);
+          if (!existing) throw new IpcClientError("not_found");
+          if (req.clear_account_number) {
+            delete secrets[`service:${req.id}:account_number`];
+            existing.has_account_number = false;
+          } else if (req.account_number) {
+            secrets[`service:${req.id}:account_number`] = req.account_number;
+            existing.has_account_number = true;
+          }
+          existing.name = req.name;
+          existing.provider_name = req.provider_name;
+          existing.last4 = req.last4 ?? existing.last4 ?? null;
+          existing.started_on = req.started_on ?? null;
+          existing.rate_text = req.rate_text ?? null;
+          existing.rate_lock_ends_on = req.rate_lock_ends_on ?? null;
+          existing.prepaid_through = req.prepaid_through ?? null;
+          existing.url = req.url ?? null;
+          existing.autopay = Boolean(req.autopay);
+          existing.autopay_day = req.autopay_day ?? null;
+          existing.version += 1;
+          return { ...existing } as T;
+        }
+
+        case "delete_service": {
+          ensureUnlocked();
+          const id = Number(args?.id);
+          const idx = services.findIndex((s) => s.id === id);
+          if (idx >= 0) services.splice(idx, 1);
+          return undefined as T;
         }
 
         default:

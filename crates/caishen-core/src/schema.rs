@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -132,18 +132,74 @@ pub const CARD_KINDS: &[&str] = &["credit_card", "debit_card"];
 /// Cash account kinds (`SPEC.md` section 8).
 pub const CASH_KINDS: &[&str] = &["checking", "savings", "cash", "gift_card"];
 
+/// Budget line amount kinds (`SPEC.md` section 13).
+pub const BUDGET_AMOUNT_KINDS: &[&str] = &["fixed", "average", "estimate"];
+
+/// Budget, employment, and income cadences (`SPEC.md` section 13).
+pub const BUDGET_CADENCE_NAMES: &[&str] = &[
+    "weekly",
+    "biweekly",
+    "semimonthly",
+    "monthly",
+    "quarterly",
+    "yearly",
+    "annual",
+    "times_per_year",
+];
+
+/// Budget line due rule kinds (`SPEC.md` section 13).
+pub const BUDGET_DUE_RULE_KINDS: &[&str] = &["day_of_month", "date", "prepaid_through"];
+
+/// Budget line spending-exclusion tags (`SPEC.md` section 13).
+pub const BUDGET_LINE_TAGS: &[&str] = &["debt_paydown", "transfer"];
+
+/// Seeded budget line category suggestions (`SPEC.md` section 13); user-extensible free text.
+pub const BUDGET_LINE_CATEGORIES: &[&str] = &[
+    "housing",
+    "utility",
+    "insurance",
+    "tax",
+    "food",
+    "transport",
+    "telecom",
+    "debt",
+    "other",
+];
+
+/// Budget line linked-source kinds (`SPEC.md` section 13).
+pub const BUDGET_LINK_KINDS: &[&str] = &[
+    "loan",
+    "policy",
+    "property_hoa",
+    "property_tax",
+    "service",
+    "tax_year",
+    "card_payoff",
+    "retirement_education",
+];
+
+/// Employment pay basis kinds (`SPEC.md` section 13).
+pub const PAY_BASIS_KINDS: &[&str] = &["gross", "net"];
+
+/// Payroll deposit split kinds (`SPEC.md` section 13).
+pub const PAYROLL_SPLIT_KINDS: &[&str] = &["percent", "fixed", "remainder"];
+
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
 pub const REGISTER_NAMES: &[&str] = &[
     "account",
     "balance_observation",
     "benefits_record",
+    "budget_line",
+    "employment",
+    "income_line",
     "institution",
     "login",
     "person",
     "policy",
     "property",
     "quote",
+    "service",
     "snapshot",
     "vehicle",
 ];
@@ -388,6 +444,98 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "promo_ends_on",
             "atm_rebate",
         ],
+        "service" => &[
+            "id",
+            "name",
+            "provider_name",
+            "institution_id",
+            "last4",
+            "login_id",
+            "service_address",
+            "property_id",
+            "started_on",
+            "rate_text",
+            "rate_detail",
+            "rate_numeric_bps",
+            "rate_lock_ends_on",
+            "autopay",
+            "pay_from_account_id",
+            "autopay_day",
+            "prepaid_through",
+            "url",
+            "notes",
+            "version",
+        ],
+        "budget_line" => &[
+            "id",
+            "name",
+            "amount",
+            "amount_kind",
+            "cadence",
+            "times_per_year",
+            "due_rule_kind",
+            "due_day",
+            "due_date",
+            "pay_from_account_id",
+            "autopay",
+            "url",
+            "category",
+            "tag",
+            "included",
+            "prepaid_through",
+            "link_kind",
+            "linked_account_id",
+            "linked_property_id",
+            "linked_service_id",
+            "linked_tax_year",
+            "notes",
+            "version",
+        ],
+        "budget_line_policy" => &["id", "budget_line_id", "policy_id"],
+        "employment" => &[
+            "id",
+            "person_id",
+            "employer_name",
+            "job_title",
+            "hired_on",
+            "ended_on",
+            "work_phone",
+            "work_address",
+            "pay_amount",
+            "pay_cadence",
+            "pay_times_per_year",
+            "pay_basis",
+            "included",
+            "payroll_url",
+            "retirement_plan_url",
+            "employee_deferral_bps",
+            "retirement_account_id",
+            "match_description",
+            "match_percent_bps",
+            "annual_match_cap",
+            "notes",
+            "version",
+        ],
+        "payroll_split" => &[
+            "id",
+            "employment_id",
+            "position",
+            "account_id",
+            "split_kind",
+            "amount_or_bps",
+        ],
+        "income_line" => &[
+            "id",
+            "name",
+            "person_id",
+            "amount",
+            "cadence",
+            "times_per_year",
+            "included",
+            "notes",
+            "version",
+        ],
+        "budget_settings" => &["id", "stated_annual_after_tax_income", "version"],
         _ => &[],
     }
 }
@@ -411,6 +559,7 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("card_extras", "pin")
             | ("cash_account_extras", "account_number")
             | ("cash_account_extras", "member_number")
+            | ("service", "account_number")
     )
 }
 
@@ -423,8 +572,10 @@ mod engine_schema {
     use serde_json::Value;
 
     use super::{
-        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, CADENCE_NAMES, EXPECTED_INFLOW_STATUSES,
-        OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES,
+        BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES,
+        EXPECTED_INFLOW_STATUSES, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
+        PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
         SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
         TAX_ID_KINDS,
     };
@@ -1816,6 +1967,312 @@ mod engine_schema {
         }
     }
 
+    fn service_table() -> Table {
+        Table {
+            id: 42,
+            name: "service".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "service_id"),
+                col(2, "name", ColumnType::Text),
+                col(3, "provider_name", ColumnType::Text),
+                nullable_col(4, "institution_id", ColumnType::Int64),
+                secret_col(5, "account_number", ColumnType::Text, true),
+                nullable_col(6, "last4", ColumnType::Text),
+                nullable_col(7, "login_id", ColumnType::Int64),
+                nullable_col(8, "service_address", ColumnType::Text),
+                nullable_col(9, "property_id", ColumnType::Int64),
+                nullable_col(10, "started_on", ColumnType::Date),
+                nullable_col(11, "rate_text", ColumnType::Text),
+                nullable_col(12, "rate_detail", ColumnType::Text),
+                nullable_col(13, "rate_numeric_bps", ColumnType::Int64),
+                nullable_col(14, "rate_lock_ends_on", ColumnType::Date),
+                with_default(col(15, "autopay", ColumnType::Bool), Value::from(false)),
+                nullable_col(16, "pay_from_account_id", ColumnType::Int64),
+                nullable_col(17, "autopay_day", ColumnType::Int64),
+                nullable_col(18, "prepaid_through", ColumnType::Date),
+                nullable_col(19, "url", ColumnType::Text),
+                nullable_col(20, "notes", ColumnType::Text),
+                with_default(col(21, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![bitmap_index("idx_service_last4", "last4")],
+            foreign_keys: vec![
+                fk_restrict("fk_service_institution", "institution_id", "institution", "id"),
+                fk_restrict("fk_service_login", "login_id", "login", "id"),
+                fk_restrict("fk_service_property", "property_id", "property", "id"),
+                fk_restrict("fk_service_pay_from", "pay_from_account_id", "account", "id"),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("service_name_nonempty", "name != ''"),
+                check("service_provider_nonempty", "provider_name != ''"),
+                check("service_rate_bps_nonneg", "rate_numeric_bps >= 0"),
+                check(
+                    "service_autopay_day_range",
+                    "autopay_day >= 1 AND autopay_day <= 31",
+                ),
+                check("service_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn budget_line_table() -> Table {
+        Table {
+            id: 43,
+            name: "budget_line".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "budget_line_id"),
+                col(2, "name", ColumnType::Text),
+                col(3, "amount", ColumnType::Int64),
+                with_enum(col(4, "amount_kind", ColumnType::Text), BUDGET_AMOUNT_KINDS),
+                with_enum(col(5, "cadence", ColumnType::Text), BUDGET_CADENCE_NAMES),
+                nullable_col(6, "times_per_year", ColumnType::Int64),
+                with_enum(
+                    nullable_col(7, "due_rule_kind", ColumnType::Text),
+                    BUDGET_DUE_RULE_KINDS,
+                ),
+                nullable_col(8, "due_day", ColumnType::Int64),
+                nullable_col(9, "due_date", ColumnType::Date),
+                nullable_col(10, "pay_from_account_id", ColumnType::Int64),
+                with_default(col(11, "autopay", ColumnType::Bool), Value::from(false)),
+                nullable_col(12, "url", ColumnType::Text),
+                col(13, "category", ColumnType::Text),
+                with_enum(nullable_col(14, "tag", ColumnType::Text), BUDGET_LINE_TAGS),
+                with_default(col(15, "included", ColumnType::Bool), Value::from(true)),
+                nullable_col(16, "prepaid_through", ColumnType::Date),
+                with_enum(
+                    nullable_col(17, "link_kind", ColumnType::Text),
+                    BUDGET_LINK_KINDS,
+                ),
+                nullable_col(18, "linked_account_id", ColumnType::Int64),
+                nullable_col(19, "linked_property_id", ColumnType::Int64),
+                nullable_col(20, "linked_service_id", ColumnType::Int64),
+                nullable_col(21, "linked_tax_year", ColumnType::Int64),
+                nullable_col(22, "notes", ColumnType::Text),
+                with_default(col(23, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_budget_line_pay_from",
+                    "pay_from_account_id",
+                    "account",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_budget_line_account",
+                    "linked_account_id",
+                    "account",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_budget_line_property",
+                    "linked_property_id",
+                    "property",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_budget_line_service",
+                    "linked_service_id",
+                    "service",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("budget_line_name_nonempty", "name != ''"),
+                check("budget_line_amount_nonneg", "amount >= 0"),
+                check("budget_line_tpy_pos", "times_per_year >= 1"),
+                check(
+                    "budget_line_due_day_range",
+                    "due_day >= 1 AND due_day <= 31",
+                ),
+                check("budget_line_cat_nonempty", "category != ''"),
+                check("budget_line_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn budget_line_policy_table() -> Table {
+        Table {
+            id: 44,
+            name: "budget_line_policy".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "budget_line_policy_id"),
+                col(2, "budget_line_id", ColumnType::Int64),
+                col(3, "policy_id", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_blp_budget_line",
+                    "budget_line_id",
+                    "budget_line",
+                    "id",
+                ),
+                fk_restrict("fk_blp_policy", "policy_id", "policy", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_budget_line_policy_pair",
+                &["budget_line_id", "policy_id"],
+            )],
+            check_constraints: vec![
+                check("blp_line_pos", "budget_line_id > 0"),
+                check("blp_policy_pos", "policy_id > 0"),
+            ],
+        }
+    }
+
+    fn employment_table() -> Table {
+        Table {
+            id: 45,
+            name: "employment".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "employment_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "employer_name", ColumnType::Text),
+                nullable_col(4, "job_title", ColumnType::Text),
+                col(5, "hired_on", ColumnType::Date),
+                nullable_col(6, "ended_on", ColumnType::Date),
+                nullable_col(7, "work_phone", ColumnType::Text),
+                nullable_col(8, "work_address", ColumnType::Text),
+                col(9, "pay_amount", ColumnType::Int64),
+                with_enum(col(10, "pay_cadence", ColumnType::Text), BUDGET_CADENCE_NAMES),
+                nullable_col(11, "pay_times_per_year", ColumnType::Int64),
+                with_enum(col(12, "pay_basis", ColumnType::Text), PAY_BASIS_KINDS),
+                with_default(col(13, "included", ColumnType::Bool), Value::from(true)),
+                nullable_col(14, "payroll_url", ColumnType::Text),
+                nullable_col(15, "retirement_plan_url", ColumnType::Text),
+                nullable_col(16, "employee_deferral_bps", ColumnType::Int64),
+                nullable_col(17, "retirement_account_id", ColumnType::Int64),
+                nullable_col(18, "match_description", ColumnType::Text),
+                nullable_col(19, "match_percent_bps", ColumnType::Int64),
+                nullable_col(20, "annual_match_cap", ColumnType::Int64),
+                nullable_col(21, "notes", ColumnType::Text),
+                with_default(col(22, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_employment_person", "person_id", "person", "id"),
+                fk_restrict(
+                    "fk_employment_ret_account",
+                    "retirement_account_id",
+                    "account",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("employment_employer_nonempty", "employer_name != ''"),
+                check("employment_pay_nonneg", "pay_amount >= 0"),
+                check("employment_tpy_pos", "pay_times_per_year >= 1"),
+                check(
+                    "employment_deferral_range",
+                    "employee_deferral_bps >= 0 AND employee_deferral_bps <= 10000",
+                ),
+                check("employment_match_pct_nonneg", "match_percent_bps >= 0"),
+                check("employment_match_cap_nonneg", "annual_match_cap >= 0"),
+                check("employment_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn payroll_split_table() -> Table {
+        Table {
+            id: 46,
+            name: "payroll_split".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "payroll_split_id"),
+                col(2, "employment_id", ColumnType::Int64),
+                col(3, "position", ColumnType::Int64),
+                col(4, "account_id", ColumnType::Int64),
+                with_enum(col(5, "split_kind", ColumnType::Text), PAYROLL_SPLIT_KINDS),
+                nullable_col(6, "amount_or_bps", ColumnType::Int64),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_payroll_split_employment",
+                    "employment_id",
+                    "employment",
+                    "id",
+                ),
+                fk_restrict("fk_payroll_split_account", "account_id", "account", "id"),
+            ],
+            unique_constraints: vec![unique(
+                "uq_payroll_split_order",
+                &["employment_id", "position"],
+            )],
+            check_constraints: vec![
+                check("payroll_split_pos_nonneg", "position >= 0"),
+                check("payroll_split_amt_nonneg", "amount_or_bps >= 0"),
+            ],
+        }
+    }
+
+    fn income_line_table() -> Table {
+        Table {
+            id: 47,
+            name: "income_line".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "income_line_id"),
+                col(2, "name", ColumnType::Text),
+                nullable_col(3, "person_id", ColumnType::Int64),
+                col(4, "amount", ColumnType::Int64),
+                with_enum(col(5, "cadence", ColumnType::Text), BUDGET_CADENCE_NAMES),
+                nullable_col(6, "times_per_year", ColumnType::Int64),
+                with_default(col(7, "included", ColumnType::Bool), Value::from(true)),
+                nullable_col(8, "notes", ColumnType::Text),
+                with_default(col(9, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_income_line_person",
+                "person_id",
+                "person",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("income_line_name_nonempty", "name != ''"),
+                check("income_line_amount_nonneg", "amount >= 0"),
+                check("income_line_tpy_pos", "times_per_year >= 1"),
+                check("income_line_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn budget_settings_table() -> Table {
+        let mut id = col(1, "id", ColumnType::Int64);
+        id.primary_key = true;
+        Table {
+            id: 48,
+            name: "budget_settings".to_string(),
+            columns: vec![
+                id,
+                nullable_col(2, "stated_annual_after_tax_income", ColumnType::Int64),
+                with_default(col(3, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("budget_settings_singleton", "id = 1"),
+                check(
+                    "budget_settings_income_nonneg",
+                    "stated_annual_after_tax_income >= 0",
+                ),
+                check("budget_settings_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -1860,6 +2317,13 @@ mod engine_schema {
             card_authorized_user_table(),
             card_reward_rule_table(),
             cash_account_extras_table(),
+            service_table(),
+            budget_line_table(),
+            budget_line_policy_table(),
+            employment_table(),
+            payroll_split_table(),
+            income_line_table(),
+            budget_settings_table(),
         ])
         .expect("valid book schema")
     }
@@ -1879,6 +2343,7 @@ mod engine_schema {
     /// - Version 5: Task 8 Commit 3 loans and property tables.
     /// - Version 6: Task 8 Commit 5 insurance and vehicles tables.
     /// - Version 7: Task 8 Commit 6 card extras and cash account extras tables.
+    /// - Version 8: Task 8 Commit 7 budget, employment, income lines, and services tables.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -1960,6 +2425,19 @@ mod engine_schema {
                     create_op("card_authorized_user"),
                     create_op("card_reward_rule"),
                     create_op("cash_account_extras"),
+                ],
+            },
+            Migration {
+                version: 8,
+                name: "budget_and_services".to_string(),
+                ops: vec![
+                    create_op("service"),
+                    create_op("budget_line"),
+                    create_op("budget_line_policy"),
+                    create_op("employment"),
+                    create_op("payroll_split"),
+                    create_op("income_line"),
+                    create_op("budget_settings"),
                 ],
             },
         ]

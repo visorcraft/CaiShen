@@ -34,7 +34,13 @@ pub use accounts::{
 };
 #[cfg(feature = "engine")]
 pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBalanceEdit, Book};
-pub use budget::{employment_counts, prepaid_skips_month};
+pub use budget::{
+    cadence_from_str, cadence_monthly_share, employment_counts, prepaid_skips_month,
+    BudgetContributionFactRow, BudgetLineRow, BudgetLinkItem, BudgetView, EmploymentRow,
+    HousingFactRow, IncomeLineRow, NewBudgetLine, NewEmployment, NewIncomeLine, NewService,
+    PayrollSplitInput, PayrollSplitRecord, ServiceRow, UpdateBudgetLine, UpdateEmployment,
+    UpdateIncomeLine, UpdateService,
+};
 pub use contributions::{employee_room, Contribution, PersonId, Source, SubtypeId};
 pub use money::{
     convert_minor, credit_utilization, format_minor_units, minor_ratio, monthly_share,
@@ -59,11 +65,13 @@ pub use quotes::{
 pub use schema::{book_schema, migrations, proof_schema, KitSchema};
 pub use schema::{
     filterable_columns, is_secret_column, ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES,
-    CADENCE_NAMES, CARD_KINDS, CASH_KINDS, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS,
-    LOAN_SUBTYPES, OBSERVATION_SOURCES, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, REGISTER_NAMES,
-    RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES,
-    SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS,
-    SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+    BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_CATEGORIES,
+    BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS,
+    EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES, OBSERVATION_SOURCES,
+    PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS,
+    REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_EDUCATION_SUBTYPES,
+    SEEDED_POLICY_TYPES, SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES,
+    SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
 };
 #[cfg(feature = "engine")]
 pub use search::search_in_txn;
