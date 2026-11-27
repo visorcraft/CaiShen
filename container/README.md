@@ -56,4 +56,25 @@ Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with no HTTP fallback.
 
 ## Reference-book timings
 
-*(Recorded in Task 13 against the reference household dataset.)*
+Measured in `--release` against the exact `SPEC.md` section 5 reference book:
+
+- **Dataset**: 15 people, 200 accounts, 100,000 balance observations, 500 net-worth snapshots, 80 budget lines, and 200 MiB (50 × 4 MiB) of encrypted attachments stored in `attachment_chunk` (unread during launch and register paint). Plus a separate 2,000-row register book with an unread 4 MiB attachment.
+- **Measurement host**: `Intel(R) Core(TM) Ultra 9 386H` (16 cores), 62 GiB RAM, `Linux 7.4.0-rc3-2-cachyos-rc x86_64`, Rust `--release` (`rustc 1.95`).
+- **Commands**:
+  - Embedded: `cargo test --release -p caishen-core --features engine --test perf -- --nocapture`
+  - Hosted / phone over TLS (`caishen host` behind TLS reverse proxy + `caishen_remote::Client`): `cargo test --release -p caishen-remote --test perf -- --nocapture`
+
+| Benchmark | `SPEC.md` §5 target | Measured (`--release`) | Attachment blob reads | Result |
+|---|---:|---:|---:|---|
+| Embedded: cold unlock → interactive register (`Book::open` + `needs_review` + `list_accounts` + `footer`) | `< 1,000 ms` | **858 ms** (`open` 694 ms, `review` 160 ms, `list` 1 ms, `footer` 1 ms) | `0` | PASS |
+| Embedded: balance edit updating row + footer + today's snapshot (5 sequential edits) | `< 100 ms` | **39 ms** median / **92 ms** max (`[92, 37, 40, 39, 39] ms`) | `0` | PASS |
+| Embedded: 2,000-row register load + footer (virtualized in UI) | smooth, 0 attachment reads | **20 ms** | `0` | PASS |
+| Hosted / phone over TLS: first register interactive (`status` + `needs_review` + `list_accounts`) | `< 1,000 ms` | **212 ms** | `0` | PASS |
+| Hosted / phone over TLS: balance edit round trip (`Client::save_balance`, 5 edits) | `< 300 ms` | **34 ms** median / **91 ms** max (`[91, 34, 34, 37, 33] ms`) | `0` | PASS |
+| Hosted / phone over TLS: 2,000-row register fetch (virtualized in UI) | smooth, 0 attachment bytes | **52 ms** | `0` | PASS |
+
+Notes:
+
+- Every benchmark enforces `Book::attachment_blob_read_count() == 0` during launch, register painting, footer computation, and balance edits. An explicit post-benchmark spot check of `Book::read_attachment_bytes` on a 4 MiB attachment in the 200 MiB store verifies exact byte recovery and increments the counter from `0` to `1`.
+- Register grids virtualize rows in the UI so 2,000-row registers render only visible rows while keeping attachment payloads unread.
+- The storage encryption proof lives separately in `specs/proof/encryption.md`.

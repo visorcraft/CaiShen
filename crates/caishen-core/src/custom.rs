@@ -240,17 +240,27 @@ mod engine_custom {
     use std::sync::atomic::Ordering;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use mongreldb_kit::Row;
+    use mongreldb_kit::{Expr, Literal, Query, Row, Select};
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
     use crate::{Book, BookError, ConstraintKind};
 
     use super::{
-        validate_custom_column_type, validate_custom_column_value, validate_register_name,
-        AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow, CustomColumnValueRow,
-        NewAttachment, NewCustomColumnDef, SetCustomColumnValue, UpdateCustomColumnDef,
+        decode_base64, encode_base64, validate_custom_column_type, validate_custom_column_value,
+        validate_register_name, AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow,
+        CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
+        UpdateCustomColumnDef,
     };
+
+    /// Number of nullable `Bytes` payload columns (`p0..p31`) per `attachment_chunk` row.
+    const CHUNK_COLS: usize = 32;
+    /// Maximum raw payload bytes encoded into one `p{k}` cell (512 B raw -> 684 B base64).
+    /// Across MongrelDB's 65,536-row columnar page, each column stays <= 45 MiB (< 64 MiB limit)
+    /// regardless of total attachment volume.
+    const CHUNK_CELL_RAW_BYTES: usize = 512;
+    /// Total raw payload bytes per `attachment_chunk` row (16 KiB).
+    const CHUNK_ROW_RAW_BYTES: usize = CHUNK_COLS * CHUNK_CELL_RAW_BYTES;
 
     fn clean_opt(value: Option<String>) -> Option<String> {
         value.and_then(|s| {
@@ -316,10 +326,6 @@ mod engine_custom {
         }
     }
 
-    fn bytes_to_json_array(bytes: &[u8]) -> Value {
-        Value::Array(bytes.iter().map(|b| Value::Number((*b).into())).collect())
-    }
-
     fn json_value_to_bytes(value: &Value) -> Result<Vec<u8>, BookError> {
         let arr = value
             .as_array()
@@ -333,6 +339,30 @@ mod engine_custom {
             out.push(b);
         }
         Ok(out)
+    }
+
+    fn decode_chunk_cell(value: &Value) -> Result<Vec<u8>, BookError> {
+        if let Some(s) = value.as_str() {
+            return decode_base64(s);
+        }
+        let raw_ascii = json_value_to_bytes(value)?;
+        let text = std::str::from_utf8(&raw_ascii)
+            .map_err(|_| BookError::Other("attachment_chunk payload is not valid UTF-8".into()))?;
+        decode_base64(text)
+    }
+
+    fn chunk_rows_for_attachment_query(attachment_id: i64) -> Query {
+        Query::Select(Select {
+            table: "attachment_chunk".to_string(),
+            columns: Vec::new(),
+            filter: Some(Expr::Eq(
+                Box::new(Expr::Column("attachment_id".to_string())),
+                Box::new(Expr::Literal(Literal::Int(attachment_id))),
+            )),
+            order_by: Vec::new(),
+            limit: None,
+            offset: None,
+        })
     }
 
     impl Book {
@@ -579,7 +609,7 @@ mod engine_custom {
         }
 
         /// Stores attachment metadata and binary payload atomically across `attachment_meta` and
-        /// `attachment_blob`.
+        /// `attachment_chunk`.
         pub fn add_attachment(
             &mut self,
             input: NewAttachment,
@@ -611,17 +641,26 @@ mod engine_custom {
             let inserted_meta = tx.insert("attachment_meta", meta_rec).map_err(map_kit_err)?;
             let meta = build_att_meta_row(&inserted_meta);
 
-            let mut blob_rec = Map::new();
-            blob_rec.insert("attachment_id".to_string(), Value::from(meta.id));
-            blob_rec.insert("bytes".to_string(), bytes_to_json_array(&input.bytes));
-            tx.insert("attachment_blob", blob_rec).map_err(map_kit_err)?;
+            for (chunk_idx, row_slice) in input.bytes.chunks(CHUNK_ROW_RAW_BYTES).enumerate() {
+                let mut chunk_rec = Map::new();
+                chunk_rec.insert("attachment_id".to_string(), Value::from(meta.id));
+                chunk_rec.insert("chunk_index".to_string(), Value::from(chunk_idx as i64));
+                for (col_idx, cell_slice) in row_slice.chunks(CHUNK_CELL_RAW_BYTES).enumerate() {
+                    chunk_rec.insert(
+                        format!("p{col_idx}"),
+                        Value::String(encode_base64(cell_slice)),
+                    );
+                }
+                tx.insert("attachment_chunk", chunk_rec)
+                    .map_err(map_kit_err)?;
+            }
 
             tx.commit().map_err(map_kit_err)?;
             Ok(meta)
         }
 
-        /// Reads one attachment's raw bytes from `attachment_blob` and increments the blob-read
-        /// instrumentation counter.
+        /// Reads one attachment's raw bytes from `attachment_blob` (legacy v14) or
+        /// `attachment_chunk` (v16) and increments the blob-read instrumentation counter.
         pub fn read_attachment_bytes(
             &self,
             attachment_id: i64,
@@ -637,21 +676,54 @@ mod engine_custom {
             let meta = build_att_meta_row(&meta_row);
 
             self.attachment_blob_reads.fetch_add(1, Ordering::Relaxed);
-            let blob_row = tx
+            if let Some(blob_row) = tx
                 .get_by_pk("attachment_blob", &Value::from(attachment_id))
                 .map_err(map_kit_err)?
-                .ok_or_else(|| {
-                    BookError::Other(format!("attachment_blob {attachment_id} not found"))
-                })?;
-            let bytes_val = blob_row
-                .values
-                .get("bytes")
-                .ok_or_else(|| BookError::Other("attachment_blob.bytes missing".into()))?;
-            let bytes = json_value_to_bytes(bytes_val)?;
+            {
+                let bytes_val = blob_row
+                    .values
+                    .get("bytes")
+                    .ok_or_else(|| BookError::Other("attachment_blob.bytes missing".into()))?;
+                let bytes = json_value_to_bytes(bytes_val)?;
+                return Ok(AttachmentPayload { meta, bytes });
+            }
+
+            let expected_len = usize::try_from(meta.byte_len)
+                .map_err(|_| BookError::Other("negative attachment_meta.byte_len".into()))?;
+            let mut chunk_rows = tx
+                .select(&chunk_rows_for_attachment_query(attachment_id))
+                .map_err(map_kit_err)?;
+            if chunk_rows.is_empty() && expected_len > 0 {
+                return Err(BookError::Other(format!(
+                    "attachment payload {attachment_id} not found"
+                )));
+            }
+            chunk_rows.sort_by_key(|r| get_i64(r, "chunk_index").unwrap_or(0));
+
+            let mut bytes = Vec::with_capacity(expected_len);
+            for row in &chunk_rows {
+                for col_idx in 0..CHUNK_COLS {
+                    let key = format!("p{col_idx}");
+                    match row.values.get(&key) {
+                        Some(Value::Null) | None => break,
+                        Some(val) => {
+                            let part = decode_chunk_cell(val)?;
+                            bytes.extend_from_slice(&part);
+                        }
+                    }
+                }
+            }
+            if bytes.len() != expected_len {
+                return Err(BookError::Other(format!(
+                    "attachment {attachment_id} byte length mismatch: expected {expected_len}, got {}",
+                    bytes.len()
+                )));
+            }
             Ok(AttachmentPayload { meta, bytes })
         }
 
-        /// Deletes an attachment's blob and metadata rows atomically in one transaction.
+        /// Deletes an attachment's payload rows (`attachment_blob` / `attachment_chunk`) and
+        /// metadata row atomically in one transaction.
         pub fn delete_attachment(&mut self, attachment_id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -661,6 +733,16 @@ mod engine_custom {
                 .is_some()
             {
                 tx.delete("attachment_blob", &Value::from(attachment_id))
+                    .map_err(map_kit_err)?;
+            }
+            let chunk_ids: Vec<String> = tx
+                .select(&chunk_rows_for_attachment_query(attachment_id))
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter_map(|r| get_str(&r, "chunk_id"))
+                .collect();
+            for chunk_id in chunk_ids {
+                tx.delete("attachment_chunk", &Value::from(chunk_id))
                     .map_err(map_kit_err)?;
             }
             tx.delete("attachment_meta", &Value::from(attachment_id))

@@ -1868,6 +1868,7 @@ mod engine_import {
             }
 
             tx.commit().map_err(map_kit_err)?;
+            self.invalidate_obs_cache();
             Ok(ImportReport {
                 id: report_id,
                 source_file_name: plan.source_file_name,

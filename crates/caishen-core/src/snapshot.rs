@@ -230,7 +230,7 @@ pub fn snapshot_write_action(
 mod engine_snapshot {
     use std::collections::{BTreeMap, HashMap};
 
-    use mongreldb_kit::{Row, Transaction};
+    use mongreldb_kit::{Database, Expr, Literal, Query, Row, Select, Transaction};
     use serde_json::{Map, Value};
 
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
@@ -395,6 +395,92 @@ mod engine_snapshot {
             .and_then(|obs| obs.amount)
     }
 
+    /// Per-book indexed cache of `balance_observation` rows grouped by `account_id` and sorted
+    /// ascending by `(as_of, recorded_at, id)` for O(1) current-balance lookups and O(log k)
+    /// historical lookups without rescanning 100k+ rows.
+    #[derive(Debug, Clone)]
+    pub(crate) struct ObservationCache {
+        pub max_recorded_at: i64,
+        pub by_account: HashMap<i64, Vec<ObservationRecord>>,
+    }
+
+    impl ObservationCache {
+        pub fn from_observations(observations: Vec<ObservationRecord>) -> Self {
+            let mut max_recorded_at = 0i64;
+            let mut by_account: HashMap<i64, Vec<ObservationRecord>> = HashMap::new();
+            for obs in observations {
+                if obs.recorded_at > max_recorded_at {
+                    max_recorded_at = obs.recorded_at;
+                }
+                by_account.entry(obs.account_id).or_default().push(obs);
+            }
+            for list in by_account.values_mut() {
+                list.sort_by_key(|o| (o.as_of, o.recorded_at, o.id));
+            }
+            Self {
+                max_recorded_at,
+                by_account,
+            }
+        }
+
+        pub fn latest_balance_as_of(&self, account_id: i64, target_date: Date) -> Option<i64> {
+            let list = self.by_account.get(&account_id)?;
+            let last = list.last()?;
+            if last.as_of <= target_date {
+                return last.amount;
+            }
+            let idx = list.partition_point(|obs| obs.as_of <= target_date);
+            if idx == 0 {
+                None
+            } else {
+                list[idx - 1].amount
+            }
+        }
+
+        pub fn max_as_of(&self, account_id: i64) -> Option<Date> {
+            self.by_account
+                .get(&account_id)
+                .and_then(|list| list.last())
+                .map(|obs| obs.as_of)
+        }
+
+        pub fn balances_as_of(&self, target_date: Date) -> HashMap<i64, Option<i64>> {
+            let mut map = HashMap::with_capacity(self.by_account.len());
+            for (&account_id, list) in &self.by_account {
+                let bal = match list.last() {
+                    None => None,
+                    Some(last) if last.as_of <= target_date => last.amount,
+                    Some(_) => {
+                        let idx = list.partition_point(|obs| obs.as_of <= target_date);
+                        if idx == 0 {
+                            None
+                        } else {
+                            list[idx - 1].amount
+                        }
+                    }
+                };
+                map.insert(account_id, bal);
+            }
+            map
+        }
+
+        pub fn record_committed(&mut self, obs: ObservationRecord) {
+            if obs.recorded_at > self.max_recorded_at {
+                self.max_recorded_at = obs.recorded_at;
+            }
+            let list = self.by_account.entry(obs.account_id).or_default();
+            let key = (obs.as_of, obs.recorded_at, obs.id);
+            match list.last() {
+                Some(last) if (last.as_of, last.recorded_at, last.id) <= key => list.push(obs),
+                None => list.push(obs),
+                Some(_) => {
+                    let pos = list.partition_point(|o| (o.as_of, o.recorded_at, o.id) <= key);
+                    list.insert(pos, obs);
+                }
+            }
+        }
+    }
+
     /// Selects the newest quote on or before `target_date` for `(base_code, quote_currency)`.
     pub(crate) fn newest_quote_as_of<'a>(
         quotes: &'a [QuoteRecord],
@@ -450,17 +536,49 @@ mod engine_snapshot {
         Ok(Some((converted, Some(quote_row))))
     }
 
+    fn select_snapshot_by_as_of(
+        tx: &Transaction<'_>,
+        target: &str,
+    ) -> Result<Option<Row>, BookError> {
+        let query = Query::Select(Select {
+            table: "snapshot".to_string(),
+            columns: Vec::new(),
+            filter: Some(Expr::Eq(
+                Box::new(Expr::Column("as_of".to_string())),
+                Box::new(Expr::Literal(Literal::Text(target.to_string()))),
+            )),
+            order_by: Vec::new(),
+            limit: Some(1),
+            offset: None,
+        });
+        Ok(tx.select(&query).map_err(map_kit_err)?.into_iter().next())
+    }
+
+    fn select_snapshot_buckets_by_id(
+        tx: &Transaction<'_>,
+        snapshot_id: i64,
+    ) -> Result<Vec<Row>, BookError> {
+        let query = Query::Select(Select {
+            table: "snapshot_bucket".to_string(),
+            columns: Vec::new(),
+            filter: Some(Expr::Eq(
+                Box::new(Expr::Column("snapshot_id".to_string())),
+                Box::new(Expr::Literal(Literal::Int(snapshot_id))),
+            )),
+            order_by: Vec::new(),
+            limit: None,
+            offset: None,
+        });
+        tx.select(&query).map_err(map_kit_err)
+    }
+
     /// Reads the stored snapshot and its buckets, gaps, and copied quotes for `as_of`.
     pub fn load_snapshot_in_txn(
         tx: &Transaction<'_>,
         as_of: Date,
     ) -> Result<Option<SnapshotDetail>, BookError> {
         let target = as_of.to_string();
-        let snapshots = tx.all_rows("snapshot").map_err(map_kit_err)?;
-        let Some(snap_row) = snapshots
-            .into_iter()
-            .find(|row| row.values.get("as_of").and_then(Value::as_str) == Some(target.as_str()))
-        else {
+        let Some(snap_row) = select_snapshot_by_as_of(tx, &target)? else {
             return Ok(None);
         };
 
@@ -492,11 +610,8 @@ mod engine_snapshot {
             .and_then(Value::as_i64)
             .unwrap_or(0);
 
-        let mut buckets: Vec<(String, i64)> = tx
-            .all_rows("snapshot_bucket")
-            .map_err(map_kit_err)?
+        let mut buckets: Vec<(String, i64)> = select_snapshot_buckets_by_id(tx, id)?
             .into_iter()
-            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(id))
             .map(|row| {
                 let name = row
                     .values
@@ -595,12 +710,34 @@ mod engine_snapshot {
         today: Date,
         edit_as_of: Date,
     ) -> Result<Option<SnapshotDetail>, BookError> {
+        replace_snapshot_in_txn_with_balances(
+            tx,
+            None,
+            as_of,
+            include_entities,
+            explicit_revise,
+            today,
+            edit_as_of,
+            None,
+        )
+    }
+
+    /// Internal snapshot replacement path that accepts optional pre-indexed account balances
+    /// as of `as_of` and optional `db` for batch Kit sequence allocation so hot-path balance
+    /// edits avoid rescanning `balance_observation` and avoid per-bucket sequence fsyncs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replace_snapshot_in_txn_with_balances(
+        tx: &mut Transaction<'_>,
+        db: Option<&Database>,
+        as_of: Date,
+        include_entities: bool,
+        explicit_revise: bool,
+        today: Date,
+        edit_as_of: Date,
+        precomputed_balances: Option<&HashMap<i64, Option<i64>>>,
+    ) -> Result<Option<SnapshotDetail>, BookError> {
         let target_str = as_of.to_string();
-        let existing_snap = tx
-            .all_rows("snapshot")
-            .map_err(map_kit_err)?
-            .into_iter()
-            .find(|row| row.values.get("as_of").and_then(Value::as_str) == Some(target_str.as_str()));
+        let existing_snap = select_snapshot_by_as_of(tx, &target_str)?;
 
         let existing_origin = existing_snap
             .as_ref()
@@ -634,7 +771,10 @@ mod engine_snapshot {
             .to_string();
 
         let scales = load_currency_scales(tx)?;
-        let observations = load_observations(tx)?;
+        let owned_obs_cache = match precomputed_balances {
+            Some(_) => None,
+            None => Some(ObservationCache::from_observations(load_observations(tx)?)),
+        };
         let quotes = load_quotes(tx)?;
         let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
@@ -686,7 +826,13 @@ mod engine_snapshot {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
 
-            let balance_minor = latest_balance_as_of(&observations, acc_id, as_of);
+            let balance_minor = match precomputed_balances {
+                Some(map) => map.get(&acc_id).copied().flatten(),
+                None => owned_obs_cache
+                    .as_ref()
+                    .expect("obs cache loaded when precomputed_balances is None")
+                    .latest_balance_as_of(acc_id, as_of),
+            };
             let status = contributor_status(
                 ContributorInput {
                     opened_on,
@@ -895,19 +1041,34 @@ mod engine_snapshot {
         }
 
         // Upsert snapshot header without self-colliding on `uq_snapshot_as_of`.
+        let is_new_snapshot = existing_snap.is_none();
         let snapshot_id = if let Some(existing) = existing_snap {
             let id = existing
                 .values
                 .get("id")
                 .and_then(Value::as_i64)
                 .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
-            let mut patch = Map::new();
-            patch.insert("origin".to_string(), Value::from(SnapshotOrigin::Computed.as_str()));
-            patch.insert("revised".to_string(), Value::from(revised));
-            patch.insert("include_entities".to_string(), Value::from(include_entities));
-            patch.insert("unallocated".to_string(), Value::from(0));
-            tx.update("snapshot", &Value::from(id), patch)
-                .map_err(map_kit_err)?;
+            let header_unchanged = existing
+                .values
+                .get("origin")
+                .and_then(Value::as_str)
+                == Some(SnapshotOrigin::Computed.as_str())
+                && existing.values.get("revised").and_then(Value::as_bool) == Some(revised)
+                && existing
+                    .values
+                    .get("include_entities")
+                    .and_then(Value::as_bool)
+                    == Some(include_entities)
+                && existing.values.get("unallocated").and_then(Value::as_i64) == Some(0);
+            if !header_unchanged {
+                let mut patch = Map::new();
+                patch.insert("origin".to_string(), Value::from(SnapshotOrigin::Computed.as_str()));
+                patch.insert("revised".to_string(), Value::from(revised));
+                patch.insert("include_entities".to_string(), Value::from(include_entities));
+                patch.insert("unallocated".to_string(), Value::from(0));
+                tx.update("snapshot", &Value::from(id), patch)
+                    .map_err(map_kit_err)?;
+            }
             id
         } else {
             let mut row = Map::new();
@@ -924,13 +1085,12 @@ mod engine_snapshot {
                 .ok_or_else(|| BookError::Other("snapshot.id missing after insert".to_string()))?
         };
 
-        // Reconcile snapshot_bucket rows cleanly (update existing, delete stale, insert new).
-        let existing_buckets: Vec<Row> = tx
-            .all_rows("snapshot_bucket")
-            .map_err(map_kit_err)?
-            .into_iter()
-            .filter(|row| row.values.get("snapshot_id").and_then(Value::as_i64) == Some(snapshot_id))
-            .collect();
+        // Reconcile snapshot_bucket rows cleanly (update only changed rows, delete stale, insert new).
+        let existing_buckets: Vec<Row> = if is_new_snapshot {
+            Vec::new()
+        } else {
+            select_snapshot_buckets_by_id(tx, snapshot_id)?
+        };
         let mut remaining_new = bucket_totals.clone();
         for row in existing_buckets {
             let row_id = row
@@ -943,22 +1103,44 @@ mod engine_snapshot {
                 .get("bucket")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            let old_amount = row.values.get("amount").and_then(Value::as_i64);
             if let Some(new_amount) = remaining_new.remove(bucket_name) {
-                let mut patch = Map::new();
-                patch.insert("amount".to_string(), Value::from(new_amount));
-                tx.update("snapshot_bucket", &Value::from(row_id), patch)
-                    .map_err(map_kit_err)?;
+                if old_amount != Some(new_amount) {
+                    let mut patch = Map::new();
+                    patch.insert("amount".to_string(), Value::from(new_amount));
+                    tx.update("snapshot_bucket", &Value::from(row_id), patch)
+                        .map_err(map_kit_err)?;
+                }
             } else {
                 tx.delete("snapshot_bucket", &Value::from(row_id))
                     .map_err(map_kit_err)?;
             }
         }
-        for (bucket_name, amount) in remaining_new {
-            let mut row = Map::new();
-            row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
-            row.insert("bucket".to_string(), Value::from(bucket_name));
-            row.insert("amount".to_string(), Value::from(amount));
-            tx.insert("snapshot_bucket", row).map_err(map_kit_err)?;
+        if !remaining_new.is_empty() {
+            if let (Some(database), true) = (db, remaining_new.len() > 1) {
+                let first_id = database
+                    .allocate_sequence("snapshot_bucket_id", remaining_new.len() as i64)
+                    .map_err(map_kit_err)?;
+                let mut rows_to_insert = Vec::with_capacity(remaining_new.len());
+                for (offset, (bucket_name, amount)) in remaining_new.into_iter().enumerate() {
+                    let mut row = Map::new();
+                    row.insert("id".to_string(), Value::from(first_id + offset as i64));
+                    row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+                    row.insert("bucket".to_string(), Value::from(bucket_name));
+                    row.insert("amount".to_string(), Value::from(amount));
+                    rows_to_insert.push(row);
+                }
+                tx.insert_many("snapshot_bucket", rows_to_insert)
+                    .map_err(map_kit_err)?;
+            } else {
+                for (bucket_name, amount) in remaining_new {
+                    let mut row = Map::new();
+                    row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+                    row.insert("bucket".to_string(), Value::from(bucket_name));
+                    row.insert("amount".to_string(), Value::from(amount));
+                    tx.insert("snapshot_bucket", row).map_err(map_kit_err)?;
+                }
+            }
         }
 
         // Replace snapshot_gap rows for this snapshot.
@@ -1364,12 +1546,10 @@ mod engine_snapshot {
             include_entities: bool,
         ) -> Result<LiveNetWorth, BookError> {
             let as_of = self.today()?;
-            let db = self.db_ref()?;
-            let tx = db.begin().map_err(map_kit_err)?;
+            let (tx, observations) = self.begin_read_with_obs_cache()?;
 
             let settings = load_settings_in_txn(&tx)?;
             let scales = load_currency_scales(&tx)?;
-            let observations = load_observations(&tx)?;
             let quotes = load_quotes(&tx)?;
             let received_inflows = crate::quotes::load_received_inflow_ids(&tx, as_of)?;
             let acc_owners = load_owner_shares(&tx, "account_owner", "account_id")?;
@@ -1427,7 +1607,7 @@ mod engine_snapshot {
                     .get("business")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let balance_minor = latest_balance_as_of(&observations, acc_id, as_of);
+                let balance_minor = observations.latest_balance_as_of(acc_id, as_of);
 
                 let status = contributor_status(
                     ContributorInput {
@@ -1714,7 +1894,8 @@ mod engine_snapshot {
 #[cfg(feature = "engine")]
 pub(crate) use engine_snapshot::{
     convert_to_reporting, latest_balance_as_of, load_currency_scales, load_observations,
-    load_quotes, parse_row_date, ObservationRecord, QuoteRecord,
+    load_quotes, parse_row_date, replace_snapshot_in_txn_with_balances, ObservationCache,
+    ObservationRecord, QuoteRecord,
 };
 #[cfg(feature = "engine")]
 pub use engine_snapshot::{

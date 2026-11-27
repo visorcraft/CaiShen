@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mongreldb_kit::{Database, KitError, Row, Transaction};
@@ -11,9 +13,10 @@ use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
 pub use crate::schema::{proof_schema, KitSchema};
 use crate::search::search_in_txn;
 use crate::snapshot::{
-    convert_to_reporting, is_debt_kind, latest_balance_as_of, load_currency_scales,
-    load_observations, load_quotes, load_snapshot_in_txn, parse_row_date, replace_snapshot_in_txn,
-    save_imported_snapshot_in_txn, Bucket, SnapshotDetail,
+    convert_to_reporting, is_debt_kind, load_currency_scales, load_observations, load_quotes,
+    load_snapshot_in_txn, parse_row_date, replace_snapshot_in_txn,
+    replace_snapshot_in_txn_with_balances, save_imported_snapshot_in_txn, Bucket,
+    ObservationCache, ObservationRecord, SnapshotDetail,
 };
 use crate::staleness::staleness;
 use crate::time::{today_in_time_zone, Date};
@@ -103,19 +106,11 @@ pub(crate) fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings,
     })
 }
 
-fn next_recorded_at(tx: &Transaction<'_>) -> Result<i64, BookError> {
-    let now_micros = SystemTime::now()
+fn now_micros_i64() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_micros().min(i64::MAX as u128) as i64)
-        .unwrap_or(0);
-    let max_existing = tx
-        .all_rows("balance_observation")
-        .map_err(map_kit_err)?
-        .into_iter()
-        .filter_map(|row| row.values.get("recorded_at").and_then(Value::as_i64))
-        .max()
-        .unwrap_or(0);
-    Ok(now_micros.max(max_existing.saturating_add(1)))
+        .unwrap_or(0)
 }
 
 /// Inserts a single balance observation row inside an open Kit transaction. Does not commit `tx`.
@@ -127,7 +122,22 @@ pub fn insert_observation_in_txn(
     recorded_at: i64,
     new_version: i64,
 ) -> Result<Observation, BookError> {
+    insert_observation_in_txn_with_id(tx, None, account_id, amount, as_of, recorded_at, new_version)
+}
+
+fn insert_observation_in_txn_with_id(
+    tx: &mut Transaction<'_>,
+    preallocated_id: Option<i64>,
+    account_id: i64,
+    amount: Option<i64>,
+    as_of: Date,
+    recorded_at: i64,
+    new_version: i64,
+) -> Result<Observation, BookError> {
     let mut row = Map::new();
+    if let Some(id) = preallocated_id {
+        row.insert("id".to_string(), Value::from(id));
+    }
     row.insert("account_id".to_string(), Value::from(account_id));
     row.insert(
         "amount".to_string(),
@@ -173,6 +183,16 @@ pub fn apply_balance_edit_in_txn(
     tx: &mut Transaction<'_>,
     cmd: &SaveBalance,
     today: Date,
+) -> Result<AppliedBalanceEdit, BookError> {
+    apply_balance_edit_in_txn_with_hints(tx, cmd, today, None, None)
+}
+
+fn apply_balance_edit_in_txn_with_hints(
+    tx: &mut Transaction<'_>,
+    cmd: &SaveBalance,
+    today: Date,
+    obs_cache: Option<&ObservationCache>,
+    preallocated_obs_id: Option<i64>,
 ) -> Result<AppliedBalanceEdit, BookError> {
     let acc_row = tx
         .get_by_pk("account", &Value::from(cmd.account_id))
@@ -223,15 +243,29 @@ pub fn apply_balance_edit_in_txn(
             })
         }
         BalanceEdit::Set { amount, as_of } => {
-            let existing_obs = load_observations(tx)?;
-            let prev_max_as_of = existing_obs
-                .iter()
-                .filter(|obs| obs.account_id == cmd.account_id)
-                .map(|obs| obs.as_of)
-                .max();
-            let recorded_at = next_recorded_at(tx)?;
-            let obs = insert_observation_in_txn(
+            let (prev_max_as_of, recorded_at) = if let Some(cache) = obs_cache {
+                (
+                    cache.max_as_of(cmd.account_id),
+                    now_micros_i64().max(cache.max_recorded_at.saturating_add(1)),
+                )
+            } else {
+                let existing_obs = load_observations(tx)?;
+                let prev_max = existing_obs
+                    .iter()
+                    .filter(|obs| obs.account_id == cmd.account_id)
+                    .map(|obs| obs.as_of)
+                    .max();
+                let max_rec = existing_obs
+                    .iter()
+                    .map(|obs| obs.recorded_at)
+                    .max()
+                    .unwrap_or(0);
+                let rec = now_micros_i64().max(max_rec.saturating_add(1));
+                (prev_max, rec)
+            };
+            let obs = insert_observation_in_txn_with_id(
                 tx,
+                preallocated_obs_id,
                 cmd.account_id,
                 amount,
                 as_of,
@@ -324,7 +358,7 @@ struct LoginDisplay {
 struct AccountRowContext {
     settings: BookSettings,
     scales: HashMap<String, u32>,
-    observations: Vec<crate::snapshot::ObservationRecord>,
+    observations: Arc<ObservationCache>,
     quotes: Vec<crate::snapshot::QuoteRecord>,
     owners_map: OwnersByAccount,
     people: HashMap<i64, PersonDisplay>,
@@ -332,9 +366,16 @@ struct AccountRowContext {
 }
 
 fn load_row_context(tx: &Transaction<'_>) -> Result<AccountRowContext, BookError> {
+    let observations = Arc::new(ObservationCache::from_observations(load_observations(tx)?));
+    load_row_context_with_obs(tx, observations)
+}
+
+fn load_row_context_with_obs(
+    tx: &Transaction<'_>,
+    observations: Arc<ObservationCache>,
+) -> Result<AccountRowContext, BookError> {
     let settings = load_settings_in_txn(tx)?;
     let scales = load_currency_scales(tx)?;
-    let observations = load_observations(tx)?;
     let quotes = load_quotes(tx)?;
     let owners_map = load_owners_by_account(tx)?;
 
@@ -496,7 +537,7 @@ fn build_account_row(
         .and_then(Value::as_str)
         .is_some_and(|s| !s.is_empty());
 
-    let balance_minor = latest_balance_as_of(&ctx.observations, id, as_of);
+    let balance_minor = ctx.observations.latest_balance_as_of(id, as_of);
     let converted_balance_minor = match balance_minor {
         None => None,
         Some(native) => convert_to_reporting(
@@ -581,12 +622,26 @@ pub struct Book {
     fail_after_observation_insert: bool,
     pub(crate) fail_after_loyalty_transfer_debit: bool,
     pub(crate) fail_last_import_insert: bool,
-    pub(crate) attachment_blob_reads: std::sync::atomic::AtomicUsize,
-    pub(crate) backup_gate: std::sync::Arc<crate::backup::BackupGate>,
+    pub(crate) attachment_blob_reads: AtomicUsize,
+    pub(crate) backup_gate: Arc<crate::backup::BackupGate>,
+    pub(crate) obs_cache: RwLock<Option<Arc<ObservationCache>>>,
+    pub(crate) obs_cache_epoch: AtomicU64,
+    pub(crate) in_flight_balance_writes: AtomicUsize,
+    pub(crate) obs_id_pool: std::sync::Mutex<(i64, i64)>,
     pub(crate) in_flight_write_hook:
-        std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+        std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) backup_copy_hook:
-        std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+        std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+struct InFlightBalanceWriteGuard<'a> {
+    counter: &'a AtomicUsize,
+}
+
+impl Drop for InFlightBalanceWriteGuard<'_> {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl std::fmt::Debug for Book {
@@ -624,8 +679,12 @@ impl Book {
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
             fail_last_import_insert: false,
-            attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
-            backup_gate: std::sync::Arc::new(crate::backup::BackupGate::new()),
+            attachment_blob_reads: AtomicUsize::new(0),
+            backup_gate: Arc::new(crate::backup::BackupGate::new()),
+            obs_cache: RwLock::new(None),
+            obs_cache_epoch: AtomicU64::new(0),
+            in_flight_balance_writes: AtomicUsize::new(0),
+            obs_id_pool: std::sync::Mutex::new((0, 0)),
             in_flight_write_hook: std::sync::Mutex::new(None),
             backup_copy_hook: std::sync::Mutex::new(None),
         })
@@ -647,11 +706,98 @@ impl Book {
             fail_after_observation_insert: false,
             fail_after_loyalty_transfer_debit: false,
             fail_last_import_insert: false,
-            attachment_blob_reads: std::sync::atomic::AtomicUsize::new(0),
-            backup_gate: std::sync::Arc::new(crate::backup::BackupGate::new()),
+            attachment_blob_reads: AtomicUsize::new(0),
+            backup_gate: Arc::new(crate::backup::BackupGate::new()),
+            obs_cache: RwLock::new(None),
+            obs_cache_epoch: AtomicU64::new(0),
+            in_flight_balance_writes: AtomicUsize::new(0),
+            obs_id_pool: std::sync::Mutex::new((0, 0)),
             in_flight_write_hook: std::sync::Mutex::new(None),
             backup_copy_hook: std::sync::Mutex::new(None),
         })
+    }
+
+    pub(crate) fn invalidate_obs_cache(&self) {
+        if let Ok(mut guard) = self.obs_cache.write() {
+            self.obs_cache_epoch.fetch_add(1, Ordering::AcqRel);
+            *guard = None;
+        } else {
+            self.obs_cache_epoch.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    fn next_obs_sequence_id(&self, db: &Database) -> Result<i64, BookError> {
+        const OBS_SEQ_BATCH: i64 = 64;
+        let mut pool = self
+            .obs_id_pool
+            .lock()
+            .expect("obs_id_pool lock poisoned");
+        if pool.0 < pool.1 {
+            let id = pool.0;
+            pool.0 += 1;
+            return Ok(id);
+        }
+        let start = db
+            .allocate_sequence("balance_observation_id", OBS_SEQ_BATCH)
+            .map_err(map_kit_err)?;
+        *pool = (start + 1, start + OBS_SEQ_BATCH);
+        Ok(start)
+    }
+
+    fn cached_observations_for_epoch(
+        &self,
+        tx: &Transaction<'_>,
+        epoch_before: u64,
+        in_flight_before: usize,
+    ) -> Result<Arc<ObservationCache>, BookError> {
+        if in_flight_before > 0 || self.in_flight_balance_writes.load(Ordering::Acquire) > 0 {
+            return Ok(Arc::new(ObservationCache::from_observations(
+                load_observations(tx)?,
+            )));
+        }
+        if let Ok(guard) = self.obs_cache.read() {
+            if let Some(cached) = guard.as_ref() {
+                if self.obs_cache_epoch.load(Ordering::Acquire) == epoch_before
+                    && self.in_flight_balance_writes.load(Ordering::Acquire) == 0
+                {
+                    return Ok(Arc::clone(cached));
+                }
+            }
+        }
+        let built = Arc::new(ObservationCache::from_observations(load_observations(tx)?));
+        if let Ok(mut guard) = self.obs_cache.write() {
+            if guard.is_none()
+                && self.in_flight_balance_writes.load(Ordering::Acquire) == 0
+                && self.obs_cache_epoch.load(Ordering::Acquire) == epoch_before
+            {
+                *guard = Some(Arc::clone(&built));
+            }
+        }
+        Ok(built)
+    }
+
+    /// Opens a read-only Kit transaction paired with a snapshot-consistent [`ObservationCache`].
+    ///
+    /// Captures `obs_cache_epoch` and `in_flight_balance_writes` before `db.begin()` so a cold
+    /// reader racing with a concurrent `save_balance_shared` cannot install a pre-commit cache
+    /// (preventing ABA cache poisoning).
+    pub(crate) fn begin_read_with_obs_cache(
+        &self,
+    ) -> Result<(Transaction<'_>, Arc<ObservationCache>), BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let in_flight_before = self.in_flight_balance_writes.load(Ordering::Acquire);
+        let epoch_before = self.obs_cache_epoch.load(Ordering::Acquire);
+        let tx = db.begin().map_err(map_kit_err)?;
+        let obs = self.cached_observations_for_epoch(&tx, epoch_before, in_flight_before)?;
+        Ok((tx, obs))
+    }
+
+    fn begin_read_with_row_context(
+        &self,
+    ) -> Result<(Transaction<'_>, AccountRowContext), BookError> {
+        let (tx, obs) = self.begin_read_with_obs_cache()?;
+        let ctx = load_row_context_with_obs(&tx, obs)?;
+        Ok((tx, ctx))
     }
 
     /// Number of `attachment_blob` payload reads performed on this open handle.
@@ -806,7 +952,9 @@ impl Book {
                 .map_err(map_kit_err)?;
         }
 
-        tx.commit().map_err(map_kit_err)
+        tx.commit().map_err(map_kit_err)?;
+        self.invalidate_obs_cache();
+        Ok(())
     }
 
     /// Updates `book_settings.include_entities` (used by live views and computed snapshots).
@@ -856,6 +1004,7 @@ impl Book {
         let mut tx = db.begin().map_err(map_kit_err)?;
         let output = f(&mut tx).map_err(map_kit_err)?;
         tx.commit().map_err(map_kit_err)?;
+        self.invalidate_obs_cache();
         Ok(output)
     }
 
@@ -900,6 +1049,11 @@ impl Book {
         cmd: SaveBalance,
     ) -> Result<(SaveOutcome, Option<SessionEdit>), BookError> {
         let _write_guard = self.backup_gate.enter_write();
+        let prev_in_flight = self.in_flight_balance_writes.fetch_add(1, Ordering::AcqRel);
+        self.obs_cache_epoch.fetch_add(1, Ordering::AcqRel);
+        let _in_flight_guard = InFlightBalanceWriteGuard {
+            counter: &self.in_flight_balance_writes,
+        };
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let today = self.today()?;
         let key_str = cmd.idempotency_key.to_string();
@@ -908,6 +1062,7 @@ impl Book {
         let mut fired_hook = false;
 
         for attempt in 0..MAX_ATTEMPTS {
+            let attempt_epoch = self.obs_cache_epoch.load(Ordering::Acquire);
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             // Idempotency replay check before applying mutations.
@@ -918,8 +1073,49 @@ impl Book {
                 return Ok((replay_from_row(&existing)?, None));
             }
 
+            // Fast O(1) cache path is sound iff we were the sole active balance writer when
+            // starting attempt 0 (so every prior commit has already updated or invalidated
+            // `obs_cache` via the AcqRel edge on `in_flight_balance_writes`).
+            let use_cache = prev_in_flight == 0 && attempt == 0;
+            let cached_obs = if use_cache {
+                let existing = self
+                    .obs_cache
+                    .read()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(Arc::clone));
+                if let Some(c) = existing {
+                    Some(c)
+                } else {
+                    let built = Arc::new(ObservationCache::from_observations(
+                        load_observations(&tx)?,
+                    ));
+                    if let Ok(mut g) = self.obs_cache.write() {
+                        if g.is_none()
+                            && self.in_flight_balance_writes.load(Ordering::Acquire) == 1
+                            && self.obs_cache_epoch.load(Ordering::Acquire) == attempt_epoch
+                        {
+                            *g = Some(Arc::clone(&built));
+                        }
+                    }
+                    Some(built)
+                }
+            } else {
+                self.invalidate_obs_cache();
+                None
+            };
+
             let settings = load_settings_in_txn(&tx)?;
-            let applied = apply_balance_edit_in_txn(&mut tx, &cmd, today)?;
+            let preallocated_obs_id = match cmd.edit {
+                BalanceEdit::Set { .. } => Some(self.next_obs_sequence_id(db)?),
+                BalanceEdit::ConfirmUnchanged => None,
+            };
+            let applied = apply_balance_edit_in_txn_with_hints(
+                &mut tx,
+                &cmd,
+                today,
+                cached_obs.as_deref(),
+                preallocated_obs_id,
+            )?;
             if matches!(applied.outcome, SaveOutcome::Conflict { .. }) {
                 drop(tx);
                 return Ok((applied.outcome, None));
@@ -933,13 +1129,22 @@ impl Book {
             }
 
             let snap_res = if applied.should_replace_today_snapshot {
-                replace_snapshot_in_txn(
+                let precomputed = cached_obs.as_deref().map(|cache| {
+                    let mut map = cache.balances_as_of(today);
+                    if let SaveOutcome::Applied(ref obs) = applied.outcome {
+                        map.insert(obs.account_id, obs.amount);
+                    }
+                    map
+                });
+                replace_snapshot_in_txn_with_balances(
                     &mut tx,
+                    Some(db),
                     today,
                     settings.include_entities,
                     false,
                     today,
                     applied.edit_as_of.unwrap_or(today),
+                    precomputed.as_ref(),
                 )
                 .map(|_| ())
             } else {
@@ -978,8 +1183,32 @@ impl Book {
             };
 
             match commit_res {
-                Ok(()) => return Ok((applied.outcome, applied.session_edit)),
+                Ok(()) => {
+                    if use_cache && self.in_flight_balance_writes.load(Ordering::Acquire) == 1 {
+                        drop(cached_obs);
+                        if let Ok(mut guard) = self.obs_cache.write() {
+                            self.obs_cache_epoch.fetch_add(1, Ordering::AcqRel);
+                            if let SaveOutcome::Applied(ref obs) = applied.outcome {
+                                if let Some(arc_cache) = guard.as_mut() {
+                                    Arc::make_mut(arc_cache).record_committed(ObservationRecord {
+                                        id: obs.id,
+                                        account_id: obs.account_id,
+                                        amount: obs.amount,
+                                        as_of: obs.as_of,
+                                        recorded_at: obs.recorded_at,
+                                    });
+                                }
+                            }
+                        } else {
+                            self.obs_cache_epoch.fetch_add(1, Ordering::AcqRel);
+                        }
+                    } else {
+                        self.invalidate_obs_cache();
+                    }
+                    return Ok((applied.outcome, applied.session_edit));
+                }
                 Err(BookError::Conflict | BookError::InvalidConstraint(ConstraintKind::Duplicate)) => {
+                    self.invalidate_obs_cache();
                     // Check whether the idempotency key already committed, or whether the target
                     // account's version actually moved; if the account version is still
                     // `expected_version`, the conflict came from a concurrent save of a different
@@ -1084,6 +1313,7 @@ impl Book {
         let ctx = load_row_context(&tx)?;
         let restored = build_account_row(&updated_acc, &ctx, today)?;
         tx.commit().map_err(map_kit_err)?;
+        self.invalidate_obs_cache();
         Ok(UndoOutcome::Undone(restored))
     }
 
@@ -1132,12 +1362,10 @@ impl Book {
 
     /// Computes register footer totals for `filter`.
     pub fn footer(&self, filter: RegisterFilter) -> Result<Footer, BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
         filter.validate("account")?;
         let today = self.today()?;
         let as_of = filter.as_of.unwrap_or(today);
-        let tx = db.begin().map_err(map_kit_err)?;
-        let ctx = load_row_context(&tx)?;
+        let (tx, ctx) = self.begin_read_with_row_context()?;
         let received_inflows = crate::quotes::load_received_inflow_ids(&tx, as_of)?;
         let include_entities = filter
             .include_entities
@@ -1290,9 +1518,7 @@ impl Book {
     /// Returns open accounts whose balance is [`Staleness::Stale`] or [`Staleness::Unknown`] as of
     /// `today`.
     pub fn needs_review(&self, today: Date) -> Result<Vec<AccountRow>, BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let tx = db.begin().map_err(map_kit_err)?;
-        let ctx = load_row_context(&tx)?;
+        let (tx, ctx) = self.begin_read_with_row_context()?;
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
 
         let mut rows = Vec::new();
@@ -1470,9 +1696,7 @@ impl Book {
 
     /// Reads a single account row by id as of `as_of`.
     pub fn get_account_row(&self, account_id: i64, as_of: Date) -> Result<AccountRow, BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let tx = db.begin().map_err(map_kit_err)?;
-        let ctx = load_row_context(&tx)?;
+        let (tx, ctx) = self.begin_read_with_row_context()?;
         let acc = tx
             .get_by_pk("account", &Value::from(account_id))
             .map_err(map_kit_err)?
@@ -1483,12 +1707,10 @@ impl Book {
     /// Lists non-secret account rows matching `filter`, sorted by `filter.sort_by` with name
     /// tie-break (`SPEC.md` section 6). Secret columns are rejected.
     pub fn list_accounts(&self, filter: RegisterFilter) -> Result<Vec<AccountRow>, BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
         filter.validate("account")?;
         let today = self.today()?;
         let as_of = filter.as_of.unwrap_or(today);
-        let tx = db.begin().map_err(map_kit_err)?;
-        let ctx = load_row_context(&tx)?;
+        let (tx, ctx) = self.begin_read_with_row_context()?;
         let include_entities = filter
             .include_entities
             .unwrap_or(ctx.settings.include_entities);
@@ -1717,7 +1939,9 @@ impl Book {
             tx.insert("account_owner", owner_row).map_err(map_kit_err)?;
         }
 
-        let ctx = load_row_context(&tx)?;
+        let epoch_before = self.obs_cache_epoch.load(Ordering::Acquire);
+        let obs = self.cached_observations_for_epoch(&tx, epoch_before, 0)?;
+        let ctx = load_row_context_with_obs(&tx, obs)?;
         let row = build_account_row(&inserted, &ctx, today)?;
         tx.commit().map_err(map_kit_err)?;
         Ok(row)
@@ -1978,6 +2202,8 @@ impl Book {
             let _ = db.close();
             drop(db);
         }
+        self.invalidate_obs_cache();
+        *self.obs_id_pool.lock().expect("obs_id_pool lock poisoned") = (0, 0);
         self.fail_after_observation_insert = false;
         self.fail_last_import_insert = false;
         *self
@@ -1999,6 +2225,8 @@ impl Book {
     /// Flushes and closes the underlying database, dropping the handle so directory locks release
     /// immediately.
     pub fn close(mut self) -> Result<(), BookError> {
+        self.invalidate_obs_cache();
+        *self.obs_id_pool.lock().expect("obs_id_pool lock poisoned") = (0, 0);
         let Some(db) = self.db.take() else {
             return Ok(());
         };

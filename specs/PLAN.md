@@ -861,15 +861,15 @@ The encryption proof stays in `specs/proof/encryption.md`. This task does not re
 
 Generate a book with 15 people, 200 accounts, 100,000 observations, 500 snapshots, 80 budget lines, and 200 MB of attachments. Do not read the attachment column during launch or while painting a register.
 
-- [ ] **Step 1: Embedded timings on a ten-year-old laptop profile**
+- [x] **Step 1: Embedded timings on a ten-year-old laptop profile**
 
 Unlock to an interactive register under 1 second. A balance edit updates the row, the footer, and today's snapshot under 100 ms. Scroll a 2,000-row register without reading attachment bytes.
 
-- [ ] **Step 2: Phone timings on the same LAN**
+- [x] **Step 2: Phone timings on the same LAN**
 
 First register interactive within 1 second of a healthy response. Balance round trip under 300 ms. The phone does not download attachment bytes.
 
-- [ ] **Step 3: Commit the results**
+- [x] **Step 3: Commit the results**
 
 ```bash
 git add crates/caishen-core/tests/perf.rs container/README.md

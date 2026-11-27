@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -3052,6 +3052,40 @@ mod engine_schema {
         }
     }
 
+    fn attachment_chunk_table() -> Table {
+        let mut chunk_id = col(1, "chunk_id", ColumnType::Text);
+        chunk_id.primary_key = true;
+        chunk_id.default = Some(DefaultKind::Uuid);
+
+        let mut columns = vec![
+            chunk_id,
+            col(2, "attachment_id", ColumnType::Int64),
+            col(3, "chunk_index", ColumnType::Int64),
+        ];
+        for i in 0..32u32 {
+            columns.push(nullable_col(4 + i, &format!("p{i}"), ColumnType::Bytes));
+        }
+
+        Table {
+            id: 69,
+            name: "attachment_chunk".to_string(),
+            columns,
+            primary_key: vec!["chunk_id".to_string()],
+            indexes: vec![bitmap_index("idx_attachment_chunk_att_id", "attachment_id")],
+            foreign_keys: vec![fk_restrict(
+                "fk_attachment_chunk_meta",
+                "attachment_id",
+                "attachment_meta",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("att_chunk_att_id_pos", "attachment_id > 0"),
+                check("att_chunk_index_nonneg", "chunk_index >= 0"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -3123,6 +3157,7 @@ mod engine_schema {
             attachment_meta_table(),
             attachment_blob_table(),
             import_report_table(),
+            attachment_chunk_table(),
         ])
         .expect("valid book schema")
     }
@@ -3150,6 +3185,7 @@ mod engine_schema {
     /// - Version 13: Task 8 Commit 12 agenda lead-time and notification settings table.
     /// - Version 14: Task 8 Commit 13 custom columns and separated attachment metadata/blob tables.
     /// - Version 15: Task 10 workbook import report table.
+    /// - Version 16: Task 13 chunked attachment storage table (`attachment_chunk`) for >64 MiB attachment sets.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3300,6 +3336,11 @@ mod engine_schema {
                 version: 15,
                 name: "import_reports".to_string(),
                 ops: vec![create_op("import_report")],
+            },
+            Migration {
+                version: 16,
+                name: "attachment_chunks".to_string(),
+                ops: vec![create_op("attachment_chunk")],
             },
         ]
     }
