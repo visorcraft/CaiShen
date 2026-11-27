@@ -1640,3 +1640,136 @@ fn wave2_compiled_register_filter_matches_int_bool_date_and_money_predicates() {
         assert_eq!(hits[0].id, jpy_cash.id);
     }
 }
+
+#[test]
+fn wave3_extras_update_succeeds_for_future_dated_accounts_and_loyalty_clock_skew() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let future_open = Date::from_ymd(2026, 5, 1);
+    let (_dir, _path, mut book) = open_migrated_book(today);
+    let p1 = add_adult(&mut book, "qa-verify-wave3-owner");
+
+    let card = add_account(&mut book, p1, "Future Card", "credit_card", "USD");
+    let cash = add_account(&mut book, p1, "Future Checking", "checking", "USD");
+
+    // Push `opened_on` into the future so `list_cards`/`list_cash_accounts` as of `today`
+    // would filter them out; `set_card_extras` & `set_cash_account_extras` must still succeed
+    // atomically in-transaction!
+    book.run_txn(|tx| {
+        for id in [card.id, cash.id] {
+            let mut patch = Map::new();
+            patch.insert("opened_on".to_string(), Value::from(future_open.to_string()));
+            tx.update("account", &Value::from(id), patch)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let updated_card = book
+        .set_card_extras(CardExtrasInput {
+            account_id: card.id,
+            full_number: Some("4111-2222-3333-9876".to_string()),
+            clear_full_number: false,
+            last4: None,
+            expiration: None,
+            clear_expiration: false,
+            cvv: None,
+            clear_cvv: false,
+            pin: None,
+            clear_pin: false,
+            network: Some("Visa".to_string()),
+            product: Some("Future Rewards".to_string()),
+            annual_fee_due_on: None,
+            promo_apr_ends_on: None,
+            payoff_payment_amount: None,
+            payoff_cadence: None,
+            payoff_target_date: None,
+            signup_bonus_status: "not_applicable".to_string(),
+            signup_bonus_spend_required: None,
+            signup_bonus_spend_so_far: None,
+            signup_bonus_deadline: None,
+            signup_bonus_reward_text: None,
+            autopay_kind: Some("statement".to_string()),
+            autopay_day: Some(10),
+            pay_from_account_id: Some(cash.id),
+            debit_draws_from_account_id: None,
+        })
+        .unwrap();
+    assert_eq!(updated_card.account.id, card.id);
+    assert_eq!(updated_card.account.last4.as_deref(), Some("9876"));
+    assert_eq!(updated_card.network.as_deref(), Some("Visa"));
+    assert_eq!(
+        updated_card.pay_from_account_name.as_deref(),
+        Some("Future Checking")
+    );
+
+    let updated_cash = book
+        .set_cash_account_extras(CashExtrasInput {
+            account_id: cash.id,
+            apy_bps: Some(425),
+            account_number: Some("9988776655".to_string()),
+            clear_account_number: false,
+            last4: None,
+            routing_number: Some("021000021".to_string()),
+            member_number: None,
+            clear_member_number: false,
+            min_balance_waive_fee: None,
+            monthly_fee: None,
+            fee_waived_when: None,
+            direct_deposit_req: None,
+            overdraft_limit: None,
+            promo_text: Some("Bonus".to_string()),
+            promo_ends_on: None,
+            atm_rebate: None,
+        })
+        .unwrap();
+    assert_eq!(updated_cash.account.id, cash.id);
+    assert_eq!(updated_cash.account.last4.as_deref(), Some("6655"));
+    assert_eq!(updated_cash.apy_bps, Some(425));
+
+    // Verify monotonic `loyalty_observation.recorded_at` even when an existing observation has a
+    // far-future timestamp (simulating backward clock skew).
+    let prog = book
+        .create_loyalty_program(NewLoyaltyProgram {
+            name: "Clock Skew Miles".to_string(),
+            kind: "airline".to_string(),
+            unit: "miles".to_string(),
+            primary_owner_id: p1,
+            additional_owner_ids: vec![],
+            linked_account_ids: vec![],
+            expiration_policy: None,
+            next_expiration_on: None,
+            next_expiration_amount: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .unwrap();
+    let after_first = book
+        .save_loyalty_balance(LoyaltyBalanceEdit {
+            program_id: prog.id,
+            expected_version: prog.version,
+            balance: Some(10_000),
+            as_of: today,
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        for row in tx.all_rows("loyalty_observation")? {
+            if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
+                let mut patch = Map::new();
+                patch.insert("recorded_at".to_string(), Value::from(9_000_000_000_000_000i64));
+                tx.update("loyalty_observation", &Value::from(id), patch)?;
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let after_second = book
+        .save_loyalty_balance(LoyaltyBalanceEdit {
+            program_id: prog.id,
+            expected_version: after_first.version,
+            balance: Some(25_000),
+            as_of: today,
+        })
+        .unwrap();
+    assert_eq!(after_second.balance, Some(25_000));
+}

@@ -223,6 +223,63 @@ pub(crate) fn ensure_base64_within_limit(
     Ok(())
 }
 
+/// Parses user-entered money text (with optional currency symbol before or after a single sign,
+/// spaces, and thousands commas) into exact `i64` minor units using checked integer arithmetic.
+///
+/// Mirrors `caishen_remote::parse_user_money_input` so hosted RPC and embedded desktop stay in
+/// exact parity.
+pub fn parse_host_money_input(raw: &str, scale: u32) -> Result<i64, MoneyError> {
+    if scale > MAX_CURRENCY_SCALE {
+        return Err(MoneyError::BadRatio);
+    }
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return Err(MoneyError::BadRatio);
+    }
+    let mut sign: Option<char> = None;
+    if let Some(rest) = s.strip_prefix('-') {
+        sign = Some('-');
+        s = rest.trim_start();
+    } else if let Some(rest) = s.strip_prefix('+') {
+        sign = Some('+');
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix(['$', '€', '£', '¥', '฿']) {
+        s = rest.trim_start();
+        if sign.is_none() {
+            if let Some(r) = s.strip_prefix('-') {
+                sign = Some('-');
+                s = r.trim_start();
+            } else if let Some(r) = s.strip_prefix('+') {
+                sign = Some('+');
+                s = r.trim_start();
+            }
+        }
+    }
+    if s.is_empty() || s.starts_with(['-', '+', '$', '€', '£', '¥', '฿']) {
+        return Err(MoneyError::BadRatio);
+    }
+    if !s.contains([',', ' ']) {
+        if sign == Some('-') {
+            let mut buf = String::with_capacity(1 + s.len());
+            buf.push('-');
+            buf.push_str(s);
+            return parse_minor_units(&buf, scale);
+        }
+        return parse_minor_units(s, scale);
+    }
+    let mut cleaned = String::with_capacity(s.len() + 1);
+    if sign == Some('-') {
+        cleaned.push('-');
+    }
+    for ch in s.chars() {
+        if ch != ',' && ch != ' ' {
+            cleaned.push(ch);
+        }
+    }
+    parse_minor_units(&cleaned, scale)
+}
+
 fn book_display_name(book: &Book) -> String {
     book.book_path()
         .file_name()
@@ -479,11 +536,7 @@ fn dispatch_rpc_inner(
         "parse_money_input" => {
             let raw = req_str(&params, "input")?;
             let scale = parse_scale_param(&params, "scale", Some(2))?;
-            let cleaned = raw
-                .trim()
-                .trim_start_matches(['$', '€', '£', '¥', '฿'])
-                .replace([',', ' '], "");
-            let minor = parse_minor_units(&cleaned, scale)
+            let minor = parse_host_money_input(raw, scale)
                 .map_err(|e| RpcError::from_book(BookError::Money(e)))?;
             to_json(json!({ "minor": minor.to_string() }))
         }
@@ -1275,5 +1328,37 @@ mod tests {
             assert_eq!(err.status, 400, "method {method}");
             assert_eq!(err.code, "invalid_constraint", "method {method}");
         }
+    }
+
+    #[test]
+    fn parse_host_money_input_handles_signed_currency_and_rejects_malformed() {
+        assert_eq!(parse_host_money_input("$1,234.56", 2), Ok(123_456));
+        assert_eq!(parse_host_money_input("-$1,234.56", 2), Ok(-123_456));
+        assert_eq!(parse_host_money_input("$-1,234.56", 2), Ok(-123_456));
+        assert_eq!(parse_host_money_input("€ 2 500.5", 2), Ok(250_050));
+        assert_eq!(parse_host_money_input("+£50", 2), Ok(5_000));
+        assert_eq!(parse_host_money_input("¥1,000", 0), Ok(1_000));
+
+        for bad in [
+            "",
+            "   ",
+            "$",
+            "-",
+            "--100",
+            "-$-100",
+            "+$+100",
+            "$$10",
+            "1.234",
+        ] {
+            assert_eq!(
+                parse_host_money_input(bad, 2),
+                Err(MoneyError::BadRatio),
+                "expected BadRatio for {bad:?}"
+            );
+        }
+        assert_eq!(
+            parse_host_money_input("10", MAX_CURRENCY_SCALE + 1),
+            Err(MoneyError::BadRatio)
+        );
     }
 }

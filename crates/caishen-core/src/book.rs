@@ -362,7 +362,7 @@ pub(crate) fn load_row_context_with_obs(
     as_of: Date,
 ) -> Result<AccountRowContext, BookError> {
     let settings = load_settings_in_txn(tx)?;
-    let quotes = QuoteIndex::load_for_reporting(tx, &settings.reporting_currency, as_of)?;
+    let quotes = QuoteIndex::load_for_reporting(tx, &settings.reporting_currency, &scales, as_of)?;
     let owners_map = load_owners_by_account(tx)?;
 
     let mut people = HashMap::new();
@@ -1503,8 +1503,12 @@ impl Book {
         let row = if as_of == today {
             build_account_row(&acc, &ctx, today)?
         } else {
-            let today_quotes =
-                QuoteIndex::load_for_reporting(&tx, &ctx.settings.reporting_currency, today)?;
+            let today_quotes = QuoteIndex::load_for_reporting(
+                &tx,
+                &ctx.settings.reporting_currency,
+                &ctx.scales,
+                today,
+            )?;
             build_account_row_with_quotes(&acc, &ctx, &today_quotes, today)?
         };
         let (_, footer) =

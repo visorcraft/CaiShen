@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { parseSanitizedDecimalToMinor, trySanitizeMoneyInput } from "@/i18n/format";
-import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountKind,
   AccountRowDto,
@@ -11,7 +10,10 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { localizeBucket, localizeKind } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
+import { parseOptionalMoneyMinor } from "./formHelpers";
 import { useDialogA11y } from "./useDialogA11y";
+import { useScreenActions } from "./useScreenActions";
 
 const ACCOUNT_KINDS: readonly AccountKind[] = [
   "credit_card",
@@ -68,7 +70,7 @@ export interface AddAccountDialogProps {
   onLockedError: () => void;
 }
 
-export function AddAccountDialog({
+export const AddAccountDialog = memo(function AddAccountDialog({
   open,
   client,
   people,
@@ -79,7 +81,7 @@ export function AddAccountDialog({
   onCreated,
   onLockedError,
 }: AddAccountDialogProps) {
-  const { locale, t, formatError, sanitizeMoneyInput } = useI18n();
+  const { locale, t, sanitizeMoneyInput } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
 
@@ -105,13 +107,33 @@ export function AddAccountDialog({
   const [businessTouched, setBusinessTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onErrorText: setErrorText,
+  });
 
   useEffect(() => {
     if (open) {
+      setName("");
+      setKind("credit_card");
+      setSubtype("");
+      setBucket("liability");
+      setAdditionalOwnerIds([]);
+      setCurrency(defaultCurrency || "USD");
+      setCreditLimitInput("");
+      setAnnualFeeInput("");
+      setDueDay("");
+      setCloseDay("");
+      setLast4("");
+      setLoginUrl("");
+      setLoginUsername("");
+      setNotes("");
+      setSecretNote("");
       setBusinessTouched(false);
       setErrorText(null);
     }
-  }, [open]);
+  }, [open, defaultCurrency]);
 
   useEffect(() => {
     if (open && activePeople.length > 0 && !activePeople.some((p) => p.id === primaryOwnerId)) {
@@ -158,20 +180,8 @@ export function AddAccountDialog({
       let annualFeeMinor: string | null = null;
 
       if (matchedCurrency) {
-        const parseLocalOpt = (raw: string): string | null => {
-          if (!raw.trim()) return null;
-          const sanitized = trySanitizeMoneyInput(raw, locale);
-          if (!sanitized.ok || !sanitized.value) {
-            throw new IpcClientError("invalid_money");
-          }
-          const parsed = parseSanitizedDecimalToMinor(sanitized.value, matchedCurrency.scale);
-          if (!parsed.ok) {
-            throw new IpcClientError("invalid_money");
-          }
-          return parsed.minorUnits;
-        };
-        creditLimitMinor = parseLocalOpt(creditLimitInput);
-        annualFeeMinor = parseLocalOpt(annualFeeInput);
+        creditLimitMinor = parseOptionalMoneyMinor(creditLimitInput, matchedCurrency.scale, locale);
+        annualFeeMinor = parseOptionalMoneyMinor(annualFeeInput, matchedCurrency.scale, locale);
       } else {
         [creditLimitMinor, annualFeeMinor] = await Promise.all([
           creditLimitInput.trim()
@@ -218,12 +228,7 @@ export function AddAccountDialog({
       onCreated(created);
       onClose();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setErrorText(formatError(ipcErr.code));
+      handleError(err);
     } finally {
       setSubmitting(false);
     }
@@ -251,11 +256,7 @@ export function AddAccountDialog({
           </button>
         </div>
 
-        {errorText && (
-          <div className="banner banner--error" role="alert">
-            <span>{errorText}</span>
-          </div>
-        )}
+        <StatusBanner banner={errorText ? { kind: "error", text: errorText } : null} />
 
         {activePeople.length === 0 ? (
           <div className="banner banner--warning">{t("dialog-account-need-person")}</div>
@@ -274,7 +275,7 @@ export function AddAccountDialog({
               />
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+            <div className="form-grid-2">
               <div className="field">
                 <label className="field-label" htmlFor="acct-kind">
                   {t("dialog-account-kind")}
@@ -347,7 +348,7 @@ export function AddAccountDialog({
               </div>
             )}
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+            <div className="form-grid-2">
               <div className="field">
                 <label className="field-label" htmlFor="acct-primary-owner">
                   {t("dialog-account-primary-owner")}
@@ -405,7 +406,7 @@ export function AddAccountDialog({
             )}
 
             {kind === "credit_card" && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+              <div className="form-grid-2">
                 <div className="field">
                   <label className="field-label" htmlFor="acct-limit">
                     {t("dialog-account-credit-limit")}
@@ -459,7 +460,7 @@ export function AddAccountDialog({
               </div>
             )}
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+            <div className="form-grid-2">
               <div className="field">
                 <label className="field-label" htmlFor="acct-last4">
                   {t("dialog-account-last4")}
@@ -546,4 +547,4 @@ export function AddAccountDialog({
       </div>
     </div>
   );
-}
+});

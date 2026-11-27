@@ -1,6 +1,6 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { memo, useMemo, useState, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -13,6 +13,7 @@ import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeSnapshotBucket } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useScreenActions } from "./useScreenActions";
 
 const BUCKET_SERIES = [
   { key: "cash", color: "var(--chart-cash)" },
@@ -66,7 +67,7 @@ export interface NetWorthScreenProps {
   onLockedError: () => void;
 }
 
-export function NetWorthScreen({
+export const NetWorthScreen = memo(function NetWorthScreen({
   client,
   overview,
   people,
@@ -77,10 +78,15 @@ export function NetWorthScreen({
   onDataUpdated,
   onLockedError,
 }: NetWorthScreenProps) {
-  const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { t, formatMoney, formatDate } = useI18n();
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<number | null>(null);
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const activePerson = useMemo(
@@ -252,12 +258,7 @@ export function NetWorthScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusy(false);
     }
@@ -274,12 +275,7 @@ export function NetWorthScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusy(false);
     }
@@ -296,12 +292,7 @@ export function NetWorthScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusy(false);
     }
@@ -315,12 +306,7 @@ export function NetWorthScreen({
       setBanner({ kind: "success", text: t("nw-entities-default-saved") });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusy(false);
     }
@@ -720,4 +706,4 @@ export function NetWorthScreen({
       </div>
     </section>
   );
-}
+});

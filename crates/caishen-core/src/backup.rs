@@ -261,6 +261,20 @@ mod engine_backup {
         Ok(())
     }
 
+    fn canonicalize_backup_parent(dest: &Path) -> Result<Option<PathBuf>, BookError> {
+        let Some(parent) = dest.parent() else {
+            return Ok(None);
+        };
+        let canon = if parent.as_os_str().is_empty() {
+            let cwd = std::env::current_dir().map_err(|e| BookError::Other(e.to_string()))?;
+            fs::canonicalize(cwd).map_err(|e| BookError::Other(e.to_string()))?
+        } else {
+            ensure_parent_dirs_no_symlink(parent)?;
+            fs::canonicalize(parent).map_err(|e| BookError::Other(e.to_string()))?
+        };
+        Ok(Some(canon))
+    }
+
     fn resolve_for_prefix_check(path: &Path) -> PathBuf {
         if let Ok(canon) = fs::canonicalize(path) {
             return canon;
@@ -453,10 +467,7 @@ mod engine_backup {
             if fs::symlink_metadata(dest).is_ok() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
-            if let Some(parent) = dest.parent() {
-                ensure_parent_dirs_no_symlink(parent)?;
-                let parent_canon = fs::canonicalize(parent)
-                    .map_err(|e| BookError::Other(e.to_string()))?;
+            if let Some(parent_canon) = canonicalize_backup_parent(dest)? {
                 let candidate = match dest.file_name() {
                     Some(name) => parent_canon.join(name),
                     None => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
@@ -571,8 +582,8 @@ mod engine_backup {
                 }
                 push_csv_field(&mut csv, col);
             }
-            for def in &custom_defs {
-                if !col_names.is_empty() {
+            for (idx, def) in custom_defs.iter().enumerate() {
+                if idx > 0 || !col_names.is_empty() {
                     csv.push(',');
                 }
                 if builtin_set.contains(def.name.as_str()) {
@@ -604,6 +615,21 @@ mod engine_backup {
             }
 
             Ok(csv)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::canonicalize_backup_parent;
+        use std::path::Path;
+
+        #[test]
+        fn canonicalize_backup_parent_resolves_single_component_relative_dest() {
+            let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+            let resolved = canonicalize_backup_parent(Path::new("single-component-backup"))
+                .unwrap()
+                .expect("single-component relative path has empty parent -> cwd");
+            assert_eq!(resolved, cwd);
         }
     }
 }

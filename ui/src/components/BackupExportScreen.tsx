@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -92,7 +93,7 @@ export interface BackupExportScreenProps {
   onLockedError: () => void;
 }
 
-export function BackupExportScreen({
+export const BackupExportScreen = memo(function BackupExportScreen({
   client,
   exportable,
   mode = "embedded",
@@ -614,4 +615,4 @@ export function BackupExportScreen({
       </form>
     </section>
   );
-}
+});

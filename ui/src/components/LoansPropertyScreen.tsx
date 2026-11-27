@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
@@ -7,7 +7,6 @@ import {
 import type { StaticMessageId } from "@/i18n/keys";
 import {
   createIdempotencyKey,
-  normalizeIpcError,
   type CaiShenClient,
 } from "@/ipc/client";
 import type {
@@ -29,9 +28,11 @@ import { TabBar } from "./TabBar";
 import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
+  ownerAccentColor,
   parseOptionalMoneyMinor,
   parsePercentToBps,
 } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 
 const CADENCES = STANDARD_CADENCES;
 
@@ -141,7 +142,7 @@ function buildPropValueDrafts(
   return next;
 }
 
-export function LoansPropertyScreen({
+export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   client,
   loansView,
   propertiesView,
@@ -162,6 +163,11 @@ export function LoansPropertyScreen({
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   // Loan balance + detail drafts
   const [loanBalanceDrafts, setLoanBalanceDrafts] = useState<Record<number, string>>(() =>
@@ -307,12 +313,7 @@ export function LoansPropertyScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyLoanId(null);
     }
@@ -360,12 +361,7 @@ export function LoansPropertyScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyLoanId(null);
     }
@@ -407,12 +403,7 @@ export function LoansPropertyScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyPropId(null);
     }
@@ -525,12 +516,7 @@ export function LoansPropertyScreen({
       resetPropertyForm();
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setPropFormBusy(false);
     }
@@ -571,9 +557,7 @@ export function LoansPropertyScreen({
               loansView.rows.map((item) => {
                 const acct = item.account;
                 const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
-                const accentColor = acct.is_joint
-                  ? "var(--color-joint-accent)"
-                  : acct.primary_owner_color || "var(--accent)";
+                const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
                 const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
                 const draft = loanDetailDrafts[acct.id];
                 const isBusy = busyLoanId === acct.id;
@@ -1041,7 +1025,7 @@ export function LoansPropertyScreen({
                       />
                     </label>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-kind")}</span>
                         <select
@@ -1073,7 +1057,7 @@ export function LoansPropertyScreen({
                       </label>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-linked-loan")}</span>
                         <select
@@ -1119,7 +1103,7 @@ export function LoansPropertyScreen({
                       </label>
                     )}
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-acquired-on")}</span>
                         <input
@@ -1144,7 +1128,7 @@ export function LoansPropertyScreen({
                       </label>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-hoa-amount")}</span>
                         <input
@@ -1171,7 +1155,7 @@ export function LoansPropertyScreen({
                       </label>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-tax-amount")}</span>
                         <input
@@ -1208,7 +1192,7 @@ export function LoansPropertyScreen({
                       />
                     </label>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-locality")}</span>
                         <input
@@ -1229,7 +1213,7 @@ export function LoansPropertyScreen({
                       </label>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <div className="form-grid-2">
                       <label className="field">
                         <span className="field-label">{t("lp-prop-postal")}</span>
                         <input
@@ -1382,4 +1366,4 @@ export function LoansPropertyScreen({
       )}
     </section>
   );
-}
+});

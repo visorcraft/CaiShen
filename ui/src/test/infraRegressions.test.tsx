@@ -18,14 +18,24 @@ import {
   getLocaleDisplayName,
   normalizeLanguagePreference,
   translateMessage,
+  useI18n,
 } from "@/i18n/I18nProvider";
 import {
+  KNOWN_FIELD_LABEL_KEYS,
+  KNOWN_SEARCH_TABLE_KEYS,
+  localizeFieldName,
+  localizeSearchTableName,
+} from "@/i18n/fieldLabels";
+import {
+  computeUtilizationDecimalString,
   decimalRateToRationalStrings,
   formatCivilDate,
+  formatInteger,
   formatMoneyExact,
   formatRationalRate,
   formatUtilization,
   minorUnitsToDecimalString,
+  parseStrictBigInt,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import {
@@ -416,8 +426,8 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
 
     const searchInput = screen.getByRole("textbox", { name: /Search book/i });
     const checkRoute = async (label: string, expectedHeading: RegExp) => {
-      await user.clear(searchInput);
-      await user.type(searchInput, "find");
+      fireEvent.change(searchInput, { target: { value: "" } });
+      fireEvent.change(searchInput, { target: { value: `find-${label}` } });
       const hitBtn = await screen.findByRole("option", { name: new RegExp(label, "i") });
       await user.click(hitBtn);
       expect(await screen.findByRole("heading", { name: expectedHeading })).toBeInTheDocument();
@@ -576,5 +586,64 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     await expect(
       backend.client.parseMoneyInput("92233720368547758.08", "USD"),
     ).rejects.toMatchObject({ code: "money_overflow" });
+  });
+
+  it("Wave 3 (I-11 & I-14): rejects blank/hex BigInt strings & non-finite integers, normalizes error codes, syncs I18nProvider initialLocale, and localizes all search tables & field labels", () => {
+    // Strict base-10 BigInt parsing rejects whitespace-only & non-decimal radixes.
+    expect(parseStrictBigInt("   ")).toBeNull();
+    expect(parseStrictBigInt("0x10")).toBeNull();
+    expect(parseStrictBigInt("0b101")).toBeNull();
+    expect(parseStrictBigInt("0o77")).toBeNull();
+    expect(parseStrictBigInt(" -42 ")).toBe(-42n);
+
+    expect(formatInteger("en", "   ")).toBe("");
+    expect(formatInteger("en", Number.NaN)).toBe("");
+    expect(formatInteger("en", Number.POSITIVE_INFINITY)).toBe("");
+    expect(formatInteger("en", "0x10")).toBe("0x10");
+    expect(formatInteger("en", "1234567")).toBe("1,234,567");
+
+    expect(() => minorUnitsToDecimalString("   ", 2)).toThrow(SyntaxError);
+    expect(formatMoneyExact("   ", "USD", 2, "en", "-")).toBe("-");
+    expect(formatMoneyExact("0x10", "USD", 2, "en", "-")).toBe("-");
+    expect(computeUtilizationDecimalString("   ", "100")).toBeNull();
+    expect(computeUtilizationDecimalString("0x10", "100")).toBeNull();
+    expect(formatRationalRate("   ", "4")).toBe("   /4");
+    expect(formatRationalRate("0x10", "4")).toBe("0x10/4");
+
+    // errorCodeToMessageId strips optional error- prefix and handles whitespace/case.
+    expect(errorCodeToMessageId("  LOCKED  ")).toBe("error-locked");
+    expect(errorCodeToMessageId("error_locked")).toBe("error-locked");
+    expect(errorCodeToMessageId("error-book-busy")).toBe("error-book-busy");
+    expect(errorCodeToMessageId("   ")).toBeNull();
+
+    // Dynamic initialLocale prop update works on standalone I18nProvider.
+    function LocaleProbe() {
+      const { locale, t } = useI18n();
+      return <div data-testid="locale-probe">{`${locale}:${t("nav-register")}`}</div>;
+    }
+    const { rerender } = render(
+      <I18nProvider initialLocale="en">
+        <LocaleProbe />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("locale-probe")).toHaveTextContent("en:Register");
+    rerender(
+      <I18nProvider initialLocale="th">
+        <LocaleProbe />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("locale-probe")).toHaveTextContent("th:ทะเบียนบัญชี");
+
+    // All known search tables & field labels localize into both English and Thai.
+    const tEn = (id: Parameters<typeof translateMessage>[1]) => translateMessage("en", id);
+    const tTh = (id: Parameters<typeof translateMessage>[1]) => translateMessage("th", id);
+    expect(KNOWN_SEARCH_TABLE_KEYS).toHaveLength(11);
+    for (const table of KNOWN_SEARCH_TABLE_KEYS) {
+      expect(localizeSearchTableName(table, tEn)).not.toBe(table.replace(/_/g, " "));
+      expect(localizeSearchTableName(table, tTh)).not.toBe(table.replace(/_/g, " "));
+    }
+    for (const field of KNOWN_FIELD_LABEL_KEYS) {
+      expect(localizeFieldName(field, tTh, "register").length).toBeGreaterThan(0);
+    }
   });
 });

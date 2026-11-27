@@ -297,6 +297,14 @@ export function isThemeId(value: string): value is ThemeId {
   return (THEME_IDS as readonly string[]).includes(value);
 }
 
+const THEME_BY_ID: ReadonlyMap<ThemeId, ThemeDefinition> = new Map(
+  GREXA_THEMES.map((theme) => [theme.id, theme]),
+);
+
+export function getThemeById(value: string | undefined | null): ThemeDefinition {
+  return THEME_BY_ID.get(normalizeThemeId(value)) ?? GREXA_THEMES[0]!;
+}
+
 export function normalizeThemeId(value: string | undefined | null): ThemeId {
   if (value && isThemeId(value)) {
     return value;

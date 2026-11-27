@@ -329,6 +329,75 @@ pub(crate) fn load_owner_entries(
     Ok(map)
 }
 
+/// Loads the primary owner (`person_id` with minimal `(position, person_id)`) for each parent row
+/// in `table` in a single O(N) pass without allocating per-parent `Vec`s.
+pub(crate) fn load_primary_owners(
+    tx: &Transaction<'_>,
+    table: &str,
+    fk_col: &str,
+) -> Result<HashMap<i64, i64>, BookError> {
+    let rows = match tx.all_rows(table) {
+        Ok(rows) => rows,
+        Err(_) => return Ok(HashMap::new()),
+    };
+    let mut best: HashMap<i64, (i64, i64)> = HashMap::new();
+    for row in rows {
+        let (Some(parent_id), Some(person_id)) = (row_i64(&row, fk_col), row_i64(&row, "person_id"))
+        else {
+            continue;
+        };
+        let key = (row_i64(&row, "position").unwrap_or(0), person_id);
+        match best.get_mut(&parent_id) {
+            Some(prev) if key < *prev => *prev = key,
+            Some(_) => {}
+            None => {
+                best.insert(parent_id, key);
+            }
+        }
+    }
+    Ok(best.into_iter().map(|(id, (_, pid))| (id, pid)).collect())
+}
+
+/// Loads the latest `(miles, as_of)` odometer reading on or before `as_of` for each vehicle.
+/// Returns an empty map if `vehicle_odometer` does not exist yet.
+pub(crate) fn load_latest_vehicle_odometers(
+    tx: &Transaction<'_>,
+    as_of: Date,
+) -> Result<HashMap<i64, (i64, Date)>, BookError> {
+    let rows = match tx.all_rows("vehicle_odometer") {
+        Ok(rows) => rows,
+        Err(_) => return Ok(HashMap::new()),
+    };
+    let mut latest: HashMap<i64, (Date, i64, i64, i64)> = HashMap::new();
+    for row in rows {
+        let (Some(id), Some(veh_id), Some(miles)) = (
+            row_i64(&row, "id"),
+            row_i64(&row, "vehicle_id"),
+            row_i64(&row, "miles"),
+        ) else {
+            continue;
+        };
+        let Some(obs_date) = row_parse_date(&row, "as_of")? else {
+            continue;
+        };
+        if obs_date > as_of {
+            continue;
+        }
+        let rec = row_i64(&row, "recorded_at").unwrap_or(0);
+        let replace = match latest.get(&veh_id) {
+            None => true,
+            Some(&(d, r, oid, _)) => (obs_date, rec, id) > (d, r, oid),
+        };
+        if replace {
+            latest.insert(veh_id, (obs_date, rec, id, miles));
+        }
+    }
+    Ok(latest
+        .into_iter()
+        .map(|(vid, (d, _, _, m))| (vid, (m, d)))
+        .collect())
+}
+
 /// Builds `(owner_ids, owners, is_joint)` display summaries from sorted [`OwnerEntry`] slices.
 pub(crate) fn build_owner_summaries(
     entries: &[OwnerEntry],
@@ -359,14 +428,6 @@ pub(crate) fn now_unix_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs().min(i64::MAX as u64) as i64)
-        .unwrap_or(0)
-}
-
-/// Returns current Unix timestamp in milliseconds, clamped to `i64::MAX`.
-pub(crate) fn now_unix_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
 }
 

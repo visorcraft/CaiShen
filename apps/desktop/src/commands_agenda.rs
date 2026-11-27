@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use caishen_core::{AgendaItem, AgendaSettings, AgendaView, UpdateAgendaSettings};
-use caishen_remote::gateway::{self, format_agenda_notification_text};
+use caishen_remote::gateway::{self, AgendaNotificationSync};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::State;
@@ -337,76 +337,28 @@ impl DesktopService {
         started_gen: u64,
         labels: Option<&HashMap<String, String>>,
     ) -> NotificationSyncDto {
-        let evaluated_count = view.items.len();
-        if !view.settings.notifications_enabled {
-            return NotificationSyncDto {
-                notifications_enabled: false,
-                evaluated_count,
-                dispatched_count: 0,
-                dispatched_keys: Vec::new(),
-            };
-        }
-
-        let mut dispatched_keys = Vec::new();
-        for item in &view.items {
-            let still_same_session = self
-                .state()
-                .read()
-                .expect("desktop state lock poisoned")
-                .session_gen
-                == started_gen;
-            if !still_same_session {
-                break;
-            }
-            let claimed_epoch = {
-                let mut keys = self
-                    .dispatched_agenda_keys()
-                    .lock()
-                    .expect("desktop agenda keys lock poisoned");
-                if !keys.1.insert(item.item_key.clone()) {
-                    continue;
-                }
-                keys.0
-            };
-            let (title, body) = format_agenda_notification_text(item, labels);
-            // Best-effort OS delivery with ZERO locks held so D-Bus never stalls reads/writes/lock.
-            match self.notifier().send(&item.item_key, &title, &body) {
-                Ok(()) => {
-                    let still_same_session = self
-                        .state()
-                        .read()
-                        .expect("desktop state lock poisoned")
-                        .session_gen
-                        == started_gen;
-                    if still_same_session {
-                        dispatched_keys.push(item.item_key.clone());
-                    } else {
-                        let mut keys = self
-                            .dispatched_agenda_keys()
-                            .lock()
-                            .expect("desktop agenda keys lock poisoned");
-                        if keys.0 == claimed_epoch {
-                            keys.1.remove(&item.item_key);
-                        }
-                        break;
-                    }
-                }
-                Err(_) => {
-                    let mut keys = self
-                        .dispatched_agenda_keys()
-                        .lock()
-                        .expect("desktop agenda keys lock poisoned");
-                    if keys.0 == claimed_epoch {
-                        keys.1.remove(&item.item_key);
-                    }
-                }
-            }
-        }
-
-        NotificationSyncDto {
-            notifications_enabled: true,
+        let AgendaNotificationSync {
+            notifications_enabled,
             evaluated_count,
-            dispatched_count: dispatched_keys.len(),
+            dispatched_count,
+            dispatched_keys,
+        } = gateway::dispatch_agenda_notifications(
+            view,
+            self.dispatched_agenda_keys(),
+            labels,
+            || {
+                self.state()
+                    .read()
+                    .expect("desktop state lock poisoned")
+                    .session_gen
+                    == started_gen
+            },
+            |key, title, body| self.notifier().send(key, title, body),
+        );
+        NotificationSyncDto {
+            notifications_enabled,
+            evaluated_count,
+            dispatched_count,
             dispatched_keys,
         }
     }

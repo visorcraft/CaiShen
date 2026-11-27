@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   CreditScoreDto,
   IdentityDocumentDto,
   PersonDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_DOC_TYPES: readonly {
@@ -39,7 +41,7 @@ export interface IdentityScoresScreenProps {
   onLockedError: () => void;
 }
 
-export function IdentityScoresScreen({
+export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   client,
   documents,
   creditScores,
@@ -99,14 +101,11 @@ export function IdentityScoresScreen({
     }
   }, [activePeople, docPersonId, scorePersonId]);
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const localizeDocType = (raw: string): string => {
     const found = SEEDED_DOC_TYPES.find((d) => d.code === raw);
@@ -350,7 +349,7 @@ export function IdentityScoresScreen({
               <strong>
                 {editingDocId !== null ? t("id-doc-edit-title") : t("id-doc-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="id-doc-person">{t("id-doc-person")}</label>
                   <select
@@ -498,7 +497,7 @@ export function IdentityScoresScreen({
             </form>
 
             {visibleDocs.length === 0 ? (
-              <div className="empty-state">{t("id-docs-empty")}</div>
+              <EmptyState message={t("id-docs-empty")} />
             ) : (
               visibleDocs.map((doc) => {
                 const accent = ownerColor(doc.person_id);
@@ -617,7 +616,7 @@ export function IdentityScoresScreen({
               <strong>
                 {editingScoreId !== null ? t("id-score-edit-title") : t("id-score-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="id-sc-person">{t("id-doc-person")}</label>
                   <select
@@ -769,4 +768,4 @@ export function IdentityScoresScreen({
       </div>
     </section>
   );
-}
+});

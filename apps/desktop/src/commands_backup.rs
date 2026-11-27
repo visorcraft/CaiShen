@@ -1,17 +1,12 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use caishen_core::{about_info, AboutInfo};
+use caishen_remote::settings::{write_file_atomic_0600, AtomicWriteError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::State;
 
 use crate::commands::{desktop_commands, map_book_error, DesktopService, IpcError};
-
-static EXPORT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AboutInfoDto {
@@ -85,64 +80,9 @@ fn book_display_name(book_path: Option<&PathBuf>) -> String {
 /// refusing directory or symlink targets so financial records and opt-in secret exports
 /// are never left world-readable or redirected through a symlink.
 fn write_csv_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() || meta.is_dir() {
-            return Err(IpcError::new("invalid_constraint"));
-        }
-    }
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => {
-            fs::create_dir_all(p).map_err(|_| IpcError::new("internal"))?;
-            p
-        }
-        _ => Path::new("."),
-    };
-
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = EXPORT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(
-        ".caishen-export.{}.{}.{}.tmp",
-        std::process::id(),
-        stamp,
-        seq
-    ));
-
-    let write_res = (|| -> Result<(), IpcError> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts
-            .open(&tmp_path)
-            .map_err(|_| IpcError::new("internal"))?;
-        file.write_all(bytes)
-            .map_err(|_| IpcError::new("internal"))?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).is_err() {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(IpcError::new("internal"));
-        }
-    }
-
-    fs::rename(&tmp_path, path).map_err(|_| {
-        let _ = fs::remove_file(&tmp_path);
-        IpcError::new("internal")
+    write_file_atomic_0600(path, bytes, false).map_err(|err| match err {
+        AtomicWriteError::InvalidTarget(_) => IpcError::new("invalid_constraint"),
+        AtomicWriteError::Io(_) => IpcError::new("internal"),
     })
 }
 
@@ -244,6 +184,7 @@ desktop_commands! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn csv_atomic_export_sets_0600_and_refuses_symlinks_and_dirs() {

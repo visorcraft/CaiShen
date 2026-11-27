@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
@@ -22,7 +22,7 @@ export interface AboutModalProps {
   onClose: () => void;
 }
 
-export function AboutModal({ open, client, onClose }: AboutModalProps) {
+export const AboutModal = memo(function AboutModal({ open, client, onClose }: AboutModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [info, setInfo] = useState<AboutInfoDto>(FALLBACK_ABOUT);
@@ -125,4 +125,4 @@ export function AboutModal({ open, client, onClose }: AboutModalProps) {
       </div>
     </div>
   );
-}
+});

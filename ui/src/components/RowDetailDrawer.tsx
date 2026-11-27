@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, SecretFieldReq } from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 export interface RowDetailDrawerProps {
@@ -19,7 +20,7 @@ export interface RowDetailDrawerProps {
   onLockedError: () => void;
 }
 
-export function RowDetailDrawer({
+export const RowDetailDrawer = memo(function RowDetailDrawer({
   client,
   row,
   lockEpoch,
@@ -28,10 +29,15 @@ export function RowDetailDrawer({
   onClose,
   onLockedError,
 }: RowDetailDrawerProps) {
-  const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { t, formatMoney, formatDate } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const { openExternalUrl } = useScreenActions({
+    client,
+    onLockedError,
+    onErrorText: setErrorText,
+  });
 
   const secretActions = useSecretActions({
     client,
@@ -65,14 +71,7 @@ export function RowDetailDrawer({
     void secretActions.copySecret(req);
   };
 
-  const handleOpenLogin = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      setErrorText(formatError(ipcErr.code));
-    }
-  };
+  const handleOpenLogin = (url: string) => openExternalUrl(url);
 
   const loginPasswordReq: SecretFieldReq | null =
     row.login_id !== null && row.login_id !== undefined
@@ -240,4 +239,4 @@ export function RowDetailDrawer({
       </aside>
     </div>
   );
-}
+});

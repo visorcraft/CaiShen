@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
@@ -6,7 +6,7 @@ import {
   minorUnitsToEditableString,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   AutopayKind,
@@ -17,6 +17,7 @@ import type {
   PersonDto,
   SignupBonusStatus,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -30,6 +31,7 @@ import {
   parseOptionalMoneyMinor,
   parsePercentToBps as parseSharedPercentToBps,
 } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 const CADENCES = STANDARD_CADENCES;
@@ -275,7 +277,7 @@ function buildCashDrafts(
   return next;
 }
 
-export function CardsCashExtrasScreen({
+export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   client,
   cardsView,
   cashView,
@@ -350,14 +352,11 @@ export function CardsCashExtrasScreen({
     setCashDrafts((prev) => buildCashDrafts(cashView.rows, prev));
   }, [cashView.rows]);
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const parseOptMoney = (raw: string, scale: number): string | null =>
     parseOptionalMoneyMinor(raw, scale, locale);
@@ -699,7 +698,7 @@ export function CardsCashExtrasScreen({
         <>
           <div className="nw-scroll" data-testid="cards-list">
             {cardsView.rows.length === 0 ? (
-              <div className="empty-state">{t("cc-cards-empty")}</div>
+              <EmptyState message={t("cc-cards-empty")} />
             ) : (
               cardsView.rows.map((row) => {
                 const acc = row.account;
@@ -1558,7 +1557,7 @@ export function CardsCashExtrasScreen({
         <>
           <div className="nw-scroll" data-testid="cash-list">
             {cashView.rows.length === 0 ? (
-              <div className="empty-state">{t("cc-cash-empty")}</div>
+              <EmptyState message={t("cc-cash-empty")} />
             ) : (
               cashView.rows.map((row) => {
                 const acc = row.account;
@@ -1863,4 +1862,4 @@ export function CardsCashExtrasScreen({
       )}
     </section>
   );
-}
+});

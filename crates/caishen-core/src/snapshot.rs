@@ -425,27 +425,32 @@ mod engine_snapshot {
         }
     }
 
+    #[derive(Debug, Clone)]
+    struct IndexedQuote {
+        quote: QuoteRecord,
+        ratio: Option<(i128, i128)>,
+    }
+
     /// Pre-indexed latest quote per `base_code` for a fixed `(reporting_currency, target_date)`,
-    /// enabling O(1) zero-allocation lookups instead of O(Q) linear scans per account/card.
+    /// with pre-reduced minor-unit ratios enabling O(1) zero-allocation lookups without repeating
+    /// `gcd` / power-of-10 reduction per account.
     #[derive(Debug, Clone, Default)]
     pub(crate) struct QuoteIndex {
-        by_base: HashMap<String, QuoteRecord>,
+        by_base: HashMap<String, IndexedQuote>,
     }
 
     impl QuoteIndex {
         pub fn load_for_reporting(
             tx: &Transaction<'_>,
             reporting_currency: &str,
+            scales: &HashMap<String, u32>,
             target_date: Date,
         ) -> Result<Self, BookError> {
             let rows = tx.all_rows("quote").map_err(map_kit_err)?;
-            let mut by_base: HashMap<String, QuoteRecord> = HashMap::new();
+            let quote_scale = scales.get(reporting_currency).copied();
+            let mut by_base: HashMap<String, IndexedQuote> = HashMap::new();
             for row in rows {
-                let quote_currency = row
-                    .values
-                    .get("quote_currency")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| BookError::Other("quote.quote_currency missing".to_string()))?;
+                let quote_currency = row_req_str(&row, "quote", "quote_currency")?;
                 if quote_currency != reporting_currency {
                     continue;
                 }
@@ -454,40 +459,33 @@ mod engine_snapshot {
                 if as_of > target_date {
                     continue;
                 }
-                let id = row
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("quote.id missing".to_string()))?;
-                let base_code = row
-                    .values
-                    .get("base_code")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| BookError::Other("quote.base_code missing".to_string()))?;
+                let id = row_req_i64(&row, "quote", "id")?;
+                let base_code = row_req_str(&row, "quote", "base_code")?;
                 let replace = match by_base.get(base_code) {
                     None => true,
-                    Some(prev) => (as_of, id) > (prev.as_of, prev.id),
+                    Some(prev) => (as_of, id) > (prev.quote.as_of, prev.quote.id),
                 };
                 if replace {
-                    let numerator = row
-                        .values
-                        .get("numerator")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("quote.numerator missing".to_string()))?;
-                    let denominator = row
-                        .values
-                        .get("denominator")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("quote.denominator missing".to_string()))?;
+                    let numerator = row_req_i64(&row, "quote", "numerator")?;
+                    let denominator = row_req_i64(&row, "quote", "denominator")?;
+                    let ratio = match (scales.get(base_code).copied(), quote_scale) {
+                        (Some(bs), Some(qs)) => {
+                            minor_ratio(numerator as i128, denominator as i128, bs, qs).ok()
+                        }
+                        _ => None,
+                    };
                     by_base.insert(
                         base_code.to_string(),
-                        QuoteRecord {
-                            id,
-                            base_code: base_code.to_string(),
-                            quote_currency: quote_currency.to_string(),
-                            numerator,
-                            denominator,
-                            as_of,
+                        IndexedQuote {
+                            quote: QuoteRecord {
+                                id,
+                                base_code: base_code.to_string(),
+                                quote_currency: quote_currency.to_string(),
+                                numerator,
+                                denominator,
+                                as_of,
+                            },
+                            ratio,
                         },
                     );
                 }
@@ -495,7 +493,7 @@ mod engine_snapshot {
             Ok(Self { by_base })
         }
 
-        pub fn get(&self, base_code: &str) -> Option<&QuoteRecord> {
+        fn get_indexed(&self, base_code: &str) -> Option<&IndexedQuote> {
             self.by_base.get(base_code)
         }
     }
@@ -510,23 +508,28 @@ mod engine_snapshot {
         if currency == reporting_currency {
             return Ok(Some((native_minor, None)));
         }
-        let Some(quote) = quotes.get(currency) else {
+        let Some(indexed) = quotes.get_indexed(currency) else {
             return Ok(None);
         };
-        let base_scale = *scales
-            .get(currency)
-            .ok_or_else(|| BookError::Other(format!("unknown currency scale: {currency}")))?;
-        let quote_scale = *scales.get(reporting_currency).ok_or_else(|| {
-            BookError::Other(format!("unknown currency scale: {reporting_currency}"))
-        })?;
-        let (num, den) = minor_ratio(
-            quote.numerator as i128,
-            quote.denominator as i128,
-            base_scale,
-            quote_scale,
-        )?;
+        let (num, den) = match indexed.ratio {
+            Some(pair) => pair,
+            None => {
+                let base_scale = *scales.get(currency).ok_or_else(|| {
+                    BookError::Other(format!("unknown currency scale: {currency}"))
+                })?;
+                let quote_scale = *scales.get(reporting_currency).ok_or_else(|| {
+                    BookError::Other(format!("unknown currency scale: {reporting_currency}"))
+                })?;
+                minor_ratio(
+                    indexed.quote.numerator as i128,
+                    indexed.quote.denominator as i128,
+                    base_scale,
+                    quote_scale,
+                )?
+            }
+        };
         let converted = convert_minor(native_minor, num, den)?;
-        Ok(Some((converted, Some(quote))))
+        Ok(Some((converted, Some(&indexed.quote))))
     }
 
     pub(crate) fn select_snapshot_by_as_of(
@@ -773,7 +776,7 @@ mod engine_snapshot {
             Some(_) => None,
             None => Some(ObservationCache::from_observations(load_observations(tx)?)),
         };
-        let quotes = QuoteIndex::load_for_reporting(tx, &reporting_currency, as_of)?;
+        let quotes = QuoteIndex::load_for_reporting(tx, &reporting_currency, scales, as_of)?;
         let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
 
@@ -1523,7 +1526,7 @@ mod engine_snapshot {
         scales: &HashMap<String, u32>,
         observations: &ObservationCache,
     ) -> Result<LiveNetWorth, BookError> {
-        let quotes = QuoteIndex::load_for_reporting(tx, reporting_currency, as_of)?;
+        let quotes = QuoteIndex::load_for_reporting(tx, reporting_currency, scales, as_of)?;
         let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
         let acc_owners = load_owner_entries(tx, "account_owner", "account_id")?;
 

@@ -237,8 +237,9 @@ mod engine_contributions {
     use crate::accounts::is_retirement_or_education_kind;
     use crate::book::map_kit_err;
     use crate::row_util::{
-        checked_i64, clean_opt, load_people_names, next_version, row_bool as get_bool,
-        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
+        checked_i64, clean_opt, load_people_names, load_primary_owners, next_version,
+        row_bool as get_bool, row_i64 as get_i64, row_opt_date as get_date,
+        row_opt_str as get_str, row_str,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -349,46 +350,54 @@ mod engine_contributions {
         remaining.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
 
+    struct SubtypeIndex {
+        by_id: HashMap<i64, SubtypeInfo>,
+        id_by_kind_code: HashMap<String, HashMap<String, i64>>,
+    }
+
+    impl SubtypeIndex {
+        fn load(tx: &Transaction<'_>) -> Result<Self, BookError> {
+            let mut by_id = HashMap::new();
+            let mut id_by_kind_code: HashMap<String, HashMap<String, i64>> = HashMap::new();
+            for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+                if let (Some(id), Some(account_kind), Some(code), Some(label)) = (
+                    get_i64(&row, "id"),
+                    get_str(&row, "account_kind"),
+                    get_str(&row, "code"),
+                    get_str(&row, "label"),
+                ) {
+                    id_by_kind_code
+                        .entry(account_kind.clone())
+                        .or_default()
+                        .insert(code.clone(), id);
+                    by_id.insert(
+                        id,
+                        SubtypeInfo {
+                            account_kind,
+                            code,
+                            label,
+                        },
+                    );
+                }
+            }
+            Ok(Self {
+                by_id,
+                id_by_kind_code,
+            })
+        }
+
+        #[inline]
+        fn id_for(&self, kind: &str, code: &str) -> Option<i64> {
+            self.id_by_kind_code
+                .get(kind)
+                .and_then(|by_code| by_code.get(code).copied())
+        }
+    }
+
     fn load_contrib_context(tx: &Transaction<'_>) -> Result<ContribContext, BookError> {
         let people = load_people_names(tx)?;
-
-        let mut subtypes_by_id = HashMap::new();
-        let mut subtype_id_by_pair: HashMap<(String, String), i64> = HashMap::new();
-        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
-            if let (Some(id), Some(account_kind), Some(code), Some(label)) = (
-                get_i64(&row, "id"),
-                get_str(&row, "account_kind"),
-                get_str(&row, "code"),
-                get_str(&row, "label"),
-            ) {
-                subtype_id_by_pair.insert((account_kind.clone(), code.clone()), id);
-                subtypes_by_id.insert(
-                    id,
-                    SubtypeInfo {
-                        account_kind,
-                        code,
-                        label,
-                    },
-                );
-            }
-        }
-
-        let mut owner_pairs: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
-        for row in tx.all_rows("account_owner").map_err(map_kit_err)? {
-            if let (Some(acc_id), Some(pid)) =
-                (get_i64(&row, "account_id"), get_i64(&row, "person_id"))
-            {
-                let pos = get_i64(&row, "position").unwrap_or(0);
-                owner_pairs.entry(acc_id).or_default().push((pos, pid));
-            }
-        }
-        let mut primary_owner_by_acc = HashMap::new();
-        for (acc_id, mut list) in owner_pairs {
-            list.sort_unstable();
-            if let Some((_, pid)) = list.first() {
-                primary_owner_by_acc.insert(acc_id, *pid);
-            }
-        }
+        let subtypes = SubtypeIndex::load(tx)?;
+        let primary_owner_by_acc = load_primary_owners(tx, "account_owner", "account_id")?;
 
         let mut accounts = HashMap::new();
         for row in tx.all_rows("account").map_err(map_kit_err)? {
@@ -399,12 +408,9 @@ mod engine_contributions {
             if !is_retirement_or_education_kind(&kind) {
                 continue;
             }
-            let subtype_code = get_str(&row, "subtype");
-            let subtype_id = subtype_code
-                .as_ref()
-                .and_then(|code| subtype_id_by_pair.get(&(kind.clone(), code.clone())).copied());
+            let subtype_id = row_str(&row, "subtype").and_then(|code| subtypes.id_for(&kind, code));
             let subtype_label = subtype_id
-                .and_then(|sid| subtypes_by_id.get(&sid))
+                .and_then(|sid| subtypes.by_id.get(&sid))
                 .map(|s| s.label.clone());
             accounts.insert(
                 id,
@@ -418,6 +424,7 @@ mod engine_contributions {
                 },
             );
         }
+        let subtypes_by_id = subtypes.by_id;
 
         let mut limits_by_key = HashMap::new();
         if let Ok(rows) = tx.all_rows("contribution_limit") {
@@ -528,13 +535,14 @@ mod engine_contributions {
         Ok(())
     }
 
-    /// Idempotently seeds starter US retirement/HSA limits for one non-entity person and `tax_year`.
-    /// Never overwrites existing limits and NEVER seeds education caps.
-    pub(crate) fn seed_starter_limits_for_person_in_txn(
+    fn seed_starter_limits_for_people_in_txn(
         tx: &mut Transaction<'_>,
-        person_id: i64,
+        person_ids: &[i64],
         tax_year: i32,
     ) -> Result<usize, BookError> {
+        if person_ids.is_empty() {
+            return Ok(0);
+        }
         let Ok(subtypes) = tx.all_rows("account_subtype") else {
             return Ok(0);
         };
@@ -553,39 +561,55 @@ mod engine_contributions {
             }
         }
 
-        let mut inserted_count = 0usize;
+        let mut seed_targets: Vec<(i64, i64)> = Vec::new();
         for row in subtypes {
             let (Some(subtype_id), Some(account_kind), Some(code)) = (
                 get_i64(&row, "id"),
-                get_str(&row, "account_kind"),
-                get_str(&row, "code"),
+                row_str(&row, "account_kind"),
+                row_str(&row, "code"),
             ) else {
                 continue;
             };
-            let Some(limit_amount) =
-                starter_us_retirement_limit_minor(&account_kind, &code, tax_year)
-            else {
-                continue;
-            };
-            if existing_keys.contains(&(person_id, subtype_id, tax_year)) {
-                continue;
+            if let Some(limit_amount) =
+                starter_us_retirement_limit_minor(account_kind, code, tax_year)
+            {
+                seed_targets.push((subtype_id, limit_amount));
             }
-            let mut rec = Map::new();
-            rec.insert("person_id".to_string(), Value::from(person_id));
-            rec.insert("subtype_id".to_string(), Value::from(subtype_id));
-            rec.insert("tax_year".to_string(), Value::from(tax_year));
-            rec.insert("limit_amount".to_string(), Value::from(limit_amount));
-            rec.insert("note".to_string(), Value::from(STARTER_LIMIT_NOTE));
-            rec.insert("seeded".to_string(), Value::from(true));
-            rec.insert("version".to_string(), Value::from(1));
-            tx.insert("contribution_limit", rec).map_err(map_kit_err)?;
-            inserted_count += 1;
+        }
+
+        let mut inserted_count = 0usize;
+        for &person_id in person_ids {
+            for &(subtype_id, limit_amount) in &seed_targets {
+                if !existing_keys.insert((person_id, subtype_id, tax_year)) {
+                    continue;
+                }
+                let mut rec = Map::new();
+                rec.insert("person_id".to_string(), Value::from(person_id));
+                rec.insert("subtype_id".to_string(), Value::from(subtype_id));
+                rec.insert("tax_year".to_string(), Value::from(tax_year));
+                rec.insert("limit_amount".to_string(), Value::from(limit_amount));
+                rec.insert("note".to_string(), Value::from(STARTER_LIMIT_NOTE));
+                rec.insert("seeded".to_string(), Value::from(true));
+                rec.insert("version".to_string(), Value::from(1));
+                tx.insert("contribution_limit", rec).map_err(map_kit_err)?;
+                inserted_count += 1;
+            }
         }
 
         if inserted_count > 0 {
             ensure_notice_row_in_txn(tx, tax_year)?;
         }
         Ok(inserted_count)
+    }
+
+    /// Idempotently seeds starter US retirement/HSA limits for one non-entity person and `tax_year`.
+    /// Never overwrites existing limits and NEVER seeds education caps.
+    pub(crate) fn seed_starter_limits_for_person_in_txn(
+        tx: &mut Transaction<'_>,
+        person_id: i64,
+        tax_year: i32,
+    ) -> Result<usize, BookError> {
+        seed_starter_limits_for_people_in_txn(tx, &[person_id], tax_year)
     }
 
     /// Computes live per-account YTD employee contributions and shared owner remaining room for
@@ -596,16 +620,7 @@ mod engine_contributions {
         tax_year: i32,
         known_accounts: impl IntoIterator<Item = KnownAccountForContrib<'a>>,
     ) -> Result<HashMap<i64, AccountContributionStats>, BookError> {
-        let mut subtype_id_by_pair: HashMap<(String, String), i64> = HashMap::new();
-        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
-            if let (Some(id), Some(account_kind), Some(code)) = (
-                get_i64(&row, "id"),
-                get_str(&row, "account_kind"),
-                get_str(&row, "code"),
-            ) {
-                subtype_id_by_pair.insert((account_kind, code), id);
-            }
-        }
+        let subtypes = SubtypeIndex::load(tx)?;
 
         let mut acc_owner_subtype: HashMap<i64, (Option<i64>, Option<i64>)> = HashMap::new();
         for acc in known_accounts {
@@ -614,7 +629,7 @@ mod engine_contributions {
             }
             let subtype_id = acc
                 .subtype_code
-                .and_then(|code| subtype_id_by_pair.get(&(acc.kind.to_string(), code.to_string())).copied());
+                .and_then(|code| subtypes.id_for(acc.kind, code));
             acc_owner_subtype.insert(acc.id, (acc.primary_owner_id, subtype_id));
         }
 
@@ -641,7 +656,7 @@ mod engine_contributions {
                 if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
                     continue;
                 }
-                if row.values.get("source").and_then(Value::as_str) != Some("employee") {
+                if row_str(&row, "source") != Some("employee") {
                     continue;
                 }
                 let (Some(account_id), Some(amount)) =
@@ -701,19 +716,7 @@ mod engine_contributions {
         people: &HashMap<i64, String>,
         known_accounts: impl IntoIterator<Item = KnownAccountForContrib<'a>>,
     ) -> Result<Vec<AgendaContributionRoom>, BookError> {
-        let mut subtypes_by_id: HashMap<i64, String> = HashMap::new();
-        let mut subtype_id_by_pair: HashMap<(String, String), i64> = HashMap::new();
-        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
-            if let (Some(id), Some(account_kind), Some(code), Some(label)) = (
-                get_i64(&row, "id"),
-                get_str(&row, "account_kind"),
-                get_str(&row, "code"),
-                get_str(&row, "label"),
-            ) {
-                subtype_id_by_pair.insert((account_kind, code), id);
-                subtypes_by_id.insert(id, label);
-            }
-        }
+        let subtypes = SubtypeIndex::load(tx)?;
 
         let mut acc_owner_subtype: HashMap<i64, (i64, i64)> = HashMap::new();
         for acc in known_accounts {
@@ -721,7 +724,7 @@ mod engine_contributions {
                 continue;
             }
             if let (Some(owner), Some(code)) = (acc.primary_owner_id, acc.subtype_code) {
-                if let Some(&sid) = subtype_id_by_pair.get(&(acc.kind.to_string(), code.to_string())) {
+                if let Some(sid) = subtypes.id_for(acc.kind, code) {
                     acc_owner_subtype.insert(acc.id, (owner, sid));
                 }
             }
@@ -755,7 +758,7 @@ mod engine_contributions {
                 if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
                     continue;
                 }
-                if row.values.get("source").and_then(Value::as_str) != Some("employee") {
+                if row_str(&row, "source") != Some("employee") {
                     continue;
                 }
                 let (Some(account_id), Some(amount)) =
@@ -794,9 +797,10 @@ mod engine_contributions {
                 person_id,
                 person_name: people.get(&person_id).cloned().unwrap_or_default(),
                 subtype_id,
-                subtype_label: subtypes_by_id
+                subtype_label: subtypes
+                    .by_id
                     .get(&subtype_id)
-                    .cloned()
+                    .map(|s| s.label.clone())
                     .unwrap_or_default(),
                 tax_year,
                 limit_id,
@@ -911,10 +915,8 @@ mod engine_contributions {
             }
             person_ids.sort_unstable();
 
-            let mut total_inserted = 0usize;
-            for pid in person_ids {
-                total_inserted += seed_starter_limits_for_person_in_txn(&mut tx, pid, tax_year)?;
-            }
+            let total_inserted =
+                seed_starter_limits_for_people_in_txn(&mut tx, &person_ids, tax_year)?;
             ensure_notice_row_in_txn(&mut tx, tax_year)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(total_inserted)

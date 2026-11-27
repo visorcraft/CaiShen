@@ -26,6 +26,8 @@ pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_STATUS_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Maximum response body size read for non-2xx error responses (64 KiB).
 pub const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
+/// Maximum decoded byte size accepted for uploaded attachments (10 MiB).
+pub const MAX_ATTACHMENT_DECODED_BYTES: usize = 10 * 1024 * 1024;
 
 /// Connection bearer token wrapper that redacts its value in `Debug` output and zeroizes on drop.
 #[derive(Clone, PartialEq, Eq)]
@@ -190,6 +192,95 @@ where
         let _ = tx.send(res);
     });
     rx.recv().map_err(|_| RemoteError::Disconnected)?
+}
+
+/// Parses user-entered money text (with optional currency symbol before or after a single sign,
+/// spaces, and thousands commas) into exact `i64` minor units using checked integer arithmetic.
+///
+/// Rejects double signs (`"--100"`, `"-$-100"`), repeated currency symbols (`"$$10"`), invalid
+/// scales (`> MAX_CURRENCY_SCALE`), excess fractional digits, and integer overflow.
+pub fn parse_user_money_input(raw: &str, scale: u32) -> std::result::Result<i64, MoneyError> {
+    if scale > caishen_core::MAX_CURRENCY_SCALE {
+        return Err(MoneyError::BadRatio);
+    }
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return Err(MoneyError::BadRatio);
+    }
+    let mut sign: Option<char> = None;
+    if let Some(rest) = s.strip_prefix('-') {
+        sign = Some('-');
+        s = rest.trim_start();
+    } else if let Some(rest) = s.strip_prefix('+') {
+        sign = Some('+');
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix(['$', '€', '£', '¥', '฿']) {
+        s = rest.trim_start();
+        if sign.is_none() {
+            if let Some(r) = s.strip_prefix('-') {
+                sign = Some('-');
+                s = r.trim_start();
+            } else if let Some(r) = s.strip_prefix('+') {
+                sign = Some('+');
+                s = r.trim_start();
+            }
+        }
+    }
+    if s.is_empty() || s.starts_with(['-', '+', '$', '€', '£', '¥', '฿']) {
+        return Err(MoneyError::BadRatio);
+    }
+    if !s.contains([',', ' ']) {
+        if sign == Some('-') {
+            let mut buf = String::with_capacity(1 + s.len());
+            buf.push('-');
+            buf.push_str(s);
+            return caishen_core::parse_minor_units(&buf, scale);
+        }
+        return caishen_core::parse_minor_units(s, scale);
+    }
+    let mut cleaned = String::with_capacity(s.len() + 1);
+    if sign == Some('-') {
+        cleaned.push('-');
+    }
+    for ch in s.chars() {
+        if ch != ',' && ch != ' ' {
+            cleaned.push(ch);
+        }
+    }
+    caishen_core::parse_minor_units(&cleaned, scale)
+}
+
+/// Validates that a base64-encoded payload's decoded byte upper bound fits within
+/// `max_decoded_bytes` without allocating a decoded buffer.
+pub fn validate_base64_decoded_limit(
+    encoded: &str,
+    max_decoded_bytes: usize,
+) -> std::result::Result<(), &'static str> {
+    let mut non_ws = 0usize;
+    let mut padding = 0usize;
+    for b in encoded.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        non_ws += 1;
+        if b == b'=' {
+            padding += 1;
+        }
+    }
+    let rem = non_ws % 4;
+    let decoded_bound = if rem == 0 {
+        (non_ws / 4)
+            .saturating_mul(3)
+            .saturating_sub(padding.min(2))
+    } else {
+        let extra = if rem >= 2 { rem - 1 } else { 0 };
+        (non_ws / 4).saturating_mul(3).saturating_add(extra)
+    };
+    if decoded_bound > max_decoded_bytes {
+        return Err("attachment_too_large");
+    }
+    Ok(())
 }
 
 /// Validates an external login or pinned link URL before handing it to the OS browser opener.
@@ -1104,5 +1195,177 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap_or("")
             .contains("injected serialize error"));
+    }
+
+    #[test]
+    fn parse_user_money_input_handles_currency_signs_commas_and_rejects_double_signs() {
+        assert_eq!(parse_user_money_input("1000.00", 2).unwrap(), 100_000);
+        assert_eq!(parse_user_money_input("-1000.00", 2).unwrap(), -100_000);
+        assert_eq!(parse_user_money_input("$1,234.56", 2).unwrap(), 123_456);
+        assert_eq!(parse_user_money_input("-$1,234.56", 2).unwrap(), -123_456);
+        assert_eq!(parse_user_money_input("$-1,234.56", 2).unwrap(), -123_456);
+        assert_eq!(parse_user_money_input("+฿10,000", 2).unwrap(), 1_000_000);
+        assert_eq!(parse_user_money_input(" 2.00000000 ", 8).unwrap(), 200_000_000);
+        assert_eq!(parse_user_money_input("-0.00", 2).unwrap(), 0);
+
+        for bad in ["", "   ", "$", "-", "--100", "-$-100", "$-+100", "$$10", "1.234"] {
+            assert_eq!(
+                parse_user_money_input(bad, 2),
+                Err(MoneyError::BadRatio),
+                "expected BadRatio for {bad:?}"
+            );
+        }
+        assert_eq!(
+            parse_user_money_input("999999999999999999999999999", 2),
+            Err(MoneyError::Overflow)
+        );
+        assert_eq!(
+            parse_user_money_input("10", caishen_core::MAX_CURRENCY_SCALE + 1),
+            Err(MoneyError::BadRatio)
+        );
+    }
+
+    #[test]
+    fn remote_and_host_money_parsers_stay_in_exact_parity() {
+        let samples = [
+            ("0", 2),
+            ("1234.56", 2),
+            ("$1,234.56", 2),
+            ("-$1,234.56", 2),
+            ("$-1,234.56", 2),
+            ("+€ 2 500.5", 2),
+            ("£-0.05", 2),
+            ("¥1,000", 0),
+            ("฿ 100.00", 2),
+            ("", 2),
+            ("   ", 2),
+            ("$", 2),
+            ("-", 2),
+            ("--100", 2),
+            ("-$-100", 2),
+            ("$-+100", 2),
+            ("$$10", 2),
+            ("1.234", 2),
+            ("999999999999999999999999999", 2),
+            ("10", caishen_core::MAX_CURRENCY_SCALE + 1),
+        ];
+        for (raw, scale) in samples {
+            assert_eq!(
+                parse_user_money_input(raw, scale),
+                caishen_host::rpc::parse_host_money_input(raw, scale),
+                "money parser drift for raw={raw:?}, scale={scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_base64_decoded_limit_enforces_exact_upper_bound() {
+        assert!(validate_base64_decoded_limit("QUJD", 3).is_ok());
+        assert!(validate_base64_decoded_limit("QQ==", 1).is_ok());
+        assert_eq!(
+            validate_base64_decoded_limit("QUI=", 1),
+            Err("attachment_too_large")
+        );
+        assert_eq!(
+            validate_base64_decoded_limit(&"=".repeat(16), 6),
+            Err("attachment_too_large")
+        );
+    }
+
+    #[test]
+    fn shared_agenda_dispatcher_dedups_rolls_back_errors_and_fences_session_lock() {
+        use std::collections::HashSet;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, AgendaView, Date};
+
+        let make_item = |key: &str| AgendaItem {
+            item_key: key.to_string(),
+            kind: AgendaKind::PolicyRenewal,
+            title: key.to_string(),
+            subtitle: None,
+            source_table: "policy".to_string(),
+            source_id: 1,
+            person_id: None,
+            person_name: None,
+            owner_ids: vec![],
+            due_on: Some(Date::from_ymd(2026, 7, 1)),
+            days_remaining: Some(10),
+            remaining_miles: None,
+            mileage_cap: None,
+            current_odometer_miles: None,
+            percent_used_bps: None,
+            amount_minor: None,
+            currency: None,
+            overdue: false,
+        };
+
+        let mut view = AgendaView {
+            as_of: Date::from_ymd(2026, 6, 21),
+            settings: AgendaSettings {
+                document_expiry_days: 60,
+                policy_renewal_days: 30,
+                warranty_days: 30,
+                warranty_miles: 500,
+                promo_rate_days: 30,
+                signup_bonus_days: 30,
+                annual_fee_days: 30,
+                tax_installment_days: 30,
+                rate_lock_days: 30,
+                manual_premium_days: 14,
+                notifications_enabled: false,
+                version: 1,
+            },
+            items: vec![make_item("a"), make_item("b"), make_item("c")],
+        };
+
+        let state = Mutex::new((1u64, HashSet::new()));
+        // Disabled notifications dispatch nothing and leave dedup set untouched.
+        let disabled = gateway::dispatch_agenda_notifications(
+            &view,
+            &state,
+            None,
+            || true,
+            |_, _, _| panic!("must not send when disabled"),
+        );
+        assert!(!disabled.notifications_enabled);
+        assert_eq!(disabled.evaluated_count, 3);
+        assert_eq!(disabled.dispatched_count, 0);
+        assert!(state.lock().unwrap().1.is_empty());
+
+        view.settings.notifications_enabled = true;
+        // "a" succeeds, "b" fails (rolled back), "c" locks mid-send (rolled back).
+        let session_active = AtomicBool::new(true);
+        let first = gateway::dispatch_agenda_notifications(
+            &view,
+            &state,
+            None,
+            || session_active.load(Ordering::SeqCst),
+            |key, _, _| match key {
+                "a" => Ok(()),
+                "b" => Err("transient failure".to_string()),
+                "c" => {
+                    session_active.store(false, Ordering::SeqCst);
+                    Ok(())
+                }
+                _ => Ok(()),
+            },
+        );
+        assert_eq!(first.dispatched_keys, vec!["a".to_string()]);
+        assert_eq!(first.dispatched_count, 1);
+
+        // Retry with active session: "a" is deduplicated, "b" and "c" were rolled back and now send!
+        session_active.store(true, Ordering::SeqCst);
+        let second = gateway::dispatch_agenda_notifications(
+            &view,
+            &state,
+            None,
+            || session_active.load(Ordering::SeqCst),
+            |_, _, _| Ok(()),
+        );
+        assert_eq!(
+            second.dispatched_keys,
+            vec!["b".to_string(), "c".to_string()]
+        );
+        assert_eq!(second.dispatched_count, 2);
     }
 }

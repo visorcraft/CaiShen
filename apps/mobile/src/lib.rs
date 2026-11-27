@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use caishen_core::{about_info, passphrase_accepted, PassphraseReject, Session};
-use caishen_remote::gateway::{
-    self, format_agenda_notification_text, map_remote_error, RemoteIpcError,
-};
+use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
 use caishen_remote::{
     validate_external_url as validate_external_url_shared, Certificate, Client, RemoteError,
     SchemaMismatchInfo, SecretString,
@@ -475,83 +473,21 @@ impl MobileService {
             }
         }
 
-        let evaluated_count = view.items.len();
-        if !view.settings.notifications_enabled {
-            return Ok(json!({
-                "notifications_enabled": false,
-                "evaluated_count": evaluated_count,
-                "dispatched_count": 0,
-                "dispatched_keys": Vec::<String>::new(),
-            }));
-        }
-
-        let mut dispatched_keys = Vec::new();
-        for item in &view.items {
-            let still_same_session = self
-                .inner
-                .state
-                .lock()
-                .expect("mobile state lock poisoned")
-                .session_gen
-                == started_gen;
-            if !still_same_session {
-                break;
-            }
-            let claimed_epoch = {
-                let mut keys = self
-                    .inner
-                    .dispatched_agenda_keys
+        let summary = gateway::dispatch_agenda_notifications(
+            &view,
+            &self.inner.dispatched_agenda_keys,
+            labels.as_ref(),
+            || {
+                self.inner
+                    .state
                     .lock()
-                    .expect("mobile agenda keys lock poisoned");
-                if !keys.1.insert(item.item_key.clone()) {
-                    continue;
-                }
-                keys.0
-            };
-            let (title, body) = format_agenda_notification_text(item, labels.as_ref());
-            // ZERO locks held during OS notification dispatch.
-            match self.inner.notifier.send(&item.item_key, &title, &body) {
-                Ok(()) => {
-                    let still_same_session = self
-                        .inner
-                        .state
-                        .lock()
-                        .expect("mobile state lock poisoned")
-                        .session_gen
-                        == started_gen;
-                    if still_same_session {
-                        dispatched_keys.push(item.item_key.clone());
-                    } else {
-                        let mut keys = self
-                            .inner
-                            .dispatched_agenda_keys
-                            .lock()
-                            .expect("mobile agenda keys lock poisoned");
-                        if keys.0 == claimed_epoch {
-                            keys.1.remove(&item.item_key);
-                        }
-                        break;
-                    }
-                }
-                Err(_) => {
-                    let mut keys = self
-                        .inner
-                        .dispatched_agenda_keys
-                        .lock()
-                        .expect("mobile agenda keys lock poisoned");
-                    if keys.0 == claimed_epoch {
-                        keys.1.remove(&item.item_key);
-                    }
-                }
-            }
-        }
-
-        Ok(json!({
-            "notifications_enabled": true,
-            "evaluated_count": evaluated_count,
-            "dispatched_count": dispatched_keys.len(),
-            "dispatched_keys": dispatched_keys,
-        }))
+                    .expect("mobile state lock poisoned")
+                    .session_gen
+                    == started_gen
+            },
+            |key, title, body| self.inner.notifier.send(key, title, body),
+        );
+        gateway::to_ipc_value(summary)
     }
 
     /// Dispatches any register/read/edit command through the connected remote client WITHOUT

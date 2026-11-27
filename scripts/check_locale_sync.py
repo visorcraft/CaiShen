@@ -39,6 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCALES_ROOT = REPO_ROOT / "locales"
 DEFAULT_KEYS_TS_PATH = REPO_ROOT / "ui" / "src" / "i18n" / "keys.ts"
 DEFAULT_IPC_CLIENT_PATH = REPO_ROOT / "ui" / "src" / "ipc" / "client.ts"
+DEFAULT_DESKTOP_LIB_RS_PATH = REPO_ROOT / "apps" / "desktop" / "src" / "lib.rs"
 DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
@@ -1066,11 +1067,65 @@ def compare_ipc_error_codes(
     return missing_in_ts, extra_in_ts
 
 
+def parse_ts_ipc_command_names_text(
+    source: str, filename: str = "client.ts"
+) -> tuple[set[str], list[str]]:
+    """Parse `export type IpcCommandName = ...;` union members from `ui/src/ipc/client.ts`."""
+    cleaned = _strip_ts_comments(source)
+    m = re.search(r"export\s+type\s+IpcCommandName\s*=(.*?);", cleaned, re.S)
+    if not m:
+        return set(), [f"{filename}: could not locate `export type IpcCommandName`"]
+
+    commands: set[str] = set()
+    errors: list[str] = []
+    for item in re.finditer(r'["\']([a-z0-9_]+)["\']', m.group(1)):
+        cmd = item.group(1)
+        if cmd in commands:
+            errors.append(f"{filename}: duplicate IPC command '{cmd}' in IpcCommandName")
+        commands.add(cmd)
+    return commands, errors
+
+
+def parse_rust_tauri_handlers_text(
+    source: str, filename: str = "lib.rs"
+) -> tuple[set[str], list[str]]:
+    """Parse Tauri command identifiers registered in `tauri::generate_handler![...]`."""
+    cleaned = _strip_ts_comments(source)
+    m = re.search(r"tauri::generate_handler!\s*\[(.*?)\]", cleaned, re.S)
+    if not m:
+        return set(), [f"{filename}: could not locate `tauri::generate_handler![...]`"]
+
+    handlers: set[str] = set()
+    errors: list[str] = []
+    for raw_item in m.group(1).split(","):
+        token = raw_item.strip()
+        if not token:
+            continue
+        cmd = token.split("::")[-1].strip()
+        if not re.fullmatch(r"[a-z0-9_]+", cmd):
+            errors.append(f"{filename}: unexpected handler token {token!r}")
+            continue
+        if cmd in handlers:
+            errors.append(f"{filename}: duplicate Tauri handler '{cmd}'")
+        handlers.add(cmd)
+    return handlers, errors
+
+
+def compare_ipc_commands(
+    ts_commands: set[str], rust_handlers: set[str]
+) -> tuple[list[str], list[str]]:
+    """Compare TypeScript `IpcCommandName` union against Rust desktop Tauri handlers."""
+    missing_in_rust = sorted(ts_commands - rust_handlers)
+    missing_in_ts = sorted(rust_handlers - ts_commands)
+    return missing_in_rust, missing_in_ts
+
+
 def check_locales_dir(
     locales_root: Path,
     *,
     keys_ts_path: Path | None = None,
     ipc_client_path: Path | None = None,
+    desktop_lib_rs_path: Path | None = None,
     ui_src_root: Path | None = None,
     report_unused: bool = False,
     fail_on_unused: bool = False,
@@ -1264,6 +1319,47 @@ def check_locales_dir(
                         f"IPC error codes '{ipc_client_path.name}': OK ({len(known_codes)} codes, 100% parity with error-* in '{CANONICAL_LOCALE}')."
                     )
 
+            if desktop_lib_rs_path is not None:
+                if not desktop_lib_rs_path.exists():
+                    ok = False
+                    print(
+                        f"ERROR: Desktop lib.rs not found: {desktop_lib_rs_path}",
+                        file=sys.stderr,
+                    )
+                else:
+                    ts_cmds, ts_cmd_errs = parse_ts_ipc_command_names_text(
+                        ipc_client_path.read_text(encoding="utf-8"), str(ipc_client_path)
+                    )
+                    rust_cmds, rust_cmd_errs = parse_rust_tauri_handlers_text(
+                        desktop_lib_rs_path.read_text(encoding="utf-8"), str(desktop_lib_rs_path)
+                    )
+                    if ts_cmd_errs or rust_cmd_errs:
+                        ok = False
+                        for err in [*ts_cmd_errs, *rust_cmd_errs]:
+                            print(f"ERROR: {err}", file=sys.stderr)
+                    else:
+                        missing_rust, missing_ts_cmd = compare_ipc_commands(ts_cmds, rust_cmds)
+                        if missing_rust or missing_ts_cmd:
+                            ok = False
+                            print(
+                                f"ERROR: IPC command mismatch between {ipc_client_path.name} and {desktop_lib_rs_path}:",
+                                file=sys.stderr,
+                            )
+                            if missing_rust:
+                                print(
+                                    f"  missing in Rust handler ({len(missing_rust)}): {', '.join(missing_rust)}",
+                                    file=sys.stderr,
+                                )
+                            if missing_ts_cmd:
+                                print(
+                                    f"  missing in IpcCommandName ({len(missing_ts_cmd)}): {', '.join(missing_ts_cmd)}",
+                                    file=sys.stderr,
+                                )
+                        else:
+                            print(
+                                f"IPC commands '{ipc_client_path.name}' <-> '{desktop_lib_rs_path.name}': OK ({len(ts_cmds)} commands, 100% parity)."
+                            )
+
     if (report_unused or fail_on_unused) and ui_src_root is not None:
         unused = find_unused_keys(canonical_msgs, ui_src_root)
         if unused:
@@ -1299,12 +1395,18 @@ def main(argv: list[str] | None = None) -> int:
         "--ipc-client-ts",
         type=Path,
         default=None,
-        help="Path to TypeScript client.ts for KNOWN_IPC_ERROR_CODES parity (default: ui/src/ipc/client.ts when using default locales dir)",
+        help="Path to TypeScript client.ts for KNOWN_IPC_ERROR_CODES & IpcCommandName parity",
+    )
+    parser.add_argument(
+        "--desktop-lib-rs",
+        type=Path,
+        default=None,
+        help="Path to apps/desktop/src/lib.rs for Tauri handler <-> IpcCommandName parity",
     )
     parser.add_argument(
         "--skip-ts-keys",
         action="store_true",
-        help="Skip verifying ui/src/i18n/keys.ts and KNOWN_IPC_ERROR_CODES parity",
+        help="Skip verifying ui/src/i18n/keys.ts, KNOWN_IPC_ERROR_CODES, and IPC command parity",
     )
     parser.add_argument(
         "--ui-src-dir",
@@ -1328,6 +1430,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.skip_ts_keys:
         keys_ts_path = None
         ipc_client_path = None
+        desktop_lib_rs_path = None
     else:
         if args.keys_ts is not None:
             keys_ts_path = args.keys_ts
@@ -1343,10 +1446,18 @@ def main(argv: list[str] | None = None) -> int:
         else:
             ipc_client_path = None
 
+        if args.desktop_lib_rs is not None:
+            desktop_lib_rs_path = args.desktop_lib_rs
+        elif args.locales_dir is None:
+            desktop_lib_rs_path = DEFAULT_DESKTOP_LIB_RS_PATH
+        else:
+            desktop_lib_rs_path = None
+
     return check_locales_dir(
         locales_dir,
         keys_ts_path=keys_ts_path,
         ipc_client_path=ipc_client_path,
+        desktop_lib_rs_path=desktop_lib_rs_path,
         ui_src_root=args.ui_src_dir,
         report_unused=args.report_unused,
         fail_on_unused=args.fail_on_unused,

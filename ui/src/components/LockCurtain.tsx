@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { useDialogA11y } from "./useDialogA11y";
 
@@ -9,7 +9,7 @@ export interface LockCurtainProps {
   onProceedToUnlock: () => void;
 }
 
-export function LockCurtain({
+export const LockCurtain = memo(function LockCurtain({
   reason,
   idleMinutes,
   isMobile = false,
@@ -50,6 +50,7 @@ export function LockCurtain({
             fill="none"
             stroke="currentColor"
             strokeWidth="1.8"
+            aria-hidden="true"
           >
             <rect x="4" y="11" width="16" height="10" rx="2" />
             <path d="M8 11V7a4 4 0 0 1 8 0v4" />
@@ -70,4 +71,4 @@ export function LockCurtain({
       </div>
     </div>
   );
-}
+});

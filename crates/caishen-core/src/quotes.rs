@@ -107,7 +107,9 @@ mod engine_quotes {
     use serde_json::{Map, Value};
 
     use crate::book::{collect_accounts_and_footer_in_txn, map_kit_err, Book};
-    use crate::money::{iso4217_currency_scale, MoneyError, MAX_CURRENCY_SCALE};
+    use crate::money::{
+        is_valid_currency_code, iso4217_currency_scale, MoneyError, MAX_CURRENCY_SCALE,
+    };
     use crate::row_util::{
         clean_opt_ref, row_i64, row_opt_str, row_parse_date as parse_row_date, row_req_i64,
         row_str,
@@ -172,13 +174,7 @@ mod engine_quotes {
         /// rescaled. Re-registering an existing currency with the same scale is idempotent.
         pub fn upsert_currency(&mut self, code: &str, scale: u32) -> Result<CurrencyRecord, BookError> {
             let normalized = code.trim().to_uppercase();
-            if normalized.is_empty()
-                || normalized.len() > 24
-                || !normalized
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-                || scale > MAX_CURRENCY_SCALE
-            {
+            if !is_valid_currency_code(&normalized) || scale > MAX_CURRENCY_SCALE {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             if let Some(canonical_scale) = iso4217_currency_scale(&normalized) {
@@ -247,7 +243,10 @@ mod engine_quotes {
         pub fn add_quote(&mut self, req: NewQuote) -> Result<QuoteEntry, BookError> {
             let base = req.base_code.trim().to_uppercase();
             let quote = req.quote_currency.trim().to_uppercase();
-            if base.is_empty() || quote.is_empty() || base == quote {
+            if !is_valid_currency_code(&base)
+                || !is_valid_currency_code(&quote)
+                || base == quote
+            {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             if req.numerator < 0 || req.denominator <= 0 {
@@ -323,7 +322,7 @@ mod engine_quotes {
                 .get_by_pk("account", &Value::from(account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-            if acc.values.get("kind").and_then(Value::as_str) != Some("receivable") {
+            if row_str(&acc, "kind") != Some("receivable") {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
@@ -369,7 +368,7 @@ mod engine_quotes {
                 .ok_or_else(|| {
                     BookError::Other(format!("account {} not found", detail.account_id))
                 })?;
-            if acc.values.get("kind").and_then(Value::as_str) != Some("expected_inflow") {
+            if row_str(&acc, "kind") != Some("expected_inflow") {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
@@ -521,19 +520,23 @@ mod engine_quotes {
         for account in accounts {
             let missing_quote =
                 account.balance_minor.is_some() && account.converted_balance_minor.is_none();
-            let counterparty_name = receivables.get(&account.id).cloned();
-            let inflow = inflows.get(&account.id);
+            let counterparty_name = receivables.remove(&account.id);
+            let inflow = inflows.remove(&account.id);
             let inflow_status = if account.kind == "expected_inflow" {
-                Some(inflow.map_or(ExpectedInflowStatus::Open, |d| d.status))
+                Some(inflow.as_ref().map_or(ExpectedInflowStatus::Open, |d| d.status))
             } else {
                 None
             };
+            let (inflow_reason, inflow_tax_year, inflow_received_on) = match inflow {
+                Some(d) => (d.reason, d.tax_year, d.received_on),
+                None => (None, None, None),
+            };
             out.push(InvestmentRow {
                 counterparty_name,
-                inflow_reason: inflow.and_then(|d| d.reason.clone()),
-                inflow_tax_year: inflow.and_then(|d| d.tax_year),
+                inflow_reason,
+                inflow_tax_year,
                 inflow_status,
-                inflow_received_on: inflow.and_then(|d| d.received_on),
+                inflow_received_on,
                 missing_quote,
                 account,
             });

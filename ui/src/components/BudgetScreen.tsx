@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   BudgetAmountKind,
@@ -21,6 +21,8 @@ import type {
   PropertyRowDto,
   ServiceDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
+import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -31,6 +33,7 @@ import {
   parsePercentToBps,
   parseRequiredMoneyMinor,
 } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 const BUDGET_CADENCES: readonly { readonly code: BudgetCadence; readonly labelKey: StaticMessageId }[] = [
@@ -142,7 +145,7 @@ function buildSplitDrafts(
   return next;
 }
 
-export function BudgetScreen({
+export const BudgetScreen = memo(function BudgetScreen({
   client,
   view,
   year,
@@ -337,14 +340,11 @@ export function BudgetScreen({
     setSplitDrafts((prev) => buildSplitDrafts(view.employments, reportingScale, prev));
   }, [view.employments, reportingScale]);
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const parseReqMoney = (raw: string): string =>
     parseRequiredMoneyMinor(raw, reportingScale, locale);
@@ -927,78 +927,69 @@ export function BudgetScreen({
     }
   };
 
-  const handleOpenExternalUrl = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      handleError(err);
-    }
-  };
-
   return (
     <section className="screen-shell" data-testid="budget-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("bgt-title")}</h2>
-          <p className="screen-subtitle">{t("bgt-subtitle")}</p>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={() => stepMonth(-1)}
-            data-testid="budget-prev-month"
-          >
-            {t("bgt-prev-month")}
-          </button>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-            <span className="field-hint">{t("bgt-year-label")}</span>
-            <input
-              type="number"
-              aria-label={t("bgt-year-label")}
-              style={{ width: "84px" }}
-              value={year}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
-                  onChangeMonth(next, month);
-                }
-              }}
-            />
-          </label>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-            <span className="field-hint">{t("bgt-month-label")}</span>
-            <select
-              aria-label={t("bgt-month-label")}
-              value={month}
-              onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+      <ScreenHeader
+        title={t("bgt-title")}
+        subtitle={t("bgt-subtitle")}
+        actions={
+          <div className="row-wrap">
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => stepMonth(-1)}
+              data-testid="budget-prev-month"
             >
-              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                <option key={m} value={m}>
-                  {String(m).padStart(2, "0")}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={() => stepMonth(1)}
-            data-testid="budget-next-month"
-          >
-            {t("bgt-next-month")}
-          </button>
-          {view.month_start && view.month_end && (
-            <span className="field-hint mono-num" data-testid="budget-period-range">
-              {t("bgt-period-range", {
-                start: formatDate(view.month_start),
-                end: formatDate(view.month_end),
-              })}
-            </span>
-          )}
-        </div>
-      </div>
+              {t("bgt-prev-month")}
+            </button>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <span className="field-hint">{t("bgt-year-label")}</span>
+              <input
+                type="number"
+                aria-label={t("bgt-year-label")}
+                style={{ width: "84px" }}
+                value={year}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
+                    onChangeMonth(next, month);
+                  }
+                }}
+              />
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <span className="field-hint">{t("bgt-month-label")}</span>
+              <select
+                aria-label={t("bgt-month-label")}
+                value={month}
+                onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={m}>
+                    {String(m).padStart(2, "0")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => stepMonth(1)}
+              data-testid="budget-next-month"
+            >
+              {t("bgt-next-month")}
+            </button>
+            {view.month_start && view.month_end && (
+              <span className="field-hint mono-num" data-testid="budget-period-range">
+                {t("bgt-period-range", {
+                  start: formatDate(view.month_start),
+                  end: formatDate(view.month_end),
+                })}
+              </span>
+            )}
+          </div>
+        }
+      />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="budget-banner" />
 
@@ -1129,7 +1120,7 @@ export function BudgetScreen({
               <strong>
                 {editingLineId !== null ? t("bgt-line-edit-title") : t("bgt-line-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-line-name">{t("bgt-line-name")}</label>
                   <input
@@ -1449,7 +1440,7 @@ export function BudgetScreen({
             </form>
 
             {view.lines.length === 0 ? (
-              <div className="empty-state">{t("bgt-lines-empty")}</div>
+              <EmptyState message={t("bgt-lines-empty")} />
             ) : (
               view.lines.map((line) => (
                 <article
@@ -1630,7 +1621,7 @@ export function BudgetScreen({
               <strong>
                 {editingEmpId !== null ? t("bgt-emp-edit-title") : t("bgt-emp-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-emp-person">{t("bgt-emp-person")}</label>
                   <select
@@ -1825,7 +1816,7 @@ export function BudgetScreen({
             </form>
 
             {view.employments.length === 0 ? (
-              <div className="empty-state">{t("bgt-emp-empty")}</div>
+              <EmptyState message={t("bgt-emp-empty")} />
             ) : (
               view.employments.map((emp) => {
                 const splits = splitDrafts[emp.id] ?? [];
@@ -2060,7 +2051,7 @@ export function BudgetScreen({
               <strong>
                 {editingIncId !== null ? t("bgt-inc-edit-title") : t("bgt-inc-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-inc-name">{t("bgt-inc-name")}</label>
                   <input
@@ -2143,7 +2134,7 @@ export function BudgetScreen({
             </form>
 
             {view.income_lines.length === 0 ? (
-              <div className="empty-state">{t("bgt-inc-empty")}</div>
+              <EmptyState message={t("bgt-inc-empty")} />
             ) : (
               view.income_lines.map((inc) => (
                 <article
@@ -2200,7 +2191,7 @@ export function BudgetScreen({
               <strong>
                 {editingSvcId !== null ? t("bgt-svc-edit-title") : t("bgt-svc-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-svc-name">{t("bgt-svc-name")}</label>
                   <input
@@ -2359,7 +2350,7 @@ export function BudgetScreen({
             </form>
 
             {view.services.length === 0 ? (
-              <div className="empty-state">{t("bgt-svc-empty")}</div>
+              <EmptyState message={t("bgt-svc-empty")} />
             ) : (
               view.services.map((svc) => {
                 const secretReq = {
@@ -2587,4 +2578,4 @@ export function BudgetScreen({
       </div>
     </section>
   );
-}
+});

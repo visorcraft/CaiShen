@@ -225,7 +225,7 @@ mod engine_property {
         as_of: Date,
     ) -> Result<PropertyRowContext, BookError> {
         let settings = load_settings_in_txn(tx)?;
-        let quotes = QuoteIndex::load_for_reporting(tx, &settings.reporting_currency, as_of)?;
+        let quotes = QuoteIndex::load_for_reporting(tx, &settings.reporting_currency, scales, as_of)?;
         let observations =
             load_dated_observations(tx, "property_value_observation", "property_id")?;
 

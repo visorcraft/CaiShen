@@ -39,6 +39,18 @@ function isStringNumericLiteral(value: string): value is Intl.StringNumericLiter
   return /^[+-]?\d+(?:\.\d+)?$/.test(value);
 }
 
+/**
+ * Strictly parses a signed base-10 integer string into `bigint`.
+ * Rejects blank strings (where JS `BigInt("") === 0n`) and non-decimal prefixes (`0x`, `0b`, `0o`).
+ */
+export function parseStrictBigInt(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    return null;
+  }
+  return BigInt(trimmed);
+}
+
 export function getCachedCollator(locale: string): Intl.Collator {
   let collator = collatorCache.get(locale);
   if (!collator) {
@@ -55,17 +67,23 @@ export function formatInteger(
   if (value === null || value === undefined || value === "") {
     return "";
   }
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    return "";
+  }
   let formatter = integerFormatCache.get(locale);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale);
     integerFormatCache.set(locale, formatter);
   }
   if (typeof value === "string") {
-    try {
-      return formatter.format(BigInt(value.trim()));
-    } catch {
+    if (value.trim() === "") {
+      return "";
+    }
+    const parsed = parseStrictBigInt(value);
+    if (parsed === null) {
       return value;
     }
+    return formatter.format(parsed);
   }
   return formatter.format(value);
 }
@@ -88,8 +106,10 @@ export function minorUnitsToDecimalString(
   minorUnits: MinorUnitsString,
   scale: number,
 ): string {
-  const trimmed = minorUnits.trim();
-  const value = BigInt(trimmed);
+  const value = parseStrictBigInt(minorUnits);
+  if (value === null) {
+    throw new SyntaxError(`Invalid integer minor units: ${minorUnits}`);
+  }
   const negative = value < 0n;
   const abs = negative ? -value : value;
   const digits = abs.toString();
@@ -627,21 +647,17 @@ export function computeUtilizationDecimalString(
   if (!balanceMinor || !creditLimitMinor) {
     return null;
   }
-  try {
-    const balance = BigInt(balanceMinor.trim());
-    const limit = BigInt(creditLimitMinor.trim());
-    if (limit <= 0n) {
-      return null;
-    }
-    const negative = balance < 0n;
-    const absBalance = negative ? -balance : balance;
-    // Exact half-away-from-zero rounding to basis points (scale 4) in BigInt.
-    const basisPoints = (absBalance * 10000n * 2n + limit) / (limit * 2n);
-    const signedBp = negative && basisPoints > 0n ? -basisPoints : basisPoints;
-    return minorUnitsToDecimalString(signedBp.toString(), 4);
-  } catch {
+  const balance = parseStrictBigInt(balanceMinor);
+  const limit = parseStrictBigInt(creditLimitMinor);
+  if (balance === null || limit === null || limit <= 0n) {
     return null;
   }
+  const negative = balance < 0n;
+  const absBalance = negative ? -balance : balance;
+  // Exact half-away-from-zero rounding to basis points (scale 4) in BigInt.
+  const basisPoints = (absBalance * 10000n * 2n + limit) / (limit * 2n);
+  const signedBp = negative && basisPoints > 0n ? -basisPoints : basisPoints;
+  return minorUnitsToDecimalString(signedBp.toString(), 4);
 }
 
 /**
@@ -743,42 +759,38 @@ export function decimalRateToRationalStrings(
  * otherwise renders `numerator / denominator`.
  */
 export function formatRationalRate(numerator: string, denominator: string): string {
-  try {
-    const num = BigInt(numerator.trim());
-    const den = BigInt(denominator.trim());
-    if (den <= 0n) {
-      return `${numerator}/${denominator}`;
-    }
-    const g = gcdBigInt(num, den);
-    const rNum = num / g;
-    const rDen = den / g;
-    if (rDen === 1n) {
-      return rNum.toString();
-    }
-    let tmp = rDen;
-    let twos = 0;
-    let fives = 0;
-    while (tmp % 2n === 0n) {
-      tmp /= 2n;
-      twos += 1;
-    }
-    while (tmp % 5n === 0n) {
-      tmp /= 5n;
-      fives += 1;
-    }
-    if (tmp !== 1n) {
-      return `${rNum.toString()}/${rDen.toString()}`;
-    }
-    const scale = Math.max(twos, fives);
-    const mult = (2n ** BigInt(scale - twos)) * (5n ** BigInt(scale - fives));
-    const negative = rNum < 0n;
-    const absNum = negative ? -rNum : rNum;
-    const scaled = (absNum * mult).toString().padStart(scale + 1, "0");
-    const whole = scaled.slice(0, scaled.length - scale);
-    const frac = scaled.slice(scaled.length - scale).replace(/0+$/, "");
-    const prefix = negative && absNum !== 0n ? "-" : "";
-    return frac ? `${prefix}${whole}.${frac}` : `${prefix}${whole}`;
-  } catch {
+  const num = parseStrictBigInt(numerator);
+  const den = parseStrictBigInt(denominator);
+  if (num === null || den === null || den <= 0n) {
     return `${numerator}/${denominator}`;
   }
+  const g = gcdBigInt(num, den);
+  const rNum = num / g;
+  const rDen = den / g;
+  if (rDen === 1n) {
+    return rNum.toString();
+  }
+  let tmp = rDen;
+  let twos = 0;
+  let fives = 0;
+  while (tmp % 2n === 0n) {
+    tmp /= 2n;
+    twos += 1;
+  }
+  while (tmp % 5n === 0n) {
+    tmp /= 5n;
+    fives += 1;
+  }
+  if (tmp !== 1n) {
+    return `${rNum.toString()}/${rDen.toString()}`;
+  }
+  const scale = Math.max(twos, fives);
+  const mult = (2n ** BigInt(scale - twos)) * (5n ** BigInt(scale - fives));
+  const negative = rNum < 0n;
+  const absNum = negative ? -rNum : rNum;
+  const scaled = (absNum * mult).toString().padStart(scale + 1, "0");
+  const whole = scaled.slice(0, scaled.length - scale);
+  const frac = scaled.slice(scaled.length - scale).replace(/0+$/, "");
+  const prefix = negative && absNum !== 0n ? "-" : "";
+  return frac ? `${prefix}${whole}.${frac}` : `${prefix}${whole}`;
 }

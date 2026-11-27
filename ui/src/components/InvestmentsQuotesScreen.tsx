@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   decimalRateToRationalStrings,
   defaultCurrencyScale,
   formatRationalRate,
 } from "@/i18n/format";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   CurrencyDto,
@@ -16,9 +16,11 @@ import type {
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ownerAccentColor } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { useScreenActions } from "./useScreenActions";
 
 export interface InvestmentsQuotesScreenProps {
   client: CaiShenClient;
@@ -77,7 +79,7 @@ function buildInflowDrafts(
   return next;
 }
 
-export function InvestmentsQuotesScreen({
+export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   client,
   view,
   currencies,
@@ -94,6 +96,11 @@ export function InvestmentsQuotesScreen({
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
   const [counterpartyDrafts, setCounterpartyDrafts] = useState<Record<number, string>>(() =>
     buildCounterpartyDrafts(view.rows),
   );
@@ -147,12 +154,7 @@ export function InvestmentsQuotesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyAccountId(null);
     }
@@ -186,12 +188,7 @@ export function InvestmentsQuotesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyAccountId(null);
     }
@@ -217,12 +214,7 @@ export function InvestmentsQuotesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setCurrencyBusy(false);
     }
@@ -263,12 +255,7 @@ export function InvestmentsQuotesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setQuoteBusy(false);
     }
@@ -281,21 +268,7 @@ export function InvestmentsQuotesScreen({
       setBanner({ kind: "success", text: t("inv-quote-deleted") });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    }
-  };
-
-  const handleOpenLogin = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     }
   };
 
@@ -324,9 +297,7 @@ export function InvestmentsQuotesScreen({
             view.rows.map((item) => {
               const acct = item.account;
               const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
-              const accentColor = acct.is_joint
-                ? "var(--color-joint-accent)"
-                : acct.primary_owner_color || "var(--accent)";
+              const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
               const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
               const isBusy = busyAccountId === acct.id;
               const inflowDraft = inflowDrafts[acct.id];
@@ -606,7 +577,7 @@ export function InvestmentsQuotesScreen({
             </div>
 
             <form className="form-grid" onSubmit={(e) => void handleAddQuote(e)}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <div className="form-grid-2">
                 <label className="field">
                   <span className="field-label">{t("inv-quote-base")}</span>
                   <input
@@ -635,7 +606,7 @@ export function InvestmentsQuotesScreen({
                 ))}
               </datalist>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <div className="form-grid-2">
                 <label className="field">
                   <span className="field-label">{t("inv-quote-rate")}</span>
                   <input
@@ -707,4 +678,4 @@ export function InvestmentsQuotesScreen({
       />
     </section>
   );
-}
+});

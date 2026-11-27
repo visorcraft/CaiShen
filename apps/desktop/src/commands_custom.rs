@@ -281,7 +281,15 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("add_attachment", || json!({ "req": &req })) {
             return res;
         }
+        caishen_remote::validate_base64_decoded_limit(
+            &req.bytes_base64,
+            caishen_remote::MAX_ATTACHMENT_DECODED_BYTES,
+        )
+        .map_err(|_| IpcError::new("invalid_constraint"))?;
         let bytes = decode_base64(&req.bytes_base64).map_err(map_book_error)?;
+        if bytes.len() > caishen_remote::MAX_ATTACHMENT_DECODED_BYTES {
+            return Err(IpcError::new("invalid_constraint"));
+        }
         let saved = self.with_book_read(|book| {
             book.add_attachment_shared(NewAttachment {
                 record_table: req.record_table,
@@ -332,4 +340,27 @@ desktop_commands! {
     add_attachment(req: AddAttachmentReq) -> AttachmentMetaDto;
     read_attachment_bytes(attachment_id: i64) -> AttachmentPayloadDto;
     delete_attachment(attachment_id: i64) -> ();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_add_attachment_rejects_oversized_base64_before_decoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DesktopService::new(tmp.path().join("settings.json"));
+        let oversized_chars = ((caishen_remote::MAX_ATTACHMENT_DECODED_BYTES / 3) + 2) * 4;
+        let err = svc
+            .add_attachment(AddAttachmentReq {
+                record_table: "accounts".to_string(),
+                record_id: 1,
+                filename: "huge.bin".to_string(),
+                mime_type: "application/octet-stream".to_string(),
+                bytes_base64: "A".repeat(oversized_chars),
+                notes: None,
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_constraint");
+    }
 }

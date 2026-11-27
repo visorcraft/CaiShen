@@ -131,13 +131,14 @@ mod engine_loyalty {
 
     use crate::book::map_kit_err;
     use crate::row_util::{
-        clean_opt, load_people_display, next_version, now_unix_millis, row_i64 as get_i64,
-        row_opt_date as get_date, row_opt_str as get_str, upsert_institution_by_name,
+        build_owner_summaries, clean_opt, load_owner_entries, load_people_display,
+        next_recorded_at_for, next_version, row_i64 as get_i64, row_opt_date as get_date,
+        row_opt_str as get_str, upsert_institution_by_name, OwnerEntriesByParent,
     };
     use crate::schema::LOYALTY_PROGRAM_KINDS;
     use crate::staleness::staleness;
     use crate::time::Date;
-    use crate::{Book, BookError, ConstraintKind, OwnerSummary};
+    use crate::{Book, BookError, ConstraintKind};
 
     use super::{
         LinkedAccountSummary, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit,
@@ -387,8 +388,9 @@ mod engine_loyalty {
     }
 
     struct LoyaltyContext {
+        people: HashMap<i64, (String, Option<String>)>,
         logins: HashMap<i64, (Option<String>, Option<String>)>,
-        owners_by_prog: HashMap<i64, Vec<OwnerSummary>>,
+        owners_by_prog: OwnerEntriesByParent,
         links_by_prog: HashMap<i64, Vec<LinkedAccountSummary>>,
         latest_obs: HashMap<i64, LatestLoyaltyObs>,
         fresh_days: i64,
@@ -419,28 +421,7 @@ mod engine_loyalty {
             }
         }
 
-        let mut owners_by_prog: HashMap<i64, Vec<OwnerSummary>> = HashMap::new();
-        for row in tx.all_rows("loyalty_program_owner").map_err(map_kit_err)? {
-            if let (Some(prog_id), Some(pid)) =
-                (get_i64(&row, "program_id"), get_i64(&row, "person_id"))
-            {
-                let pos = get_i64(&row, "position").unwrap_or(0);
-                let (preferred_name, color) = people.get(&pid).cloned().unwrap_or_default();
-                owners_by_prog
-                    .entry(prog_id)
-                    .or_default()
-                    .push(OwnerSummary {
-                        person_id: pid,
-                        preferred_name,
-                        color,
-                        position: pos,
-                        share_weight: 1,
-                    });
-            }
-        }
-        for list in owners_by_prog.values_mut() {
-            list.sort_by_key(|o| (o.position, o.person_id));
-        }
+        let owners_by_prog = load_owner_entries(tx, "loyalty_program_owner", "program_id")?;
 
         let mut links_by_prog: HashMap<i64, Vec<LinkedAccountSummary>> = HashMap::new();
         for row in tx.all_rows("loyalty_card_link").map_err(map_kit_err)? {
@@ -467,6 +448,7 @@ mod engine_loyalty {
         let (fresh_days, aging_days) = load_staleness_thresholds(tx)?;
 
         Ok(LoyaltyContext {
+            people,
             logins,
             owners_by_prog,
             links_by_prog,
@@ -498,9 +480,12 @@ mod engine_loyalty {
         let (login_username, login_url) = login_id
             .and_then(|lid| ctx.logins.get(&lid).cloned())
             .unwrap_or((None, None));
-        let owners = ctx.owners_by_prog.get(&id).cloned().unwrap_or_default();
-        let owner_ids: Vec<i64> = owners.iter().map(|o| o.person_id).collect();
-        let is_joint = owners.len() > 1;
+        let owner_entries = ctx
+            .owners_by_prog
+            .get(&id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let (owner_ids, owners, is_joint) = build_owner_summaries(owner_entries, &ctx.people);
         let linked_accounts = ctx.links_by_prog.get(&id).cloned().unwrap_or_default();
 
         LoyaltyProgramRow {
@@ -535,6 +520,7 @@ mod engine_loyalty {
         as_of: Date,
         today: Date,
     ) -> Result<Row, BookError> {
+        let recorded_at = next_recorded_at_for(tx, "loyalty_observation")?;
         let mut obs = Map::new();
         obs.insert("program_id".to_string(), Value::from(program_id));
         obs.insert(
@@ -542,7 +528,7 @@ mod engine_loyalty {
             balance.map_or(Value::Null, Value::from),
         );
         obs.insert("as_of".to_string(), Value::from(as_of.to_string()));
-        obs.insert("recorded_at".to_string(), Value::from(now_unix_millis()));
+        obs.insert("recorded_at".to_string(), Value::from(recorded_at));
         obs.insert("source".to_string(), Value::from("manual"));
         tx.insert("loyalty_observation", obs).map_err(map_kit_err)?;
 
@@ -696,9 +682,9 @@ mod engine_loyalty {
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
             patch.insert(
-            "version".to_string(),
-            Value::from(next_version(current_version)?),
-        );
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("loyalty_program", &Value::from(input.id), patch)

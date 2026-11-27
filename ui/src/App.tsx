@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
+import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -35,6 +36,24 @@ import { QuickAppearanceBar, SettingsModal } from "./components/SettingsModal";
 import { TaxScreen } from "./components/TaxScreen";
 import { UnlockScreen } from "./components/UnlockScreen";
 
+const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> = {
+  "needs-review": "nav-needs-review",
+  agenda: "nav-agenda",
+  register: "nav-register",
+  "net-worth": "nav-net-worth",
+  investments: "nav-investments",
+  retirement: "nav-retirement",
+  "loans-property": "nav-loans-property",
+  "insurance-vehicles": "nav-insurance-vehicles",
+  "cards-cash": "nav-cards-cash",
+  budget: "nav-budget",
+  contributions: "nav-contributions",
+  tax: "nav-tax",
+  loyalty: "nav-loyalty",
+  identity: "nav-identity",
+  "backup-export": "nav-backup-export",
+};
+
 interface AppInnerProps {
   client: CaiShenClient;
   settings: DeviceSettingsDto;
@@ -53,8 +72,47 @@ function AppInner({
   const { t, formatDate } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const topbarRef = useRef<HTMLElement | null>(null);
 
   const session = useBookSession({ client, onFlushSettingsSave });
+  const isInteractiveUnlocked =
+    session.bookStatus.unlocked && !session.lockCurtain && !session.bookStatus.disconnected;
+
+  const focusGlobalSearch = useCallback(() => {
+    const input = topbarRef.current?.querySelector<HTMLInputElement>(
+      'input[type="text"], input[type="search"]',
+    );
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, []);
+
+  const triggerManualLock = useCallback(() => {
+    void session.performLock("manual");
+  }, [session.performLock]);
+
+  useGlobalShortcuts({
+    enabled: isInteractiveUnlocked,
+    onFocusSearch: focusGlobalSearch,
+    onLockBook: triggerManualLock,
+  });
+
+  useEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const appName = t("app-name");
+    if (session.lockCurtain) {
+      document.title = `${t("lock-curtain-title")} - ${appName}`;
+    } else if (session.bookStatus.disconnected) {
+      document.title = `${t("disconnected-title")} - ${appName}`;
+    } else if (session.bookStatus.unlocked) {
+      document.title = `${t(SCREEN_NAV_LABEL_KEY[session.screen])} - ${appName}`;
+    } else {
+      document.title = appName;
+    }
+  }, [session.bookStatus.disconnected, session.bookStatus.unlocked, session.lockCurtain, session.screen, t]);
 
   if (session.lockCurtain) {
     return (
@@ -218,7 +276,7 @@ function AppInner({
           </div>
         </div>
 
-        <nav className="nav-list" aria-label={t("app-name")}>
+        <nav className="nav-list" aria-label={t("mobile-nav-label")}>
           {navItems.map((item) => (
             <button
               key={item.id}
@@ -295,7 +353,7 @@ function AppInner({
       </aside>
 
       <div className="main-pane">
-        <header className="topbar">
+        <header className="topbar" ref={topbarRef}>
           <SearchBar
             client={client}
             lockEpoch={lockEpoch}
@@ -713,10 +771,20 @@ export function App({ client = defaultClient }: AppProps) {
 function SettingsLocaleSync({ language }: { language: string }) {
   const { locale, setLocale } = useI18n();
   useEffect(() => {
-    const resolved = resolveLocale(language);
-    if (resolved !== locale) {
-      setLocale(resolved);
+    const sync = () => {
+      const resolved = resolveLocale(language);
+      if (resolved !== locale) {
+        setLocale(resolved);
+      }
+    };
+    sync();
+    if (language !== "system" || typeof window === "undefined") {
+      return;
     }
+    window.addEventListener("languagechange", sync);
+    return () => {
+      window.removeEventListener("languagechange", sync);
+    };
   }, [language, locale, setLocale]);
   return null;
 }

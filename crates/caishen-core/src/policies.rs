@@ -303,10 +303,11 @@ mod engine_policies {
     use crate::money::MoneyError;
     use crate::row_util::{
         build_owner_summaries, clean_opt_ref as clean_opt, derive_last4, latest_dated_amount_as_of,
-        load_dated_observations, load_owner_entries, load_people_display, load_people_names,
-        next_recorded_at_for, next_version, row_bool, row_has_nonempty_str, row_i64, row_opt_str,
-        row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
-        validate_opt_cadence, validate_opt_nonneg, DatedObservationMap, OwnerEntriesByParent,
+        load_dated_observations, load_latest_vehicle_odometers, load_owner_entries,
+        load_people_display, load_people_names, next_recorded_at_for, next_version, row_bool,
+        row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date, row_req_i64,
+        row_str, row_str_or_empty, validate_opt_cadence, validate_opt_nonneg, DatedObservationMap,
+        OwnerEntriesByParent,
     };
     use crate::snapshot::{replace_snapshot_in_txn_with_balances, Bucket};
     use crate::time::Date;
@@ -621,35 +622,7 @@ mod engine_policies {
         as_of: Date,
     ) -> Result<VehicleLoadContext, BookError> {
         let people = load_people_display(tx)?;
-
-        let mut latest_odom_keys: HashMap<i64, (Date, i64, i64, i64)> = HashMap::new();
-        for row in tx.all_rows("vehicle_odometer").map_err(map_kit_err)? {
-            let (Some(id), Some(veh_id), Some(miles)) = (
-                row_i64(&row, "id"),
-                row_i64(&row, "vehicle_id"),
-                row_i64(&row, "miles"),
-            ) else {
-                continue;
-            };
-            let Some(obs_date) = parse_row_date(&row, "as_of")? else {
-                continue;
-            };
-            if obs_date > as_of {
-                continue;
-            }
-            let rec = row_i64(&row, "recorded_at").unwrap_or(0);
-            let replace = match latest_odom_keys.get(&veh_id) {
-                None => true,
-                Some(&(d, r, oid, _)) => (obs_date, rec, id) > (d, r, oid),
-            };
-            if replace {
-                latest_odom_keys.insert(veh_id, (obs_date, rec, id, miles));
-            }
-        }
-        let odometers_by_veh: HashMap<i64, (i64, Date)> = latest_odom_keys
-            .into_iter()
-            .map(|(vid, (d, _, _, m))| (vid, (m, d)))
-            .collect();
+        let odometers_by_veh = load_latest_vehicle_odometers(tx, as_of)?;
 
         let value_obs = load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
@@ -75,7 +75,7 @@ export interface UnlockScreenProps {
 
 type AuthTabId = "unlock" | "create" | "hosted";
 
-export function UnlockScreen({
+export const UnlockScreen = memo(function UnlockScreen({
   client,
   initialPath,
   initialHostUrl,
@@ -718,4 +718,4 @@ export function UnlockScreen({
       </footer>
     </div>
   );
-}
+});

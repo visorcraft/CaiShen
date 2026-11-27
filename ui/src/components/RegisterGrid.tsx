@@ -39,11 +39,14 @@ import type {
   UndoResponseDto,
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
+import { ColumnLayoutPanel } from "./ColumnLayoutPanel";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useScreenActions } from "./useScreenActions";
 
 const SECRET_COLUMN_BLOCKLIST = new Set([
   "dob",
@@ -521,9 +524,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
 
   const { t, formatMoney, formatDate, formatPercent } = useI18n();
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
-  const ownerAccent = row.is_joint
-    ? "var(--color-joint-accent)"
-    : row.primary_owner_color || "var(--accent)";
+  const ownerAccent = ownerAccentColor(row.is_joint, row.primary_owner_color);
   const rowStyle = {
     transform: `translateY(${translateY}px)`,
     width: `${totalWidth}px`,
@@ -865,7 +866,7 @@ const EMPTY_CUSTOM_DEFS: CustomColumnDefDto[] = [];
 const EMPTY_CUSTOM_VALUES: CustomColumnValueDto[] = [];
 const EMPTY_ATTACHMENTS_META: AttachmentMetaDto[] = [];
 
-export function RegisterGrid({
+export const RegisterGrid = memo(function RegisterGrid({
   client,
   registerTab,
   onRegisterTabChange,
@@ -895,10 +896,11 @@ export function RegisterGrid({
   onOpenAttachments,
   onRowRender,
 }: RegisterGridProps) {
-  const { locale, t, formatMoney, formatError } = useI18n();
+  const { locale, t, formatMoney } = useI18n();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const columnsButtonRef = useRef<HTMLButtonElement | null>(null);
   const cancelBlurRef = useRef(false);
   const cancelCustomBlurRef = useRef(false);
   const editorInputRef = useRef<HTMLInputElement | null>(null);
@@ -1029,6 +1031,11 @@ export function RegisterGrid({
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const setInvalidDraft = useCallback((key: string, entry: InvalidDraftEntry) => {
     setInvalidDrafts((prev) => {
@@ -1368,47 +1375,68 @@ export function RegisterGrid({
     );
   }, [hasActiveCustomFilter, sortedRows, view.footer, filter.person_id, reportingCurrency]);
 
-  const updateLayout = (next: RegisterLayoutDto) => {
-    onSaveLayout(registerKey, next);
-  };
+  const updateLayout = useCallback(
+    (next: RegisterLayoutDto) => {
+      onSaveLayout(registerKey, next);
+    },
+    [onSaveLayout, registerKey],
+  );
 
-  const toggleColumnVisibility = (colId: string) => {
-    if (colId === "name") {
-      return;
-    }
-    const hiddenSet = new Set(layout.hidden);
-    if (hiddenSet.has(colId)) {
-      hiddenSet.delete(colId);
-    } else {
-      hiddenSet.add(colId);
-    }
-    updateLayout({ ...layout, hidden: Array.from(hiddenSet) });
-  };
+  const handleResetLayout = useCallback(() => {
+    updateLayout(defaultLayout(allColumns));
+  }, [allColumns, updateLayout]);
 
-  const moveColumn = (colId: string, delta: -1 | 1) => {
-    if (colId === "name") {
-      return;
-    }
-    const idx = layout.order.indexOf(colId);
-    const target = idx + delta;
-    if (idx <= 0 || target <= 0 || target >= layout.order.length) {
-      return;
-    }
-    const nextOrder = [...layout.order];
-    const [item] = nextOrder.splice(idx, 1);
-    if (item) {
-      nextOrder.splice(target, 0, item);
-      updateLayout({ ...layout, order: nextOrder });
-    }
-  };
+  const handleCloseColumnMenu = useCallback(() => {
+    setShowColumnMenu(false);
+    columnsButtonRef.current?.focus();
+  }, []);
 
-  const resizeColumn = (colId: string, widthPx: number) => {
-    const clamped = Math.max(70, Math.min(600, Math.round(widthPx)));
-    updateLayout({
-      ...layout,
-      widths: { ...layout.widths, [colId]: clamped },
-    });
-  };
+  const toggleColumnVisibility = useCallback(
+    (colId: string) => {
+      if (colId === "name") {
+        return;
+      }
+      const hiddenSet = new Set(layout.hidden);
+      if (hiddenSet.has(colId)) {
+        hiddenSet.delete(colId);
+      } else {
+        hiddenSet.add(colId);
+      }
+      updateLayout({ ...layout, hidden: Array.from(hiddenSet) });
+    },
+    [layout, updateLayout],
+  );
+
+  const moveColumn = useCallback(
+    (colId: string, delta: -1 | 1) => {
+      if (colId === "name") {
+        return;
+      }
+      const idx = layout.order.indexOf(colId);
+      const target = idx + delta;
+      if (idx <= 0 || target <= 0 || target >= layout.order.length) {
+        return;
+      }
+      const nextOrder = [...layout.order];
+      const [item] = nextOrder.splice(idx, 1);
+      if (item) {
+        nextOrder.splice(target, 0, item);
+        updateLayout({ ...layout, order: nextOrder });
+      }
+    },
+    [layout, updateLayout],
+  );
+
+  const resizeColumn = useCallback(
+    (colId: string, widthPx: number) => {
+      const clamped = Math.max(70, Math.min(600, Math.round(widthPx)));
+      updateLayout({
+        ...layout,
+        widths: { ...layout.widths, [colId]: clamped },
+      });
+    },
+    [layout, updateLayout],
+  );
 
   const handleSortClick = (sortField?: string) => {
     if (!sortField || SECRET_COLUMN_BLOCKLIST.has(sortField)) {
@@ -1777,12 +1805,7 @@ export function RegisterGrid({
         }
         return true;
       } catch (err) {
-        const ipcErr = normalizeIpcError(err);
-        if (ipcErr.code === "locked") {
-          onLockedError();
-          return false;
-        }
-        setBanner({ kind: "error", text: formatError(ipcErr.code) });
+        handleError(err);
         return false;
       } finally {
         balanceCommitInFlightRef.current = false;
@@ -1791,11 +1814,10 @@ export function RegisterGrid({
     [
       clearInvalidDraft,
       client,
-      formatError,
+      handleError,
       locale,
       onBalanceSaved,
       onDataUpdated,
-      onLockedError,
       setInvalidDraft,
       t,
       today,
@@ -1832,17 +1854,12 @@ export function RegisterGrid({
           await onDataUpdated();
         }
       } catch (err) {
-        const ipcErr = normalizeIpcError(err);
-        if (ipcErr.code === "locked") {
-          onLockedError();
-          return;
-        }
-        setBanner({ kind: "error", text: formatError(ipcErr.code) });
+        handleError(err);
       } finally {
         confirmInFlightRef.current = false;
       }
     },
-    [client, formatError, onBalanceSaved, onDataUpdated, onLockedError, t],
+    [client, handleError, onBalanceSaved, onDataUpdated, t],
   );
 
   const handleUndo = useCallback(async () => {
@@ -1870,28 +1887,11 @@ export function RegisterGrid({
         setBanner({ kind: "warning", text: t("register-undo-empty") });
       }
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       undoInFlightRef.current = false;
     }
-  }, [client, formatError, onDataUpdated, onLockedError, onUndoApplied, t]);
-
-  const handleOpenLogin = useCallback(
-    async (url: string) => {
-      try {
-        await client.openLoginUrl(url);
-      } catch (err) {
-        const ipcErr = normalizeIpcError(err);
-        setBanner({ kind: "error", text: formatError(ipcErr.code) });
-      }
-    },
-    [client, formatError],
-  );
+  }, [client, handleError, onDataUpdated, onUndoApplied, t]);
 
   const handleOpenLoginSync = useCallback(
     (url: string) => {
@@ -2378,6 +2378,7 @@ export function RegisterGrid({
               </button>
             )}
             <button
+              ref={columnsButtonRef}
               type="button"
               className="btn-sm"
               aria-expanded={showColumnMenu}
@@ -2463,6 +2464,12 @@ export function RegisterGrid({
               onChange={(e) =>
                 setCustomFilter({ defId: activeCustomFilterDef.id, query: e.target.value })
               }
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && customFilter.query.length > 0) {
+                  e.preventDefault();
+                  setCustomFilter({ defId: activeCustomFilterDef.id, query: "" });
+                }
+              }}
             />
           ) : filter.filter_field ? (
             <input
@@ -2471,10 +2478,25 @@ export function RegisterGrid({
               placeholder={t("register-filter-value-placeholder")}
               value={filterValueInput}
               onChange={(e) => handleFilterValueChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && filterValueInput.length > 0) {
+                  e.preventDefault();
+                  if (filterDebounceTimerRef.current !== null) {
+                    window.clearTimeout(filterDebounceTimerRef.current);
+                    filterDebounceTimerRef.current = null;
+                  }
+                  setFilterValueInput("");
+                  lastPropFilterValueRef.current = "";
+                  onFilterChange({
+                    ...filterRef.current,
+                    filter_value: null,
+                  });
+                }
+              }}
             />
           ) : null}
 
-          <label className="checkbox-field" style={{ alignItems: "center" }}>
+          <label className="checkbox-field checkbox-field--center">
             <input
               type="checkbox"
               checked={Boolean(filter.include_closed)}
@@ -2483,7 +2505,7 @@ export function RegisterGrid({
             <span>{t("register-show-closed")}</span>
           </label>
 
-          <label className="checkbox-field" style={{ alignItems: "center" }}>
+          <label className="checkbox-field checkbox-field--center">
             <input
               type="checkbox"
               checked={filter.include_entities !== false}
@@ -2521,86 +2543,15 @@ export function RegisterGrid({
       </div>
 
       {showColumnMenu && (
-        <div className="column-layout-panel" data-testid="column-layout-panel">
-          <div className="modal-header">
-            <strong>{t("register-columns-title")}</strong>
-            <div style={{ display: "flex", gap: "8px" }}>
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => updateLayout(defaultLayout(allColumns))}
-              >
-                {t("register-columns-reset")}
-              </button>
-              <button
-                type="button"
-                className="btn-sm btn-subtle"
-                onClick={() => setShowColumnMenu(false)}
-              >
-                {t("settings-close")}
-              </button>
-            </div>
-          </div>
-
-          <div className="column-layout-list">
-            {layout.order.map((colId, index) => {
-              const col = columnById.get(colId);
-              if (!col) {
-                return null;
-              }
-              const colLabel = col.labelKey ? t(col.labelKey) : (col.customLabel ?? col.id);
-              const isHidden = layout.hidden.includes(colId);
-              const width = layout.widths[colId] ?? col.defaultWidth;
-              return (
-                <div key={colId} className="column-layout-item">
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
-                    <input
-                      type="checkbox"
-                      checked={!isHidden}
-                      disabled={col.frozen}
-                      onChange={() => toggleColumnVisibility(colId)}
-                    />
-                    <span>{colLabel}</span>
-                  </label>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <label style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                      <span>{t("register-columns-width")}</span>
-                      <input
-                        type="number"
-                        min={70}
-                        max={600}
-                        step={10}
-                        style={{ width: "74px", padding: "3px 6px" }}
-                        value={width}
-                        onChange={(e) => resizeColumn(colId, Number(e.target.value))}
-                      />
-                    </label>
-                    {!col.frozen && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          disabled={index <= 1}
-                          onClick={() => moveColumn(colId, -1)}
-                        >
-                          {t("register-columns-move-left")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          disabled={index >= layout.order.length - 1}
-                          onClick={() => moveColumn(colId, 1)}
-                        >
-                          {t("register-columns-move-right")}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <ColumnLayoutPanel
+          layout={layout}
+          columnById={columnById}
+          onReset={handleResetLayout}
+          onClose={handleCloseColumnMenu}
+          onToggleVisibility={toggleColumnVisibility}
+          onResize={resizeColumn}
+          onMove={moveColumn}
+        />
       )}
 
       <StatusBanner
@@ -2766,4 +2717,4 @@ export function RegisterGrid({
       />
     </div>
   );
-}
+});

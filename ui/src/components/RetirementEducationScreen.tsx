@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   AccountSubtypeDto,
@@ -19,8 +19,10 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   bpsToEditablePercent,
   formatBpsPercent,
+  ownerAccentColor,
   parsePercentToBps,
 } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 interface DetailDraft {
@@ -88,7 +90,7 @@ function buildRetirementBeneficiaryDrafts(
   return next;
 }
 
-export function RetirementEducationScreen({
+export const RetirementEducationScreen = memo(function RetirementEducationScreen({
   client,
   view,
   people,
@@ -104,6 +106,11 @@ export function RetirementEducationScreen({
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
   const secretActions = useSecretActions({
     client,
     lockEpoch,
@@ -177,12 +184,7 @@ export function RetirementEducationScreen({
       setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyAccountId(null);
     }
@@ -218,12 +220,7 @@ export function RetirementEducationScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyAccountId(null);
     }
@@ -250,12 +247,7 @@ export function RetirementEducationScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setSubtypeBusy(false);
     }
@@ -300,12 +292,7 @@ export function RetirementEducationScreen({
       setBanner({ kind: "success", text: t("ret-benefits-saved", { name: saved.program_name }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBenefitBusy(false);
     }
@@ -321,21 +308,7 @@ export function RetirementEducationScreen({
       setBanner({ kind: "success", text: t("ret-benefits-deleted") });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    }
-  };
-
-  const handleOpenLogin = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     }
   };
 
@@ -372,9 +345,7 @@ export function RetirementEducationScreen({
             view.rows.map((row) => {
               const acct = row.account;
               const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
-              const accentColor = acct.is_joint
-                ? "var(--color-joint-accent)"
-                : acct.primary_owner_color || "var(--accent)";
+              const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
               const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
               const detailDraft = detailDrafts[acct.id];
               const benDrafts = beneficiaryDrafts[acct.id] ?? [];
@@ -800,7 +771,7 @@ export function RetirementEducationScreen({
                   />
                 </label>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                <div className="form-grid-2">
                   <label className="field">
                     <span className="field-label">{t("ret-benefits-login-url")}</span>
                     <input
@@ -928,7 +899,7 @@ export function RetirementEducationScreen({
                   <option value="education">{t("kind-education")}</option>
                 </select>
               </label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <div className="form-grid-2">
                 <label className="field">
                   <span className="field-label">{t("ret-subtype-code")}</span>
                   <input
@@ -971,4 +942,4 @@ export function RetirementEducationScreen({
       />
     </section>
   );
-}
+});

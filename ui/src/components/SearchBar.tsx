@@ -1,4 +1,13 @@
-import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -20,6 +29,8 @@ export const SearchBar = memo(function SearchBar({
   const { t, formatError } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const searchSeqRef = useRef(0);
   const listboxId = useId();
 
   const [query, setQuery] = useState("");
@@ -29,18 +40,34 @@ export const SearchBar = memo(function SearchBar({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  useEffect(() => {
+  const cancelPendingSearch = useCallback(() => {
+    searchSeqRef.current += 1;
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissPopover = useCallback(() => {
+    cancelPendingSearch();
+    setOpen(false);
+    setActiveIndex(-1);
+  }, [cancelPendingSearch]);
+
+  useLayoutEffect(() => {
+    cancelPendingSearch();
     setQuery("");
     setHits([]);
     setSearchedQuery("");
     setOpen(false);
     setActiveIndex(-1);
     setErrorText(null);
-  }, [lockEpoch]);
+  }, [lockEpoch, cancelPendingSearch]);
 
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
+      cancelPendingSearch();
       setHits([]);
       setSearchedQuery("");
       setOpen(false);
@@ -50,11 +77,14 @@ export const SearchBar = memo(function SearchBar({
     }
 
     let cancelled = false;
-    const timer = window.setTimeout(() => {
+    cancelPendingSearch();
+    const seq = searchSeqRef.current;
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
       void client
         .searchBook(trimmed)
         .then((res) => {
-          if (!cancelled) {
+          if (!cancelled && seq === searchSeqRef.current) {
             setHits(res);
             setSearchedQuery(trimmed);
             setOpen(true);
@@ -63,7 +93,7 @@ export const SearchBar = memo(function SearchBar({
           }
         })
         .catch((err) => {
-          if (cancelled) {
+          if (cancelled || seq !== searchSeqRef.current) {
             return;
           }
           const ipcErr = normalizeIpcError(err);
@@ -79,25 +109,26 @@ export const SearchBar = memo(function SearchBar({
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      cancelPendingSearch();
     };
-  }, [query, client, formatError, onLockedError]);
+  }, [query, client, formatError, onLockedError, cancelPendingSearch]);
 
   // Dismiss popover on outside pointer interaction or focus leaving the search widget.
-  useEffect(() => {
+  // Attached synchronously in useLayoutEffect so outside clicks right after commit are never missed.
+  useLayoutEffect(() => {
     if (!open || typeof document === "undefined") {
       return;
     }
     const handlePointerDown = (e: MouseEvent) => {
       const root = containerRef.current;
       if (root && e.target instanceof Node && !root.contains(e.target)) {
-        setOpen(false);
+        dismissPopover();
       }
     };
     const handleFocusIn = (e: FocusEvent) => {
       const root = containerRef.current;
       if (root && e.target instanceof Node && !root.contains(e.target)) {
-        setOpen(false);
+        dismissPopover();
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -106,15 +137,15 @@ export const SearchBar = memo(function SearchBar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("focusin", handleFocusIn);
     };
-  }, [open]);
+  }, [open, dismissPopover]);
 
   const handleSelectHit = (hit: SearchHitDto) => {
-    setOpen(false);
-    setActiveIndex(-1);
+    dismissPopover();
     onSelectHit(hit);
   };
 
   const handleClear = () => {
+    cancelPendingSearch();
     setQuery("");
     setHits([]);
     setSearchedQuery("");
@@ -128,8 +159,7 @@ export const SearchBar = memo(function SearchBar({
     if (e.key === "Escape") {
       if (open) {
         e.preventDefault();
-        setOpen(false);
-        setActiveIndex(-1);
+        dismissPopover();
       } else if (query) {
         e.preventDefault();
         handleClear();

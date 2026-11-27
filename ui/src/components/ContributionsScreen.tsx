@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   minorUnitsToEditableString,
@@ -6,7 +6,7 @@ import {
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   AccountSubtypeDto,
@@ -16,10 +16,13 @@ import type {
   ContributionsOverviewDto,
   PersonDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
+import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { formatBpsPercent } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 
 const CONTRIBUTION_SOURCES: readonly {
   readonly code: ContributionSource;
@@ -45,7 +48,7 @@ export interface ContributionsScreenProps {
   onLockedError: () => void;
 }
 
-export function ContributionsScreen({
+export const ContributionsScreen = memo(function ContributionsScreen({
   client,
   overview,
   taxYear,
@@ -124,14 +127,11 @@ export function ContributionsScreen({
     }
   }, [taxYear, editingEntryId]);
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const localizeSource = (source: string): string => {
     const found = CONTRIBUTION_SOURCES.find((s) => s.code === source);
@@ -335,55 +335,54 @@ export function ContributionsScreen({
 
   return (
     <section className="screen-shell" data-testid="contributions-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("ctr-title")}</h2>
-          <p className="screen-subtitle">{t("ctr-subtitle")}</p>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={() => onChangeTaxYear(taxYear - 1)}
-            data-testid="ctr-prev-year"
-          >
-            {t("ctr-prev-year")}
-          </button>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-            <span className="field-hint">{t("ctr-tax-year")}</span>
-            <input
-              type="number"
-              aria-label={t("ctr-tax-year")}
-              style={{ width: "86px" }}
-              value={taxYear}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
-                  onChangeTaxYear(next);
-                }
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={() => onChangeTaxYear(taxYear + 1)}
-            data-testid="ctr-next-year"
-          >
-            {t("ctr-next-year")}
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={seedBusy}
-            onClick={() => void handleSeedStarterLimits()}
-            data-testid="ctr-seed-starter-btn"
-          >
-            {t("ctr-seed-starter")}
-          </button>
-        </div>
-      </div>
+      <ScreenHeader
+        title={t("ctr-title")}
+        subtitle={t("ctr-subtitle")}
+        actions={
+          <div className="row-wrap">
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => onChangeTaxYear(taxYear - 1)}
+              data-testid="ctr-prev-year"
+            >
+              {t("ctr-prev-year")}
+            </button>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <span className="field-hint">{t("ctr-tax-year")}</span>
+              <input
+                type="number"
+                aria-label={t("ctr-tax-year")}
+                style={{ width: "86px" }}
+                value={taxYear}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
+                    onChangeTaxYear(next);
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => onChangeTaxYear(taxYear + 1)}
+              data-testid="ctr-next-year"
+            >
+              {t("ctr-next-year")}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={seedBusy}
+              onClick={() => void handleSeedStarterLimits()}
+              data-testid="ctr-seed-starter-btn"
+            >
+              {t("ctr-seed-starter")}
+            </button>
+          </div>
+        }
+      />
 
       {overview.starter_notice_visible && (
         <div
@@ -424,7 +423,7 @@ export function ContributionsScreen({
         {tab === "rooms" && (
           <>
             {overview.rooms.length === 0 ? (
-              <div className="empty-state">{t("ctr-rooms-empty")}</div>
+              <EmptyState message={t("ctr-rooms-empty")} />
             ) : (
               overview.rooms.map((room) => {
                 const roomKey = `${room.person_id}-${room.subtype_id}`;
@@ -572,7 +571,7 @@ export function ContributionsScreen({
               data-testid="ctr-limit-form"
             >
               <strong>{t("ctr-limit-add-title")}</strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="ctr-lim-person">{t("ctr-limit-person")}</label>
                   <select
@@ -627,7 +626,7 @@ export function ContributionsScreen({
             </form>
 
             {overview.limits.length === 0 ? (
-              <div className="empty-state">{t("ctr-limits-empty", { year: taxYear })}</div>
+              <EmptyState message={t("ctr-limits-empty", { year: taxYear })} />
             ) : (
               overview.limits.map((lim) => (
                 <article
@@ -680,7 +679,7 @@ export function ContributionsScreen({
               <strong>
                 {editingEntryId !== null ? t("ctr-entry-edit-title") : t("ctr-entry-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="ctr-ent-acct">{t("ctr-entry-account")}</label>
                   <select
@@ -761,7 +760,7 @@ export function ContributionsScreen({
             </form>
 
             {overview.entries.length === 0 ? (
-              <div className="empty-state">{t("ctr-entries-empty", { year: taxYear })}</div>
+              <EmptyState message={t("ctr-entries-empty", { year: taxYear })} />
             ) : (
               overview.entries.map((entry) => (
                 <article
@@ -822,4 +821,4 @@ export function ContributionsScreen({
       </div>
     </section>
   );
-}
+});

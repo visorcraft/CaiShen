@@ -814,3 +814,30 @@ fn base64_streaming_decoder_handles_whitespace_and_rejects_malformed_padding() {
         );
     }
 }
+
+#[test]
+fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
+    for good in [
+        "https://example.com",
+        "http://bank.example.invalid/path?a=1#frag",
+        "https://sub.domain.test:8443?x=1",
+    ] {
+        assert_eq!(validate_custom_column_value("url", good).unwrap(), good);
+    }
+    for bad in [
+        "https://",
+        "https:///path",
+        "https://?query=1",
+        "https://#frag",
+        "http://?a=b",
+        "https://example.com/\x07bell",
+        "https://example.com/a\nb",
+        "javascript:alert(1)",
+    ] {
+        assert_eq!(
+            validate_custom_column_value("url", bad).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation)),
+            "expected Validation error for url {bad:?}"
+        );
+    }
+}

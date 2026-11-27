@@ -204,11 +204,46 @@ settings-language-en = English
             unused = cls.find_unused_keys(en_entries, src)
             self.assertEqual(unused, ["unused-key"])
 
+    def test_ipc_command_contract_parser_and_drift_detection(self) -> None:
+        ts_src = '''
+export type IpcCommandName =
+  | "book_status"
+  | "lock_book"
+  | "only_in_ts";
+'''
+        rust_src = '''
+fn build() {
+    .invoke_handler(tauri::generate_handler![
+        commands::book_status,
+        commands::lock_book,
+        commands_extra::only_in_rust,
+    ])
+}
+'''
+        ts_cmds, ts_errs = cls.parse_ts_ipc_command_names_text(ts_src)
+        rust_cmds, rust_errs = cls.parse_rust_tauri_handlers_text(rust_src)
+        self.assertEqual(ts_errs, [])
+        self.assertEqual(rust_errs, [])
+        missing_rust, missing_ts = cls.compare_ipc_commands(ts_cmds, rust_cmds)
+        self.assertEqual(missing_rust, ["only_in_ts"])
+        self.assertEqual(missing_ts, ["only_in_rust"])
+
+        # Duplicate detection in both TS and Rust
+        _, dup_ts_errs = cls.parse_ts_ipc_command_names_text(
+            'export type IpcCommandName = "a" | "a";'
+        )
+        _, dup_rs_errs = cls.parse_rust_tauri_handlers_text(
+            "tauri::generate_handler![commands::a, commands::a]"
+        )
+        self.assertEqual(len(dup_ts_errs), 1)
+        self.assertEqual(len(dup_rs_errs), 1)
+
     def test_repo_locales_keys_ts_and_ipc_codes_pass_in_sync(self) -> None:
         rc = cls.check_locales_dir(
             cls.LOCALES_ROOT,
             keys_ts_path=cls.DEFAULT_KEYS_TS_PATH,
             ipc_client_path=cls.DEFAULT_IPC_CLIENT_PATH,
+            desktop_lib_rs_path=cls.DEFAULT_DESKTOP_LIB_RS_PATH,
         )
         self.assertEqual(rc, 0)
 

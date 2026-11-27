@@ -6,21 +6,21 @@ use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use caishen_core::{
-    book_schema, is_investment_kind, is_retirement_or_education_kind, parse_minor_units,
-    passphrase_accepted, AccountRow, AccountSubtypeRecord, BalanceEdit, BeneficiaryInput,
-    BeneficiaryRecord, BenefitsRecord, Book, BookError, Bucket, CurrencyRecord, Date,
-    ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth,
-    LoanDetailInput, LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty,
-    NewQuote, PassphraseReject, PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit,
-    QuoteEntry, ReceivableDetail, RegisterFilter, RetirementEducationDetailInput,
-    RetirementEducationDetailRecord, RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit,
-    Session, SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome,
-    UpdateBenefitsRecord, UpdateProperty, Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
+    book_schema, is_investment_kind, is_retirement_or_education_kind, passphrase_accepted,
+    AccountRow, AccountSubtypeRecord, BalanceEdit, BeneficiaryInput, BeneficiaryRecord,
+    BenefitsRecord, Book, BookError, Bucket, CurrencyRecord, Date, ExpectedInflowDetail,
+    ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth, LoanDetailInput, LoanRow,
+    MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty, NewQuote, PassphraseReject,
+    PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry, ReceivableDetail,
+    RegisterFilter, RetirementEducationDetailInput, RetirementEducationDetailRecord,
+    RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit, Session, SnapshotDetail,
+    SnapshotOrigin, SortDirection, Staleness, UndoOutcome, UpdateBenefitsRecord, UpdateProperty,
+    Uuid, INVESTMENT_KINDS, RETIREMENT_EDUCATION_KINDS,
 };
 use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
 use caishen_remote::{
-    validate_external_url as validate_external_url_shared, Certificate, Client, RemoteError,
-    SchemaMismatchInfo, SecretString,
+    parse_user_money_input, validate_external_url as validate_external_url_shared, Certificate,
+    Client, RemoteError, SchemaMismatchInfo, SecretString,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -2061,10 +2061,44 @@ impl DesktopService {
         }
     }
 
+    fn install_embedded_book(
+        &self,
+        started_gen: u64,
+        mut book: Book,
+        path: PathBuf,
+    ) -> Result<BookStatusDto, IpcError> {
+        let status = {
+            let mut guard = self.state().write().expect("desktop state lock poisoned");
+            if guard.session_gen != started_gen {
+                book.lock();
+                return Err(IpcError::new("locked"));
+            }
+            if let Some(mut old) = guard.book.take() {
+                old.lock();
+            }
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.remote = None;
+            guard.host_url = None;
+            guard.disconnected = false;
+            book.set_today_override(guard.today_override);
+            guard.book = Some(book);
+            guard.book_path = Some(path);
+            guard.session = Session::new();
+            build_status(&guard)
+        };
+        self.clear_dispatched_agenda_keys();
+        status
+    }
+
     pub fn create_book(&self, req: CreateBookReq) -> Result<BookStatusDto, IpcError> {
         if req.path.trim().is_empty() {
             return Err(IpcError::new("invalid_constraint"));
         }
+        let started_gen = self
+            .state()
+            .read()
+            .expect("desktop state lock poisoned")
+            .session_gen;
         let path = PathBuf::from(&req.path);
         let tz = if req.time_zone.trim().is_empty() {
             "UTC"
@@ -2083,51 +2117,24 @@ impl DesktopService {
         .map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
 
-        let status = {
-            let mut guard = self.state().write().expect("desktop state lock poisoned");
-            if let Some(mut old) = guard.book.take() {
-                old.lock();
-            }
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            guard.remote = None;
-            guard.host_url = None;
-            guard.disconnected = false;
-            book.set_today_override(guard.today_override);
-            guard.book = Some(book);
-            guard.book_path = Some(path);
-            guard.session = Session::new();
-            build_status(&guard)
-        };
-        self.clear_dispatched_agenda_keys();
-        status
+        self.install_embedded_book(started_gen, book, path)
     }
 
     pub fn open_book(&self, req: OpenBookReq) -> Result<BookStatusDto, IpcError> {
         if req.path.trim().is_empty() {
             return Err(IpcError::new("invalid_constraint"));
         }
+        let started_gen = self
+            .state()
+            .read()
+            .expect("desktop state lock poisoned")
+            .session_gen;
         let path = PathBuf::from(&req.path);
 
         let mut book = Book::open(&path, &req.passphrase).map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
 
-        let status = {
-            let mut guard = self.state().write().expect("desktop state lock poisoned");
-            if let Some(mut old) = guard.book.take() {
-                old.lock();
-            }
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            guard.remote = None;
-            guard.host_url = None;
-            guard.disconnected = false;
-            book.set_today_override(guard.today_override);
-            guard.book = Some(book);
-            guard.book_path = Some(path);
-            guard.session = Session::new();
-            build_status(&guard)
-        };
-        self.clear_dispatched_agenda_keys();
-        status
+        self.install_embedded_book(started_gen, book, path)
     }
 
     /// Connects desktop hosted mode to a `caishen host` endpoint without opening any local
@@ -2449,7 +2456,7 @@ impl DesktopService {
             return Err(IpcError::new("locked"));
         };
 
-        let minor = parse_minor_units(input, scale).map_err(|err| match err {
+        let minor = parse_user_money_input(input, scale).map_err(|err| match err {
             MoneyError::Overflow => IpcError::new("money_overflow"),
             MoneyError::BadRatio => IpcError::new("invalid_money"),
         })?;
@@ -2587,7 +2594,7 @@ impl DesktopService {
     ) -> Result<CopySecretDto, IpcError> {
         let (mut revealed, started_gen) =
             if let Some((client, started_gen)) = self.snapshot_hosted_client()? {
-                let res = gateway::dispatch(
+                let mut res = gateway::dispatch(
                     &client,
                     &Session::new(),
                     "reveal_secret",
@@ -2596,6 +2603,11 @@ impl DesktopService {
                 {
                     let guard = self.state().read().expect("desktop state lock poisoned");
                     if guard.session_gen != started_gen {
+                        if let Ok(Value::Object(ref mut map)) = res {
+                            if let Some(Value::String(secret)) = map.get_mut("value") {
+                                secret.zeroize();
+                            }
+                        }
                         return Err(IpcError::new("locked"));
                     }
                 }
@@ -3592,5 +3604,56 @@ mod tests {
         mgr.clear_immediately();
         assert!(contents.lock().unwrap().is_empty());
         assert!(!mgr.has_pending_secret());
+    }
+
+    #[test]
+    fn embedded_parse_money_input_matches_hosted_currency_and_sign_handling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DesktopService::new(tmp.path().join("settings.json"));
+        assert_eq!(svc.parse_money_input("$1,234.56", "USD").unwrap(), "123456");
+        assert_eq!(
+            svc.parse_money_input("-$1,234.56", "USD").unwrap(),
+            "-123456"
+        );
+        assert_eq!(
+            svc.parse_money_input("$-1,234.56", "USD").unwrap(),
+            "-123456"
+        );
+        assert_eq!(
+            svc.parse_money_input("--100", "USD").unwrap_err().code,
+            "invalid_money"
+        );
+        assert_eq!(
+            svc.parse_money_input("-$-100", "USD").unwrap_err().code,
+            "invalid_money"
+        );
+    }
+
+    #[test]
+    fn install_embedded_book_rejects_stale_session_generation_after_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DesktopService::new(tmp.path().join("settings.json"));
+        let started_gen = svc.state().read().unwrap().session_gen;
+
+        let book_dir = tmp.path().join("book");
+        let mut book = Book::create(
+            &book_dir,
+            &book_schema(),
+            "stale-gen-passphrase",
+            "stale-gen-passphrase",
+            true,
+            "UTC",
+        )
+        .unwrap();
+        book.migrate().unwrap();
+
+        // Simulate concurrent lock_book() while Book::open/create was deriving Argon2id key.
+        svc.lock_book();
+
+        let err = svc
+            .install_embedded_book(started_gen, book, book_dir)
+            .unwrap_err();
+        assert_eq!(err.code, "locked");
+        assert!(svc.state().read().unwrap().book.is_none());
     }
 }

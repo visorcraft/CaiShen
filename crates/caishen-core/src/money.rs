@@ -6,6 +6,17 @@ use serde::{Deserialize, Serialize};
 /// Maximum supported decimal scale for any currency or user-defined unit.
 pub const MAX_CURRENCY_SCALE: u32 = 18;
 
+/// Returns `true` when `code` is a valid normalized currency/unit code (`1..=24` ASCII
+/// alphanumeric, `_`, or `-` characters).
+#[inline]
+pub(crate) fn is_valid_currency_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 24
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// Returns the canonical ISO 4217 decimal scale for known fiat currency codes, or `None` for
 /// user-defined units (such as `BTC`, `ETH`, or custom commodities).
 pub fn iso4217_currency_scale(code: &str) -> Option<u32> {

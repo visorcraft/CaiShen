@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatInteger } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   LoyaltyActivityDto,
@@ -10,10 +10,12 @@ import type {
   LoyaltyProgramKind,
   PersonDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useScreenActions } from "./useScreenActions";
 
 const PROGRAM_KINDS: readonly {
   readonly code: LoyaltyProgramKind;
@@ -68,7 +70,7 @@ export interface LoyaltyScreenProps {
   onLockedError: () => void;
 }
 
-export function LoyaltyScreen({
+export const LoyaltyScreen = memo(function LoyaltyScreen({
   client,
   programs,
   activities,
@@ -163,14 +165,11 @@ export function LoyaltyScreen({
     }
   }, [programs, fromProgId, toProgId, actProgId]);
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const localizeProgramKind = (kind: string): string => {
     const found = PROGRAM_KINDS.find((k) => k.code === kind);
@@ -402,14 +401,6 @@ export function LoyaltyScreen({
     }
   };
 
-  const handleOpenExternalUrl = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      handleError(err);
-    }
-  };
-
   return (
     <section className="screen-shell" data-testid="loyalty-screen">
       <ScreenHeader
@@ -446,7 +437,7 @@ export function LoyaltyScreen({
               <strong>
                 {editingProgId !== null ? t("loy-prog-edit-title") : t("loy-prog-add-title")}
               </strong>
-              <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+              <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="loy-name">{t("loy-prog-name")}</label>
                   <input
@@ -610,7 +601,7 @@ export function LoyaltyScreen({
             </form>
 
             {programs.length === 0 ? (
-              <div className="empty-state">{t("loy-programs-empty")}</div>
+              <EmptyState message={t("loy-programs-empty")} />
             ) : (
               programs.map((prog) => {
                 const accent = prog.is_joint
@@ -754,8 +745,7 @@ export function LoyaltyScreen({
               <span className="field-hint">{t("loy-transfer-need-two")}</span>
             ) : (
               <form
-                className="inv-detail-editor"
-                style={{ borderTop: "none", paddingTop: 0 }}
+                className="inv-detail-editor inv-detail-editor--flush"
                 onSubmit={(e) => void handleTransfer(e)}
                 data-testid="loy-transfer-form"
               >
@@ -861,7 +851,7 @@ export function LoyaltyScreen({
                 data-testid="loy-activity-form"
               >
                 <strong>{t("loy-activity-title")}</strong>
-                <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                <div className="inv-detail-editor inv-detail-editor--flush">
                   <div className="field-group">
                     <label htmlFor="loy-act-prog">{t("loy-activity-program")}</label>
                     <select
@@ -930,7 +920,7 @@ export function LoyaltyScreen({
             )}
 
             {activities.length === 0 ? (
-              <div className="empty-state">{t("loy-activity-empty")}</div>
+              <EmptyState message={t("loy-activity-empty")} />
             ) : (
               <div className="nw-snapshot-list" data-testid="loy-activity-list">
                 {activities.map((a) => (
@@ -960,4 +950,4 @@ export function LoyaltyScreen({
       </div>
     </section>
   );
-}
+});

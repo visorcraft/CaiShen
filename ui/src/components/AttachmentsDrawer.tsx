@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -118,7 +119,7 @@ function emptyAttachmentState(
   };
 }
 
-export function AttachmentsDrawer({
+export const AttachmentsDrawer = memo(function AttachmentsDrawer({
   client,
   target,
   lockEpoch,
@@ -538,4 +539,4 @@ export function AttachmentsDrawer({
       </aside>
     </div>
   );
-}
+});

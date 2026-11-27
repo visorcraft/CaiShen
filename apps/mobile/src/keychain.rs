@@ -1,18 +1,15 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::sync::Arc;
 
+use caishen_remote::settings::write_file_atomic_0600;
 use caishen_remote::SecretString;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Maximum wrapped keychain ciphertext file size (64 KiB; ample for URL + bearer token + PEM cert).
 pub(crate) const MAX_KEYCHAIN_BLOB_BYTES: usize = 64 * 1024;
-static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Connection credential bundle stored in the mobile OS keychain (Android Keystore / iOS Keychain).
 ///
@@ -140,43 +137,7 @@ pub(crate) fn write_blob_atomic_0600(path: &Path, blob: &[u8]) -> Result<(), Key
             "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
         )));
     }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| KeychainError::Io(e.to_string()))?;
-        }
-    }
-    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(
-        ".{}.tmp.{}.{seq}",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("keychain_wrapped.bin"),
-        std::process::id(),
-    );
-    let tmp_path: PathBuf = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
-        _ => PathBuf::from(tmp_name),
-    };
-
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    opts.mode(0o600);
-
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = opts.open(&tmp_path)?;
-        f.write_all(blob)?;
-        f.sync_all()?;
-        Ok(())
-    })();
-    if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(KeychainError::Io(e.to_string()));
-    }
-    fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        KeychainError::Io(e.to_string())
-    })
+    write_file_atomic_0600(path, blob, true).map_err(|e| KeychainError::Io(e.to_string()))
 }
 
 #[allow(dead_code)]
@@ -320,6 +281,9 @@ mod android {
             // SAFETY: activity_ptr is a valid global ref managed by `ndk_context`.
             let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
             let result = f(&mut env, &activity);
+            if result.is_err() && env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
             // Prevent dropping the borrowed global reference as a local ref.
             std::mem::forget(activity);
             result

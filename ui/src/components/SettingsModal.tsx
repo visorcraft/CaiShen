@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { memo, useRef, type ReactNode } from "react";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -7,6 +7,7 @@ import {
 import type { DeviceSettingsDto } from "@/ipc/types";
 import {
   GREXA_THEMES,
+  getThemeById,
   type DensityMode,
   type ThemeId,
 } from "@/themes/themes";
@@ -38,7 +39,7 @@ function UtilityChevron() {
   );
 }
 
-export function QuickAppearanceBar({
+export const QuickAppearanceBar = memo(function QuickAppearanceBar({
   settings,
   onUpdateSettings,
   onOpenFullSettings,
@@ -61,8 +62,7 @@ export function QuickAppearanceBar({
   const selectedLanguageValue =
     settings.language === "system" ? "system" : locale;
 
-  const activeThemeDef =
-    GREXA_THEMES.find((item) => item.id === settings.theme) ?? GREXA_THEMES[0]!;
+  const activeThemeDef = getThemeById(settings.theme);
 
   return (
     <div
@@ -88,6 +88,7 @@ export function QuickAppearanceBar({
               strokeWidth="1.9"
               strokeLinecap="round"
               strokeLinejoin="round"
+              aria-hidden="true"
             >
               <circle cx="13.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
               <circle cx="17.5" cy="10.5" r="1" fill="currentColor" stroke="none" />
@@ -182,14 +183,14 @@ export function QuickAppearanceBar({
       </div>
     </div>
   );
-}
+});
 
 export interface SettingsModalProps extends SettingsUpdateHandlers {
   open: boolean;
   onClose: () => void;
 }
 
-export function SettingsModal({
+export const SettingsModal = memo(function SettingsModal({
   open,
   settings,
   onUpdateSettings,
@@ -358,4 +359,4 @@ export function SettingsModal({
       </div>
     </div>
   );
-}
+});

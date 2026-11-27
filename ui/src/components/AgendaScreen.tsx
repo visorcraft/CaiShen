@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import { defaultCurrencyScale, formatInteger } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AgendaItemDto,
   AgendaKind,
@@ -17,6 +17,7 @@ import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useScreenActions } from "./useScreenActions";
 
 const AGENDA_KINDS: readonly {
   readonly kind: AgendaKind;
@@ -117,7 +118,7 @@ export interface AgendaScreenProps {
   onLockedError: () => void;
 }
 
-export function AgendaScreen({
+export const AgendaScreen = memo(function AgendaScreen({
   client,
   view,
   people,
@@ -128,7 +129,7 @@ export function AgendaScreen({
   onDataUpdated,
   onLockedError,
 }: AgendaScreenProps) {
-  const { locale, t, formatDate, formatMoney, formatError } = useI18n();
+  const { locale, t, formatDate, formatMoney } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
 
@@ -152,14 +153,11 @@ export function AgendaScreen({
     setDraft(settingsToDraft(view.settings));
   }, [view.settings]);
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const localizeKind = (kind: string): string => {
     const found = AGENDA_KINDS.find((k) => k.kind === kind);
@@ -737,4 +735,4 @@ export function AgendaScreen({
       )}
     </section>
   );
-}
+});

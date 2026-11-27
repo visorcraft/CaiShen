@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   formatInteger,
   minorUnitsToEditableString,
 } from "@/i18n/format";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   PersonDto,
@@ -22,9 +22,11 @@ import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
   formatBpsPercent,
+  ownerAccentColor,
   parseOptionalMoneyMinor,
   parsePercentToBps,
 } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_POLICY_TYPES = ["home", "auto", "umbrella", "life", "renters", "other"] as const;
@@ -164,7 +166,7 @@ function buildVehicleWarrantyDrafts(
   return next;
 }
 
-export function InsuranceVehiclesScreen({
+export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   client,
   policies,
   vehicles,
@@ -182,6 +184,11 @@ export function InsuranceVehiclesScreen({
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"policies" | "vehicles">("policies");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
   const secretActions = useSecretActions({
     client,
     lockEpoch,
@@ -443,12 +450,7 @@ export function InsuranceVehiclesScreen({
       resetPolicyForm();
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setPolFormBusy(false);
     }
@@ -473,12 +475,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-policy-cash-value-saved", { name: p.carrier_name }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyPolicyId(null);
     }
@@ -509,12 +506,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-policy-coverage-saved", { name: p.carrier_name }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyPolicyId(null);
     }
@@ -546,12 +538,7 @@ export function InsuranceVehiclesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyPolicyId(null);
     }
@@ -565,12 +552,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-policy-deleted") });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     }
   };
 
@@ -649,12 +631,7 @@ export function InsuranceVehiclesScreen({
       resetVehicleForm();
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setVehFormBusy(false);
     }
@@ -679,12 +656,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-vehicle-odometer-saved", { name: v.nickname }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyVehicleId(null);
     }
@@ -709,12 +681,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-vehicle-value-saved", { name: v.nickname }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyVehicleId(null);
     }
@@ -744,12 +711,7 @@ export function InsuranceVehiclesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyVehicleId(null);
     }
@@ -777,12 +739,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-vehicle-warranty-saved", { name: v.nickname }) });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      handleError(err);
     } finally {
       setBusyVehicleId(null);
     }
@@ -796,20 +753,7 @@ export function InsuranceVehiclesScreen({
       setBanner({ kind: "success", text: t("iv-vehicle-deleted") });
       await onDataUpdated();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    }
-  };
-
-  const handleOpenLogin = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      setBanner({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+      handleError(err);
     }
   };
 
@@ -844,9 +788,7 @@ export function InsuranceVehiclesScreen({
               <EmptyState message={t("iv-policies-empty")} />
             ) : (
               policies.map((p) => {
-                const accentColor = p.is_joint
-                  ? "var(--color-joint-accent)"
-                  : p.primary_owner_color || "var(--accent)";
+                const accentColor = ownerAccentColor(p.is_joint, p.primary_owner_color);
                 const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
                 const policySecretReq = {
                   entity: "policy" as const,
@@ -1201,7 +1143,7 @@ export function InsuranceVehiclesScreen({
                 <div className="field-hint">{t("dialog-account-need-person")}</div>
               ) : (
                 <form className="form-grid" onSubmit={(e) => void handleSubmitPolicy(e)}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("iv-policy-type")}</span>
                       <input
@@ -1230,7 +1172,7 @@ export function InsuranceVehiclesScreen({
                     </label>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("dialog-account-primary-owner")}</span>
                       <select
@@ -1270,7 +1212,7 @@ export function InsuranceVehiclesScreen({
                     />
                   </label>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("iv-policy-premium")}</span>
                       <input
@@ -1297,7 +1239,7 @@ export function InsuranceVehiclesScreen({
                     </label>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("iv-policy-renewal")}</span>
                       <input
@@ -1322,7 +1264,7 @@ export function InsuranceVehiclesScreen({
                     </label>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("iv-policy-death-benefit")}</span>
                       <input
@@ -1807,7 +1749,7 @@ export function InsuranceVehiclesScreen({
                     </label>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("iv-vehicle-plate")}</span>
                       <input
@@ -1875,4 +1817,4 @@ export function InsuranceVehiclesScreen({
       )}
     </section>
   );
-}
+});

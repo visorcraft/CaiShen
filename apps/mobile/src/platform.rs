@@ -117,6 +117,9 @@ mod android {
         // SAFETY: global reference managed by `ndk_context`.
         let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
         let res = f(&mut env, &activity);
+        if res.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
         std::mem::forget(activity);
         res
     }
@@ -241,17 +244,44 @@ mod ios {
     const PRIVACY_OVERLAY_TAG: isize = 0x51A7_CA15;
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
-    unsafe fn ns_string(s: &str) -> *mut AnyObject {
+    /// RAII guard for owned Objective-C objects (`alloc`/`init*`), releasing automatically on drop.
+    struct ObjcOwned(*mut AnyObject);
+
+    impl ObjcOwned {
+        fn as_ptr(&self) -> *mut AnyObject {
+            self.0
+        }
+
+        fn is_null(&self) -> bool {
+            self.0.is_null()
+        }
+    }
+
+    impl Drop for ObjcOwned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _: () = msg_send![self.0, release];
+                }
+            }
+        }
+    }
+
+    unsafe fn ns_string(s: &str) -> ObjcOwned {
         let Some(cls) = AnyClass::get(c"NSString") else {
-            return std::ptr::null_mut();
+            return ObjcOwned(std::ptr::null_mut());
         };
         let alloc: *mut AnyObject = msg_send![cls, alloc];
-        msg_send![
+        if alloc.is_null() {
+            return ObjcOwned(std::ptr::null_mut());
+        }
+        let ptr: *mut AnyObject = msg_send![
             alloc,
             initWithBytes: s.as_ptr() as *const std::ffi::c_void,
             length: s.len(),
             encoding: 4usize // NSUTF8StringEncoding
-        ]
+        ];
+        ObjcOwned(ptr)
     }
 
     unsafe fn key_window() -> *mut AnyObject {
@@ -350,7 +380,9 @@ mod ios {
 
     /// Registers `NSNotificationCenter` observers for resign-active, background, and become-active.
     pub fn install_lifecycle_observers(app_handle: AppHandle) {
-        let _ = APP_HANDLE.set(app_handle);
+        if APP_HANDLE.set(app_handle).is_err() {
+            return;
+        }
         unsafe {
             let observer_cls = match AnyClass::get(c"CaiShenLifecycleObserver") {
                 Some(cls) => cls,
@@ -384,87 +416,89 @@ mod ios {
                 return;
             };
             let center: *mut AnyObject = msg_send![nc_cls, defaultCenter];
+            if center.is_null() {
+                return;
+            }
             for name in [
                 "UIApplicationWillResignActiveNotification",
                 "UIApplicationDidEnterBackgroundNotification",
             ] {
                 let ns_name = ns_string(name);
+                if ns_name.is_null() {
+                    continue;
+                }
                 let _: () = msg_send![
                     center,
                     addObserver: observer,
                     selector: sel!(onResignActive:),
-                    name: ns_name,
+                    name: ns_name.as_ptr(),
                     object: std::ptr::null_mut::<AnyObject>()
                 ];
-                let _: () = msg_send![ns_name, release];
             }
             let active_name = ns_string("UIApplicationDidBecomeActiveNotification");
-            let _: () = msg_send![
-                center,
-                addObserver: observer,
-                selector: sel!(onBecomeActive:),
-                name: active_name,
-                object: std::ptr::null_mut::<AnyObject>()
-            ];
-            let _: () = msg_send![active_name, release];
+            if !active_name.is_null() {
+                let _: () = msg_send![
+                    center,
+                    addObserver: observer,
+                    selector: sel!(onBecomeActive:),
+                    name: active_name.as_ptr(),
+                    object: std::ptr::null_mut::<AnyObject>()
+                ];
+            }
         }
     }
 
     /// Copies a secret into `UIPasteboard.generalPasteboard` with local-only + 30s expiration.
     pub fn copy_secret_to_clipboard(secret: &Zeroizing<String>) -> ClipboardCopyOutcome {
+        const FAIL: ClipboardCopyOutcome = ClipboardCopyOutcome {
+            copied: false,
+            auto_clear_supported: false,
+        };
         unsafe {
             let Some(pb_cls) = AnyClass::get(c"UIPasteboard") else {
-                return ClipboardCopyOutcome {
-                    copied: false,
-                    auto_clear_supported: false,
-                };
+                return FAIL;
             };
             let Some(dict_cls) = AnyClass::get(c"NSDictionary") else {
-                return ClipboardCopyOutcome {
-                    copied: false,
-                    auto_clear_supported: false,
-                };
+                return FAIL;
             };
             let Some(arr_cls) = AnyClass::get(c"NSArray") else {
-                return ClipboardCopyOutcome {
-                    copied: false,
-                    auto_clear_supported: false,
-                };
+                return FAIL;
             };
             let Some(date_cls) = AnyClass::get(c"NSDate") else {
-                return ClipboardCopyOutcome {
-                    copied: false,
-                    auto_clear_supported: false,
-                };
+                return FAIL;
             };
             let Some(num_cls) = AnyClass::get(c"NSNumber") else {
-                return ClipboardCopyOutcome {
-                    copied: false,
-                    auto_clear_supported: false,
-                };
+                return FAIL;
             };
 
             let pb: *mut AnyObject = msg_send![pb_cls, generalPasteboard];
             if pb.is_null() {
-                return ClipboardCopyOutcome {
-                    copied: false,
-                    auto_clear_supported: false,
-                };
+                return FAIL;
             }
 
             let uti_key = ns_string("public.utf8-plain-text");
             let val = ns_string(secret.as_str());
-            let item: *mut AnyObject = msg_send![dict_cls, dictionaryWithObject: val, forKey: uti_key];
-            let items: *mut AnyObject = msg_send![arr_cls, arrayWithObject: item];
-
             let local_key = ns_string("UIPasteboardOptionLocalOnly");
             let exp_key = ns_string("UIPasteboardOptionExpirationDate");
+            if uti_key.is_null() || val.is_null() || local_key.is_null() || exp_key.is_null() {
+                return FAIL;
+            }
+
+            let item: *mut AnyObject =
+                msg_send![dict_cls, dictionaryWithObject: val.as_ptr(), forKey: uti_key.as_ptr()];
+            if item.is_null() {
+                return FAIL;
+            }
+            let items: *mut AnyObject = msg_send![arr_cls, arrayWithObject: item];
             let yes_num: *mut AnyObject = msg_send![num_cls, numberWithBool: true];
             let exp_date: *mut AnyObject = msg_send![date_cls, dateWithTimeIntervalSinceNow: 30.0f64];
+            if items.is_null() || yes_num.is_null() || exp_date.is_null() {
+                return FAIL;
+            }
 
             let keys_arr: *mut AnyObject = msg_send![
                 arr_cls,
-                arrayWithObjects: [local_key, exp_key].as_ptr(),
+                arrayWithObjects: [local_key.as_ptr(), exp_key.as_ptr()].as_ptr(),
                 count: 2usize
             ];
             let objs_arr: *mut AnyObject = msg_send![
@@ -472,15 +506,16 @@ mod ios {
                 arrayWithObjects: [yes_num, exp_date].as_ptr(),
                 count: 2usize
             ];
+            if keys_arr.is_null() || objs_arr.is_null() {
+                return FAIL;
+            }
             let opts: *mut AnyObject =
                 msg_send![dict_cls, dictionaryWithObjects: objs_arr, forKeys: keys_arr];
+            if opts.is_null() {
+                return FAIL;
+            }
 
             let _: () = msg_send![pb, setItems: items, options: opts];
-
-            let _: () = msg_send![uti_key, release];
-            let _: () = msg_send![val, release];
-            let _: () = msg_send![local_key, release];
-            let _: () = msg_send![exp_key, release];
             let _ = CStr::from_bytes_with_nul;
 
             ClipboardCopyOutcome {

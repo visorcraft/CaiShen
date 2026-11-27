@@ -126,8 +126,12 @@ pub fn validate_custom_column_value(col_type: &str, raw: &str) -> Result<String,
                 .strip_prefix("https://")
                 .or_else(|| trimmed.strip_prefix("http://"))
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
-            let host = rest.split('/').next().unwrap_or("");
-            if host.is_empty() || trimmed.chars().any(char::is_whitespace) {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if host.is_empty()
+                || trimmed
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+            {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             Ok(trimmed.to_string())
@@ -281,9 +285,8 @@ mod engine_custom {
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
-    use crate::money::MoneyError;
     use crate::row_util::{
-        clean_opt, now_unix_secs, row_i64 as get_i64, row_opt_str as get_str,
+        clean_opt, next_version, now_unix_secs, row_i64 as get_i64, row_opt_str as get_str,
     };
     use crate::{Book, BookError, ConstraintKind, CustomColumnSessionEdit, Session};
 
@@ -407,6 +410,33 @@ mod engine_custom {
         )
     }
 
+    fn delete_attachment_rows_in_txn(
+        tx: &mut Transaction<'_>,
+        attachment_id: i64,
+    ) -> Result<(), BookError> {
+        if tx
+            .get_by_pk("attachment_blob", &Value::from(attachment_id))
+            .map_err(map_kit_err)?
+            .is_some()
+        {
+            tx.delete("attachment_blob", &Value::from(attachment_id))
+                .map_err(map_kit_err)?;
+        }
+        let chunk_ids: Vec<String> = tx
+            .select(&chunk_rows_for_attachment_query(attachment_id))
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter_map(|r| get_str(&r, "chunk_id"))
+            .collect();
+        for chunk_id in chunk_ids {
+            tx.delete("attachment_chunk", &Value::from(chunk_id))
+                .map_err(map_kit_err)?;
+        }
+        tx.delete("attachment_meta", &Value::from(attachment_id))
+            .map_err(map_kit_err)?;
+        Ok(())
+    }
+
     /// Deletes all attachment rows (`attachment_meta`, `attachment_blob`, `attachment_chunk`) and
     /// `custom_column_value` cells attached to `(record_table, record_id)` inside an open Kit
     /// transaction. Does not commit `tx`.
@@ -432,26 +462,7 @@ mod engine_custom {
 
         let deleted_any_attachment = !att_ids.is_empty();
         for att_id in att_ids {
-            if tx
-                .get_by_pk("attachment_blob", &Value::from(att_id))
-                .map_err(map_kit_err)?
-                .is_some()
-            {
-                tx.delete("attachment_blob", &Value::from(att_id))
-                    .map_err(map_kit_err)?;
-            }
-            let chunk_ids: Vec<String> = tx
-                .select(&chunk_rows_for_attachment_query(att_id))
-                .map_err(map_kit_err)?
-                .into_iter()
-                .filter_map(|r| get_str(&r, "chunk_id"))
-                .collect();
-            for chunk_id in chunk_ids {
-                tx.delete("attachment_chunk", &Value::from(chunk_id))
-                    .map_err(map_kit_err)?;
-            }
-            tx.delete("attachment_meta", &Value::from(att_id))
-                .map_err(map_kit_err)?;
+            delete_attachment_rows_in_txn(tx, att_id)?;
         }
 
         let def_ids: HashSet<i64> = tx
@@ -520,10 +531,7 @@ mod engine_custom {
                 if let Some(prev) = existing {
                     let prev_id = get_i64(&prev, "id")
                         .ok_or_else(|| BookError::Other("custom_column_value.id missing".into()))?;
-                    let next_ver = get_i64(&prev, "version")
-                        .unwrap_or(1)
-                        .checked_add(1)
-                        .ok_or(BookError::Money(MoneyError::Overflow))?;
+                    let next_ver = next_version(get_i64(&prev, "version").unwrap_or(1))?;
                     let mut patch = Map::new();
                     patch.insert("value_text".to_string(), Value::from(val));
                     patch.insert("version".to_string(), Value::from(next_ver));
@@ -591,11 +599,10 @@ mod engine_custom {
         };
         let mut out = Vec::new();
         for row in val_rows {
-            let val = build_val_row(&row);
-            if !def_ids.contains(&val.column_def_id) {
+            if !get_i64(&row, "column_def_id").is_some_and(|did| def_ids.contains(&did)) {
                 continue;
             }
-            out.push(val);
+            out.push(build_val_row(&row));
         }
         out.sort_by_key(|v| (v.record_id, v.column_def_id, v.id));
         Ok(out)
@@ -665,9 +672,7 @@ mod engine_custom {
                 return Err(BookError::Conflict);
             }
 
-            let next_ver = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_ver = next_version(current_version)?;
             let mut patch = Map::new();
             patch.insert("name".to_string(), Value::from(name));
             patch.insert("sort_order".to_string(), Value::from(input.sort_order));
@@ -808,10 +813,7 @@ mod engine_custom {
                     let prev_id = get_i64(&prev, "id").ok_or_else(|| {
                         BookError::Other("custom_column_value.id missing".into())
                     })?;
-                    let next_ver = get_i64(&prev, "version")
-                        .unwrap_or(1)
-                        .checked_add(1)
-                        .ok_or(BookError::Money(MoneyError::Overflow))?;
+                    let next_ver = next_version(get_i64(&prev, "version").unwrap_or(1))?;
                     let mut patch = Map::new();
                     patch.insert("value_text".to_string(), Value::from(canonical));
                     patch.insert("version".to_string(), Value::from(next_ver));
@@ -841,9 +843,7 @@ mod engine_custom {
                     || (session.is_some() && register == "account"));
             let bumped_versions = if should_bump_parent {
                 let prev_ver = parent_version.expect("parent version present");
-                let next_ver = prev_ver
-                    .checked_add(1)
-                    .ok_or(BookError::Money(crate::MoneyError::Overflow))?;
+                let next_ver = next_version(prev_ver)?;
                 let mut patch = Map::new();
                 patch.insert("version".to_string(), Value::from(next_ver));
                 tx.update(&register, &Value::from(input.record_id), patch)
@@ -1070,30 +1070,12 @@ mod engine_custom {
         }
 
         /// Deletes an attachment's payload rows (`attachment_blob` / `attachment_chunk`) and
-        /// metadata row atomically in one transaction.
+        /// metadata row atomically in one transaction under [`BackupGate`].
         pub fn delete_attachment(&mut self, attachment_id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
-            if tx
-                .get_by_pk("attachment_blob", &Value::from(attachment_id))
-                .map_err(map_kit_err)?
-                .is_some()
-            {
-                tx.delete("attachment_blob", &Value::from(attachment_id))
-                    .map_err(map_kit_err)?;
-            }
-            let chunk_ids: Vec<String> = tx
-                .select(&chunk_rows_for_attachment_query(attachment_id))
-                .map_err(map_kit_err)?
-                .into_iter()
-                .filter_map(|r| get_str(&r, "chunk_id"))
-                .collect();
-            for chunk_id in chunk_ids {
-                tx.delete("attachment_chunk", &Value::from(chunk_id))
-                    .map_err(map_kit_err)?;
-            }
-            tx.delete("attachment_meta", &Value::from(attachment_id))
-                .map_err(map_kit_err)?;
+            delete_attachment_rows_in_txn(&mut tx, attachment_id)?;
             tx.commit().map_err(map_kit_err)?;
             self.attachments_dirty_wal.store(true, Ordering::Release);
             Ok(())

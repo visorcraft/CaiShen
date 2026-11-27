@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
-import { StatusBanner } from "./StatusBanner";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
+import { useScreenActions } from "./useScreenActions";
 
 const CUSTOM_REGISTERS: readonly {
   readonly code: string;
@@ -45,7 +46,7 @@ export interface CustomColumnsModalProps {
   onLockedError: () => void;
 }
 
-export function CustomColumnsModal({
+export const CustomColumnsModal = memo(function CustomColumnsModal({
   open,
   client,
   definitions,
@@ -65,10 +66,12 @@ export function CustomColumnsModal({
   const [typeInput, setTypeInput] = useState<CustomColumnType>("text");
   const [sortOrderInput, setSortOrderInput] = useState("0");
   const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<{
-    kind: "success" | "warning" | "error";
-    text: string;
-  } | null>(null);
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const registerDefs = useMemo(
     () =>
@@ -109,15 +112,6 @@ export function CustomColumnsModal({
   const localizeType = (colType: string): string => {
     const found = CUSTOM_TYPES.find((item) => item.code === colType);
     return found ? t(found.labelKey) : colType;
-  };
-
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
   };
 
   const startEdit = (def: CustomColumnDefDto) => {
@@ -351,4 +345,4 @@ export function CustomColumnsModal({
       </div>
     </div>
   );
-}
+});

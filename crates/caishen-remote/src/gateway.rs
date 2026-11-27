@@ -1,20 +1,22 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use caishen_core::{
-    about_info, parse_minor_units, AccountRow, AccountSubtypeRecord, BalanceEdit,
-    BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, BookError, Bucket, CardAuthorizedUserRecord,
-    CardExtrasInput, CardPriorProductInput, CardPriorProductRecord, CardRewardRuleInput,
-    CardRewardRuleRecord, CardRow, CashAccountRow, CashExtrasInput, CurrencyRecord, Date,
-    ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth,
-    LoanDetailInput, LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewPolicy,
-    NewProperty, NewQuote, NewVehicle, PassphraseReject, PersonRecord, PolicyBeneficiaryInput,
-    PolicyBeneficiaryRecord, PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord,
-    PolicyRow, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry, ReceivableDetail,
-    RegisterFilter, RetirementEducationDetailInput, RetirementEducationDetailRecord,
-    RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit, Session,
-    SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome, UpdateBenefitsRecord,
-    UpdatePolicy, UpdateProperty, UpdateVehicle, Uuid, VehicleOdometerInput, VehicleOdometerRecord,
-    VehicleRow, VehicleValueEdit, VehicleWarrantyInput, VehicleWarrantyRecord, INVESTMENT_KINDS,
+    about_info, is_card_kind, is_cash_kind, is_investment_kind, is_retirement_or_education_kind,
+    AccountRow, AccountSubtypeRecord, AgendaView, BalanceEdit, BeneficiaryInput, BeneficiaryRecord,
+    BenefitsRecord, BookError, Bucket, CardAuthorizedUserRecord, CardExtrasInput,
+    CardPriorProductInput, CardPriorProductRecord, CardRewardRuleInput, CardRewardRuleRecord,
+    CardRow, CashAccountRow, CashExtrasInput, CurrencyRecord, Date, ExpectedInflowDetail,
+    ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth, LoanDetailInput, LoanRow,
+    MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewPolicy, NewProperty, NewQuote,
+    NewVehicle, PassphraseReject, PersonRecord, PolicyBeneficiaryInput, PolicyBeneficiaryRecord,
+    PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord, PolicyRow, PropertyFooter,
+    PropertyRow, PropertyValueEdit, QuoteEntry, ReceivableDetail, RegisterFilter,
+    RetirementEducationDetailInput, RetirementEducationDetailRecord, RetirementEducationRow,
+    SaveBalance, SaveOutcome, SearchHit, Session, SnapshotDetail, SnapshotOrigin, SortDirection,
+    Staleness, UndoOutcome, UpdateBenefitsRecord, UpdatePolicy, UpdateProperty, UpdateVehicle,
+    Uuid, VehicleOdometerInput, VehicleOdometerRecord, VehicleRow, VehicleValueEdit,
+    VehicleWarrantyInput, VehicleWarrantyRecord, CARD_KINDS, CASH_KINDS, INVESTMENT_KINDS,
     RETIREMENT_EDUCATION_KINDS,
 };
 use serde::{Deserialize, Serialize};
@@ -175,6 +177,101 @@ pub fn format_agenda_notification_text(
         parts.join(" · ")
     };
     (title, body)
+}
+
+/// Summary returned by desktop and mobile agenda notification sync (`SPEC.md` section 18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaNotificationSync {
+    pub notifications_enabled: bool,
+    pub evaluated_count: usize,
+    pub dispatched_count: usize,
+    pub dispatched_keys: Vec<String>,
+}
+
+/// Shared session-fenced, lock-free-send agenda notification dispatcher for desktop and mobile.
+///
+/// Deduplicates `item_key` per unlock session epoch, releases the deduplication mutex before
+/// calling `send_notification`, checks `is_same_session()` before and after each OS notification
+/// call, and rolls back claimed keys when delivery fails or a concurrent lock occurs.
+pub fn dispatch_agenda_notifications<S, N>(
+    view: &AgendaView,
+    dispatched_agenda_keys: &Mutex<(u64, HashSet<String>)>,
+    labels: Option<&HashMap<String, String>>,
+    is_same_session: S,
+    mut send_notification: N,
+) -> AgendaNotificationSync
+where
+    S: Fn() -> bool,
+    N: FnMut(&str, &str, &str) -> Result<(), String>,
+{
+    let evaluated_count = view.items.len();
+    if !view.settings.notifications_enabled {
+        return AgendaNotificationSync {
+            notifications_enabled: false,
+            evaluated_count,
+            dispatched_count: 0,
+            dispatched_keys: Vec::new(),
+        };
+    }
+
+    let mut dispatched_keys = Vec::new();
+    for item in &view.items {
+        if !is_same_session() {
+            break;
+        }
+        let claimed_epoch = {
+            let mut keys = dispatched_agenda_keys
+                .lock()
+                .expect("agenda keys lock poisoned");
+            if !keys.1.insert(item.item_key.clone()) {
+                continue;
+            }
+            keys.0
+        };
+        let (title, body) = format_agenda_notification_text(item, labels);
+        // ZERO locks held while calling OS notification backends.
+        match send_notification(&item.item_key, &title, &body) {
+            Ok(()) => {
+                if is_same_session() {
+                    dispatched_keys.push(item.item_key.clone());
+                } else {
+                    let mut keys = dispatched_agenda_keys
+                        .lock()
+                        .expect("agenda keys lock poisoned");
+                    if keys.0 == claimed_epoch {
+                        keys.1.remove(&item.item_key);
+                    }
+                    break;
+                }
+            }
+            Err(_) => {
+                let mut keys = dispatched_agenda_keys
+                    .lock()
+                    .expect("agenda keys lock poisoned");
+                if keys.0 == claimed_epoch {
+                    keys.1.remove(&item.item_key);
+                }
+            }
+        }
+    }
+
+    AgendaNotificationSync {
+        notifications_enabled: true,
+        evaluated_count,
+        dispatched_count: dispatched_keys.len(),
+        dispatched_keys,
+    }
+}
+
+fn restrict_filter_kinds<F>(filter: &mut RegisterFilter, defaults: &[&str], pred: F)
+where
+    F: Fn(&str) -> bool,
+{
+    let effective: Vec<String> = match filter.kinds.take() {
+        None => defaults.iter().map(|s| (*s).to_string()).collect(),
+        Some(kinds) => kinds.into_iter().filter(|k| pred(k)).collect(),
+    };
+    filter.kinds = Some(effective);
 }
 
 pub fn to_ipc_value<T: Serialize>(value: T) -> Result<Value, RemoteIpcError> {
@@ -1033,11 +1130,7 @@ pub fn dispatch(
             if scale > caishen_core::MAX_CURRENCY_SCALE {
                 return Err(RemoteIpcError::new("invalid_constraint"));
             }
-            let cleaned = input
-                .trim()
-                .trim_start_matches(['$', '€', '£', '¥', '฿'])
-                .replace([',', ' '], "");
-            let minor = parse_minor_units(&cleaned, scale).map_err(|err| match err {
+            let minor = crate::parse_user_money_input(&input, scale).map_err(|err| match err {
                 MoneyError::Overflow => RemoteIpcError::new("money_overflow"),
                 MoneyError::BadRatio => RemoteIpcError::new("invalid_money"),
             })?;
@@ -1195,9 +1288,7 @@ pub fn dispatch(
         }
         "list_investments" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
-            if filter.kinds.is_none() {
-                filter.kinds = Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect());
-            }
+            restrict_filter_kinds(&mut filter, INVESTMENT_KINDS, is_investment_kind);
             let resp: InvestmentsViewRpc = client
                 .rpc_typed("investments_view", &filter)
                 .map_err(map_remote_error)?;
@@ -1278,14 +1369,11 @@ pub fn dispatch(
         }
         "list_retirement_and_education" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
-            if filter.kinds.is_none() {
-                filter.kinds = Some(
-                    RETIREMENT_EDUCATION_KINDS
-                        .iter()
-                        .map(|s| (*s).to_string())
-                        .collect(),
-                );
-            }
+            restrict_filter_kinds(
+                &mut filter,
+                RETIREMENT_EDUCATION_KINDS,
+                is_retirement_or_education_kind,
+            );
             let resp: RetirementEducationViewRpc = client
                 .rpc_typed("retirement_education_view", &filter)
                 .map_err(map_remote_error)?;
@@ -1374,9 +1462,7 @@ pub fn dispatch(
         }
         "list_loans" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
-            if filter.kinds.is_none() {
-                filter.kinds = Some(vec!["loan".to_string()]);
-            }
+            filter.kinds = Some(vec!["loan".to_string()]);
             let resp: LoansViewRpc = client
                 .rpc_typed("loans_view", &filter)
                 .map_err(map_remote_error)?;
@@ -1848,9 +1934,7 @@ pub fn dispatch(
         }
         "list_cards" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
-            if filter.kinds.is_none() {
-                filter.kinds = Some(vec!["credit_card".into(), "debit_card".into()]);
-            }
+            restrict_filter_kinds(&mut filter, CARD_KINDS, is_card_kind);
             let resp: CardsViewRpc = client
                 .rpc_typed("cards_view", &filter)
                 .map_err(map_remote_error)?;
@@ -1964,14 +2048,7 @@ pub fn dispatch(
         }
         "list_cash_accounts" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
-            if filter.kinds.is_none() {
-                filter.kinds = Some(vec![
-                    "checking".into(),
-                    "savings".into(),
-                    "cash".into(),
-                    "gift_card".into(),
-                ]);
-            }
+            restrict_filter_kinds(&mut filter, CASH_KINDS, is_cash_kind);
             let resp: CashAccountsViewRpc = client
                 .rpc_typed("cash_accounts_view", &filter)
                 .map_err(map_remote_error)?;

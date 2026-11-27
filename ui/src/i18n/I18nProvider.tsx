@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -215,7 +216,8 @@ export function translateMessage<K extends MessageId>(
   id: K,
   vars?: MessageArgs<K>,
 ): string {
-  if (vars === undefined) {
+  const hasVars = vars !== undefined && Object.keys(vars).length > 0;
+  if (!hasVars) {
     let localeCache = staticTranslationCache.get(locale);
     if (!localeCache) {
       localeCache = new BoundedLruCache<string, string>(MAX_CACHED_KEYS_PER_LOCALE);
@@ -266,8 +268,15 @@ export function getLocaleDisplayName(code: LocaleCode, activeLocale: LocaleCode)
 }
 
 export function errorCodeToMessageId(code: string): MessageId | null {
-  const kebab = code.trim().toLowerCase().replace(/_/g, "-");
-  const candidate = `error-${kebab}` as MessageId;
+  const normalized = code
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, "-")
+    .replace(/^error-/, "");
+  if (!normalized) {
+    return null;
+  }
+  const candidate = `error-${normalized}` as MessageId;
   if (getBundle("en")?.hasMessage(candidate)) {
     return candidate;
   }
@@ -308,6 +317,14 @@ export function I18nProvider({
   children,
 }: I18nProviderProps) {
   const [locale, setLocaleState] = useState<LocaleCode>(() => resolveLocale(initialLocale));
+  const prevInitialLocaleRef = useRef(initialLocale);
+
+  useEffect(() => {
+    if (prevInitialLocaleRef.current !== initialLocale) {
+      prevInitialLocaleRef.current = initialLocale;
+      setLocaleState(resolveLocale(initialLocale));
+    }
+  }, [initialLocale]);
 
   const dir = getLocaleDirection(locale);
 

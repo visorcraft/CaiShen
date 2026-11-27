@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,6 +9,112 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Upper bound on `settings.json` file size (1 MiB) to prevent unbounded allocation on load.
+pub const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
+
+/// Structured failure returned by [`write_file_atomic_0600`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtomicWriteError {
+    /// Destination path is an existing symlink or directory.
+    InvalidTarget(String),
+    /// Underlying filesystem error.
+    Io(String),
+}
+
+impl std::fmt::Display for AtomicWriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AtomicWriteError::InvalidTarget(msg) | AtomicWriteError::Io(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// Atomically writes `bytes` to `path` via an exclusively created sibling temp file
+/// (`create_new(true)` + Unix mode `0o600` before writing any bytes) followed by atomic rename.
+///
+/// Refuses to overwrite existing symlink or directory targets. When `sync_to_disk` is `true`,
+/// calls `File::sync_all()` before renaming (appropriate for wrapped keystore blobs; omit for
+/// frequent UI layout preference saves).
+pub fn write_file_atomic_0600(
+    path: &Path,
+    bytes: &[u8],
+    sync_to_disk: bool,
+) -> Result<(), AtomicWriteError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err(AtomicWriteError::InvalidTarget(format!(
+                "refusing to write through symlink or directory: {}",
+                path.display()
+            )));
+        }
+    }
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            fs::create_dir_all(p)
+                .map_err(|e| AtomicWriteError::Io(format!("create parent dir failed: {e}")))?;
+            p
+        }
+        _ => Path::new("."),
+    };
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let base_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("caishen");
+    let tmp_path = parent.join(format!(
+        ".{base_name}.{}.{}.{}.tmp",
+        std::process::id(),
+        stamp,
+        seq
+    ));
+
+    let write_res = (|| -> Result<(), AtomicWriteError> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|e| AtomicWriteError::Io(format!("create temp file failed: {e}")))?;
+        file.write_all(bytes)
+            .map_err(|e| AtomicWriteError::Io(format!("write temp file failed: {e}")))?;
+        if sync_to_disk {
+            file.sync_all()
+                .map_err(|e| AtomicWriteError::Io(format!("sync temp file failed: {e}")))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Enforce 0o600 explicitly in case process umask or filesystem defaults altered mode bits.
+        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            AtomicWriteError::Io(format!("chmod 0600 temp file failed: {e}"))
+        })?;
+    }
+
+    fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        AtomicWriteError::Io(format!("rename temp file failed: {e}"))
+    })?;
+    Ok(())
+}
 
 /// All 13 Grexa theme identifiers supported by CaiShen (in Grexa selector order).
 pub const GREXA_THEMES: &[&str] = &[
@@ -92,13 +198,31 @@ impl DeviceSettings {
 }
 
 /// Loads per-device settings from `path`, returning defaults if the file does not exist yet.
+///
+/// Enforces a [`MAX_SETTINGS_BYTES`] read cap and refuses directory targets so corrupted or
+/// oversized files cannot exhaust memory on startup.
 pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
     if !path.exists() {
         return Ok(DeviceSettings::default());
     }
-    let raw = fs::read_to_string(path).map_err(|e| format!("read settings failed: {e}"))?;
+    let file = File::open(path).map_err(|e| format!("read settings failed: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("stat settings failed: {e}"))?;
+    if meta.is_dir() {
+        return Err("settings path is a directory".to_string());
+    }
+    let mut raw = Vec::new();
+    file.take((MAX_SETTINGS_BYTES + 1) as u64)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read settings failed: {e}"))?;
+    if raw.len() > MAX_SETTINGS_BYTES {
+        return Err(format!(
+            "settings file exceeds maximum size of {MAX_SETTINGS_BYTES} bytes"
+        ));
+    }
     let parsed: DeviceSettings =
-        serde_json::from_str(&raw).map_err(|e| format!("parse settings failed: {e}"))?;
+        serde_json::from_slice(&raw).map_err(|e| format!("parse settings failed: {e}"))?;
     parsed.validate()?;
     Ok(parsed)
 }
@@ -110,61 +234,12 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
 /// atomic across renames.
 pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<(), String> {
     settings.validate()?;
-    let parent = path
-        .parent()
-        .ok_or_else(|| "settings path has no parent directory".to_string())?;
-    fs::create_dir_all(parent).map_err(|e| format!("create settings dir failed: {e}"))?;
-
+    if path.parent().is_none() {
+        return Err("settings path has no parent directory".to_string());
+    }
     let payload =
         serde_json::to_vec_pretty(settings).map_err(|e| format!("serialize settings: {e}"))?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(
-        ".settings.{}.{}.{}.tmp",
-        std::process::id(),
-        stamp,
-        seq
-    ));
-
-    let write_res = (|| -> Result<(), String> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts
-            .open(&tmp_path)
-            .map_err(|e| format!("create temp settings file: {e}"))?;
-        file.write_all(&payload)
-            .map_err(|e| format!("write temp settings file: {e}"))?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Enforce 0o600 explicitly in case process umask masked or altered anything unexpectedly.
-        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
-            let _ = fs::remove_file(&tmp_path);
-            format!("chmod 0600 temp settings file: {e}")
-        })?;
-    }
-
-    fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("rename settings file: {e}")
-    })?;
-    Ok(())
+    write_file_atomic_0600(path, &payload, false).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -226,5 +301,27 @@ mod tests {
             ..Default::default()
         };
         assert!(bad_lang.validate().is_err());
+
+        // Bounded load rejects oversized settings files and directories.
+        let huge = tmp.path().join("huge.json");
+        fs::write(&huge, vec![b' '; MAX_SETTINGS_BYTES + 1]).unwrap();
+        assert!(load_settings(&huge).is_err());
+        assert!(load_settings(tmp.path()).is_err());
+
+        // Atomic writer refuses directory and symlink targets.
+        assert!(matches!(
+            write_file_atomic_0600(tmp.path(), b"dir", false),
+            Err(AtomicWriteError::InvalidTarget(_))
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = tmp.path().join("link.json");
+            symlink(&path, &link).unwrap();
+            assert!(matches!(
+                write_file_atomic_0600(&link, b"nope", true),
+                Err(AtomicWriteError::InvalidTarget(_))
+            ));
+        }
     }
 }

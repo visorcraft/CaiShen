@@ -24,11 +24,16 @@ const FIELD_LABEL_MAP: Record<string, StaticMessageId> = {
   due_day: "col-due-day",
   statement_close_day: "col-close-day",
   credit_limit: "col-credit-limit",
+  credit_limit_minor: "col-credit-limit",
   pending_amount: "col-pending",
+  pending_amount_minor: "col-pending",
   annual_fee: "col-annual-fee",
+  annual_fee_minor: "col-annual-fee",
   autopay_kind: "field-autopay-kind",
   pay_from_account_id: "field-pay-from-account",
   balance: "col-balance",
+  balance_minor: "col-balance",
+  owner_names: "col-owners",
   staleness: "col-staleness",
   utilization: "col-utilization",
   program_name: "field-program-name",
@@ -45,7 +50,9 @@ const FIELD_LABEL_MAP: Record<string, StaticMessageId> = {
   issuing_region: "field-issuing-region",
   name_on_document: "field-name-on-document",
   username: "detail-login-username",
+  login_username: "detail-login-username",
   url: "detail-login-url",
+  login_url: "detail-login-url",
 };
 
 const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
@@ -61,6 +68,9 @@ const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
   loyalty_program: "ccol-reg-loyalty-program",
   identity_document: "ccol-reg-identity-document",
 };
+
+export const KNOWN_FIELD_LABEL_KEYS: readonly string[] = Object.keys(FIELD_LABEL_MAP);
+export const KNOWN_SEARCH_TABLE_KEYS: readonly string[] = Object.keys(SEARCH_TABLE_LABEL_MAP);
 
 /**
  * Localizes any backend `snake_case` register filter or search hit field name.

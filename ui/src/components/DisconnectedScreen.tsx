@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { DeviceSettingsDto } from "@/ipc/types";
@@ -14,7 +14,7 @@ export interface DisconnectedScreenProps {
   onChangeHost: () => Promise<void>;
 }
 
-export function DisconnectedScreen({
+export const DisconnectedScreen = memo(function DisconnectedScreen({
   hostUrl,
   settings,
   onUpdateSettings,
@@ -69,6 +69,7 @@ export function DisconnectedScreen({
               fill="none"
               stroke="currentColor"
               strokeWidth="1.8"
+              aria-hidden="true"
             >
               <path d="M2 8.82a15 15 0 0 1 20 0" />
               <path d="M5 12.86a10 10 0 0 1 14 0" />
@@ -124,4 +125,4 @@ export function DisconnectedScreen({
       </footer>
     </div>
   );
-}
+});

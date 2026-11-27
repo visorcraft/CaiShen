@@ -15,12 +15,14 @@ import {
   parseSanitizedDecimalToMinor,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
-import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { createIdempotencyKey, type CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, NeedsReviewDto, SaveBalanceResponseDto } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ownerAccentColor } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { useScreenActions } from "./useScreenActions";
 
 interface ReviewDraft {
   value: string;
@@ -82,9 +84,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
 }: NeedsReviewRowCardProps) {
   const { t, formatMoney, formatDate } = useI18n();
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
-  const accentColor = row.is_joint
-    ? "var(--color-joint-accent)"
-    : row.primary_owner_color || "var(--accent)";
+  const accentColor = ownerAccentColor(row.is_joint, row.primary_owner_color);
   const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
 
   return (
@@ -209,7 +209,7 @@ export interface NeedsReviewScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
-export function NeedsReviewScreen({
+export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   client,
   data,
   reportingCurrency,
@@ -219,7 +219,7 @@ export function NeedsReviewScreen({
   onLockedError,
   onSelectRow,
 }: NeedsReviewScreenProps) {
-  const { locale, t, formatDate, formatError } = useI18n();
+  const { locale, t, formatDate } = useI18n();
   const [drafts, setDrafts] = useState<Record<number, ReviewDraft>>(() =>
     buildReviewDrafts(data.rows),
   );
@@ -228,6 +228,11 @@ export function NeedsReviewScreen({
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const prevRowsRef = useRef(data.rows);
   const draftsRef = useRef(drafts);
@@ -371,18 +376,13 @@ export function NeedsReviewScreen({
         });
         await handleOutcome(row, res, amountMinor === null);
       } catch (err) {
-        const ipcErr = normalizeIpcError(err);
-        if (ipcErr.code === "locked") {
-          onLockedError();
-          return;
-        }
-        setBanner({ kind: "error", text: formatError(ipcErr.code) });
+        handleError(err);
       } finally {
         inFlightRowsRef.current.delete(row.id);
         setBusyRowId(null);
       }
     },
-    [client, data.today, formatError, handleOutcome, locale, onLockedError, readOnly, t],
+    [client, data.today, handleError, handleOutcome, locale, readOnly, t],
   );
 
   const handleConfirmUnchanged = useCallback(
@@ -403,18 +403,13 @@ export function NeedsReviewScreen({
         });
         await handleOutcome(row, res, false);
       } catch (err) {
-        const ipcErr = normalizeIpcError(err);
-        if (ipcErr.code === "locked") {
-          onLockedError();
-          return;
-        }
-        setBanner({ kind: "error", text: formatError(ipcErr.code) });
+        handleError(err);
       } finally {
         inFlightRowsRef.current.delete(row.id);
         setBusyRowId(null);
       }
     },
-    [client, formatError, handleOutcome, onLockedError, readOnly],
+    [client, handleError, handleOutcome, readOnly],
   );
 
   const handleDraftChange = useCallback((row: AccountRowDto, nextVal: string) => {
@@ -503,18 +498,6 @@ export function NeedsReviewScreen({
     [locale, t],
   );
 
-  const handleOpenLogin = useCallback(
-    async (url: string) => {
-      try {
-        await client.openLoginUrl(url);
-      } catch (err) {
-        const ipcErr = normalizeIpcError(err);
-        setBanner({ kind: "error", text: formatError(ipcErr.code) });
-      }
-    },
-    [client, formatError],
-  );
-
   const handleSaveCard = useCallback(
     (row: AccountRowDto, forceClear = false) => {
       void handleSave(row, forceClear);
@@ -590,4 +573,4 @@ export function NeedsReviewScreen({
       />
     </section>
   );
-}
+});

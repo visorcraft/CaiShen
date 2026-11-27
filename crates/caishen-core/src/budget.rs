@@ -472,9 +472,10 @@ mod engine_budget {
     use crate::book::map_kit_err;
     use crate::money::round_half_away;
     use crate::row_util::{
-        checked_i64, clean_opt, derive_last4, load_people_names, next_version, put_opt_date,
-        put_opt_i64, put_opt_str, row_bool as get_bool, row_has_nonempty_str, row_i64 as get_i64,
-        row_opt_date as get_date, row_opt_str as get_str, upsert_institution_by_name,
+        checked_i64, clean_opt, derive_last4, load_people_names, load_primary_owners, next_version,
+        put_opt_date, put_opt_i64, put_opt_str, row_bool as get_bool, row_has_nonempty_str,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
+        upsert_institution_by_name,
     };
     use crate::schema::{
         BUDGET_AMOUNT_KINDS, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS,
@@ -710,22 +711,7 @@ mod engine_budget {
             }
         }
 
-        let mut owner_pairs: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
-        for row in tx.all_rows("account_owner").map_err(map_kit_err)? {
-            if let (Some(acc_id), Some(person_id)) =
-                (get_i64(&row, "account_id"), get_i64(&row, "person_id"))
-            {
-                let pos = get_i64(&row, "position").unwrap_or(0);
-                owner_pairs.entry(acc_id).or_default().push((pos, person_id));
-            }
-        }
-        let mut primary_owner_by_account = HashMap::new();
-        for (acc_id, mut list) in owner_pairs {
-            list.sort_unstable();
-            if let Some((_, pid)) = list.first() {
-                primary_owner_by_account.insert(acc_id, *pid);
-            }
-        }
+        let primary_owner_by_account = load_primary_owners(tx, "account_owner", "account_id")?;
 
         let mut logins = HashMap::new();
         for row in tx.all_rows("login").map_err(map_kit_err)? {

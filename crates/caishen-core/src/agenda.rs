@@ -155,11 +155,11 @@ mod engine_agenda {
     use crate::accounts::{is_card_kind, is_cash_kind, is_retirement_or_education_kind};
     use crate::book::{load_settings_in_txn, map_kit_err};
     use crate::contributions::{compute_agenda_contribution_rooms_in_txn, KnownAccountForContrib};
-    use crate::money::MoneyError;
     use crate::policies::warranty_remaining_miles;
     use crate::row_util::{
-        load_people_names, row_i64 as get_i64, row_opt_bool as get_bool, row_opt_date as get_date,
-        row_opt_str as get_str, row_parse_date as parse_row_date,
+        load_latest_vehicle_odometers, load_owner_entries, load_people_names, next_version,
+        row_i64 as get_i64, row_opt_bool as get_bool, row_opt_date as get_date,
+        row_opt_str as get_str, row_parse_date as parse_row_date, row_str,
     };
     use crate::tax::compute_agenda_tax_installments_in_txn;
     use crate::time::Date;
@@ -169,6 +169,41 @@ mod engine_agenda {
         next_annual_fee_anniversary, AgendaItem, AgendaKind, AgendaSettings, AgendaView,
         UpdateAgendaSettings,
     };
+
+    #[allow(clippy::too_many_arguments)]
+    fn base_agenda_item(
+        item_key: String,
+        kind: AgendaKind,
+        title: String,
+        subtitle: Option<String>,
+        source_table: &str,
+        source_id: i64,
+        person_id: Option<i64>,
+        person_name: Option<String>,
+        owner_ids: Vec<i64>,
+        overdue: bool,
+    ) -> AgendaItem {
+        AgendaItem {
+            item_key,
+            kind,
+            title,
+            subtitle,
+            source_table: source_table.to_string(),
+            source_id,
+            person_id,
+            person_name,
+            owner_ids,
+            due_on: None,
+            days_remaining: None,
+            remaining_miles: None,
+            mileage_cap: None,
+            current_odometer_miles: None,
+            percent_used_bps: None,
+            amount_minor: None,
+            currency: None,
+            overdue,
+        }
+    }
 
     struct AgendaCardAccount {
         id: i64,
@@ -313,10 +348,8 @@ mod engine_agenda {
                 "notifications_enabled".to_string(),
                 Value::from(input.notifications_enabled),
             );
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
-            patch.insert("version".to_string(), Value::from(next_version));
+            let next_ver = next_version(current_version)?;
+            patch.insert("version".to_string(), Value::from(next_ver));
 
             let updated = tx
                 .update("agenda_settings", &Value::from(1), patch)
@@ -370,26 +403,21 @@ mod engine_agenda {
                             Some(region) => Some(format!("{doc_type} ({region})")),
                             None => Some(doc_type),
                         };
-                        items.push(AgendaItem {
-                            item_key: format!("document_expiration:{id}"),
-                            kind: AgendaKind::DocumentExpiration,
-                            title: person_name.clone(),
+                        let mut item = base_agenda_item(
+                            format!("document_expiration:{id}"),
+                            AgendaKind::DocumentExpiration,
+                            person_name.clone(),
                             subtitle,
-                            source_table: "identity_document".to_string(),
-                            source_id: id,
-                            person_id: Some(person_id),
-                            person_name: Some(person_name),
-                            owner_ids: vec![person_id],
-                            due_on: Some(expires_on),
-                            days_remaining: Some(days_remaining),
-                            remaining_miles: None,
-                            mileage_cap: None,
-                            current_odometer_miles: None,
-                            percent_used_bps: None,
-                            amount_minor: None,
-                            currency: None,
-                            overdue: days_remaining < 0,
-                        });
+                            "identity_document",
+                            id,
+                            Some(person_id),
+                            Some(person_name),
+                            vec![person_id],
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(expires_on);
+                        item.days_remaining = Some(days_remaining);
+                        items.push(item);
                     }
                 }
             }
@@ -398,20 +426,7 @@ mod engine_agenda {
             //    next_premium_on inside 21 days; empty date never fires).
             if let Ok(policy_rows) = tx.all_rows("policy") {
                 if !policy_rows.is_empty() {
-                    let mut owners_by_pol: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
-                    if let Ok(po_rows) = tx.all_rows("policy_owner") {
-                        for row in po_rows {
-                            if let (Some(pol_id), Some(pid)) =
-                                (get_i64(&row, "policy_id"), get_i64(&row, "person_id"))
-                            {
-                                let pos = get_i64(&row, "position").unwrap_or(0);
-                                owners_by_pol.entry(pol_id).or_default().push((pos, pid));
-                            }
-                        }
-                    }
-                    for list in owners_by_pol.values_mut() {
-                        list.sort_unstable();
-                    }
+                    let owners_by_pol = load_owner_entries(&tx, "policy_owner", "policy_id")?;
 
                     for row in policy_rows {
                         let renewal_date = parse_row_date(&row, "renewal_date")?;
@@ -438,56 +453,50 @@ mod engine_agenda {
                         let premium_amount = get_i64(&row, "premium_amount");
                         let owner_ids: Vec<i64> = owners_by_pol
                             .get(&id)
-                            .map(|list| list.iter().map(|&(_, pid)| pid).collect())
+                            .map(|list| list.iter().map(|o| o.person_id).collect())
                             .unwrap_or_default();
                         let primary_owner_id = owner_ids.first().copied();
                         let primary_owner_name =
                             primary_owner_id.and_then(|pid| people.get(&pid).cloned());
 
                         if let Some((due_on, days_remaining)) = renewal_due {
-                            items.push(AgendaItem {
-                                item_key: format!("policy_renewal:{id}"),
-                                kind: AgendaKind::PolicyRenewal,
-                                title: carrier_name.clone(),
-                                subtitle: Some(policy_type.clone()),
-                                source_table: "policy".to_string(),
-                                source_id: id,
-                                person_id: primary_owner_id,
-                                person_name: primary_owner_name.clone(),
-                                owner_ids: owner_ids.clone(),
-                                due_on: Some(due_on),
-                                days_remaining: Some(days_remaining),
-                                remaining_miles: None,
-                                mileage_cap: None,
-                                current_odometer_miles: None,
-                                percent_used_bps: None,
-                                amount_minor: premium_amount,
-                                currency: premium_amount.map(|_| reporting_currency.clone()),
-                                overdue: days_remaining < 0,
-                            });
+                            let mut item = base_agenda_item(
+                                format!("policy_renewal:{id}"),
+                                AgendaKind::PolicyRenewal,
+                                carrier_name.clone(),
+                                Some(policy_type.clone()),
+                                "policy",
+                                id,
+                                primary_owner_id,
+                                primary_owner_name.clone(),
+                                owner_ids.clone(),
+                                days_remaining < 0,
+                            );
+                            item.due_on = Some(due_on);
+                            item.days_remaining = Some(days_remaining);
+                            item.amount_minor = premium_amount;
+                            item.currency = premium_amount.map(|_| reporting_currency.clone());
+                            items.push(item);
                         }
 
                         if let Some((due_on, days_remaining)) = manual_due {
-                            items.push(AgendaItem {
-                                item_key: format!("manual_premium_due:{id}"),
-                                kind: AgendaKind::ManualPremiumDue,
-                                title: carrier_name,
-                                subtitle: Some(policy_type),
-                                source_table: "policy".to_string(),
-                                source_id: id,
-                                person_id: primary_owner_id,
-                                person_name: primary_owner_name,
+                            let mut item = base_agenda_item(
+                                format!("manual_premium_due:{id}"),
+                                AgendaKind::ManualPremiumDue,
+                                carrier_name,
+                                Some(policy_type),
+                                "policy",
+                                id,
+                                primary_owner_id,
+                                primary_owner_name,
                                 owner_ids,
-                                due_on: Some(due_on),
-                                days_remaining: Some(days_remaining),
-                                remaining_miles: None,
-                                mileage_cap: None,
-                                current_odometer_miles: None,
-                                percent_used_bps: None,
-                                amount_minor: premium_amount,
-                                currency: premium_amount.map(|_| reporting_currency.clone()),
-                                overdue: days_remaining < 0,
-                            });
+                                days_remaining < 0,
+                            );
+                            item.due_on = Some(due_on);
+                            item.days_remaining = Some(days_remaining);
+                            item.amount_minor = premium_amount;
+                            item.currency = premium_amount.map(|_| reporting_currency.clone());
+                            items.push(item);
                         }
                     }
                 }
@@ -511,32 +520,7 @@ mod engine_agenda {
                         }
                     }
 
-                    let mut latest_odom_keys: HashMap<i64, (Date, i64, i64, i64)> = HashMap::new();
-                    if let Ok(odom_rows) = tx.all_rows("vehicle_odometer") {
-                        for row in odom_rows {
-                            let (Some(id), Some(veh_id), Some(miles)) = (
-                                get_i64(&row, "id"),
-                                get_i64(&row, "vehicle_id"),
-                                get_i64(&row, "miles"),
-                            ) else {
-                                continue;
-                            };
-                            let Some(obs_date) = parse_row_date(&row, "as_of")? else {
-                                continue;
-                            };
-                            if obs_date > today {
-                                continue;
-                            }
-                            let rec = get_i64(&row, "recorded_at").unwrap_or(0);
-                            let replace = match latest_odom_keys.get(&veh_id) {
-                                None => true,
-                                Some(&(d, r, oid, _)) => (obs_date, rec, id) > (d, r, oid),
-                            };
-                            if replace {
-                                latest_odom_keys.insert(veh_id, (obs_date, rec, id, miles));
-                            }
-                        }
-                    }
+                    let odometers_by_veh = load_latest_vehicle_odometers(&tx, today)?;
 
                     for row in warranty_rows {
                         let (Some(id), Some(veh_id)) =
@@ -548,7 +532,7 @@ mod engine_agenda {
                             continue;
                         };
                         let current_odometer_miles =
-                            latest_odom_keys.get(&veh_id).map(|&(_, _, _, m)| m);
+                            odometers_by_veh.get(&veh_id).map(|&(m, _)| m);
                         let mileage_cap = get_i64(&row, "mileage_cap");
                         let remaining_miles =
                             warranty_remaining_miles(mileage_cap, current_odometer_miles);
@@ -565,49 +549,45 @@ mod engine_agenda {
                         let warranty_name = get_str(&row, "name").unwrap_or_default();
 
                         if let Some((end_d, days_remaining)) = date_due {
-                            items.push(AgendaItem {
-                                item_key: format!("warranty_date:{id}"),
-                                kind: AgendaKind::WarrantyDate,
-                                title: nickname.clone(),
-                                subtitle: Some(warranty_name.clone()),
-                                source_table: "vehicle_warranty".to_string(),
-                                source_id: id,
-                                person_id: Some(*owner_person_id),
-                                person_name: Some(owner_name.clone()),
-                                owner_ids: vec![*owner_person_id],
-                                due_on: Some(end_d),
-                                days_remaining: Some(days_remaining),
-                                remaining_miles,
-                                mileage_cap,
-                                current_odometer_miles,
-                                percent_used_bps: None,
-                                amount_minor: None,
-                                currency: None,
-                                overdue: days_remaining < 0,
-                            });
+                            let mut item = base_agenda_item(
+                                format!("warranty_date:{id}"),
+                                AgendaKind::WarrantyDate,
+                                nickname.clone(),
+                                Some(warranty_name.clone()),
+                                "vehicle_warranty",
+                                id,
+                                Some(*owner_person_id),
+                                Some(owner_name.clone()),
+                                vec![*owner_person_id],
+                                days_remaining < 0,
+                            );
+                            item.due_on = Some(end_d);
+                            item.days_remaining = Some(days_remaining);
+                            item.remaining_miles = remaining_miles;
+                            item.mileage_cap = mileage_cap;
+                            item.current_odometer_miles = current_odometer_miles;
+                            items.push(item);
                         }
 
                         if let Some(rem) = mileage_due {
-                            items.push(AgendaItem {
-                                item_key: format!("warranty_mileage:{id}"),
-                                kind: AgendaKind::WarrantyMileage,
-                                title: nickname.clone(),
-                                subtitle: Some(warranty_name),
-                                source_table: "vehicle_warranty".to_string(),
-                                source_id: id,
-                                person_id: Some(*owner_person_id),
-                                person_name: Some(owner_name),
-                                owner_ids: vec![*owner_person_id],
-                                due_on: end_date,
-                                days_remaining: end_date.map(|d| d.days_since(today)),
-                                remaining_miles: Some(rem),
-                                mileage_cap,
-                                current_odometer_miles,
-                                percent_used_bps: None,
-                                amount_minor: None,
-                                currency: None,
-                                overdue: rem <= 0,
-                            });
+                            let mut item = base_agenda_item(
+                                format!("warranty_mileage:{id}"),
+                                AgendaKind::WarrantyMileage,
+                                nickname.clone(),
+                                Some(warranty_name),
+                                "vehicle_warranty",
+                                id,
+                                Some(*owner_person_id),
+                                Some(owner_name),
+                                vec![*owner_person_id],
+                                rem <= 0,
+                            );
+                            item.due_on = end_date;
+                            item.days_remaining = end_date.map(|d| d.days_since(today));
+                            item.remaining_miles = Some(rem);
+                            item.mileage_cap = mileage_cap;
+                            item.current_odometer_miles = current_odometer_miles;
+                            items.push(item);
                         }
                     }
                 }
@@ -615,18 +595,7 @@ mod engine_agenda {
 
             // 4, 5, 8 (shared): scan `account_owner` and `account` ONCE across cards, cash,
             // and retirement/education contribution rooms.
-            let mut owners_by_acc: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
-            for row in tx.all_rows("account_owner").map_err(map_kit_err)? {
-                if let (Some(acc_id), Some(pid)) =
-                    (get_i64(&row, "account_id"), get_i64(&row, "person_id"))
-                {
-                    let pos = get_i64(&row, "position").unwrap_or(0);
-                    owners_by_acc.entry(acc_id).or_default().push((pos, pid));
-                }
-            }
-            for list in owners_by_acc.values_mut() {
-                list.sort_unstable();
-            }
+            let owners_by_acc = load_owner_entries(&tx, "account_owner", "account_id")?;
 
             let mut open_cards: Vec<AgendaCardAccount> = Vec::new();
             let mut open_cash: Vec<AgendaCashAccount> = Vec::new();
@@ -636,17 +605,13 @@ mod engine_agenda {
                 let Some(id) = get_i64(&row, "id") else {
                     continue;
                 };
-                let kind = row
-                    .values
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let kind = row_str(&row, "kind").unwrap_or_default();
 
                 if is_retirement_or_education_kind(kind) {
                     let primary_owner_id = owners_by_acc
                         .get(&id)
                         .and_then(|list| list.first())
-                        .map(|&(_, pid)| pid);
+                        .map(|o| o.person_id);
                     ret_edu_accounts.push(AgendaRetEduAccount {
                         id,
                         kind: kind.to_string(),
@@ -673,7 +638,7 @@ mod engine_agenda {
 
                 let owner_ids: Vec<i64> = owners_by_acc
                     .get(&id)
-                    .map(|list| list.iter().map(|&(_, pid)| pid).collect())
+                    .map(|list| list.iter().map(|o| o.person_id).collect())
                     .unwrap_or_default();
                 let name = get_str(&row, "name").unwrap_or_default();
                 let currency = get_str(&row, "currency").unwrap_or_else(|| "USD".to_string());
@@ -717,7 +682,7 @@ mod engine_agenda {
                         None => None,
                     };
                     let signup_bonus_status = ex
-                        .and_then(|r| r.values.get("signup_bonus_status").and_then(Value::as_str))
+                        .and_then(|r| row_str(r, "signup_bonus_status"))
                         .unwrap_or("not_applicable");
                     let signup_bonus_deadline = if signup_bonus_status == "in_progress" {
                         match ex {
@@ -760,74 +725,64 @@ mod engine_agenda {
                     let product = ex.and_then(|r| get_str(r, "product"));
 
                     if let Some((promo_end, days_remaining)) = promo_due {
-                        items.push(AgendaItem {
-                            item_key: format!("promo_rate_end:{}", card.id),
-                            kind: AgendaKind::PromoRateEnd,
-                            title: card.name.clone(),
-                            subtitle: network.clone().or_else(|| product.clone()),
-                            source_table: "account".to_string(),
-                            source_id: card.id,
-                            person_id: primary_owner_id,
-                            person_name: primary_owner_name.clone(),
-                            owner_ids: card.owner_ids.clone(),
-                            due_on: Some(promo_end),
-                            days_remaining: Some(days_remaining),
-                            remaining_miles: None,
-                            mileage_cap: None,
-                            current_odometer_miles: None,
-                            percent_used_bps: None,
-                            amount_minor: None,
-                            currency: Some(card.currency.clone()),
-                            overdue: days_remaining < 0,
-                        });
+                        let mut item = base_agenda_item(
+                            format!("promo_rate_end:{}", card.id),
+                            AgendaKind::PromoRateEnd,
+                            card.name.clone(),
+                            network.clone().or_else(|| product.clone()),
+                            "account",
+                            card.id,
+                            primary_owner_id,
+                            primary_owner_name.clone(),
+                            card.owner_ids.clone(),
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(promo_end);
+                        item.days_remaining = Some(days_remaining);
+                        item.currency = Some(card.currency.clone());
+                        items.push(item);
                     }
 
                     if let Some((deadline, days_remaining)) = sub_due {
                         let reward_text = ex.and_then(|r| get_str(r, "signup_bonus_reward_text"));
                         let spend_req = ex.and_then(|r| get_i64(r, "signup_bonus_spend_required"));
-                        items.push(AgendaItem {
-                            item_key: format!("signup_bonus_deadline:{}", card.id),
-                            kind: AgendaKind::SignupBonusDeadline,
-                            title: card.name.clone(),
-                            subtitle: reward_text,
-                            source_table: "account".to_string(),
-                            source_id: card.id,
-                            person_id: primary_owner_id,
-                            person_name: primary_owner_name.clone(),
-                            owner_ids: card.owner_ids.clone(),
-                            due_on: Some(deadline),
-                            days_remaining: Some(days_remaining),
-                            remaining_miles: None,
-                            mileage_cap: None,
-                            current_odometer_miles: None,
-                            percent_used_bps: None,
-                            amount_minor: spend_req,
-                            currency: Some(card.currency.clone()),
-                            overdue: days_remaining < 0,
-                        });
+                        let mut item = base_agenda_item(
+                            format!("signup_bonus_deadline:{}", card.id),
+                            AgendaKind::SignupBonusDeadline,
+                            card.name.clone(),
+                            reward_text,
+                            "account",
+                            card.id,
+                            primary_owner_id,
+                            primary_owner_name.clone(),
+                            card.owner_ids.clone(),
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(deadline);
+                        item.days_remaining = Some(days_remaining);
+                        item.amount_minor = spend_req;
+                        item.currency = Some(card.currency.clone());
+                        items.push(item);
                     }
 
                     if let Some((due_on, days_remaining)) = fee_due {
-                        items.push(AgendaItem {
-                            item_key: format!("annual_fee_due:{}", card.id),
-                            kind: AgendaKind::AnnualFeeDue,
-                            title: card.name,
-                            subtitle: product.or(network),
-                            source_table: "account".to_string(),
-                            source_id: card.id,
-                            person_id: primary_owner_id,
-                            person_name: primary_owner_name,
-                            owner_ids: card.owner_ids,
-                            due_on: Some(due_on),
-                            days_remaining: Some(days_remaining),
-                            remaining_miles: None,
-                            mileage_cap: None,
-                            current_odometer_miles: None,
-                            percent_used_bps: None,
-                            amount_minor: card.annual_fee,
-                            currency: Some(card.currency),
-                            overdue: days_remaining < 0,
-                        });
+                        let mut item = base_agenda_item(
+                            format!("annual_fee_due:{}", card.id),
+                            AgendaKind::AnnualFeeDue,
+                            card.name,
+                            product.or(network),
+                            "account",
+                            card.id,
+                            primary_owner_id,
+                            primary_owner_name,
+                            card.owner_ids,
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(due_on);
+                        item.days_remaining = Some(days_remaining);
+                        item.amount_minor = card.annual_fee;
+                        item.currency = Some(card.currency);
+                        items.push(item);
                     }
                 }
             }
@@ -854,26 +809,22 @@ mod engine_agenda {
                         let primary_owner_id = cash.owner_ids.first().copied();
                         let primary_owner_name =
                             primary_owner_id.and_then(|pid| people.get(&pid).cloned());
-                        items.push(AgendaItem {
-                            item_key: format!("promo_rate_end:{}", cash.id),
-                            kind: AgendaKind::PromoRateEnd,
-                            title: cash.name,
-                            subtitle: get_str(ex, "promo_text"),
-                            source_table: "account".to_string(),
-                            source_id: cash.id,
-                            person_id: primary_owner_id,
-                            person_name: primary_owner_name,
-                            owner_ids: cash.owner_ids,
-                            due_on: Some(promo_end),
-                            days_remaining: Some(days_remaining),
-                            remaining_miles: None,
-                            mileage_cap: None,
-                            current_odometer_miles: None,
-                            percent_used_bps: None,
-                            amount_minor: None,
-                            currency: Some(cash.currency),
-                            overdue: days_remaining < 0,
-                        });
+                        let mut item = base_agenda_item(
+                            format!("promo_rate_end:{}", cash.id),
+                            AgendaKind::PromoRateEnd,
+                            cash.name,
+                            get_str(ex, "promo_text"),
+                            "account",
+                            cash.id,
+                            primary_owner_id,
+                            primary_owner_name,
+                            cash.owner_ids,
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(promo_end);
+                        item.days_remaining = Some(days_remaining);
+                        item.currency = Some(cash.currency);
+                        items.push(item);
                     }
                 }
             }
@@ -890,26 +841,23 @@ mod engine_agenda {
                         None => format!("{}", inst.year),
                     };
                     let owner_ids = inst.person_id.into_iter().collect::<Vec<_>>();
-                    items.push(AgendaItem {
-                        item_key: format!("tax_installment_due:{}", inst.id),
-                        kind: AgendaKind::TaxInstallmentDue,
+                    let mut item = base_agenda_item(
+                        format!("tax_installment_due:{}", inst.id),
+                        AgendaKind::TaxInstallmentDue,
                         title,
-                        subtitle: Some(inst.period_label),
-                        source_table: "tax_installment".to_string(),
-                        source_id: inst.id,
-                        person_id: inst.person_id,
-                        person_name: inst.person_name,
+                        Some(inst.period_label),
+                        "tax_installment",
+                        inst.id,
+                        inst.person_id,
+                        inst.person_name,
                         owner_ids,
-                        due_on: Some(inst.due_date),
-                        days_remaining: Some(days_remaining),
-                        remaining_miles: None,
-                        mileage_cap: None,
-                        current_odometer_miles: None,
-                        percent_used_bps: None,
-                        amount_minor: inst.remainder_minor,
-                        currency: Some(reporting_currency.clone()),
-                        overdue: days_remaining < 0,
-                    });
+                        days_remaining < 0,
+                    );
+                    item.due_on = Some(inst.due_date);
+                    item.days_remaining = Some(days_remaining);
+                    item.amount_minor = inst.remainder_minor;
+                    item.currency = Some(reporting_currency.clone());
+                    items.push(item);
                 }
             }
 
@@ -922,26 +870,21 @@ mod engine_agenda {
                     let days_remaining = lock_end.days_since(today);
                     if days_remaining <= settings.rate_lock_days {
                         let id = get_i64(&row, "id").unwrap_or(0);
-                        items.push(AgendaItem {
-                            item_key: format!("rate_lock_end:{id}"),
-                            kind: AgendaKind::RateLockEnd,
-                            title: get_str(&row, "name").unwrap_or_default(),
-                            subtitle: Some(get_str(&row, "provider_name").unwrap_or_default()),
-                            source_table: "service".to_string(),
-                            source_id: id,
-                            person_id: None,
-                            person_name: None,
-                            owner_ids: Vec::new(),
-                            due_on: Some(lock_end),
-                            days_remaining: Some(days_remaining),
-                            remaining_miles: None,
-                            mileage_cap: None,
-                            current_odometer_miles: None,
-                            percent_used_bps: None,
-                            amount_minor: None,
-                            currency: None,
-                            overdue: days_remaining < 0,
-                        });
+                        let mut item = base_agenda_item(
+                            format!("rate_lock_end:{id}"),
+                            AgendaKind::RateLockEnd,
+                            get_str(&row, "name").unwrap_or_default(),
+                            Some(get_str(&row, "provider_name").unwrap_or_default()),
+                            "service",
+                            id,
+                            None,
+                            None,
+                            Vec::new(),
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(lock_end);
+                        item.days_remaining = Some(days_remaining);
+                        items.push(item);
                     }
                 }
             }
@@ -964,8 +907,8 @@ mod engine_agenda {
                 } else {
                     AgendaKind::ContributionRoom90
                 };
-                items.push(AgendaItem {
-                    item_key: format!(
+                let mut item = base_agenda_item(
+                    format!(
                         "{}:{}:{}:{}",
                         kind.as_str(),
                         room.person_id,
@@ -973,23 +916,19 @@ mod engine_agenda {
                         room.tax_year
                     ),
                     kind,
-                    title: room.person_name.clone(),
-                    subtitle: Some(format!("{} ({})", room.subtype_label, room.tax_year)),
-                    source_table: "contribution_limit".to_string(),
-                    source_id: room.limit_id,
-                    person_id: Some(room.person_id),
-                    person_name: Some(room.person_name),
-                    owner_ids: vec![room.person_id],
-                    due_on: None,
-                    days_remaining: None,
-                    remaining_miles: None,
-                    mileage_cap: None,
-                    current_odometer_miles: None,
-                    percent_used_bps: room.percent_used_bps,
-                    amount_minor: Some(room.remaining_room_minor),
-                    currency: Some(reporting_currency.clone()),
-                    overdue: room.over_limit,
-                });
+                    room.person_name.clone(),
+                    Some(format!("{} ({})", room.subtype_label, room.tax_year)),
+                    "contribution_limit",
+                    room.limit_id,
+                    Some(room.person_id),
+                    Some(room.person_name),
+                    vec![room.person_id],
+                    room.over_limit,
+                );
+                item.percent_used_bps = room.percent_used_bps;
+                item.amount_minor = Some(room.remaining_room_minor);
+                item.currency = Some(reporting_currency.clone());
+                items.push(item);
             }
 
             items.sort_by(|a, b| {

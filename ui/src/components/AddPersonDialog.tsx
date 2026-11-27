@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type { PersonDto, PersonKind } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
+import { StatusBanner } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
+import { useScreenActions } from "./useScreenActions";
 
 export interface AddPersonDialogProps {
   open: boolean;
@@ -13,14 +15,14 @@ export interface AddPersonDialogProps {
   onLockedError: () => void;
 }
 
-export function AddPersonDialog({
+export const AddPersonDialog = memo(function AddPersonDialog({
   open,
   client,
   onClose,
   onCreated,
   onLockedError,
 }: AddPersonDialogProps) {
-  const { t, formatError } = useI18n();
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [legalName, setLegalName] = useState("");
 
@@ -31,9 +33,19 @@ export function AddPersonDialog({
   const [color, setColor] = useState<string>(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onErrorText: setErrorText,
+  });
 
   useEffect(() => {
     if (open) {
+      setLegalName("");
+      setPreferredName("");
+      setKind("adult");
+      setRelationship("");
+      setColor(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
       setErrorText(null);
     }
   }, [open]);
@@ -63,12 +75,7 @@ export function AddPersonDialog({
       onCreated(created);
       onClose();
     } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setErrorText(formatError(ipcErr.code));
+      handleError(err);
     } finally {
       setSubmitting(false);
     }
@@ -96,11 +103,7 @@ export function AddPersonDialog({
           </button>
         </div>
 
-        {errorText && (
-          <div className="banner banner--error" role="alert">
-            <span>{errorText}</span>
-          </div>
-        )}
+        <StatusBanner banner={errorText ? { kind: "error", text: errorText } : null} />
 
         <form className="form-grid" onSubmit={(e) => void handleSubmit(e)}>
           <div className="field">
@@ -189,4 +192,4 @@ export function AddPersonDialog({
       </div>
     </div>
   );
-}
+});

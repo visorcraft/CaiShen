@@ -2,7 +2,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::money::{iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE};
+use crate::money::{
+    is_valid_currency_code, iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE,
+};
 use crate::snapshot::Bucket;
 use crate::time::Date;
 use crate::{BookError, ConstraintKind};
@@ -353,14 +355,6 @@ pub struct ImportReport {
 fn is_blank_or_dash(raw: &str) -> bool {
     let t = raw.trim();
     t.is_empty() || matches!(t, "-" | "—" | "–" | "N/A" | "n/a")
-}
-
-fn is_valid_currency_code(code: &str) -> bool {
-    !code.is_empty()
-        && code.len() <= 24
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Parses an optional money cell into exact `i64` minor units for `scale`.
@@ -744,23 +738,28 @@ pub fn parse_obvious_credit_score(cell: &str) -> Option<(String, i64, Date)> {
             if tok.is_empty() {
                 continue;
             }
-            let tl = tok.to_ascii_lowercase();
 
-            if let Some(canonical_bureau) = match tl.as_str() {
-                "fico" => Some("FICO"),
-                "experian" => Some("Experian"),
-                "equifax" => Some("Equifax"),
-                "transunion" => Some("TransUnion"),
-                _ => None,
+            if let Some(canonical_bureau) = if tok.eq_ignore_ascii_case("fico") {
+                Some("FICO")
+            } else if tok.eq_ignore_ascii_case("experian") {
+                Some("Experian")
+            } else if tok.eq_ignore_ascii_case("equifax") {
+                Some("Equifax")
+            } else if tok.eq_ignore_ascii_case("transunion") {
+                Some("TransUnion")
+            } else {
+                None
             } {
                 active_bureau = Some((canonical_bureau, 0));
                 continue;
             }
 
-            if matches!(
-                tl.as_str(),
-                "pin" | "cvv" | "csv" | "code" | "passcode" | "last4" | "min" | "pay" | "payment"
-            ) {
+            if [
+                "pin", "cvv", "csv", "code", "passcode", "last4", "min", "pay", "payment",
+            ]
+            .iter()
+            .any(|kw| tok.eq_ignore_ascii_case(kw))
+            {
                 active_bureau = None;
                 continue;
             }
@@ -834,7 +833,9 @@ mod engine_import {
     use serde_json::{Map, Value};
 
     use crate::book::{insert_observation_in_txn, load_settings_in_txn, map_kit_err};
-    use crate::money::{iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE};
+    use crate::money::{
+    is_valid_currency_code, iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE,
+};
     use crate::row_util::{derive_last4, now_unix_secs};
     use crate::schema::INVESTMENT_KINDS;
     use crate::snapshot::{load_currency_scales, save_imported_snapshot_in_txn, Bucket};
@@ -938,11 +939,12 @@ mod engine_import {
             .ok_or_else(|| BookError::ImportParse(format!("invalid date value '{raw}'")))
     }
 
-    fn parse_percent_bps(raw: &str) -> Result<Option<i64>, BookError> {
+    pub(super) fn parse_percent_bps(raw: &str) -> Result<Option<i64>, BookError> {
         if is_blank_or_dash(raw) {
             return Ok(None);
         }
-        let t = raw.trim().trim_end_matches('%').trim();
+        let trimmed = raw.trim();
+        let t = trimmed.strip_suffix('%').unwrap_or(trimmed).trim();
         if t.is_empty() {
             return Err(BookError::ImportParse(format!(
                 "invalid percent value '{raw}'"
@@ -954,35 +956,48 @@ mod engine_import {
     }
 
     fn parse_bool_flag(raw: &str) -> bool {
-        matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "y" | "yes" | "true" | "1" | "x" | "bus"
-        )
+        let trimmed = raw.trim();
+        ["y", "yes", "true", "1", "x", "bus"]
+            .iter()
+            .any(|kw| trimmed.eq_ignore_ascii_case(kw))
     }
 
-    fn parse_i64_opt(raw: &str) -> Result<Option<i64>, BookError> {
+    pub(super) fn parse_i64_opt(raw: &str) -> Result<Option<i64>, BookError> {
         if is_blank_or_dash(raw) {
             return Ok(None);
         }
         let trimmed = raw.trim();
-        let clean = if trimmed.contains(',') {
-            let groups: Vec<&str> = trimmed.split(',').collect();
-            let first = groups[0].strip_prefix('-').unwrap_or(groups[0]);
-            if first.is_empty()
-                || first.len() > 3
-                || !first.bytes().all(|b| b.is_ascii_digit())
-                || groups[1..]
-                    .iter()
-                    .any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
-            {
-                return Err(BookError::ImportParse(format!(
-                    "invalid integer grouping '{raw}'"
-                )));
-            }
-            groups.concat()
+        if !trimmed.contains(',') {
+            return trimmed
+                .parse::<i64>()
+                .map(Some)
+                .map_err(|_| BookError::ImportParse(format!("invalid integer value '{raw}'")));
+        }
+        let (sign, digits) = if let Some(rest) = trimmed.strip_prefix('-') {
+            (Some('-'), rest)
+        } else if let Some(rest) = trimmed.strip_prefix('+') {
+            (None, rest)
         } else {
-            trimmed.to_string()
+            (None, trimmed)
         };
+        let mut groups = digits.split(',');
+        let first = groups.next().unwrap_or("");
+        if first.is_empty()
+            || first.len() > 3
+            || !first.bytes().all(|b| b.is_ascii_digit())
+            || groups.any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(BookError::ImportParse(format!(
+                "invalid integer grouping '{raw}'"
+            )));
+        }
+        let mut clean = String::with_capacity(trimmed.len());
+        if let Some(s) = sign {
+            clean.push(s);
+        }
+        for group in digits.split(',') {
+            clean.push_str(group);
+        }
         clean
             .parse::<i64>()
             .map(Some)
@@ -1184,7 +1199,7 @@ mod engine_import {
         let upper = code.trim().to_ascii_uppercase();
         let eff = if upper.is_empty() {
             "USD".to_string()
-        } else if !super::is_valid_currency_code(&upper) {
+        } else if !is_valid_currency_code(&upper) {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         } else {
             upper
@@ -3482,5 +3497,49 @@ mod tests {
                 "expected Validation error for currency code {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn parse_obvious_credit_score_handles_mixed_case_and_pin_guards() {
+        use super::parse_obvious_credit_score;
+        use crate::Date;
+
+        assert_eq!(
+            parse_obvious_credit_score("PIN 456; fIcO 792 on 2026-04-01"),
+            Some(("FICO".to_string(), 792, Date::from_ymd(2026, 4, 1)))
+        );
+        assert_eq!(
+            parse_obvious_credit_score("TRANSUNION: 810 (4/2/2026)"),
+            Some(("TransUnion".to_string(), 810, Date::from_ymd(2026, 4, 2)))
+        );
+        assert_eq!(
+            parse_obvious_credit_score("FICO PIN 712 2026-04-01"),
+            None
+        );
+    }
+
+    #[cfg(feature = "engine")]
+    #[test]
+    fn parse_i64_and_percent_bps_harden_grouping_signs_and_suffix() {
+        use super::engine_import::{parse_i64_opt, parse_percent_bps};
+
+        assert_eq!(parse_i64_opt("1234").unwrap(), Some(1234));
+        assert_eq!(parse_i64_opt("+1,234").unwrap(), Some(1234));
+        assert_eq!(parse_i64_opt("-1,234,567").unwrap(), Some(-1_234_567));
+        assert!(matches!(
+            parse_i64_opt("1,23"),
+            Err(BookError::ImportParse(_))
+        ));
+        assert!(matches!(
+            parse_i64_opt("--1,234"),
+            Err(BookError::ImportParse(_))
+        ));
+
+        assert_eq!(parse_percent_bps("4.50%").unwrap(), Some(450));
+        assert_eq!(parse_percent_bps("4.5").unwrap(), Some(450));
+        assert!(matches!(
+            parse_percent_bps("4.5%%"),
+            Err(BookError::ImportParse(_))
+        ));
     }
 }

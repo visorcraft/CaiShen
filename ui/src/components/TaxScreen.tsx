@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { minorUnitsToEditableString } from "@/i18n/format";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   PersonDto,
@@ -10,10 +10,13 @@ import type {
   TaxPaymentDto,
   TaxYearDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
+import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { parseOptionalMoneyMinor, parseRequiredMoneyMinor } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 const PAYMENT_METHOD_KINDS = new Set([
@@ -39,7 +42,7 @@ export interface TaxScreenProps {
   onLockedError: () => void;
 }
 
-export function TaxScreen({
+export const TaxScreen = memo(function TaxScreen({
   client,
   taxYears,
   pinnedLinks,
@@ -124,14 +127,11 @@ export function TaxScreen({
 
   const selectedYear = taxYears.find((y) => y.id === selectedYearId) ?? null;
 
-  const handleError = (err: unknown) => {
-    const ipcErr = normalizeIpcError(err);
-    if (ipcErr.code === "locked") {
-      onLockedError();
-      return;
-    }
-    setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
+  const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
 
   const parseReqMoney = (raw: string): string =>
     parseRequiredMoneyMinor(raw, reportingScale, locale);
@@ -437,14 +437,6 @@ export function TaxScreen({
     }
   };
 
-  const handleOpenExternalUrl = async (url: string) => {
-    try {
-      await client.openLoginUrl(url);
-    } catch (err) {
-      handleError(err);
-    }
-  };
-
   const yearDisplayName = (y: TaxYearDto): string => {
     const scope = y.person_name ?? t("tax-year-owner-household");
     return y.label ? `${y.year} - ${y.label} (${scope})` : `${y.year} (${scope})`;
@@ -452,42 +444,41 @@ export function TaxScreen({
 
   return (
     <section className="screen-shell" data-testid="tax-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("tax-title")}</h2>
-          <p className="screen-subtitle">{t("tax-subtitle")}</p>
-        </div>
-
-        {taxYears.length > 0 && (
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-              <span className="field-hint">{t("tax-year-select")}</span>
-              <select
-                aria-label={t("tax-year-select")}
-                value={selectedYear?.id ?? ""}
-                onChange={(e) => setSelectedYearId(Number(e.target.value))}
-                data-testid="tax-year-selector"
-              >
-                {taxYears.map((y) => (
-                  <option key={y.id} value={y.id}>
-                    {yearDisplayName(y)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {selectedYear && (
-              <button
-                type="button"
-                className="btn-sm btn-danger"
-                disabled={yearBusy}
-                onClick={() => void handleDeleteTaxYear(selectedYear.id)}
-              >
-                {t("nw-action-delete")}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      <ScreenHeader
+        title={t("tax-title")}
+        subtitle={t("tax-subtitle")}
+        actions={
+          taxYears.length > 0 ? (
+            <div className="row-wrap">
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <span className="field-hint">{t("tax-year-select")}</span>
+                <select
+                  aria-label={t("tax-year-select")}
+                  value={selectedYear?.id ?? ""}
+                  onChange={(e) => setSelectedYearId(Number(e.target.value))}
+                  data-testid="tax-year-selector"
+                >
+                  {taxYears.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      {yearDisplayName(y)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedYear && (
+                <button
+                  type="button"
+                  className="btn-sm btn-danger"
+                  disabled={yearBusy}
+                  onClick={() => void handleDeleteTaxYear(selectedYear.id)}
+                >
+                  {t("nw-action-delete")}
+                </button>
+              )}
+            </div>
+          ) : undefined
+        }
+      />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="tax-banner" />
 
@@ -498,7 +489,7 @@ export function TaxScreen({
         data-testid="tax-create-year-form"
       >
         <strong>{t("tax-year-create-title")}</strong>
-        <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+        <div className="inv-detail-editor inv-detail-editor--flush">
           <div className="field-group">
             <label htmlFor="tax-yr-num">{t("tax-year-number")}</label>
             <input
@@ -650,7 +641,7 @@ export function TaxScreen({
                   <strong>
                     {editingInstId !== null ? t("tax-inst-edit-title") : t("tax-inst-add-title")}
                   </strong>
-                  <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                  <div className="inv-detail-editor inv-detail-editor--flush">
                     <div className="field-group">
                       <label htmlFor="tax-inst-period">{t("tax-inst-period")}</label>
                       <input
@@ -702,7 +693,7 @@ export function TaxScreen({
                 </form>
 
                 {selectedYear.installments.length === 0 ? (
-                  <div className="empty-state">{t("tax-inst-empty")}</div>
+                  <EmptyState message={t("tax-inst-empty")} />
                 ) : (
                   selectedYear.installments.map((inst) => (
                     <article
@@ -817,7 +808,7 @@ export function TaxScreen({
                   <strong>
                     {editingPayId !== null ? t("tax-pay-edit-title") : t("tax-pay-add-title")}
                   </strong>
-                  <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                  <div className="inv-detail-editor inv-detail-editor--flush">
                     <div className="field-group">
                       <label htmlFor="tax-pay-inst">{t("tax-pay-installment")}</label>
                       <select
@@ -957,7 +948,7 @@ export function TaxScreen({
                 </form>
 
                 {selectedYear.payments.length === 0 ? (
-                  <div className="empty-state">{t("tax-pay-empty")}</div>
+                  <EmptyState message={t("tax-pay-empty")} />
                 ) : (
                   selectedYear.payments.map((p) => {
                     const confReq = {
@@ -1091,7 +1082,7 @@ export function TaxScreen({
                   <strong>
                     {editingLinkId !== null ? t("tax-link-edit-title") : t("tax-link-add-title")}
                   </strong>
-                  <div className="inv-detail-editor" style={{ borderTop: "none", paddingTop: 0 }}>
+                  <div className="inv-detail-editor inv-detail-editor--flush">
                     <div className="field-group">
                       <label htmlFor="tax-lk-label">{t("tax-link-label")}</label>
                       <input
@@ -1156,7 +1147,7 @@ export function TaxScreen({
                 </form>
 
                 {pinnedLinks.length === 0 ? (
-                  <div className="empty-state">{t("tax-link-empty")}</div>
+                  <EmptyState message={t("tax-link-empty")} />
                 ) : (
                   pinnedLinks.map((lk) => (
                     <article
@@ -1204,8 +1195,8 @@ export function TaxScreen({
           </div>
         </>
       ) : (
-        <div className="empty-state">{t("tax-years-empty")}</div>
+        <EmptyState message={t("tax-years-empty")} />
       )}
     </section>
   );
-}
+});
