@@ -71,7 +71,7 @@ export interface UnlockScreenProps {
   onOpenSettings: () => void;
   onOpenAbout?: () => void;
   onKeychainCleared?: () => void;
-  onUnlocked: (status: BookStatusDto) => void;
+  onUnlocked: (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => void;
 }
 
 type AuthTabId = "unlock" | "create" | "hosted";
@@ -243,7 +243,7 @@ export const UnlockScreen = memo(function UnlockScreen({
         time_zone: timeZone,
       });
       setAcknowledgedLoss(false);
-      onUnlocked(status);
+      onUnlocked(status, { newlyCreated: true });
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
       setErrorCode(ipcErr.code);

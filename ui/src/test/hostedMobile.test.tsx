@@ -38,14 +38,17 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
     expect(within(form).getByTestId("hosted-connect-submit-btn")).toBeEnabled();
     await user.click(within(form).getByTestId("hosted-connect-submit-btn"));
 
+    // Hosted connection status and Backup & export live inside dedicated Settings page
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByTestId("settings-blade-ledger-security"));
     await waitFor(() => {
       expect(screen.getByTestId("book-status-hosted")).toHaveTextContent(
         "Hosted: https://ledger.home.arpa:8443",
       );
     });
 
-    // Backup screen in hosted mode hides local destination path and shows "Request server backup"
-    await user.click(screen.getByRole("button", { name: /^Backup & export/i }));
+    // Backup blade in hosted mode hides local destination path and shows "Request server backup"
+    await user.click(screen.getByTestId("settings-blade-backup-export"));
     await screen.findByTestId("bk-hosted-backup-section");
     expect(screen.queryByTestId("bk-dest-path-input")).not.toBeInTheDocument();
     expect(screen.queryByTestId("bk-output-path-input")).not.toBeInTheDocument();
@@ -141,10 +144,13 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
     expect(backend.calls.filter((c) => c.command === "unlock_from_keychain")).toHaveLength(0);
 
     await user.click(within(keychainCard).getByTestId("mobile-os-unlock-btn"));
+    await screen.findByRole("heading", { name: "Needs review" });
+    const unlockCalls = backend.calls.filter((c) => c.command === "unlock_from_keychain");
+    expect(unlockCalls).toHaveLength(1);
+    expect(unlockCalls[0]?.args).toBeUndefined();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByTestId("settings-blade-ledger-security"));
     await waitFor(() => {
-      const unlockCalls = backend.calls.filter((c) => c.command === "unlock_from_keychain");
-      expect(unlockCalls).toHaveLength(1);
-      expect(unlockCalls[0]?.args).toBeUndefined();
       expect(screen.getByTestId("book-status-hosted")).toHaveTextContent(
         "https://phone.home.arpa:8443",
       );
@@ -200,9 +206,11 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
       expect(btn).toBeDisabled();
     }
 
-    // Hosted Backup button is also disabled under schema mismatch
-    await user.click(screen.getByRole("button", { name: /^Backup & export/i }));
+    // Hosted Backup button inside Settings is also disabled under schema mismatch
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByTestId("settings-blade-backup-export"));
     expect(await screen.findByTestId("bk-hosted-backup-btn")).toBeDisabled();
+    await user.click(screen.getByTestId("settings-back-btn"));
 
     // Flip mismatch to upgrade_side: "server" and refresh -> banner names caishen host (server)
     backend.setSchemaMismatch({

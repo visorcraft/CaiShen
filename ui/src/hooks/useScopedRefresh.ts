@@ -54,6 +54,7 @@ export interface UseScopedRefreshResult {
   refreshNetWorth: (filterOverride?: NetWorthFilterDto) => Promise<void>;
   refreshBudget: (opts?: { ym?: { year: number; month: number }; includeDeps?: boolean }) => Promise<void>;
   refreshContributions: (opts?: { year?: number; includeDeps?: boolean }) => Promise<void>;
+  refreshBackupExport: () => Promise<void>;
   refreshScreen: (
     targetScreen: ActiveScreen,
     opts?: {
@@ -924,6 +925,7 @@ export function useScopedRefresh({
     refreshNetWorth,
     refreshBudget,
     refreshContributions,
+    refreshBackupExport,
     refreshScreen,
     runBackgroundNotificationSync,
   };

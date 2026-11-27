@@ -264,10 +264,12 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
       await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
       await user.type(screen.getByLabelText("Passphrase"), "valid-passphrase-123");
       await user.click(screen.getByRole("button", { name: "Unlock book" }));
+      await screen.findByRole("heading", { name: "Needs review" });
 
-      await user.click(await screen.findByRole("button", { name: /^Backup & export/i }));
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await user.click(await screen.findByTestId("settings-blade-backup-export"));
       await user.click(await screen.findByTestId("bk-export-csv-btn"));
-      await user.click(screen.getByRole("button", { name: "Lock book" }));
+      fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
       await screen.findByTestId("lock-privacy-curtain");
 
       csvGate.resolve();
@@ -759,32 +761,32 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     expect(screen.getByTestId("footer-card-utilization")).not.toHaveTextContent("1,666.7%");
   });
 
-  it("M29: SettingsModal and RowDetailDrawer move initial focus in, trap Tab, close on Escape, and restore focus to trigger", async () => {
+  it("M29: AddPersonDialog and RowDetailDrawer move initial focus in, trap Tab, close on Escape, and restore focus to trigger", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // 1. SettingsModal
-    const settingsTrigger = screen.getByRole("button", { name: "Settings" });
-    settingsTrigger.focus();
-    await user.click(settingsTrigger);
+    // 1. AddPersonDialog
+    const addPersonTrigger = screen.getByRole("button", { name: "Add person" });
+    addPersonTrigger.focus();
+    await user.click(addPersonTrigger);
 
-    const settingsDialog = await screen.findByRole("dialog", { name: /Display & language settings/i });
-    expect(settingsDialog.contains(document.activeElement)).toBe(true);
+    const personDialog = await screen.findByRole("dialog", { name: "Add person" });
+    expect(personDialog.contains(document.activeElement)).toBe(true);
 
     // Tab wraps cleanly inside modal (never escapes to background)
-    for (let i = 0; i < 30; i += 1) {
+    for (let i = 0; i < 20; i += 1) {
       await user.tab();
-      expect(settingsDialog.contains(document.activeElement)).toBe(true);
+      expect(personDialog.contains(document.activeElement)).toBe(true);
     }
 
-    // Escape closes modal and restores focus to settingsTrigger
+    // Escape closes modal and restores focus to addPersonTrigger
     await user.keyboard("{Escape}");
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: /Display & language settings/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Add person" })).not.toBeInTheDocument();
     });
-    expect(document.activeElement).toBe(settingsTrigger);
+    expect(document.activeElement).toBe(addPersonTrigger);
 
     // 2. RowDetailDrawer
     const firstDetailsBtn = (await screen.findAllByRole("button", { name: "Details" }))[0]!;
@@ -825,19 +827,19 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     await screen.findByRole("heading", { name: "Needs review" });
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    const settingsModal = await screen.findByRole("dialog", {
-      name: /Display & language settings/i,
-    });
-    const langSelect = within(settingsModal).getByLabelText("Language") as HTMLSelectElement;
+    await user.click(await screen.findByTestId("settings-blade-language"));
+    const langPanel = await screen.findByTestId("settings-panel-language");
+    const langSelect = within(langPanel).getByLabelText("Language") as HTMLSelectElement;
     expect(langSelect.value).toBe("system");
 
-    // Toggle High Contrast -> saved settings MUST still preserve language: "system"!
-    await user.click(screen.getByLabelText(/High contrast/i));
+    // Toggle High Contrast in Appearance blade -> saved settings MUST still preserve language: "system"!
+    await user.click(screen.getByTestId("settings-blade-appearance"));
+    await user.click(await screen.findByLabelText(/High contrast/i));
     await waitFor(() => {
       expect(backend.getSettings().high_contrast).toBe(true);
       expect(backend.getSettings().language).toBe("system");
     });
-    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("settings-back-btn"));
 
     // L9: Register filter dropdown localizes field labels (no raw snake_case!)
     await user.click(screen.getByRole("button", { name: /^Register/i }));
@@ -891,7 +893,9 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     });
 
     render(<App client={backend.client} />);
-    await user.click(await screen.findByRole("button", { name: /^Backup & export/i }));
+    await screen.findByRole("heading", { name: "Needs review" });
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByTestId("settings-blade-backup-export"));
     await screen.findByTestId("backup-export-screen");
 
     await user.click(screen.getByTestId("bk-include-secrets-toggle"));

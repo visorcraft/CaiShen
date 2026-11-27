@@ -3,7 +3,7 @@
 
 ## App & Navigation
 app-name = ไฉ่ซิงเอี๊ย (CaiShen)
-app-tagline = สมุดบัญชีครัวเรือนแบบเข้ารหัสในเครื่อง
+app-tagline = สมุดบัญชีเข้ารหัสของคุณ
 app-about-origin = CaiShen (ออกเสียงว่า "cash in") คือเทพเจ้าแห่งความมั่งคั่งของจีน - ในภาษาไทยเรียกว่า ไฉ่ซิงเอี๊ย (Chai Sing Ia) เทพเจ้าแห่งโชคลาภ
 nav-needs-review = ต้องตรวจสอบ
 nav-agenda = กำหนดการ
@@ -31,7 +31,7 @@ nav-refresh = รีเฟรช
 book-status-unlocked = ปลดล็อกแล้ว: { $path }
 book-status-today = วันนี้: { $date } ({ $timeZone })
 book-status-idle = ล็อกอัตโนมัติ: { $minutes } นาที
-book-status-reporting = สกุลเงินรายงาน: { $currency }
+book-status-reporting = สกุลเงิน: { $currency }
 
 ## Unlock & Create Book Screen
 auth-tab-unlock = ปลดล็อกสมุดบัญชี
@@ -45,7 +45,7 @@ auth-passphrase = วลีรหัสผ่าน
 auth-passphrase-confirm = ยืนยันวลีรหัสผ่าน
 auth-passphrase-hint = อย่างน้อย 8 ตัวอักษร และจะไม่ถูกบันทึกลงในสมุดบัญชี
 auth-time-zone = เขตเวลาของสมุดบัญชี
-auth-loss-warning = หากลืมวลีรหัสผ่านจะไม่สามารถกู้คืนสมุดบัญชีได้ ไม่มีโหมดไม่เข้ารหัสและไม่มีทางกู้คืน
+auth-loss-warning = กรุณาตั้งรหัสผ่านที่คุณจำได้ - ระบบไม่มีช่องทางกู้คืนรหัสผ่าน
 auth-loss-acknowledge = ฉันเข้าใจว่าหากลืมวลีรหัสผ่านจะไม่สามารถกู้คืนสมุดบัญชีนี้ได้
 auth-create-submit = สร้างสมุดบัญชีแบบเข้ารหัส
 auth-unlock-submit = ปลดล็อกสมุดบัญชี
@@ -55,7 +55,7 @@ auth-unlocking = กำลังปลดล็อก…
 
 ## Lock & Privacy Curtain
 lock-curtain-title = ล็อกสมุดบัญชีแล้ว
-lock-curtain-subtitle = ข้อมูลลับที่เปิดดูถูกล้างออกจากหน่วยความจำและซ่อนหน้าต่างแล้ว
+lock-curtain-subtitle = สมุดบัญชีถูกล็อกแล้ว
 lock-curtain-idle-reason = ล็อกอัตโนมัติหลังจากไม่มีการใช้งาน { $minutes } นาที
 lock-curtain-manual-reason = ล็อกโดยผู้ใช้
 lock-curtain-unlock-action = กรอกวลีรหัสผ่านเพื่อปลดล็อก
@@ -1354,3 +1354,153 @@ ag-notif-percent-used = % ที่ใช้แล้ว
 screen-error-title = เกิดข้อผิดพลาดบนหน้าจอนี้
 screen-error-body = สมุดบัญชีที่เข้ารหัสของคุณยังปลอดภัย ลองโหลดหน้าจอนี้ใหม่ เปลี่ยนไปหน้าจออื่น หรือล็อกสมุดบัญชีจากแถบด้านข้าง
 screen-error-retry = โหลดหน้าจอใหม่
+
+## Empty-Person Gate
+person-gate-title = เพิ่มสมาชิกเพื่อเริ่มต้นใช้งาน
+person-gate-message = หน้านี้จำเป็นต้องมีสมาชิกอย่างน้อย 1 คนในสมุดบัญชีก่อนจึงจะสามารถเพิ่มหรือจัดการรายการได้
+person-gate-add-btn = เพิ่มสมาชิก
+
+## Account Setup Wizard
+wizard-title = ตัวช่วยตั้งค่าสมุดบัญชีเริ่มต้น
+wizard-subtitle = ขั้นตอนแนะนำการเพิ่มสมาชิกและบัญชีเริ่มต้น คุณสามารถข้ามขั้นตอนที่ไม่บังคับและเสร็จสิ้นได้ทุกเมื่อ
+wizard-steps-label = ขั้นตอนการตั้งค่า
+wizard-step-of = ขั้นตอนที่ { $current } จาก { $total }
+wizard-step-person = สมาชิกคนแรก
+wizard-step-person-desc = เพิ่มสมาชิกอย่างน้อย 1 คนลงในสมุดบัญชี คุณสามารถเพิ่มสมาชิกเพิ่มเติมในครัวเรือนได้ก่อนดำเนินการต่อ
+wizard-step-property = อสังหาริมทรัพย์
+wizard-step-property-desc = เพิ่มอสังหาริมทรัพย์หรือที่ดินพร้อมมูลค่าประเมินได้ตามต้องการ
+wizard-step-vehicles = ยานพาหนะ
+wizard-step-vehicles-desc = เพิ่มยานพาหนะในครัวเรือนพร้อมมูลค่าประเมินได้ตามต้องการ
+wizard-step-loyalty = โปรแกรมคะแนนสะสม
+wizard-step-loyalty-desc = เพิ่มโปรแกรมสะสมไมล์ โรงแรม หรือคะแนนบัตรพร้อมยอดคะแนนเริ่มต้นได้ตามต้องการ
+wizard-step-retirement = บัญชีเกษียณอายุ
+wizard-step-retirement-desc = เพิ่มบัญชีเพื่อการเกษียณ เช่น กองทุนสำรองเลี้ยงชีพ RMF หรือ 401(k)/IRA ได้ตามต้องการ
+wizard-step-investments = บัญชีการลงทุน
+wizard-step-investments-desc = เพิ่มบัญชีหลักทรัพย์หรือสินทรัพย์ดิจิทัลได้ตามต้องการ
+wizard-step-checking = บัญชีกระแสรายวัน
+wizard-step-checking-desc = เพิ่มบัญชีกระแสรายวันพร้อมยอดคงเหลือเริ่มต้นได้ตามต้องการ
+wizard-step-credit-cards = บัตรเครดิต
+wizard-step-credit-cards-desc = เพิ่มบัตรเครดิตพร้อมวงเงินเครดิตและยอดคงค้างปัจจุบันได้ตามต้องการ
+wizard-badge-required = จำเป็น
+wizard-badge-optional = ไม่บังคับ
+wizard-added-item = เพิ่ม "{ $name }" แล้ว
+wizard-added-heading = รายการที่เพิ่มในขั้นตอนนี้
+wizard-person-required-hint = กรุณาเพิ่มสมาชิกอย่างน้อย 1 คนเพื่อไปยังขั้นตอนถัดไป
+wizard-field-property-name = ชื่อเรียกอสังหาริมทรัพย์
+wizard-field-estimated-value = มูลค่าประเมิน (ไม่บังคับ)
+wizard-field-vehicle-name = ชื่อเรียกยานพาหนะ
+wizard-field-vehicle-year = ปีรถ (ไม่บังคับ)
+wizard-field-starting-points = คะแนนเริ่มต้น (ไม่บังคับ)
+wizard-field-starting-balance = ยอดคงเหลือเริ่มต้น (ไม่บังคับ)
+wizard-add-property = เพิ่มอสังหาริมทรัพย์
+wizard-add-vehicle = เพิ่มยานพาหนะ
+wizard-add-loyalty = เพิ่มโปรแกรมคะแนนสะสม
+wizard-add-retirement = เพิ่มบัญชีเกษียณอายุ
+wizard-add-investment = เพิ่มบัญชีการลงทุน
+wizard-add-checking = เพิ่มบัญชีกระแสรายวัน
+wizard-add-card = เพิ่มบัตรเครดิต
+wizard-back = ย้อนกลับ
+wizard-next = ถัดไป
+wizard-skip-step = ข้ามขั้นตอนนี้
+wizard-skip-remaining = ข้ามที่เหลือและเสร็จสิ้น
+wizard-finish = เสร็จสิ้นการตั้งค่า
+
+## Dedicated Settings Page & Blades
+settings-nav-label = เมนูตั้งค่า
+settings-back-to-ledger = กลับสู่สมุดบัญชี
+settings-back = กลับ
+settings-group-preferences = การแสดงผลและภาษา
+settings-group-ledger = สมุดบัญชี
+settings-group-info = ข้อมูล
+settings-blade-appearance = รูปลักษณ์
+settings-blade-language = ภาษา
+settings-blade-ledger-security = สมุดบัญชีและความปลอดภัย
+settings-blade-ai-mcp = AI และ MCP
+settings-theme-desc = เลือกจากธีมทั้งหมด 13 แบบ การเปลี่ยนแปลงมีผลทันทีบนอุปกรณ์นี้
+settings-accessibility-title = การแสดงผลและการเข้าถึง
+settings-accessibility-desc = ปรับความหนาแน่นของแถว คอนทราสต์สูง และการลดการเคลื่อนไหว
+settings-language-desc = สลับภาษาของอินเทอร์เฟซได้ทันทีระหว่างค่าเริ่มต้นของระบบ ภาษาอังกฤษ และภาษาไทย
+settings-ledger-security-desc = ตรวจสอบสถานะสมุดบัญชี สกุลเงินเริ่มต้น เวลาล็อกอัตโนมัติ และคำสั่งด้านความปลอดภัย
+settings-ledger-status-title = รายละเอียดสมุดบัญชีที่เปิดอยู่
+settings-connection-status = สถานะ
+settings-status-unlocked = ปลดล็อกแล้ว
+settings-default-currency = สกุลเงินเริ่มต้น
+settings-autolock-label = ล็อกอัตโนมัติ
+settings-ledger-actions-title = การดำเนินการกับสมุดบัญชี
+settings-ledger-actions-desc = เปิดตัวช่วยตั้งค่าเริ่มต้นอีกครั้ง หรือล็อกสมุดบัญชีที่เข้ารหัสทันที
+settings-launch-wizard = เปิดตัวช่วยตั้งค่าสมุดบัญชี
+
+## Settings: AI & MCP Blade
+mcp-subtitle = เชื่อมต่อผู้ช่วย AI และไคลเอนต์ MCP ผ่าน stdio ในเครื่องหรือ HTTPS ระยะไกลที่มีการยืนยันตัวตน
+mcp-overview-title = เซิร์ฟเวอร์ Model Context Protocol
+mcp-overview-desc = เปิดใช้งานเครื่องมือ ทรัพยากร และพรอมต์ของ CaiShen ผ่านมาตรฐาน JSON-RPC 2.0
+mcp-protocol-label = เวอร์ชันโปรโตคอล
+mcp-tools-label = เครื่องมือ
+mcp-resources-label = ทรัพยากร
+mcp-prompts-label = พรอมต์
+mcp-remote-title = จุดเชื่อมต่อ HTTPS ระยะไกล
+mcp-remote-desc = ให้บริการโดย caishen host ผ่าน TLS พร้อมการตรวจสอบ Bearer token แบบเวลาคงที่
+mcp-endpoint-label = URL จุดเชื่อมต่อ
+mcp-path-label = เส้นทาง URL
+mcp-stdio-title = คำสั่ง stdio ในเครื่อง
+mcp-stdio-desc = รันในเครื่องสำหรับไคลเอนต์ MCP บนเดสก์ท็อป โดยส่งวลีรหัสผ่านผ่านไฟล์สภาพแวดล้อม
+mcp-command-label = คำสั่ง
+mcp-copy-config = คัดลอกการตั้งค่า JSON
+
+## Grexa-style About, Licenses & Credits Pages
+about-copied = คัดลอกแล้ว
+about-stack-subtitle = พัฒนาบน Rust + Tauri 2 + React + MongrelDB-Kit
+about-copy-diagnostics = คัดลอกข้อมูลวินิจฉัย
+about-stack-pill = Rust · Tauri 2 · React
+about-schema-pill = โครงสร้าง v{ $version }
+about-whats-inside = จุดเด่นของระบบ
+about-hl-vault-title = คลังบัญชีครัวเรือนแบบเข้ารหัส
+about-hl-vault-body = สมุดบัญชี MongrelDB-Kit ในเครื่อง เข้ารหัสขณะจัดเก็บด้วยคณิตศาสตร์จำนวนเต็มแม่นยำและไม่ผูกมัดคลาวด์
+about-hl-ledger-title = สมุดบัญชีครัวเรือนครบวงจร
+about-hl-ledger-body = รวมบัญชี งบประมาณ ความมั่งคั่งสุทธิ อสังหาริมทรัพย์ ยานพาหนะ ประกัน คะแนนสะสม ภาษี และกำหนดการไว้ในที่เดียว
+about-hl-hosted-title = พร้อมโฮสต์เองและใช้งานบนมือถือ
+about-hl-hosted-body = รองรับเซิร์ฟเวอร์ HTTPS caishen host ผ่าน TLS สำหรับอุปกรณ์เดสก์ท็อปและมือถือ
+about-hl-mcp-title = รองรับ MCP ทั้งในเครื่องและระยะไกล
+about-hl-mcp-body = เชื่อมต่อ Model Context Protocol ได้ทั้งแบบ stdio ในเครื่อง (caishen mcp) และ HTTPS ที่มีสิทธิ์ (/mcp)
+about-visit-repo = เยี่ยมชม CaiShen
+about-legal-title = สัญญาอนุญาตและเครดิต
+about-legal-subtitle = รวมข้อความสัญญาอนุญาต GPL-3.0-only ฉบับเต็ม สัญญาอนุญาตแพ็กเกจ Rust และ npm ไลบรารีรันไทม์ และกิตติกรรมประกาศแบบออฟไลน์
+about-btn-licenses = สัญญาอนุญาต
+about-btn-credits = เครดิต
+about-btn-view-gpl = ดู GPL-3.0-only
+about-footer-built-by = พัฒนาโดย
+about-footer-powered-by = ขับเคลื่อนด้วย Rust, Tauri 2, React และ MongrelDB-Kit
+
+licenses-back-to-about = กลับไปหน้าเกี่ยวกับ
+licenses-title = สัญญาอนุญาต
+licenses-subtitle = เอกสารสัญญาอนุญาตและการอ้างอิงที่รวมไว้ในแอป ใช้งานได้แบบออฟไลน์โดยไม่ต้องเปิดเบราว์เซอร์
+licenses-tab-caishen = สัญญาอนุญาต CaiShen
+licenses-tab-third-party = บุคคลที่สาม
+licenses-tab-acknowledgments = กิตติกรรมประกาศ
+licenses-tab-runtime = องค์ประกอบรันไทม์
+licenses-doc-caishen-sub = สัญญาอนุญาต GNU General Public License v3.0 only (GPL-3.0-only)
+licenses-doc-third-party-sub = รวมข้อความสัญญาอนุญาตสำหรับไลบรารี Rust และแพ็กเกจ npm ที่ใช้งานโดยตรง
+licenses-doc-acknowledgments-sub = ลิขสิทธิ์โครงการ ความเข้ากันได้ของสัญญาอนุญาต และกิตติกรรมประกาศโอเพนซอร์ส
+licenses-doc-runtime-sub = ข้อความสัญญาอนุญาตของระบบและไลบรารีรันไทม์
+licenses-copy = คัดลอก
+licenses-dialog-btn = หน้าต่างอ่าน
+licenses-lines-count = { $count } บรรทัด
+licenses-matches-count = พบ { $count } รายการ
+licenses-filter-placeholder = ค้นหาตามชื่อไลบรารี แพ็กเกจ สัญญาอนุญาต หรือคำ...
+licenses-wrap = ตัดบรรทัด
+licenses-clear = ล้าง
+licenses-no-matches = ไม่พบรายการที่ตรงกับ "{ $query }"
+
+credits-title = เครดิต
+credits-summary-counts = ไลบรารี Rust { $rustCount } รายการ · แพ็กเกจ npm { $npmCount } รายการ · องค์ประกอบรันไทม์ { $runtimeCount } รายการ
+credits-runtime-title = องค์ประกอบรันไทม์
+credits-runtime-subtitle = ไลบรารีระบบและแพลตฟอร์มที่ CaiShen ใช้ขณะทำงาน
+credits-view-license = ดูสัญญาอนุญาต
+credits-open-homepage = หน้าโครงการ
+credits-deps-heading = ไลบรารีโอเพนซอร์สที่ใช้
+credits-filter-all = ทั้งหมด
+credits-filter-placeholder = กรองตามชื่อไลบรารี แพ็กเกจ เวอร์ชัน หรือสัญญาอนุญาต...
+credits-col-package = แพ็กเกจ
+credits-col-type = ประเภท
+credits-col-version = เวอร์ชัน
+credits-col-license = สัญญาอนุญาต

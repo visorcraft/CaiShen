@@ -11,19 +11,19 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
 
     render(<App client={backend.client} />);
 
-    // Open About from Unlock screen while book is locked
+    // Open About from Unlock screen while book is locked (opens dedicated Settings page on About blade)
     const aboutBtn = await screen.findByTestId("unlock-about-btn");
     await user.click(aboutBtn);
 
-    const modal = await screen.findByTestId("about-modal");
-    expect(within(modal).getByTestId("about-pronunciation")).toHaveTextContent("CaiShen");
-    expect(within(modal).getByTestId("about-pronunciation")).toHaveTextContent('"cash in"');
-    expect(within(modal).getByTestId("about-origin-sentence")).toHaveTextContent(
+    const aboutPage = await screen.findByTestId("about-page");
+    expect(within(aboutPage).getByTestId("about-pronunciation")).toHaveTextContent("CaiShen");
+    expect(within(aboutPage).getByTestId("about-pronunciation")).toHaveTextContent('"cash in"');
+    expect(within(aboutPage).getByTestId("about-origin-sentence")).toHaveTextContent(
       /Chinese god of wealth.*ไฉ่ซิงเอี๊ย \(Chai Sing Ia\).*เทพเจ้าแห่งโชคลาภ, the god of fortune\./i,
     );
-    expect(within(modal).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
-    expect(within(modal).getByTestId("about-technical-id")).toHaveTextContent("caishen");
-    expect(within(modal).getByTestId("about-schema-version")).toHaveTextContent("v14");
+    expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
+    expect(within(aboutPage).getByTestId("about-technical-id")).toHaveTextContent("caishen");
+    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("v16");
   });
 
   it("defaults CSV export to omitting secrets, blocks include_secrets until typed book name & plaintext confirmation match, runs encrypted backup, and wipes CSV preview on lock", async () => {
@@ -50,9 +50,11 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
     });
 
     render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
 
-    // Open Backup & export screen
-    await user.click(await screen.findByRole("button", { name: /^Backup & export/i }));
+    // Open Backup & export inside dedicated Settings page (moved off main left sidebar)
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByTestId("settings-blade-backup-export"));
     await screen.findByTestId("backup-export-screen");
 
     // 1. Encrypted backup flow
@@ -155,16 +157,16 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
     );
     expect(secretExportCallsAfter).toHaveLength(1);
 
-    // 5. About modal also reachable while unlocked
-    await user.click(screen.getByTestId("sidebar-about-btn"));
-    const aboutUnlocked = await screen.findByTestId("about-modal");
+    // 5. About blade also reachable while unlocked
+    await user.click(screen.getByTestId("settings-blade-about"));
+    const aboutUnlocked = await screen.findByTestId("about-page");
     expect(within(aboutUnlocked).getByTestId("about-license")).toHaveTextContent(
       "GPL-3.0-only",
     );
-    await user.click(within(aboutUnlocked).getByRole("button", { name: "Close" }));
 
-    // 6. Lock book wipes plaintext CSV preview containing secrets
-    await user.click(screen.getByRole("button", { name: "Lock book" }));
+    // 6. Lock book from Ledger & Security blade wipes plaintext CSV preview containing secrets
+    await user.click(screen.getByTestId("settings-blade-ledger-security"));
+    await user.click(await screen.findByTestId("settings-lock-book-btn"));
     await screen.findByText("Book locked");
     expect(screen.queryByText(/qa-verify-top-secret-pin-9999/)).not.toBeInTheDocument();
   });

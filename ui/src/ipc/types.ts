@@ -2048,6 +2048,17 @@ export interface AboutInfoDto {
   schema_version: number;
 }
 
+export interface McpInfoDto {
+  protocol_version: string;
+  tool_count: number;
+  resource_count: number;
+  prompt_count: number;
+  remote_mcp_path: string;
+  stdio_command: string;
+  hosted_url?: string | null;
+  remote_mcp_url?: string | null;
+}
+
 export interface BackupResultDto {
   dest_path: string;
   files_copied: number;

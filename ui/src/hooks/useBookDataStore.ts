@@ -51,6 +51,7 @@ import {
 
 /** Complete in-memory state for an unlocked book. Every field is atomically wiped on PURGE_ALL. */
 export interface BookDataState {
+  coreLoaded: boolean;
   people: PersonDto[];
   reviewData: NeedsReviewDto;
   accountsView: AccountsViewDto;
@@ -89,6 +90,7 @@ export function createEmptyBookDataState(): BookDataState {
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth() + 1;
   return {
+    coreLoaded: false,
     people: [],
     reviewData: emptyReviewData(),
     accountsView: emptyAccountsView(),
@@ -228,6 +230,7 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
     case "SET_CORE":
       return {
         ...state,
+        coreLoaded: true,
         people: action.people,
         ...(action.currencies !== undefined ? { currencies: action.currencies } : {}),
         ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),

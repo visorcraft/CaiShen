@@ -4,7 +4,7 @@
 
 ## App & Navigation
 app-name = CaiShen
-app-tagline = Local encrypted household ledger
+app-tagline = Your Encrypted Ledger
 app-about-origin = CaiShen ("cash in") is the Chinese god of wealth - in Thai, ไฉ่ซิงเอี๊ย (Chai Sing Ia), เทพเจ้าแห่งโชคลาภ, the god of fortune.
 nav-needs-review = Needs review
 nav-agenda = Agenda
@@ -32,7 +32,7 @@ nav-refresh = Refresh
 book-status-unlocked = Unlocked: { $path }
 book-status-today = Today: { $date } ({ $timeZone })
 book-status-idle = Auto-lock: { $minutes } min
-book-status-reporting = Reporting: { $currency }
+book-status-reporting = Currency: { $currency }
 
 ## Unlock & Create Book Screen
 auth-tab-unlock = Unlock book
@@ -46,7 +46,7 @@ auth-passphrase = Passphrase
 auth-passphrase-confirm = Confirm passphrase
 auth-passphrase-hint = At least 8 characters. Never written to the book.
 auth-time-zone = Book time zone
-auth-loss-warning = A lost passphrase is a lost book. There is no plaintext mode and no recovery path.
+auth-loss-warning = Choose a password you won't forget - there is no recovery path.
 auth-loss-acknowledge = I understand that a lost passphrase is a lost book and cannot be recovered.
 auth-create-submit = Create encrypted book
 auth-unlock-submit = Unlock book
@@ -56,7 +56,7 @@ auth-unlocking = Unlocking…
 
 ## Lock & Privacy Curtain
 lock-curtain-title = Book locked
-lock-curtain-subtitle = Revealed secrets were cleared from memory and the ledger is hidden.
+lock-curtain-subtitle = The ledger is now locked.
 lock-curtain-idle-reason = Locked automatically after { $minutes } minutes of inactivity.
 lock-curtain-manual-reason = Locked on demand.
 lock-curtain-unlock-action = Enter passphrase to unlock
@@ -1360,3 +1360,153 @@ ag-notif-percent-used = % used
 screen-error-title = Something went wrong on this screen
 screen-error-body = Your encrypted book is safe. Try reloading this view, switch to another screen, or lock the book from the sidebar.
 screen-error-retry = Reload screen
+
+## Empty-Person Gate
+person-gate-title = Add a person to get started
+person-gate-message = This section requires at least one person in your ledger before you can add or manage records.
+person-gate-add-btn = Add Person
+
+## Account Setup Wizard
+wizard-title = Account Setup Wizard
+wizard-subtitle = Walk through setting up your household people and initial accounts. You can skip any optional step and finish at any time.
+wizard-steps-label = Setup steps
+wizard-step-of = Step { $current } of { $total }
+wizard-step-person = First Person
+wizard-step-person-desc = Add at least one person to your ledger. You can add additional household members here before continuing.
+wizard-step-property = Property
+wizard-step-property-desc = Optionally add real estate or land holdings and their estimated values.
+wizard-step-vehicles = Vehicles
+wizard-step-vehicles-desc = Optionally add household vehicles and their estimated values.
+wizard-step-loyalty = Loyalty programs
+wizard-step-loyalty-desc = Optionally add airline, hotel, or card loyalty programs and point balances.
+wizard-step-retirement = Retirement accounts
+wizard-step-retirement-desc = Optionally add retirement accounts such as 401(k), IRA, or pension accounts.
+wizard-step-investments = Investment accounts
+wizard-step-investments-desc = Optionally add brokerage or digital asset investment accounts.
+wizard-step-checking = Checking accounts
+wizard-step-checking-desc = Optionally add everyday checking accounts and starting balances.
+wizard-step-credit-cards = Credit cards
+wizard-step-credit-cards-desc = Optionally add credit cards along with credit limits and current balances.
+wizard-badge-required = Required
+wizard-badge-optional = Optional
+wizard-added-item = Added "{ $name }".
+wizard-added-heading = Added in this step
+wizard-person-required-hint = Add at least one person to continue to the next step.
+wizard-field-property-name = Property nickname
+wizard-field-estimated-value = Estimated value (optional)
+wizard-field-vehicle-name = Vehicle nickname
+wizard-field-vehicle-year = Year (optional)
+wizard-field-starting-points = Starting points balance (optional)
+wizard-field-starting-balance = Starting balance (optional)
+wizard-add-property = Add property
+wizard-add-vehicle = Add vehicle
+wizard-add-loyalty = Add loyalty program
+wizard-add-retirement = Add retirement account
+wizard-add-investment = Add investment account
+wizard-add-checking = Add checking account
+wizard-add-card = Add credit card
+wizard-back = Back
+wizard-next = Next
+wizard-skip-step = Skip step
+wizard-skip-remaining = Skip remaining & finish
+wizard-finish = Finish setup
+
+## Dedicated Settings Page & Blades
+settings-nav-label = Settings navigation
+settings-back-to-ledger = Back to ledger
+settings-back = Back
+settings-group-preferences = Preferences
+settings-group-ledger = Ledger
+settings-group-info = Info
+settings-blade-appearance = Appearance
+settings-blade-language = Language
+settings-blade-ledger-security = Ledger & Security
+settings-blade-ai-mcp = AI & MCP
+settings-theme-desc = Choose from 13 themes. Changes apply immediately on this device.
+settings-accessibility-title = Display & accessibility
+settings-accessibility-desc = Adjust row density, high-contrast borders, and motion preferences.
+settings-language-desc = Switch the interface language live between system default, English, and Thai.
+settings-ledger-security-desc = Review active book status, default currency, auto-lock timing, and security actions.
+settings-ledger-status-title = Active book details
+settings-connection-status = Status
+settings-status-unlocked = Unlocked
+settings-default-currency = Default Currency
+settings-autolock-label = Auto-lock
+settings-ledger-actions-title = Ledger actions
+settings-ledger-actions-desc = Run the guided setup wizard or lock your encrypted ledger immediately.
+settings-launch-wizard = Launch Account Setup Wizard
+
+## Settings: AI & MCP Blade
+mcp-subtitle = Connect AI assistants and MCP clients over local stdio or authenticated remote HTTPS.
+mcp-overview-title = Model Context Protocol server
+mcp-overview-desc = Exposes CaiShen ledger tools, resources, and prompts using JSON-RPC 2.0.
+mcp-protocol-label = Protocol version
+mcp-tools-label = Tools
+mcp-resources-label = Resources
+mcp-prompts-label = Prompts
+mcp-remote-title = Remote HTTPS endpoint
+mcp-remote-desc = Served by caishen host over TLS behind constant-time Bearer token authentication.
+mcp-endpoint-label = Endpoint URL
+mcp-path-label = Route path
+mcp-stdio-title = Local stdio command
+mcp-stdio-desc = Run locally for desktop MCP clients with passphrase supplied via environment file.
+mcp-command-label = Command
+mcp-copy-config = Copy JSON config
+
+## Grexa-style About, Licenses & Credits Pages
+about-copied = Copied
+about-stack-subtitle = Built on Rust + Tauri 2 + React + MongrelDB-Kit.
+about-copy-diagnostics = Copy diagnostics
+about-stack-pill = Rust · Tauri 2 · React
+about-schema-pill = Schema v{ $version }
+about-whats-inside = What's inside
+about-hl-vault-title = Encrypted household vault
+about-hl-vault-body = Local MongrelDB-Kit book encrypted at rest with exact integer money math and zero cloud lock-in.
+about-hl-ledger-title = Full household ledger
+about-hl-ledger-body = Accounts, budgets, net worth, property, vehicles, insurance, loyalty, tax, and agenda in one place.
+about-hl-hosted-title = Self-hosted & mobile ready
+about-hl-hosted-body = Optional caishen host HTTPS server behind TLS for desktop and mobile companions.
+about-hl-mcp-title = Local & remote MCP
+about-hl-mcp-body = Model Context Protocol access over local stdio (caishen mcp) and authenticated HTTPS (/mcp).
+about-visit-repo = Visit CaiShen
+about-legal-title = Licenses & Credits
+about-legal-subtitle = Full GPL-3.0-only license text, third-party Rust and npm dependency licenses, runtime components, and acknowledgments bundled offline.
+about-btn-licenses = Licenses
+about-btn-credits = Credits
+about-btn-view-gpl = View GPL-3.0-only
+about-footer-built-by = Built by
+about-footer-powered-by = Powered by Rust, Tauri 2, React, and MongrelDB-Kit
+
+licenses-back-to-about = Back to About
+licenses-title = Licenses
+licenses-subtitle = Bundled license and attribution documents, available offline without opening a browser.
+licenses-tab-caishen = CaiShen License
+licenses-tab-third-party = Third-party
+licenses-tab-acknowledgments = Acknowledgments
+licenses-tab-runtime = Runtime components
+licenses-doc-caishen-sub = GNU General Public License v3.0 only (GPL-3.0-only).
+licenses-doc-third-party-sub = Grouped license texts for direct Rust crates and npm packages.
+licenses-doc-acknowledgments-sub = Project copyright, compatibility notes, and open-source acknowledgments.
+licenses-doc-runtime-sub = System and platform runtime component license texts.
+licenses-copy = Copy
+licenses-dialog-btn = Dialog
+licenses-lines-count = { $count } lines
+licenses-matches-count = { $count } matches
+licenses-filter-placeholder = Find by crate, package, license, or phrase...
+licenses-wrap = Wrap
+licenses-clear = Clear
+licenses-no-matches = No matches for "{ $query }".
+
+credits-title = Credits
+credits-summary-counts = { $rustCount } Rust crates · { $npmCount } npm packages · { $runtimeCount } runtime components
+credits-runtime-title = Runtime components
+credits-runtime-subtitle = System and platform libraries CaiShen relies on at execution.
+credits-view-license = View license
+credits-open-homepage = Project page
+credits-deps-heading = Open-source dependencies
+credits-filter-all = All
+credits-filter-placeholder = Filter by crate, package, version, or license...
+credits-col-package = Package
+credits-col-type = Type
+credits-col-version = Version
+credits-col-license = License expression

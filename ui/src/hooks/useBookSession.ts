@@ -88,6 +88,7 @@ export interface UseBookSessionResult {
   setRegisterTab: Dispatch<SetStateAction<RegisterTabId>>;
   filter: RegisterFilterDto;
   setFilter: Dispatch<SetStateAction<RegisterFilterDto>>;
+  coreLoaded: boolean;
   people: PersonDto[];
   reviewData: NeedsReviewDto;
   accountsView: AccountsViewDto;
@@ -136,6 +137,10 @@ export interface UseBookSessionResult {
   setCustomColumnsOpen: Dispatch<SetStateAction<boolean>>;
   attachmentTarget: AttachmentTarget | null;
   setAttachmentTarget: Dispatch<SetStateAction<AttachmentTarget | null>>;
+  setupWizardOpen: boolean;
+  openSetupWizard: () => void;
+  finishSetupWizard: () => void;
+  refreshBackupExport: () => Promise<void>;
   lockCurtain: { reason: LockReason } | null;
   dismissLockCurtain: () => void;
   lockEpoch: number;
@@ -175,7 +180,7 @@ export interface UseBookSessionResult {
   handleRetryDisconnected: () => Promise<void>;
   handleChangeHost: () => Promise<void>;
   handleKeychainCleared: () => void;
-  handleBookUnlocked: (status: BookStatusDto) => void;
+  handleBookUnlocked: (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => void;
 }
 
 /**
@@ -212,6 +217,7 @@ export function useBookSession({
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [customColumnsOpen, setCustomColumnsOpen] = useState(false);
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const [lockCurtain, setLockCurtain] = useState<{ reason: LockReason } | null>(null);
   const [lockEpoch, setLockEpoch] = useState(0);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -307,6 +313,7 @@ export function useBookSession({
     setAddAccountOpen(false);
     setCustomColumnsOpen(false);
     setAttachmentTarget(null);
+    setSetupWizardOpen(false);
     setGlobalError(null);
     setLockEpoch((n) => n + 1);
   }, []);
@@ -438,6 +445,7 @@ export function useBookSession({
     refreshNetWorth,
     refreshBudget,
     refreshContributions,
+    refreshBackupExport,
     refreshScreen,
     runBackgroundNotificationSync,
   } = scoped;
@@ -791,7 +799,7 @@ export function useBookSession({
   }, []);
 
   const handleBookUnlocked = useCallback(
-    (status: BookStatusDto) => {
+    (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
       sessionGenRef.current += 1;
       resetFetchTracking();
       setBookStatus(status);
@@ -801,11 +809,22 @@ export function useBookSession({
       if (status.host_url) {
         setLastHostUrl(status.host_url);
       }
+      setSetupWizardOpen(Boolean(opts?.newlyCreated));
       screenRef.current = "needs-review";
       setScreen("needs-review");
     },
     [resetFetchTracking],
   );
+
+  const openSetupWizard = useCallback(() => {
+    setSetupWizardOpen(true);
+  }, []);
+
+  const finishSetupWizard = useCallback(() => {
+    setSetupWizardOpen(false);
+    markDirty();
+    navigateToScreen("budget");
+  }, [markDirty, navigateToScreen]);
 
   const dismissLockCurtain = useCallback(() => {
     setLockCurtain(null);
@@ -820,6 +839,7 @@ export function useBookSession({
     setRegisterTab,
     filter,
     setFilter,
+    coreLoaded: data.coreLoaded,
     people: data.people,
     reviewData: data.reviewData,
     accountsView: data.accountsView,
@@ -868,6 +888,10 @@ export function useBookSession({
     setCustomColumnsOpen,
     attachmentTarget,
     setAttachmentTarget,
+    setupWizardOpen,
+    openSetupWizard,
+    finishSetupWizard,
+    refreshBackupExport,
     lockCurtain,
     dismissLockCurtain,
     lockEpoch,

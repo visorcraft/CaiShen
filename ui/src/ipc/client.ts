@@ -75,6 +75,7 @@ import type {
   LoyaltyActivityDto,
   LoyaltyProgramDto,
   LoyaltyTransferResultDto,
+  McpInfoDto,
   MinorUnitsString,
   NeedsReviewDto,
   NetWorthFilterDto,
@@ -383,6 +384,8 @@ export type IpcCommandName =
   | "read_attachment_bytes"
   | "delete_attachment"
   | "get_about_info"
+  | "get_mcp_info"
+  | "get_license_text"
   | "backup_book"
   | "list_exportable_registers"
   | "export_register_csv"
@@ -588,6 +591,8 @@ export interface CaiShenClient {
   readAttachmentBytes(attachmentId: number): Promise<AttachmentPayloadDto>;
   deleteAttachment(attachmentId: number): Promise<void>;
   getAboutInfo(): Promise<AboutInfoDto>;
+  getMcpInfo(): Promise<McpInfoDto>;
+  getLicenseText(): Promise<string>;
   backupBook(destPath: string): Promise<BackupResultDto>;
   listExportableRegisters(): Promise<ExportableRegistersDto>;
   exportRegisterCsv(req: ExportRegisterCsvReq): Promise<ExportRegisterCsvDto>;
@@ -815,6 +820,8 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     deleteAttachment: (attachmentId) =>
       call<void>("delete_attachment", { attachment_id: attachmentId }),
     getAboutInfo: () => call<AboutInfoDto>("get_about_info"),
+    getMcpInfo: () => call<McpInfoDto>("get_mcp_info"),
+    getLicenseText: () => call<string>("get_license_text"),
     backupBook: (destPath) => call<BackupResultDto>("backup_book", { dest_path: destPath }),
     listExportableRegisters: () =>
       call<ExportableRegistersDto>("list_exportable_registers"),

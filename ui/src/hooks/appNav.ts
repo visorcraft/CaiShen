@@ -6,28 +6,37 @@ export interface ScreenNavSpec {
   readonly labelKey: StaticMessageId;
 }
 
+/**
+ * Main left-sidebar navigation order:
+ * - "Net worth" sits near the top above "Agenda"
+ * - "Cards & cash" sits right below "Register"
+ * - "Agenda" sits below "Identity & scores"
+ * - "Backup & export" lives inside Settings rather than the main sidebar
+ */
 export const SCREEN_NAV_SPECS: readonly ScreenNavSpec[] = [
   { id: "needs-review", labelKey: "nav-needs-review" },
-  { id: "agenda", labelKey: "nav-agenda" },
-  { id: "register", labelKey: "nav-register" },
   { id: "net-worth", labelKey: "nav-net-worth" },
+  { id: "register", labelKey: "nav-register" },
+  { id: "cards-cash", labelKey: "nav-cards-cash" },
   { id: "investments", labelKey: "nav-investments" },
   { id: "retirement", labelKey: "nav-retirement" },
   { id: "loans-property", labelKey: "nav-loans-property" },
   { id: "insurance-vehicles", labelKey: "nav-insurance-vehicles" },
-  { id: "cards-cash", labelKey: "nav-cards-cash" },
   { id: "budget", labelKey: "nav-budget" },
   { id: "contributions", labelKey: "nav-contributions" },
   { id: "tax", labelKey: "nav-tax" },
   { id: "loyalty", labelKey: "nav-loyalty" },
   { id: "identity", labelKey: "nav-identity" },
-  { id: "backup-export", labelKey: "nav-backup-export" },
+  { id: "agenda", labelKey: "nav-agenda" },
 ] as const;
 
-export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> =
-  Object.fromEntries(SCREEN_NAV_SPECS.map((spec) => [spec.id, spec.labelKey])) as Readonly<
-    Record<ActiveScreen, StaticMessageId>
-  >;
+export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> = {
+  ...(Object.fromEntries(SCREEN_NAV_SPECS.map((spec) => [spec.id, spec.labelKey])) as Record<
+    Exclude<ActiveScreen, "backup-export">,
+    StaticMessageId
+  >),
+  "backup-export": "nav-backup-export",
+};
 
 export interface NavItem {
   readonly id: ActiveScreen;

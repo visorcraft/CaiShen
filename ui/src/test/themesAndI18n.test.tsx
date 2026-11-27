@@ -503,18 +503,29 @@ describe("Branding, zero em-dashes, and Browse folder picker polish", () => {
     await user.type(createInput, "/household.caishen");
     expect(createInput.value).toBe("/home/user/Documents/household.caishen");
 
-    // Create book & unlock to verify Backup destination Browse... picker too
+    // Create book opens Setup Wizard -> add required first person, skip remaining to Budget
     await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase-1234");
     await user.type(screen.getByLabelText("Confirm passphrase"), "qa-verify-passphrase-1234");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
 
-    await screen.findByRole("heading", { name: "Needs review" });
+    await screen.findByTestId("setup-wizard");
+    await user.type(screen.getByLabelText("Legal name"), "Alice Ledger");
+    await user.type(screen.getByLabelText("Preferred name"), "Alice");
+    await user.click(screen.getByTestId("wizard-add-person-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("wizard-next-btn")).toBeEnabled();
+    });
+    await user.click(screen.getByTestId("wizard-next-btn"));
+    await user.click(await screen.findByTestId("wizard-skip-all-btn"));
+
+    await screen.findByRole("heading", { name: "Budget" });
     // Unlocked topbar also renders the unified header utility cluster
     expect(screen.getByTestId("header-utility-cluster")).toBeInTheDocument();
 
-    // 3. Encrypted Backup destination Browse... button populates & stays editable
-    await user.click(screen.getByRole("button", { name: /^Backup & export/i }));
+    // 3. Encrypted Backup destination Browse... button inside Settings populates & stays editable
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByTestId("settings-blade-backup-export"));
     const backupForm = await screen.findByTestId("bk-backup-form");
     const bkBrowse = within(backupForm).getByTestId("bk-dest-browse-btn");
     const bkInput = within(backupForm).getByTestId("bk-dest-path-input") as HTMLInputElement;

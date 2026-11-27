@@ -81,6 +81,7 @@ import type {
   LoyaltyActivityDto,
   LoyaltyProgramDto,
   LoyaltyTransferResultDto,
+  McpInfoDto,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -2097,6 +2098,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           unlocked = true;
           bookPath = req.path;
           timeZone = req.time_zone;
+          if (opts.people === undefined) {
+            people.length = 0;
+          }
+          if (opts.accounts === undefined) {
+            accounts.length = 0;
+          }
           return {
             unlocked: true,
             path: bookPath,
@@ -4944,8 +4951,45 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
               "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
             license: "GPL-3.0-only",
             version: "0.1.0",
-            schema_version: 14,
+            schema_version: 16,
           } satisfies AboutInfoDto as T;
+        }
+
+        case "get_mcp_info": {
+          // Available even while locked!
+          const remoteBase = hostUrl ? hostUrl.replace(/\/+$/, "") : null;
+          const stdioCommand =
+            mode === "hosted" && remoteBase
+              ? `caishen mcp --url ${remoteBase}`
+              : `caishen mcp --book ${bookPath || "/path/to/household.caishen"}`;
+          return {
+            protocol_version: "2025-03-26",
+            tool_count: 169,
+            resource_count: 12,
+            prompt_count: 5,
+            remote_mcp_path: "/mcp",
+            stdio_command: stdioCommand,
+            ...(remoteBase
+              ? {
+                  hosted_url: remoteBase,
+                  remote_mcp_url: `${remoteBase}/mcp`,
+                }
+              : {}),
+          } satisfies McpInfoDto as T;
+        }
+
+        case "get_license_text": {
+          // Available even while locked!
+          return [
+            "                    GNU GENERAL PUBLIC LICENSE",
+            "                       Version 3, 29 June 2007",
+            "",
+            " Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>",
+            " Everyone is permitted to copy and distribute verbatim copies",
+            " of this license document, but changing it is not allowed.",
+            "",
+            "CaiShen is free software licensed under GPL-3.0-only.",
+          ].join("\n") as T;
         }
 
         case "backup_book": {

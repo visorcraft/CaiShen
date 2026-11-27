@@ -19,9 +19,7 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
     const createBtn = screen.getByRole("button", { name: "Create encrypted book" });
     expect(createBtn).toBeDisabled();
     expect(
-      screen.getByText(
-        "A lost passphrase is a lost book. There is no plaintext mode and no recovery path.",
-      ),
+      screen.getByText("Choose a password you won't forget - there is no recovery path."),
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
@@ -52,7 +50,7 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
 
     await user.click(createBtn);
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Needs review" })).toBeInTheDocument();
+      expect(screen.getByTestId("setup-wizard")).toBeInTheDocument();
     });
 
     expect(backend.calls.some((c) => c.command === "create_book")).toBe(true);

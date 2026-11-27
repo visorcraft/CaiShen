@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
+import type { ActiveScreen } from "@/hooks/appDefaults";
 import { SCREEN_NAV_LABEL_KEY, buildNavItems } from "@/hooks/appNav";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
@@ -8,7 +9,6 @@ import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
 import type { DeviceSettingsDto, RegisterLayoutDto } from "@/ipc/types";
-import { AboutModal } from "./components/AboutModal";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
@@ -27,47 +27,30 @@ import { LockCurtain } from "./components/LockCurtain";
 import { LoyaltyScreen } from "./components/LoyaltyScreen";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { NetWorthScreen } from "./components/NetWorthScreen";
+import { PersonRequiredGate } from "./components/PersonRequiredGate";
 import { RegisterGrid } from "./components/RegisterGrid";
 import { RetirementEducationScreen } from "./components/RetirementEducationScreen";
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
 import { SearchBar } from "./components/SearchBar";
-import { QuickAppearanceBar, SettingsModal } from "./components/SettingsModal";
+import { QuickAppearanceBar } from "./components/SettingsModal";
+import { SettingsPage, type SettingsBladeId } from "./components/SettingsPage";
+import { SetupWizard } from "./components/SetupWizard";
 import { TaxScreen } from "./components/TaxScreen";
 import { UnlockScreen } from "./components/UnlockScreen";
 
-interface DeviceModalsProps {
-  client: CaiShenClient;
-  settings: DeviceSettingsDto;
-  settingsOpen: boolean;
-  aboutOpen: boolean;
-  onUpdateSettings: (next: DeviceSettingsDto) => void;
-  onCloseSettings: () => void;
-  onCloseAbout: () => void;
-}
-
-function DeviceModals({
-  client,
-  settings,
-  settingsOpen,
-  aboutOpen,
-  onUpdateSettings,
-  onCloseSettings,
-  onCloseAbout,
-}: DeviceModalsProps) {
-  return (
-    <>
-      {settingsOpen && (
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onClose={onCloseSettings}
-        />
-      )}
-      {aboutOpen && <AboutModal open={aboutOpen} client={client} onClose={onCloseAbout} />}
-    </>
-  );
-}
+const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>([
+  "register",
+  "cards-cash",
+  "investments",
+  "retirement",
+  "loans-property",
+  "insurance-vehicles",
+  "budget",
+  "contributions",
+  "tax",
+  "loyalty",
+  "identity",
+]);
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -84,19 +67,29 @@ function AppInner({
   onSaveRegisterLayout,
   onFlushSettingsSave,
 }: AppInnerProps) {
-  const { t, formatDate, formatInt } = useI18n();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [aboutOpen, setAboutOpen] = useState(false);
+  const { t, formatInt } = useI18n();
+  const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const topbarRef = useRef<HTMLElement | null>(null);
 
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const openAbout = useCallback(() => setAboutOpen(true), []);
-  const closeAbout = useCallback(() => setAboutOpen(false), []);
+  const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
+  const openAbout = useCallback(() => setSettingsBlade("about"), []);
+  const closeSettings = useCallback(() => setSettingsBlade(null), []);
 
   const session = useBookSession({ client, onFlushSettingsSave });
   const isInteractiveUnlocked =
     session.bookStatus.unlocked && !session.lockCurtain && !session.bookStatus.disconnected;
+
+  const activePeopleCount = useMemo(
+    () => session.people.filter((p) => !p.archived).length,
+    [session.people],
+  );
+
+  // Close Settings cleanly if the lock curtain mounts (e.g. idle or background lock).
+  useEffect(() => {
+    if (session.lockCurtain) {
+      setSettingsBlade(null);
+    }
+  }, [session.lockCurtain]);
 
   const openAddPerson = useCallback(() => session.setAddPersonOpen(true), [session.setAddPersonOpen]);
   const closeAddPerson = useCallback(() => session.setAddPersonOpen(false), [session.setAddPersonOpen]);
@@ -117,7 +110,15 @@ function AppInner({
     void session.handleManualRefresh();
   }, [session.handleManualRefresh]);
 
+  const handleLaunchWizardFromSettings = useCallback(() => {
+    setSettingsBlade(null);
+    session.openSetupWizard();
+  }, [session.openSetupWizard]);
+
   const focusGlobalSearch = useCallback(() => {
+    if (settingsBlade !== null || session.setupWizardOpen) {
+      return;
+    }
     const input = topbarRef.current?.querySelector<HTMLInputElement>(
       'input[type="text"], input[type="search"]',
     );
@@ -125,9 +126,10 @@ function AppInner({
       input.focus();
       input.select();
     }
-  }, []);
+  }, [session.setupWizardOpen, settingsBlade]);
 
   const triggerManualLock = useCallback(() => {
+    setSettingsBlade(null);
     void session.performLock("manual");
   }, [session.performLock]);
 
@@ -144,14 +146,28 @@ function AppInner({
     const appName = t("app-name");
     if (session.lockCurtain) {
       document.title = `${t("lock-curtain-title")} - ${appName}`;
+    } else if (settingsBlade !== null) {
+      document.title = `${
+        settingsBlade === "about" ? t("nav-about") : t("nav-settings")
+      } - ${appName}`;
     } else if (session.bookStatus.disconnected) {
       document.title = `${t("disconnected-title")} - ${appName}`;
+    } else if (session.bookStatus.unlocked && session.setupWizardOpen) {
+      document.title = `${t("wizard-title")} - ${appName}`;
     } else if (session.bookStatus.unlocked) {
       document.title = `${t(SCREEN_NAV_LABEL_KEY[session.screen])} - ${appName}`;
     } else {
       document.title = appName;
     }
-  }, [session.bookStatus.disconnected, session.bookStatus.unlocked, session.lockCurtain, session.screen, t]);
+  }, [
+    session.bookStatus.disconnected,
+    session.bookStatus.unlocked,
+    session.lockCurtain,
+    session.screen,
+    session.setupWizardOpen,
+    settingsBlade,
+    t,
+  ]);
 
   const navItems = useMemo(
     () =>
@@ -218,58 +234,68 @@ function AppInner({
     );
   }
 
-  const deviceModals = (
-    <DeviceModals
-      client={client}
-      settings={settings}
-      settingsOpen={settingsOpen}
-      aboutOpen={aboutOpen}
-      onUpdateSettings={onUpdateSettings}
-      onCloseSettings={closeSettings}
-      onCloseAbout={closeAbout}
-    />
-  );
+  // Dedicated Settings page (both locked and unlocked) hides the main left sidebar
+  // and returns to the exact previous screen on Back.
+  if (settingsBlade !== null) {
+    const isUnlockedSettings =
+      session.bookStatus.unlocked && !session.bookStatus.disconnected;
+    return (
+      <SettingsPage
+        client={client}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        unlocked={isUnlockedSettings}
+        initialBlade={settingsBlade}
+        onBack={closeSettings}
+        bookStatus={session.bookStatus}
+        bookMode={session.bookMode}
+        today={session.today}
+        reportingCurrency={session.reportingCurrency}
+        isReadOnlyMismatch={session.isReadOnlyMismatch}
+        lockEpoch={session.lockEpoch}
+        sessionGenRef={session.sessionGenRef}
+        exportableRegisters={session.exportableRegisters}
+        onEnsureBackupDataLoaded={session.refreshBackupExport}
+        onLockBook={triggerManualLock}
+        onLaunchSetupWizard={handleLaunchWizardFromSettings}
+        onLockedError={session.handleLockedError}
+      />
+    );
+  }
 
   if (session.bookStatus.disconnected) {
     return (
-      <>
-        <DisconnectedScreen
-          hostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onOpenSettings={openSettings}
-          onOpenAbout={openAbout}
-          onRetry={session.handleRetryDisconnected}
-          onChangeHost={session.handleChangeHost}
-        />
-        {deviceModals}
-      </>
+      <DisconnectedScreen
+        hostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onOpenSettings={openSettings}
+        onOpenAbout={openAbout}
+        onRetry={session.handleRetryDisconnected}
+        onChangeHost={session.handleChangeHost}
+      />
     );
   }
 
   if (!session.bookStatus.unlocked) {
     return (
-      <>
-        <UnlockScreen
-          client={client}
-          initialPath={session.lastPath}
-          initialHostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
-          isMobile={session.isMobile}
-          keychainHasToken={Boolean(session.bookStatus.keychain_has_token)}
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onOpenSettings={openSettings}
-          onOpenAbout={openAbout}
-          onKeychainCleared={session.handleKeychainCleared}
-          onUnlocked={session.handleBookUnlocked}
-        />
-        {deviceModals}
-      </>
+      <UnlockScreen
+        client={client}
+        initialPath={session.lastPath}
+        initialHostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
+        isMobile={session.isMobile}
+        keychainHasToken={Boolean(session.bookStatus.keychain_has_token)}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onOpenSettings={openSettings}
+        onOpenAbout={openAbout}
+        onKeychainCleared={session.handleKeychainCleared}
+        onUnlocked={session.handleBookUnlocked}
+      />
     );
   }
 
   const {
-    bookStatus,
     screen,
     schemaMismatch,
     isReadOnlyMismatch,
@@ -283,13 +309,70 @@ function AppInner({
     selectedRow,
   } = session;
 
+  if (session.setupWizardOpen) {
+    return (
+      <div
+        className="wizard-app-frame"
+        data-mode={bookMode}
+        data-mobile={isMobile ? "true" : "false"}
+      >
+        <header className="auth-topbar">
+          <div className="brand-lockup">
+            <img
+              src={caishenIconUrl}
+              alt=""
+              aria-hidden="true"
+              width={28}
+              height={28}
+              className="brand-emblem"
+            />
+            <div className="brand-copy">
+              <h1 className="brand-title">{t("app-name")}</h1>
+              <div className="brand-tagline">{t("app-tagline")}</div>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            <QuickAppearanceBar
+              settings={settings}
+              onUpdateSettings={onUpdateSettings}
+              onOpenFullSettings={openSettings}
+            />
+            <button
+              type="button"
+              className="btn-danger btn-sm"
+              onClick={triggerManualLock}
+            >
+              {t("nav-lock")}
+            </button>
+          </div>
+        </header>
+        <SetupWizard
+          client={client}
+          people={session.people}
+          subtypes={session.subtypes}
+          currencies={session.currencies}
+          defaultCurrency={reportingCurrency}
+          today={today}
+          onEntityAdded={session.handleCoreEntityCreated}
+          onFinish={session.finishSetupWizard}
+          onLockedError={session.handleLockedError}
+        />
+      </div>
+    );
+  }
+
+  const shouldGateForMissingPerson =
+    session.coreLoaded &&
+    activePeopleCount === 0 &&
+    PERSON_REQUIRED_SCREENS.has(screen);
+
   return (
     <div
       className={`app-shell ${isMobile ? "app-shell--mobile" : ""}`}
       data-mode={bookMode}
       data-mobile={isMobile ? "true" : "false"}
     >
-      <aside className="sidebar">
+      <aside className="sidebar" data-testid="main-sidebar">
         <div className="brand-block">
           <div className="brand-lockup">
             <img
@@ -339,32 +422,6 @@ function AppInner({
           >
             {t("nav-add-account")}
           </button>
-        </div>
-
-        <div className="sidebar-section">
-          {bookMode === "hosted" && bookStatus.host_url ? (
-            <div className="sidebar-meta" data-testid="book-status-hosted">
-              {t("book-status-hosted", { url: bookStatus.host_url })}
-            </div>
-          ) : bookStatus.path ? (
-            <div className="sidebar-meta">
-              {t("book-status-unlocked", { path: bookStatus.path })}
-            </div>
-          ) : null}
-          {today && bookStatus.time_zone && (
-            <div className="sidebar-meta">
-              {t("book-status-today", {
-                date: formatDate(today),
-                timeZone: bookStatus.time_zone,
-              })}
-            </div>
-          )}
-          <div className="sidebar-meta">
-            {t("book-status-reporting", { currency: reportingCurrency })}
-          </div>
-          <div className="sidebar-meta">
-            {t("book-status-idle", { minutes: bookStatus.idle_minutes || 5 })}
-          </div>
         </div>
 
         <div className="sidebar-footer">
@@ -464,222 +521,228 @@ function AppInner({
             resetKey={`${screen}:${lockEpoch}`}
             onRetry={handleManualRefreshClick}
           >
-            {screen === "needs-review" ? (
-            <NeedsReviewScreen
-              client={client}
-              data={session.reviewData}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              readOnly={isReadOnlyMismatch}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-              onSelectRow={session.handleSelectRow}
-            />
-          ) : screen === "agenda" ? (
-            <AgendaScreen
-              client={client}
-              view={session.agendaView}
-              people={session.people}
-              lastNotificationSync={session.lastNotificationSync}
-              onNotificationSynced={session.setLastNotificationSync}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleAgendaDataUpdated}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "net-worth" ? (
-            <NetWorthScreen
-              client={client}
-              overview={session.netWorthOverview}
-              people={session.people}
-              filter={session.netWorthFilter}
-              onFilterChange={session.setNetWorthFilter}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "investments" ? (
-            <InvestmentsQuotesScreen
-              client={client}
-              view={session.investmentsView}
-              currencies={session.currencies}
-              quotes={session.quotes}
-              today={today}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-              onSelectRow={session.handleSelectRow}
-            />
-          ) : screen === "retirement" ? (
-            <RetirementEducationScreen
-              client={client}
-              view={session.retirementView}
-              people={session.people}
-              subtypes={session.subtypes}
-              benefits={session.benefits}
-              lockEpoch={lockEpoch}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-              onSelectRow={session.handleSelectRow}
-            />
-          ) : screen === "loans-property" ? (
-            <LoansPropertyScreen
-              client={client}
-              loansView={session.loansView}
-              propertiesView={session.propertiesView}
-              people={session.people}
-              policies={session.policies}
-              today={today}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-              onSelectRow={session.handleSelectRow}
-            />
-          ) : screen === "insurance-vehicles" ? (
-            <InsuranceVehiclesScreen
-              client={client}
-              policies={session.policies}
-              vehicles={session.vehicles}
-              people={session.people}
-              accounts={session.accountsView.rows}
-              properties={session.propertiesView.rows}
-              today={today}
-              lockEpoch={lockEpoch}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "cards-cash" ? (
-            <CardsCashExtrasScreen
-              client={client}
-              cardsView={session.cardsView}
-              cashView={session.cashView}
-              allAccounts={session.accountsView.rows}
-              people={session.people}
-              today={today}
-              lockEpoch={lockEpoch}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-              onSelectRow={session.handleSelectRow}
-            />
-          ) : screen === "budget" ? (
-            <BudgetScreen
-              client={client}
-              view={session.budgetView}
-              year={session.effectiveBudgetYm.year}
-              month={session.effectiveBudgetYm.month}
-              onChangeMonth={session.handleChangeBudgetMonth}
-              people={session.people}
-              accounts={session.accountsView.rows}
-              properties={session.propertiesView.rows}
-              policies={session.policies}
-              today={today}
-              lockEpoch={lockEpoch}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "contributions" ? (
-            <ContributionsScreen
-              client={client}
-              overview={session.contributionsOverview}
-              taxYear={session.effectiveContributionYear}
-              onChangeTaxYear={session.setContributionTaxYear}
-              people={session.people}
-              accounts={session.accountsView.rows}
-              subtypes={session.subtypes}
-              today={today}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "tax" ? (
-            <TaxScreen
-              client={client}
-              taxYears={session.taxYears}
-              pinnedLinks={session.pinnedLinks}
-              people={session.people}
-              accounts={session.accountsView.rows}
-              today={today}
-              lockEpoch={lockEpoch}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "loyalty" ? (
-            <LoyaltyScreen
-              client={client}
-              programs={session.loyaltyPrograms}
-              activities={session.loyaltyActivities}
-              people={session.people}
-              accounts={session.accountsView.rows}
-              today={today}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "identity" ? (
-            <IdentityScoresScreen
-              client={client}
-              documents={session.identityDocuments}
-              creditScores={session.creditScores}
-              latestCreditScores={session.latestCreditScores}
-              people={session.people}
-              today={today}
-              lockEpoch={lockEpoch}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onLockedError={session.handleLockedError}
-            />
-          ) : screen === "backup-export" ? (
-            <BackupExportScreen
-              client={client}
-              exportable={session.exportableRegisters}
-              mode={bookMode}
-              readOnly={isReadOnlyMismatch}
-              lockEpoch={lockEpoch}
-              sessionGenRef={sessionGenRef}
-              onLockedError={session.handleLockedError}
-            />
-          ) : (
-            <RegisterGrid
-              client={client}
-              registerTab={session.registerTab}
-              onRegisterTabChange={session.setRegisterTab}
-              view={session.accountsView}
-              people={session.people}
-              filter={session.filter}
-              onFilterChange={session.setFilter}
-              today={today}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              density={settings.density}
-              savedLayout={settings.register_layouts[`register:${session.registerTab}`]}
-              onSaveLayout={onSaveRegisterLayout}
-              onDataUpdated={session.handleActiveScreenMutation}
-              onBalanceSaved={session.handleRegisterBalanceSaved}
-              onUndoApplied={session.handleRegisterUndoApplied}
-              onCustomValueSaved={session.handleRegisterCustomValueSaved}
-              onLockedError={session.handleLockedError}
-              onSelectRow={session.handleSelectRow}
-              highlightedRowId={session.highlightedRowId}
-              customColumnDefs={session.customColumnDefs}
-              customColumnValues={session.customColumnValues}
-              attachmentsMeta={session.accountAttachmentsMeta}
-              readOnly={isReadOnlyMismatch}
-              isMobile={isMobile}
-              onOpenCustomColumns={session.handleOpenCustomColumns}
-              onOpenAttachments={session.handleOpenAttachments}
-            />
+            {shouldGateForMissingPerson ? (
+              <PersonRequiredGate
+                screenTitle={t(SCREEN_NAV_LABEL_KEY[screen])}
+                readOnly={isReadOnlyMismatch}
+                onAddPerson={openAddPerson}
+              />
+            ) : screen === "needs-review" ? (
+              <NeedsReviewScreen
+                client={client}
+                data={session.reviewData}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                readOnly={isReadOnlyMismatch}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "agenda" ? (
+              <AgendaScreen
+                client={client}
+                view={session.agendaView}
+                people={session.people}
+                lastNotificationSync={session.lastNotificationSync}
+                onNotificationSynced={session.setLastNotificationSync}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleAgendaDataUpdated}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "net-worth" ? (
+              <NetWorthScreen
+                client={client}
+                overview={session.netWorthOverview}
+                people={session.people}
+                filter={session.netWorthFilter}
+                onFilterChange={session.setNetWorthFilter}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "investments" ? (
+              <InvestmentsQuotesScreen
+                client={client}
+                view={session.investmentsView}
+                currencies={session.currencies}
+                quotes={session.quotes}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "retirement" ? (
+              <RetirementEducationScreen
+                client={client}
+                view={session.retirementView}
+                people={session.people}
+                subtypes={session.subtypes}
+                benefits={session.benefits}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "loans-property" ? (
+              <LoansPropertyScreen
+                client={client}
+                loansView={session.loansView}
+                propertiesView={session.propertiesView}
+                people={session.people}
+                policies={session.policies}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "insurance-vehicles" ? (
+              <InsuranceVehiclesScreen
+                client={client}
+                policies={session.policies}
+                vehicles={session.vehicles}
+                people={session.people}
+                accounts={session.accountsView.rows}
+                properties={session.propertiesView.rows}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "cards-cash" ? (
+              <CardsCashExtrasScreen
+                client={client}
+                cardsView={session.cardsView}
+                cashView={session.cashView}
+                allAccounts={session.accountsView.rows}
+                people={session.people}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "budget" ? (
+              <BudgetScreen
+                client={client}
+                view={session.budgetView}
+                year={session.effectiveBudgetYm.year}
+                month={session.effectiveBudgetYm.month}
+                onChangeMonth={session.handleChangeBudgetMonth}
+                people={session.people}
+                accounts={session.accountsView.rows}
+                properties={session.propertiesView.rows}
+                policies={session.policies}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "contributions" ? (
+              <ContributionsScreen
+                client={client}
+                overview={session.contributionsOverview}
+                taxYear={session.effectiveContributionYear}
+                onChangeTaxYear={session.setContributionTaxYear}
+                people={session.people}
+                accounts={session.accountsView.rows}
+                subtypes={session.subtypes}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "tax" ? (
+              <TaxScreen
+                client={client}
+                taxYears={session.taxYears}
+                pinnedLinks={session.pinnedLinks}
+                people={session.people}
+                accounts={session.accountsView.rows}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "loyalty" ? (
+              <LoyaltyScreen
+                client={client}
+                programs={session.loyaltyPrograms}
+                activities={session.loyaltyActivities}
+                people={session.people}
+                accounts={session.accountsView.rows}
+                today={today}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "identity" ? (
+              <IdentityScoresScreen
+                client={client}
+                documents={session.identityDocuments}
+                creditScores={session.creditScores}
+                latestCreditScores={session.latestCreditScores}
+                people={session.people}
+                today={today}
+                lockEpoch={lockEpoch}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "backup-export" ? (
+              <BackupExportScreen
+                client={client}
+                exportable={session.exportableRegisters}
+                mode={bookMode}
+                readOnly={isReadOnlyMismatch}
+                lockEpoch={lockEpoch}
+                sessionGenRef={sessionGenRef}
+                onLockedError={session.handleLockedError}
+              />
+            ) : (
+              <RegisterGrid
+                client={client}
+                registerTab={session.registerTab}
+                onRegisterTabChange={session.setRegisterTab}
+                view={session.accountsView}
+                people={session.people}
+                filter={session.filter}
+                onFilterChange={session.setFilter}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                density={settings.density}
+                savedLayout={settings.register_layouts[`register:${session.registerTab}`]}
+                onSaveLayout={onSaveRegisterLayout}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onBalanceSaved={session.handleRegisterBalanceSaved}
+                onUndoApplied={session.handleRegisterUndoApplied}
+                onCustomValueSaved={session.handleRegisterCustomValueSaved}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+                highlightedRowId={session.highlightedRowId}
+                customColumnDefs={session.customColumnDefs}
+                customColumnValues={session.customColumnValues}
+                attachmentsMeta={session.accountAttachmentsMeta}
+                readOnly={isReadOnlyMismatch}
+                isMobile={isMobile}
+                onOpenCustomColumns={session.handleOpenCustomColumns}
+                onOpenAttachments={session.handleOpenAttachments}
+              />
             )}
           </ScreenErrorBoundary>
         </main>
@@ -719,8 +782,6 @@ function AppInner({
           onLockedError={session.handleLockedError}
         />
       )}
-
-      {deviceModals}
 
       {session.addPersonOpen && (
         <AddPersonDialog

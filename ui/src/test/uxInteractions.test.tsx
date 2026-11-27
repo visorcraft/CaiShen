@@ -164,10 +164,10 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     fireEvent.keyDown(dot, { key: "Enter" });
     expect(screen.queryByTestId("nw-chart-readout")).not.toBeInTheDocument();
 
-    // SettingsModal theme swatch keyboard navigation + backdrop-click dismissal.
+    // Dedicated SettingsPage theme swatch keyboard navigation + Back to ledger restores exact Net worth screen.
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = await screen.findByRole("dialog", { name: /Display & language settings/i });
-    const themeCards = Array.from(dialog.querySelectorAll<HTMLButtonElement>(".theme-card"));
+    const appearancePanel = await screen.findByTestId("settings-panel-appearance");
+    const themeCards = Array.from(appearancePanel.querySelectorAll<HTMLButtonElement>(".theme-card"));
     expect(themeCards.length).toBeGreaterThanOrEqual(3);
     themeCards[0]!.focus();
     fireEvent.keyDown(themeCards[0]!, { key: "ArrowRight" });
@@ -177,11 +177,15 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     fireEvent.keyDown(themeCards[themeCards.length - 1]!, { key: "Home" });
     expect(document.activeElement).toBe(themeCards[0]);
 
-    fireEvent.click(dialog);
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByRole("heading", { name: "Net worth" })).toBeInTheDocument();
+
+    // Modal backdrop-click dismissal on AddPersonDialog.
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    const personDialog = await screen.findByRole("dialog", { name: "Add person" });
+    fireEvent.click(personDialog);
     await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: /Display & language settings/i }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Add person" })).not.toBeInTheDocument();
     });
   });
 
@@ -375,15 +379,15 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     render(<App client={unlockedBackend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // Open Settings modal -> Ctrl+K must NOT steal focus to background SearchBar.
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const settingsDialog = await screen.findByRole("dialog", {
-      name: /Display & language settings/i,
+    // Open AddPersonDialog modal -> Ctrl+K must NOT steal focus to background SearchBar.
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    const personDialog = await screen.findByRole("dialog", {
+      name: "Add person",
     });
     const searchInput = screen.getByRole("textbox", { name: /Search book/i });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(document.activeElement).not.toBe(searchInput);
-    expect(settingsDialog.contains(document.activeElement)).toBe(true);
+    expect(personDialog.contains(document.activeElement)).toBe(true);
 
     // Emergency Ctrl+Shift+L lock STILL works immediately even with a modal open.
     fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
