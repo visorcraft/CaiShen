@@ -298,3 +298,18 @@ export function serializeAccountsBackendFilter(f: RegisterFilterDto): string {
 export function serializeNetWorthFilter(f: NetWorthFilterDto): string {
   return JSON.stringify([f.person_id ?? null, f.include_entities ?? null]);
 }
+
+/** Maps every backend `search_book` table identifier to its destination UI screen. */
+export const SEARCH_TABLE_TO_SCREEN: Readonly<Record<string, ActiveScreen>> = {
+  account: "register",
+  person: "register",
+  institution: "register",
+  login: "register",
+  benefits_record: "retirement",
+  property: "loans-property",
+  policy: "insurance-vehicles",
+  vehicle: "insurance-vehicles",
+  service: "budget",
+  loyalty_program: "loyalty",
+  identity_document: "identity",
+};

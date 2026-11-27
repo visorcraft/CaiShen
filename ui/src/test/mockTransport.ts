@@ -162,7 +162,7 @@ import type {
   VehicleRowDto,
   VehicleWarrantyDto,
 } from "@/ipc/types";
-import { defaultCurrencyScale } from "@/i18n/format";
+import { defaultCurrencyScale, parseSanitizedDecimalToMinor } from "@/i18n/format";
 
 export interface MockCall {
   command: string;
@@ -241,21 +241,18 @@ export function makeQaRow(overrides: Partial<AccountRowDto> = {}): AccountRowDto
 }
 
 function parseExactDecimalToMinor(input: string, scale: number): string {
-  const trimmed = input.trim();
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
-  if (!match) {
-    throw new IpcClientError("invalid_money");
+  const res = parseSanitizedDecimalToMinor(input, scale);
+  if (!res.ok) {
+    throw new IpcClientError(res.error === "overflow" ? "money_overflow" : "invalid_money");
   }
-  const sign = match[1] === "-" ? -1n : 1n;
-  const intDigits = match[2] ?? "0";
-  const fracDigits = match[3] ?? "";
-  if (fracDigits.length > scale) {
-    throw new IpcClientError("invalid_money");
+  return res.minorUnits;
+}
+
+function readAccountFilterField(row: AccountRowDto, field: string): unknown {
+  if (Object.prototype.hasOwnProperty.call(row, field)) {
+    return Reflect.get(row, field);
   }
-  const paddedFrac = fracDigits.padEnd(scale, "0");
-  const factor = 10n ** BigInt(scale);
-  const value = sign * (BigInt(intDigits) * factor + BigInt(paddedFrac || "0"));
-  return value.toString();
+  return undefined;
 }
 
 export function createMockBackend(opts: MockBackendOptions = {}) {
@@ -2290,7 +2287,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (filter.filter_field && filter.filter_value) {
             const needle = filter.filter_value.toLowerCase();
             rows = rows.filter((r) => {
-              const val = (r as unknown as Record<string, unknown>)[filter.filter_field!];
+              const val = readAccountFilterField(r, filter.filter_field!);
               return val !== null && val !== undefined && String(val).toLowerCase().includes(needle);
             });
           }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
+import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import type { ActiveScreen } from "@/hooks/appDefaults";
@@ -368,7 +369,13 @@ function AppInner({
             </div>
           )}
 
-          {screen === "needs-review" ? (
+          <ScreenErrorBoundary
+            resetKey={`${screen}:${lockEpoch}`}
+            onRetry={() => {
+              void session.handleManualRefresh();
+            }}
+          >
+            {screen === "needs-review" ? (
             <NeedsReviewScreen
               client={client}
               data={session.reviewData}
@@ -584,7 +591,8 @@ function AppInner({
               onOpenCustomColumns={session.handleOpenCustomColumns}
               onOpenAttachments={session.handleOpenAttachments}
             />
-          )}
+            )}
+          </ScreenErrorBoundary>
         </main>
       </div>
 

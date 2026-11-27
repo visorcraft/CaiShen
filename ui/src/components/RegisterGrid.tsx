@@ -43,6 +43,7 @@ import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { TabBar } from "./TabBar";
 
 const SECRET_COLUMN_BLOCKLIST = new Set([
   "dob",
@@ -2346,21 +2347,13 @@ export function RegisterGrid({
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
       <div className="register-toolbar">
         <div className="register-toolbar-row" style={{ justifyContent: "space-between" }}>
-          <div className="chip-group" role="tablist" aria-label={t("register-title")}>
-            {REGISTER_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={registerTab === tab.id}
-                className="chip"
-                aria-pressed={registerTab === tab.id}
-                onClick={() => onRegisterTabChange(tab.id)}
-              >
-                {t(tab.labelKey)}
-              </button>
-            ))}
-          </div>
+          <TabBar
+            variant="chip"
+            ariaLabel={t("register-title")}
+            activeTab={registerTab}
+            tabs={REGISTER_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }))}
+            onSelect={onRegisterTabChange}
+          />
 
           <div className="register-toolbar-row">
             <span className="tag-badge" data-testid="register-row-count">

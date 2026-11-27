@@ -193,6 +193,28 @@ pub fn validate_loopback_bind(addr: SocketAddr) -> Result<SocketAddr, String> {
     Ok(addr)
 }
 
+fn take_flag_value<'a>(
+    items: &'a [String],
+    idx: &mut usize,
+    flag: &str,
+    inline: Option<&'a str>,
+) -> Result<&'a str, String> {
+    let val = match inline {
+        Some(v) => v,
+        None => {
+            *idx += 1;
+            items
+                .get(*idx)
+                .map(String::as_str)
+                .ok_or_else(|| format!("missing value for {flag}"))?
+        }
+    };
+    if val.trim().is_empty() {
+        return Err(format!("empty value for {flag}"));
+    }
+    Ok(val)
+}
+
 /// Parses CLI arguments for `caishen host`. Rejects `--passphrase`, `--token`, and unknown flags.
 pub fn parse_cli_args<I, S>(args: I) -> Result<HostConfig, String>
 where
@@ -224,49 +246,35 @@ where
     let mut idx = 2usize;
     while idx < items.len() {
         let arg = &items[idx];
+        let (flag_name, inline_val) = match arg.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (arg.as_str(), None),
+        };
         // Explicitly reject any attempt to pass secrets on the command line without echoing values.
-        if let Some(flag_name) = if arg == "--passphrase" || arg.starts_with("--passphrase=") {
-            Some("--passphrase")
-        } else if arg == "--token" || arg.starts_with("--token=") {
-            Some("--token")
-        } else {
-            None
-        } {
+        if matches!(flag_name, "--passphrase" | "--token") {
             return Err(format!(
                 "secret CLI flag '{flag_name}' is forbidden; use CAISHEN_PASSPHRASE_FILE/CAISHEN_TOKEN_FILE or env vars"
             ));
         }
-        match arg.as_str() {
+        match flag_name {
             "--book-dir" => {
-                idx += 1;
-                let val = items
-                    .get(idx)
-                    .ok_or_else(|| "missing value for --book-dir".to_string())?;
+                let val = take_flag_value(&items, &mut idx, "--book-dir", inline_val)?;
                 book_dir = Some(PathBuf::from(val));
             }
             "--backup-dir" => {
-                idx += 1;
-                let val = items
-                    .get(idx)
-                    .ok_or_else(|| "missing value for --backup-dir".to_string())?;
+                let val = take_flag_value(&items, &mut idx, "--backup-dir", inline_val)?;
                 backup_dir = Some(PathBuf::from(val));
             }
             "--bind" => {
-                idx += 1;
-                let val = items
-                    .get(idx)
-                    .ok_or_else(|| "missing value for --bind".to_string())?;
-                bind_str = val.clone();
+                let val = take_flag_value(&items, &mut idx, "--bind", inline_val)?;
+                bind_str = val.to_string();
             }
             "--time-zone" => {
-                idx += 1;
-                let val = items
-                    .get(idx)
-                    .ok_or_else(|| "missing value for --time-zone".to_string())?;
-                time_zone = val.clone();
+                let val = take_flag_value(&items, &mut idx, "--time-zone", inline_val)?;
+                time_zone = val.to_string();
             }
-            other => {
-                return Err(format!("unknown argument: {other}"));
+            _ => {
+                return Err(format!("unknown argument: {arg}"));
             }
         }
         idx += 1;
@@ -380,5 +388,45 @@ mod tests {
         assert!(read_bounded_secret_file(&empty_path, ENV_TOKEN_FILE, "token").is_err());
 
         assert!(read_bounded_secret_file(tmp.path(), ENV_TOKEN_FILE, "token").is_err());
+    }
+
+    #[test]
+    fn parse_cli_args_supports_inline_equals_and_rejects_empty_or_secret_flags() {
+        let cfg = parse_cli_args([
+            "caishen",
+            "host",
+            "--book-dir=/tmp/caishen-book",
+            "--backup-dir=/tmp/caishen-backups",
+            "--bind=127.0.0.1:9090",
+            "--time-zone=America/Chicago",
+        ])
+        .unwrap();
+        assert_eq!(cfg.book_dir, PathBuf::from("/tmp/caishen-book"));
+        assert_eq!(cfg.backup_dir, Some(PathBuf::from("/tmp/caishen-backups")));
+        assert_eq!(cfg.bind_addr, "127.0.0.1:9090".parse::<SocketAddr>().unwrap());
+        assert_eq!(cfg.time_zone, "America/Chicago");
+
+        for bad_args in [
+            vec!["caishen", "host", "--book-dir="],
+            vec!["caishen", "host", "--book-dir", "   "],
+            vec!["caishen", "host", "--book-dir=/tmp/b", "--backup-dir="],
+            vec!["caishen", "host", "--book-dir=/tmp/b", "--time-zone="],
+            vec!["caishen", "host", "--book-dir=/tmp/b", "--bind=0.0.0.0:8080"],
+        ] {
+            assert!(
+                parse_cli_args(bad_args.clone()).is_err(),
+                "expected error for {bad_args:?}"
+            );
+        }
+
+        let secret_err =
+            parse_cli_args(["caishen", "host", "--passphrase=do-not-echo-secret"]).unwrap_err();
+        assert!(secret_err.contains("--passphrase"));
+        assert!(!secret_err.contains("do-not-echo-secret"));
+
+        let tok_err =
+            parse_cli_args(["caishen", "host", "--token=do-not-echo-token"]).unwrap_err();
+        assert!(tok_err.contains("--token"));
+        assert!(!tok_err.contains("do-not-echo-token"));
     }
 }

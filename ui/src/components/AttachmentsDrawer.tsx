@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,7 +11,9 @@ import {
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AttachmentMetaDto } from "@/ipc/types";
-import { StatusBanner } from "./StatusBanner";
+import { EmptyState } from "./EmptyState";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { formatByteSize } from "./formHelpers";
 import { useDialogA11y } from "./useDialogA11y";
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -92,6 +95,29 @@ export interface AttachmentsDrawerProps {
   onLockedError: () => void;
 }
 
+interface ScopedAttachmentState {
+  lockEpoch: number;
+  targetKey: string | null;
+  items: AttachmentMetaDto[];
+  selectedFile: File | null;
+  notesInput: string;
+  banner: BannerMessage | null;
+}
+
+function emptyAttachmentState(
+  lockEpoch: number,
+  targetKey: string | null,
+): ScopedAttachmentState {
+  return {
+    lockEpoch,
+    targetKey,
+    items: [],
+    selectedFile: null,
+    notesInput: "",
+    banner: null,
+  };
+}
+
 export function AttachmentsDrawer({
   client,
   target,
@@ -106,16 +132,49 @@ export function AttachmentsDrawer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const localGenRef = useRef(0);
-  const prevLockEpochRef = useRef(lockEpoch);
   const mountedRef = useRef(true);
   const activeTargetKey = target ? `${target.recordTable}:${target.recordId}` : null;
-  const activeTargetKeyRef = useRef<string | null>(activeTargetKey);
-  activeTargetKeyRef.current = activeTargetKey;
+  const latestScopeRef = useRef<{ lockEpoch: number; targetKey: string | null }>({
+    lockEpoch,
+    targetKey: activeTargetKey,
+  });
 
-  if (prevLockEpochRef.current !== lockEpoch) {
-    prevLockEpochRef.current = lockEpoch;
-    localGenRef.current += 1;
-  }
+  const [scoped, setScoped] = useState<ScopedAttachmentState>(() =>
+    emptyAttachmentState(lockEpoch, activeTargetKey),
+  );
+  const [busy, setBusy] = useState(false);
+
+  // Pure render-time derivation: idempotent across StrictMode double-renders.
+  const viewState =
+    scoped.lockEpoch === lockEpoch && scoped.targetKey === activeTargetKey
+      ? scoped
+      : emptyAttachmentState(lockEpoch, activeTargetKey);
+
+  const patchScoped = useCallback(
+    (patch: Partial<Omit<ScopedAttachmentState, "lockEpoch" | "targetKey">>) => {
+      setScoped((prev) => {
+        const { lockEpoch: curEpoch, targetKey: curTarget } = latestScopeRef.current;
+        const base =
+          prev.lockEpoch === curEpoch && prev.targetKey === curTarget
+            ? prev
+            : emptyAttachmentState(curEpoch, curTarget);
+        return { ...base, ...patch };
+      });
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const prev = latestScopeRef.current;
+    if (prev.lockEpoch !== lockEpoch || prev.targetKey !== activeTargetKey) {
+      latestScopeRef.current = { lockEpoch, targetKey: activeTargetKey };
+      localGenRef.current += 1;
+      setScoped(emptyAttachmentState(lockEpoch, activeTargetKey));
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }, [lockEpoch, activeTargetKey]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -135,53 +194,26 @@ export function AttachmentsDrawer({
     () => ({
       sessionGen: sessionGenRef?.current ?? 0,
       localGen: localGenRef.current,
-      targetKey: activeTargetKeyRef.current,
+      lockEpoch: latestScopeRef.current.lockEpoch,
+      targetKey: latestScopeRef.current.targetKey,
     }),
     [sessionGenRef],
   );
 
   const isSessionTokenValid = useCallback(
-    (token: { sessionGen: number; localGen: number; targetKey: string | null }) =>
+    (token: {
+      sessionGen: number;
+      localGen: number;
+      lockEpoch: number;
+      targetKey: string | null;
+    }) =>
       mountedRef.current &&
       (sessionGenRef ? sessionGenRef.current === token.sessionGen : true) &&
       localGenRef.current === token.localGen &&
-      activeTargetKeyRef.current === token.targetKey,
+      latestScopeRef.current.lockEpoch === token.lockEpoch &&
+      latestScopeRef.current.targetKey === token.targetKey,
     [sessionGenRef],
   );
-
-  const [items, setItems] = useState<AttachmentMetaDto[]>([]);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [notesInput, setNotesInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<{
-    kind: "success" | "warning" | "error";
-    text: string;
-  } | null>(null);
-
-  const formatByteLen = (byteLen: number): string => {
-    if (byteLen >= 1024 * 1024) {
-      const whole = Math.floor(byteLen / (1024 * 1024));
-      const tenths = Math.floor(((byteLen % (1024 * 1024)) * 10) / (1024 * 1024));
-      return t("att-size-mb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
-    }
-    if (byteLen >= 1024) {
-      const whole = Math.floor(byteLen / 1024);
-      const tenths = Math.floor(((byteLen % 1024) * 10) / 1024);
-      return t("att-size-kb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
-    }
-    return t("att-size-bytes", { value: numFmt.format(byteLen) });
-  };
-
-  // Wipe all attachment metadata & transient form state immediately on lock.
-  useEffect(() => {
-    setItems([]);
-    setSelectedFile(null);
-    setNotesInput("");
-    setBanner(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
-  }, [lockEpoch]);
 
   // Listing metadata ONLY - NEVER calls read_attachment_bytes on drawer open!
   const loadMeta = useCallback(async () => {
@@ -194,7 +226,7 @@ export function AttachmentsDrawer({
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setItems(metaList);
+      patchScoped({ items: metaList });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -204,23 +236,23 @@ export function AttachmentsDrawer({
         onLockedError();
         return;
       }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
     }
-  }, [captureSessionToken, client, formatError, isSessionTokenValid, onLockedError, target]);
+  }, [
+    captureSessionToken,
+    client,
+    formatError,
+    isSessionTokenValid,
+    onLockedError,
+    patchScoped,
+    target,
+  ]);
 
   useEffect(() => {
-    setBanner(null);
-    setSelectedFile(null);
-    setNotesInput("");
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
     if (target) {
       void loadMeta();
-    } else {
-      setItems([]);
     }
-  }, [target, loadMeta]);
+  }, [target, lockEpoch, loadMeta]);
 
   if (!target) {
     return null;
@@ -228,14 +260,16 @@ export function AttachmentsDrawer({
 
   const handleUpload = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedFile) {
+    if (!viewState.selectedFile) {
       return;
     }
+    const fileToUpload = viewState.selectedFile;
+    const notesText = viewState.notesInput.trim() || null;
     const token = captureSessionToken();
     setBusy(true);
-    setBanner(null);
+    patchScoped({ banner: null });
     try {
-      const bytes = await readFileAsBytes(selectedFile);
+      const bytes = await readFileAsBytes(fileToUpload);
       if (!isSessionTokenValid(token)) {
         return;
       }
@@ -243,16 +277,15 @@ export function AttachmentsDrawer({
       const saved = await client.addAttachment({
         record_table: target.recordTable,
         record_id: target.recordId,
-        filename: selectedFile.name,
-        mime_type: selectedFile.type || "application/octet-stream",
+        filename: fileToUpload.name,
+        mime_type: fileToUpload.type || "application/octet-stream",
         bytes_base64: bytesBase64,
-        notes: notesInput.trim() || null,
+        notes: notesText,
       });
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setSelectedFile(null);
-      setNotesInput("");
+      patchScoped({ selectedFile: null, notesInput: "" });
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -264,7 +297,9 @@ export function AttachmentsDrawer({
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setBanner({ kind: "success", text: t("att-uploaded", { filename: saved.filename }) });
+      patchScoped({
+        banner: { kind: "success", text: t("att-uploaded", { filename: saved.filename }) },
+      });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -274,7 +309,7 @@ export function AttachmentsDrawer({
         onLockedError();
         return;
       }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
     } finally {
       if (mountedRef.current) {
         setBusy(false);
@@ -286,7 +321,7 @@ export function AttachmentsDrawer({
   const handleDownload = async (meta: AttachmentMetaDto) => {
     const token = captureSessionToken();
     setBusy(true);
-    setBanner(null);
+    patchScoped({ banner: null });
     try {
       const payload = await client.readAttachmentBytes(meta.id);
       if (!isSessionTokenValid(token)) {
@@ -317,12 +352,14 @@ export function AttachmentsDrawer({
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setBanner({
-        kind: "success",
-        text: t("att-downloaded", {
-          filename: payload.meta.filename,
-          size: formatByteLen(bytes.length),
-        }),
+      patchScoped({
+        banner: {
+          kind: "success",
+          text: t("att-downloaded", {
+            filename: payload.meta.filename,
+            size: formatByteSize(bytes.length, t, numFmt),
+          }),
+        },
       });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
@@ -333,7 +370,7 @@ export function AttachmentsDrawer({
         onLockedError();
         return;
       }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
     } finally {
       if (mountedRef.current) {
         setBusy(false);
@@ -344,7 +381,7 @@ export function AttachmentsDrawer({
   const handleDelete = async (meta: AttachmentMetaDto) => {
     const token = captureSessionToken();
     setBusy(true);
-    setBanner(null);
+    patchScoped({ banner: null });
     try {
       await client.deleteAttachment(meta.id);
       if (!isSessionTokenValid(token)) {
@@ -358,7 +395,9 @@ export function AttachmentsDrawer({
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setBanner({ kind: "success", text: t("att-deleted", { filename: meta.filename }) });
+      patchScoped({
+        banner: { kind: "success", text: t("att-deleted", { filename: meta.filename }) },
+      });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -368,7 +407,7 @@ export function AttachmentsDrawer({
         onLockedError();
         return;
       }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
     } finally {
       if (mountedRef.current) {
         setBusy(false);
@@ -408,7 +447,7 @@ export function AttachmentsDrawer({
           <span>{t("att-export-note")}</span>
         </div>
 
-        <StatusBanner banner={banner} testId="att-banner" />
+        <StatusBanner banner={viewState.banner} testId="att-banner" />
 
         <form
           className="secret-box"
@@ -422,7 +461,7 @@ export function AttachmentsDrawer({
               ref={fileInputRef}
               type="file"
               data-testid="att-file-input"
-              onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => patchScoped({ selectedFile: e.target.files?.[0] ?? null })}
             />
           </label>
           <label className="field">
@@ -430,14 +469,14 @@ export function AttachmentsDrawer({
             <input
               type="text"
               data-testid="att-notes-input"
-              value={notesInput}
-              onChange={(e) => setNotesInput(e.target.value)}
+              value={viewState.notesInput}
+              onChange={(e) => patchScoped({ notesInput: e.target.value })}
             />
           </label>
           <button
             type="submit"
             className="btn-primary"
-            disabled={busy || !selectedFile}
+            disabled={busy || !viewState.selectedFile}
             data-testid="att-upload-btn"
           >
             {t("att-upload-submit")}
@@ -445,10 +484,8 @@ export function AttachmentsDrawer({
         </form>
 
         <section className="secret-box" data-testid="att-list">
-          {items.length === 0 ? (
-            <p className="muted-text" data-testid="att-empty">
-              {t("att-empty")}
-            </p>
+          {viewState.items.length === 0 ? (
+            <EmptyState compact={true} testId="att-empty" message={t("att-empty")} />
           ) : (
             <div className="table-wrap">
               <table className="data-table">
@@ -461,14 +498,14 @@ export function AttachmentsDrawer({
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((att) => (
+                  {viewState.items.map((att) => (
                     <tr key={att.id} data-testid={`att-row-${att.id}`}>
                       <td>
                         <strong>{att.filename}</strong>
                         {att.notes && <div className="muted-text">{att.notes}</div>}
                       </td>
                       <td className="mono">{att.mime_type}</td>
-                      <td className="mono">{formatByteLen(att.byte_len)}</td>
+                      <td className="mono">{formatByteSize(att.byte_len, t, numFmt)}</td>
                       <td>
                         <div className="inline-meta">
                           <button

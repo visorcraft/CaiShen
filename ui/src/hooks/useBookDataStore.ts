@@ -1,0 +1,408 @@
+import type {
+  AccountRowDto,
+  AccountSubtypeDto,
+  AccountsViewDto,
+  AgendaViewDto,
+  AttachmentMetaDto,
+  BenefitsRecordDto,
+  BudgetViewDto,
+  CardsViewDto,
+  CashAccountsViewDto,
+  ContributionsOverviewDto,
+  CreditScoreDto,
+  CurrencyDto,
+  CustomColumnDefDto,
+  CustomColumnValueDto,
+  ExportableRegistersDto,
+  IdentityDocumentDto,
+  InvestmentsViewDto,
+  LoansViewDto,
+  LoyaltyActivityDto,
+  LoyaltyProgramDto,
+  NeedsReviewDto,
+  NetWorthOverviewDto,
+  NotificationSyncDto,
+  PersonDto,
+  PinnedLinkDto,
+  PolicyRowDto,
+  PropertiesViewDto,
+  QuoteDto,
+  RetirementEducationViewDto,
+  SaveBalanceResponseDto,
+  TaxYearDto,
+  UndoResponseDto,
+  VehicleRowDto,
+} from "@/ipc/types";
+import {
+  EMPTY_AGENDA_VIEW,
+  EMPTY_EXPORTABLE,
+  EMPTY_NET_WORTH,
+  emptyAccountsView,
+  emptyBudgetView,
+  emptyCardsView,
+  emptyCashView,
+  emptyContributionsOverview,
+  emptyInvestmentsView,
+  emptyLoansView,
+  emptyPropertiesView,
+  emptyRetirementView,
+  emptyReviewData,
+} from "./appDefaults";
+
+/** Complete in-memory state for an unlocked book. Every field is atomically wiped on PURGE_ALL. */
+export interface BookDataState {
+  people: PersonDto[];
+  reviewData: NeedsReviewDto;
+  accountsView: AccountsViewDto;
+  investmentsView: InvestmentsViewDto;
+  currencies: CurrencyDto[];
+  quotes: QuoteDto[];
+  retirementView: RetirementEducationViewDto;
+  subtypes: AccountSubtypeDto[];
+  benefits: BenefitsRecordDto[];
+  loansView: LoansViewDto;
+  propertiesView: PropertiesViewDto;
+  netWorthOverview: NetWorthOverviewDto;
+  policies: PolicyRowDto[];
+  vehicles: VehicleRowDto[];
+  cardsView: CardsViewDto;
+  cashView: CashAccountsViewDto;
+  budgetView: BudgetViewDto;
+  contributionsOverview: ContributionsOverviewDto;
+  taxYears: TaxYearDto[];
+  pinnedLinks: PinnedLinkDto[];
+  loyaltyPrograms: LoyaltyProgramDto[];
+  loyaltyActivities: LoyaltyActivityDto[];
+  identityDocuments: IdentityDocumentDto[];
+  creditScores: CreditScoreDto[];
+  latestCreditScores: CreditScoreDto[];
+  agendaView: AgendaViewDto;
+  lastNotificationSync: NotificationSyncDto | null;
+  customColumnDefs: CustomColumnDefDto[];
+  customColumnValues: CustomColumnValueDto[];
+  accountAttachmentsMeta: AttachmentMetaDto[];
+  exportableRegisters: ExportableRegistersDto;
+}
+
+export function createEmptyBookDataState(): BookDataState {
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  return {
+    people: [],
+    reviewData: emptyReviewData(),
+    accountsView: emptyAccountsView(),
+    investmentsView: emptyInvestmentsView(),
+    currencies: [],
+    quotes: [],
+    retirementView: emptyRetirementView(),
+    subtypes: [],
+    benefits: [],
+    loansView: emptyLoansView(),
+    propertiesView: emptyPropertiesView(),
+    netWorthOverview: EMPTY_NET_WORTH,
+    policies: [],
+    vehicles: [],
+    cardsView: emptyCardsView(),
+    cashView: emptyCashView(),
+    budgetView: emptyBudgetView(year, month),
+    contributionsOverview: emptyContributionsOverview(year),
+    taxYears: [],
+    pinnedLinks: [],
+    loyaltyPrograms: [],
+    loyaltyActivities: [],
+    identityDocuments: [],
+    creditScores: [],
+    latestCreditScores: [],
+    agendaView: EMPTY_AGENDA_VIEW,
+    lastNotificationSync: null,
+    customColumnDefs: [],
+    customColumnValues: [],
+    accountAttachmentsMeta: [],
+    exportableRegisters: EMPTY_EXPORTABLE,
+  };
+}
+
+export type BookDataAction =
+  | { type: "PURGE_ALL" }
+  | {
+      type: "SET_CORE";
+      people: PersonDto[];
+      currencies?: CurrencyDto[];
+      subtypes?: AccountSubtypeDto[];
+    }
+  | { type: "SET_NEEDS_REVIEW"; reviewData: NeedsReviewDto }
+  | { type: "SET_ACCOUNTS"; accountsView: AccountsViewDto }
+  | {
+      type: "SET_REGISTER_META";
+      customColumnDefs: CustomColumnDefDto[];
+      customColumnValues: CustomColumnValueDto[];
+      accountAttachmentsMeta: AttachmentMetaDto[];
+    }
+  | { type: "SET_AGENDA"; agendaView: AgendaViewDto }
+  | {
+      type: "SET_NOTIFICATION_SYNC";
+      sync:
+        | NotificationSyncDto
+        | null
+        | ((prev: NotificationSyncDto | null) => NotificationSyncDto | null);
+    }
+  | { type: "SET_NET_WORTH"; netWorthOverview: NetWorthOverviewDto }
+  | {
+      type: "SET_INVESTMENTS";
+      investmentsView: InvestmentsViewDto;
+      currencies?: CurrencyDto[];
+      quotes: QuoteDto[];
+    }
+  | {
+      type: "SET_RETIREMENT";
+      retirementView: RetirementEducationViewDto;
+      subtypes?: AccountSubtypeDto[];
+      benefits: BenefitsRecordDto[];
+    }
+  | {
+      type: "SET_LOANS_PROPERTY";
+      loansView: LoansViewDto;
+      propertiesView?: PropertiesViewDto;
+      policies?: PolicyRowDto[];
+    }
+  | {
+      type: "SET_INSURANCE_VEHICLES";
+      vehicles: VehicleRowDto[];
+      policies?: PolicyRowDto[];
+      propertiesView?: PropertiesViewDto;
+      accountsView?: AccountsViewDto;
+    }
+  | {
+      type: "SET_CARDS_CASH";
+      cardsView: CardsViewDto;
+      cashView: CashAccountsViewDto;
+      accountsView?: AccountsViewDto;
+    }
+  | {
+      type: "SET_BUDGET";
+      budgetView: BudgetViewDto;
+      accountsView?: AccountsViewDto;
+      propertiesView?: PropertiesViewDto;
+      policies?: PolicyRowDto[];
+    }
+  | {
+      type: "SET_CONTRIBUTIONS";
+      contributionsOverview: ContributionsOverviewDto;
+      accountsView?: AccountsViewDto;
+      subtypes?: AccountSubtypeDto[];
+    }
+  | {
+      type: "SET_TAX";
+      taxYears: TaxYearDto[];
+      pinnedLinks: PinnedLinkDto[];
+      accountsView?: AccountsViewDto;
+    }
+  | {
+      type: "SET_LOYALTY";
+      loyaltyPrograms: LoyaltyProgramDto[];
+      loyaltyActivities: LoyaltyActivityDto[];
+      accountsView?: AccountsViewDto;
+    }
+  | {
+      type: "SET_IDENTITY";
+      identityDocuments: IdentityDocumentDto[];
+      creditScores: CreditScoreDto[];
+      latestCreditScores: CreditScoreDto[];
+    }
+  | { type: "SET_BACKUP_EXPORT"; exportableRegisters: ExportableRegistersDto }
+  | { type: "PATCH_BALANCE_SAVED"; res: SaveBalanceResponseDto }
+  | { type: "PATCH_UNDO_APPLIED"; res: UndoResponseDto }
+  | {
+      type: "PATCH_CUSTOM_VALUE_SAVED";
+      defId: number;
+      recordId: number;
+      saved: CustomColumnValueDto | null;
+      nextRowVersion: number;
+    };
+
+export function bookDataReducer(state: BookDataState, action: BookDataAction): BookDataState {
+  switch (action.type) {
+    case "PURGE_ALL":
+      return createEmptyBookDataState();
+    case "SET_CORE":
+      return {
+        ...state,
+        people: action.people,
+        ...(action.currencies !== undefined ? { currencies: action.currencies } : {}),
+        ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
+      };
+    case "SET_NEEDS_REVIEW":
+      return { ...state, reviewData: action.reviewData };
+    case "SET_ACCOUNTS":
+      return { ...state, accountsView: action.accountsView };
+    case "SET_REGISTER_META":
+      return {
+        ...state,
+        customColumnDefs: action.customColumnDefs,
+        customColumnValues: action.customColumnValues,
+        accountAttachmentsMeta: action.accountAttachmentsMeta,
+      };
+    case "SET_AGENDA":
+      return { ...state, agendaView: action.agendaView };
+    case "SET_NOTIFICATION_SYNC":
+      return {
+        ...state,
+        lastNotificationSync:
+          typeof action.sync === "function" ? action.sync(state.lastNotificationSync) : action.sync,
+      };
+    case "SET_NET_WORTH":
+      return { ...state, netWorthOverview: action.netWorthOverview };
+    case "SET_INVESTMENTS":
+      return {
+        ...state,
+        investmentsView: action.investmentsView,
+        ...(action.currencies !== undefined ? { currencies: action.currencies } : {}),
+        quotes: action.quotes,
+      };
+    case "SET_RETIREMENT":
+      return {
+        ...state,
+        retirementView: action.retirementView,
+        ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
+        benefits: action.benefits,
+      };
+    case "SET_LOANS_PROPERTY":
+      return {
+        ...state,
+        loansView: action.loansView,
+        ...(action.propertiesView !== undefined ? { propertiesView: action.propertiesView } : {}),
+        ...(action.policies !== undefined ? { policies: action.policies } : {}),
+      };
+    case "SET_INSURANCE_VEHICLES":
+      return {
+        ...state,
+        vehicles: action.vehicles,
+        ...(action.policies !== undefined ? { policies: action.policies } : {}),
+        ...(action.propertiesView !== undefined ? { propertiesView: action.propertiesView } : {}),
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+      };
+    case "SET_CARDS_CASH":
+      return {
+        ...state,
+        cardsView: action.cardsView,
+        cashView: action.cashView,
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+      };
+    case "SET_BUDGET":
+      return {
+        ...state,
+        budgetView: action.budgetView,
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+        ...(action.propertiesView !== undefined ? { propertiesView: action.propertiesView } : {}),
+        ...(action.policies !== undefined ? { policies: action.policies } : {}),
+      };
+    case "SET_CONTRIBUTIONS":
+      return {
+        ...state,
+        contributionsOverview: action.contributionsOverview,
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+        ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
+      };
+    case "SET_TAX":
+      return {
+        ...state,
+        taxYears: action.taxYears,
+        pinnedLinks: action.pinnedLinks,
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+      };
+    case "SET_LOYALTY":
+      return {
+        ...state,
+        loyaltyPrograms: action.loyaltyPrograms,
+        loyaltyActivities: action.loyaltyActivities,
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+      };
+    case "SET_IDENTITY":
+      return {
+        ...state,
+        identityDocuments: action.identityDocuments,
+        creditScores: action.creditScores,
+        latestCreditScores: action.latestCreditScores,
+      };
+    case "SET_BACKUP_EXPORT":
+      return { ...state, exportableRegisters: action.exportableRegisters };
+    case "PATCH_BALANCE_SAVED":
+      return {
+        ...state,
+        accountsView: {
+          ...state.accountsView,
+          rows: state.accountsView.rows.map((r) => (r.id === action.res.row.id ? action.res.row : r)),
+          footer: action.res.footer,
+          snapshot:
+            action.res.snapshot !== undefined ? action.res.snapshot : state.accountsView.snapshot,
+        },
+      };
+    case "PATCH_UNDO_APPLIED": {
+      const updatedRow = action.res.row;
+      if (!updatedRow) {
+        return state;
+      }
+      return {
+        ...state,
+        accountsView: {
+          ...state.accountsView,
+          rows: state.accountsView.rows.map((r) => (r.id === updatedRow.id ? updatedRow : r)),
+          footer: action.res.footer ?? state.accountsView.footer,
+          snapshot:
+            action.res.snapshot !== undefined ? action.res.snapshot : state.accountsView.snapshot,
+        },
+      };
+    }
+    case "PATCH_CUSTOM_VALUE_SAVED": {
+      const { defId, recordId, saved, nextRowVersion } = action;
+      const prevVals = state.customColumnValues;
+      const idx = prevVals.findIndex(
+        (v) => v.column_def_id === defId && v.record_id === recordId,
+      );
+      let nextVals: CustomColumnValueDto[];
+      if (saved === null) {
+        if (idx < 0) {
+          nextVals = prevVals;
+        } else {
+          nextVals = [...prevVals];
+          nextVals.splice(idx, 1);
+        }
+      } else if (idx >= 0) {
+        nextVals = [...prevVals];
+        nextVals[idx] = saved;
+      } else {
+        nextVals = [...prevVals, saved];
+      }
+      return {
+        ...state,
+        customColumnValues: nextVals,
+        accountsView: {
+          ...state.accountsView,
+          rows: state.accountsView.rows.map((r) =>
+            r.id === recordId ? { ...r, version: Math.max(r.version, nextRowVersion) } : r,
+          ),
+        },
+      };
+    }
+  }
+}
+
+export function findSelectedAccountRow(
+  state: BookDataState,
+  selectedRowId: number | null,
+): AccountRowDto | null {
+  if (selectedRowId === null) {
+    return null;
+  }
+  return (
+    state.accountsView.rows.find((r) => r.id === selectedRowId) ??
+    state.reviewData.rows.find((r) => r.id === selectedRowId) ??
+    state.investmentsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+    state.retirementView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+    state.loansView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+    state.cardsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+    state.cashView.rows.find((r) => r.account.id === selectedRowId)?.account ??
+    null
+  );
+}

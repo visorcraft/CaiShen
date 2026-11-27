@@ -3,59 +3,32 @@ import { useI18n } from "@/i18n/I18nProvider";
 import {
   formatInteger,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
 } from "@/i18n/format";
-import type { StaticMessageId } from "@/i18n/keys";
-import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
-  CadenceCode,
   PersonDto,
   PolicyRowDto,
   PropertyRowDto,
   VehicleRowDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
+import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeBucket } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { TabBar } from "./TabBar";
+import {
+  STANDARD_CADENCES,
+  bpsToEditablePercent,
+  formatBpsPercent,
+  parseOptionalMoneyMinor,
+  parsePercentToBps,
+} from "./formHelpers";
 import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_POLICY_TYPES = ["home", "auto", "umbrella", "life", "renters", "other"] as const;
-
-const CADENCES: readonly { readonly code: CadenceCode; readonly labelKey: StaticMessageId }[] = [
-  { code: "weekly", labelKey: "cadence-weekly" },
-  { code: "biweekly", labelKey: "cadence-biweekly" },
-  { code: "semimonthly", labelKey: "cadence-semimonthly" },
-  { code: "monthly", labelKey: "cadence-monthly" },
-  { code: "quarterly", labelKey: "cadence-quarterly" },
-  { code: "annual", labelKey: "cadence-annual" },
-];
-
-function formatBpsPercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return `${whole}%`;
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}%`;
-}
-
-function bpsToEditablePercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return String(whole);
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
-}
-
-function parsePercentToBps(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(trimmed);
-  if (!match) return NaN;
-  const bps = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  return bps >= 0 && bps <= 10000 ? bps : NaN;
-}
+const CADENCES = STANDARD_CADENCES;
 
 interface CoverageDraft {
   name: string;
@@ -346,19 +319,8 @@ export function InsuranceVehiclesScreen({
     setWarrantyDrafts((prev) => buildVehicleWarrantyDrafts(vehicles, prev));
   }, [vehicles, reportingScale, today]);
 
-  const parseOptionalMoney = (raw: string): string | null => {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const sanitized = trySanitizeMoneyInput(trimmed, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      throw new IpcClientError("invalid_money");
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
-    if (!parsed.ok) {
-      throw new IpcClientError("invalid_money");
-    }
-    return parsed.minorUnits;
-  };
+  const parseOptionalMoney = (raw: string): string | null =>
+    parseOptionalMoneyMinor(raw, reportingScale, locale);
 
   const resetPolicyForm = () => {
     setEditingPolicyId(null);
@@ -854,35 +816,23 @@ export function InsuranceVehiclesScreen({
   const formatMiles = (miles: number): string => formatInteger(locale, miles);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{t("iv-title")}</h2>
-          <div className="field-hint">{t("iv-subtitle")}</div>
-        </div>
-        <div className="chip-group" role="tablist" aria-label={t("iv-title")}>
-          <button
-            type="button"
-            role="tab"
-            className="chip"
-            aria-selected={tab === "policies"}
-            aria-pressed={tab === "policies"}
-            onClick={() => setTab("policies")}
-          >
-            {t("iv-tab-policies")} ({policies.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="chip"
-            aria-selected={tab === "vehicles"}
-            aria-pressed={tab === "vehicles"}
-            onClick={() => setTab("vehicles")}
-          >
-            {t("iv-tab-vehicles")} ({vehicles.length})
-          </button>
-        </div>
-      </div>
+    <section className="screen-shell screen-shell--fixed">
+      <ScreenHeader
+        title={t("iv-title")}
+        subtitle={t("iv-subtitle")}
+        actions={
+          <TabBar
+            variant="chip"
+            ariaLabel={t("iv-title")}
+            activeTab={tab}
+            tabs={[
+              { id: "policies" as const, label: t("iv-tab-policies"), count: policies.length },
+              { id: "vehicles" as const, label: t("iv-tab-vehicles"), count: vehicles.length },
+            ]}
+            onSelect={setTab}
+          />
+        }
+      />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
@@ -891,7 +841,7 @@ export function InsuranceVehiclesScreen({
           {/* Policies list */}
           <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
             {policies.length === 0 ? (
-              <div className="banner">{t("iv-policies-empty")}</div>
+              <EmptyState message={t("iv-policies-empty")} />
             ) : (
               policies.map((p) => {
                 const accentColor = p.is_joint
@@ -1485,7 +1435,7 @@ export function InsuranceVehiclesScreen({
           {/* Vehicles list */}
           <section className="investments-list" aria-label={t("iv-tab-vehicles")} data-testid="vehicles-list">
             {vehicles.length === 0 ? (
-              <div className="banner">{t("iv-vehicles-empty")}</div>
+              <EmptyState message={t("iv-vehicles-empty")} />
             ) : (
               vehicles.map((v) => {
                 const cardStyle = {
@@ -1923,6 +1873,6 @@ export function InsuranceVehiclesScreen({
           </aside>
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -186,130 +186,25 @@ mod engine_property {
     };
     use crate::money::MoneyError;
     use crate::row_util::{
-        clean_opt_ref as clean_opt, load_people_display, now_unix_micros, row_i64,
-        row_parse_date as parse_row_date, row_str,
+        build_owner_summaries, clean_opt_ref as clean_opt, latest_dated_amount_as_of,
+        load_dated_observations, load_owner_entries, load_people_display, next_recorded_at_for,
+        next_version, row_bool, row_bool_or, row_i64, row_opt_str,
+        row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
+        validate_opt_cadence, validate_opt_nonneg, DatedObservationMap, OwnerEntriesByParent,
     };
-    use crate::schema::{CADENCE_NAMES, PROPERTY_KINDS};
+    use crate::schema::PROPERTY_KINDS;
     use crate::snapshot::{
         convert_to_reporting_indexed, load_snapshot_in_txn,
-        replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, Bucket, ObservationCache,
-        QuoteIndex, SnapshotDetail,
+        replace_snapshot_in_txn_with_balances, Bucket, ObservationCache, QuoteIndex,
+        SnapshotDetail,
     };
     use crate::time::Date;
-    use crate::{BookError, ConstraintKind, Footer, OwnerSummary, RegisterFilter};
+    use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
     use super::{
         compute_equity, LoanDetailInput, LoanRow, NewProperty, PropertyFooter, PropertyRow,
         PropertyValueEdit, UpdateProperty,
     };
-
-    #[derive(Debug, Clone)]
-    pub(crate) struct PropertyValueObservation {
-        pub id: i64,
-        pub amount: Option<i64>,
-        pub as_of: Date,
-        pub recorded_at: i64,
-    }
-
-    pub(crate) type PropertyObservationMap = HashMap<i64, Vec<PropertyValueObservation>>;
-
-    pub(crate) fn load_property_observations(
-        tx: &Transaction<'_>,
-    ) -> Result<PropertyObservationMap, BookError> {
-        let rows = match tx.all_rows("property_value_observation") {
-            Ok(rows) => rows,
-            Err(_) => return Ok(HashMap::new()),
-        };
-        let mut by_prop: PropertyObservationMap = HashMap::new();
-        for row in rows {
-            let Some(id) = row.values.get("id").and_then(Value::as_i64) else {
-                continue;
-            };
-            let Some(property_id) = row.values.get("property_id").and_then(Value::as_i64) else {
-                continue;
-            };
-            let amount = row.values.get("amount").and_then(Value::as_i64);
-            let Some(as_of) = parse_row_date(&row, "as_of")? else {
-                continue;
-            };
-            let recorded_at = row
-                .values
-                .get("recorded_at")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            by_prop
-                .entry(property_id)
-                .or_default()
-                .push(PropertyValueObservation {
-                    id,
-                    amount,
-                    as_of,
-                    recorded_at,
-                });
-        }
-        for list in by_prop.values_mut() {
-            list.sort_by_key(|o| (o.as_of, o.recorded_at, o.id));
-        }
-        Ok(by_prop)
-    }
-
-    pub(crate) fn latest_property_value_as_of(
-        observations: &PropertyObservationMap,
-        property_id: i64,
-        target_date: Date,
-    ) -> (Option<i64>, Option<Date>) {
-        let Some(list) = observations.get(&property_id) else {
-            return (None, None);
-        };
-        let Some(last) = list.last() else {
-            return (None, None);
-        };
-        if last.as_of <= target_date {
-            return (last.amount, Some(last.as_of));
-        }
-        let idx = list.partition_point(|obs| obs.as_of <= target_date);
-        if idx == 0 {
-            (None, None)
-        } else {
-            let obs = &list[idx - 1];
-            (obs.amount, Some(obs.as_of))
-        }
-    }
-
-    fn next_property_recorded_at(tx: &Transaction<'_>) -> Result<i64, BookError> {
-        let now_micros = now_unix_micros();
-        let max_existing = tx
-            .all_rows("property_value_observation")
-            .map_err(map_kit_err)?
-            .into_iter()
-            .filter_map(|row| row_i64(&row, "recorded_at"))
-            .max()
-            .unwrap_or(0);
-        Ok(now_micros.max(max_existing.saturating_add(1)))
-    }
-
-    fn validate_opt_cadence(cadence: Option<&str>) -> Result<Option<String>, BookError> {
-        match clean_opt(cadence) {
-            None => Ok(None),
-            Some(c) if CADENCE_NAMES.contains(&c.as_str()) => Ok(Some(c)),
-            Some(_) => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
-        }
-    }
-
-    fn validate_opt_nonneg(val: Option<i64>) -> Result<(), BookError> {
-        if let Some(v) = val {
-            if v < 0 {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-        }
-        Ok(())
-    }
-
-    struct PropertyOwnerEntry {
-        position: i64,
-        person_id: i64,
-        share_weight: i64,
-    }
 
     struct LoanBalanceInfo {
         name: String,
@@ -318,8 +213,8 @@ mod engine_property {
 
     struct PropertyRowContext {
         people: HashMap<i64, (String, Option<String>)>,
-        owners_by_prop: HashMap<i64, Vec<PropertyOwnerEntry>>,
-        observations: PropertyObservationMap,
+        owners_by_prop: OwnerEntriesByParent,
+        observations: DatedObservationMap,
         loans: HashMap<i64, LoanBalanceInfo>,
     }
 
@@ -331,29 +226,11 @@ mod engine_property {
     ) -> Result<PropertyRowContext, BookError> {
         let settings = load_settings_in_txn(tx)?;
         let quotes = QuoteIndex::load_for_reporting(tx, &settings.reporting_currency, as_of)?;
-        let observations = load_property_observations(tx)?;
+        let observations =
+            load_dated_observations(tx, "property_value_observation", "property_id")?;
 
         let people = load_people_display(tx)?;
-
-        let mut owners_by_prop: HashMap<i64, Vec<PropertyOwnerEntry>> = HashMap::new();
-        for row in tx.all_rows("property_owner").map_err(map_kit_err)? {
-            let (Some(prop_id), Some(person_id)) =
-                (row_i64(&row, "property_id"), row_i64(&row, "person_id"))
-            else {
-                continue;
-            };
-            owners_by_prop
-                .entry(prop_id)
-                .or_default()
-                .push(PropertyOwnerEntry {
-                    position: row_i64(&row, "position").unwrap_or(0),
-                    person_id,
-                    share_weight: row_i64(&row, "share_weight").unwrap_or(1),
-                });
-        }
-        for owners in owners_by_prop.values_mut() {
-            owners.sort_by_key(|o| (o.position, o.person_id));
-        }
+        let owners_by_prop = load_owner_entries(tx, "property_owner", "property_id")?;
 
         let mut loans = HashMap::new();
         for acc in tx.all_rows("account").map_err(map_kit_err)? {
@@ -363,17 +240,8 @@ mod engine_property {
             let Some(acc_id) = row_i64(&acc, "id") else {
                 continue;
             };
-            let name = acc
-                .values
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let currency = acc
-                .values
-                .get("currency")
-                .and_then(Value::as_str)
-                .unwrap_or("USD");
+            let name = row_str_or_empty(&acc, "name");
+            let currency = row_str(&acc, "currency").unwrap_or("USD");
             let native = obs_cache.latest_balance_as_of(acc_id, as_of);
             let converted = match native {
                 None => None,
@@ -408,21 +276,13 @@ mod engine_property {
         ctx: &PropertyRowContext,
         as_of: Date,
     ) -> Result<PropertyRow, BookError> {
-        let id = row
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("property.id missing".to_string()))?;
-        let bucket_str = row
-            .values
-            .get("bucket")
-            .and_then(Value::as_str)
-            .unwrap_or("real_estate");
+        let id = row_req_i64(row, "property", "id")?;
+        let bucket_str = row_str(row, "bucket").unwrap_or("real_estate");
         let bucket = Bucket::from_str_name(bucket_str)
             .ok_or_else(|| BookError::Other(format!("invalid property.bucket: {bucket_str}")))?;
-        let (value_minor, value_as_of) = latest_property_value_as_of(&ctx.observations, id, as_of);
+        let (value_minor, value_as_of) = latest_dated_amount_as_of(&ctx.observations, id, as_of);
 
-        let linked_loan_id = row.values.get("linked_loan_id").and_then(Value::as_i64);
+        let linked_loan_id = row_i64(row, "linked_loan_id");
         let (linked_loan_name, linked_loan_balance_minor) = match linked_loan_id {
             None => (None, None),
             Some(lid) => ctx.loans.get(&lid).map_or((None, None), |info| {
@@ -437,95 +297,36 @@ mod engine_property {
             .get(&id)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let owner_ids: Vec<i64> = owner_entries.iter().map(|o| o.person_id).collect();
-        let owners: Vec<OwnerSummary> = owner_entries
-            .iter()
-            .map(|o| {
-                let (name, color) = ctx
-                    .people
-                    .get(&o.person_id)
-                    .cloned()
-                    .unwrap_or_else(|| (String::new(), None));
-                OwnerSummary {
-                    person_id: o.person_id,
-                    preferred_name: name,
-                    color,
-                    position: o.position,
-                    share_weight: o.share_weight,
-                }
-            })
-            .collect();
-        let is_joint = owner_ids.len() > 1;
+        let (owner_ids, owners, is_joint) = build_owner_summaries(owner_entries, &ctx.people);
 
         Ok(PropertyRow {
             id,
-            nickname: row
-                .values
-                .get("nickname")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            kind: row
-                .values
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or("other")
-                .to_string(),
-            street: row.values.get("street").and_then(Value::as_str).map(ToOwned::to_owned),
-            locality: row
-                .values
-                .get("locality")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            region: row.values.get("region").and_then(Value::as_str).map(ToOwned::to_owned),
-            postal_code: row
-                .values
-                .get("postal_code")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            country: row.values.get("country").and_then(Value::as_str).map(ToOwned::to_owned),
+            nickname: row_str_or_empty(row, "nickname"),
+            kind: row_str(row, "kind").unwrap_or("other").to_string(),
+            street: row_opt_str(row, "street"),
+            locality: row_opt_str(row, "locality"),
+            region: row_opt_str(row, "region"),
+            postal_code: row_opt_str(row, "postal_code"),
+            country: row_opt_str(row, "country"),
             acquired_on: parse_row_date(row, "acquired_on")?,
             closed_on: parse_row_date(row, "closed_on")?,
             value_minor,
             value_as_of,
-            value_basis: row
-                .values
-                .get("value_basis")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            hoa_amount: row.values.get("hoa_amount").and_then(Value::as_i64),
-            hoa_cadence: row
-                .values
-                .get("hoa_cadence")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            property_tax_amount: row
-                .values
-                .get("property_tax_amount")
-                .and_then(Value::as_i64),
-            property_tax_cadence: row
-                .values
-                .get("property_tax_cadence")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
+            value_basis: row_opt_str(row, "value_basis"),
+            hoa_amount: row_i64(row, "hoa_amount"),
+            hoa_cadence: row_opt_str(row, "hoa_cadence"),
+            property_tax_amount: row_i64(row, "property_tax_amount"),
+            property_tax_cadence: row_opt_str(row, "property_tax_cadence"),
             linked_loan_id,
             linked_loan_name,
             linked_loan_balance_minor,
-            linked_policy_id: row.values.get("linked_policy_id").and_then(Value::as_i64),
+            linked_policy_id: row_i64(row, "linked_policy_id"),
             equity_minor,
             bucket,
-            counts_toward_net_worth: row
-                .values
-                .get("counts_toward_net_worth")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            business: row
-                .values
-                .get("business")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            notes: row.values.get("notes").and_then(Value::as_str).map(ToOwned::to_owned),
-            version: row.values.get("version").and_then(Value::as_i64).unwrap_or(1),
+            counts_toward_net_worth: row_bool_or(row, "counts_toward_net_worth", true),
+            business: row_bool(row, "business"),
+            notes: row_opt_str(row, "notes"),
+            version: row_i64(row, "version").unwrap_or(1),
             owner_ids,
             owners,
             is_joint,
@@ -829,17 +630,11 @@ mod engine_property {
                 .get_by_pk("property", &Value::from(req.id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("property {} not found", req.id)))?;
-            let current_version = existing
-                .values
-                .get("version")
-                .and_then(Value::as_i64)
-                .unwrap_or(1);
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
             if current_version != req.expected_version {
                 return Err(BookError::Conflict);
             }
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_ver = next_version(current_version)?;
 
             let mut owner_ids = vec![req.primary_owner_id];
             for pid in req.additional_owner_ids {
@@ -938,7 +733,7 @@ mod engine_property {
                 "notes".to_string(),
                 clean_opt(req.notes.as_deref()).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(next_version));
+            patch.insert("version".to_string(), Value::from(next_ver));
             tx.update("property", &Value::from(req.id), patch)
                 .map_err(map_kit_err)?;
 
@@ -952,20 +747,22 @@ mod engine_property {
                 .all_rows("property_owner")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("property_id").and_then(Value::as_i64) == Some(req.id))
+                .filter(|r| row_i64(r, "property_id") == Some(req.id))
                 .collect();
             for row in existing_owners {
-                let Some(oid) = row.values.get("id").and_then(Value::as_i64) else {
+                let Some(oid) = row_i64(&row, "id") else {
                     continue;
                 };
-                let Some(pid) = row.values.get("person_id").and_then(Value::as_i64) else {
+                let Some(pid) = row_i64(&row, "person_id") else {
                     continue;
                 };
                 if let Some(pos) = desired.remove(&pid) {
-                    let mut op = Map::new();
-                    op.insert("position".to_string(), Value::from(pos));
-                    tx.update("property_owner", &Value::from(oid), op)
-                        .map_err(map_kit_err)?;
+                    if row_i64(&row, "position") != Some(pos) {
+                        let mut op = Map::new();
+                        op.insert("position".to_string(), Value::from(pos));
+                        tx.update("property_owner", &Value::from(oid), op)
+                            .map_err(map_kit_err)?;
+                    }
                 } else {
                     tx.delete("property_owner", &Value::from(oid))
                         .map_err(map_kit_err)?;
@@ -980,27 +777,10 @@ mod engine_property {
                 tx.insert("property_owner", o).map_err(map_kit_err)?;
             }
 
+            // Refresh today's computed snapshot if one already exists.
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
             let obs = self.cached_observations_in_exclusive_tx(&tx)?;
             let scales = self.cached_currency_scales_in_txn(&tx)?;
-
-            // Refresh today's computed snapshot if one already exists.
-            let today_str = today.to_string();
-            let has_today_snap = select_snapshot_by_as_of(&tx, &today_str)?.is_some();
-            if has_today_snap {
-                let settings = load_settings_in_txn(&tx)?;
-                let precomputed = obs.balances_as_of(today);
-                let _ = replace_snapshot_in_txn_with_balances(
-                    &mut tx,
-                    Some(db),
-                    today,
-                    settings.include_entities,
-                    false,
-                    today,
-                    today,
-                    Some(&precomputed),
-                    Some(scales.as_ref()),
-                )?;
-            }
 
             let updated_row = tx
                 .get_by_pk("property", &Value::from(req.id))
@@ -1027,19 +807,13 @@ mod engine_property {
                 .get_by_pk("property", &Value::from(req.property_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("property {} not found", req.property_id)))?;
-            let current_version = existing
-                .values
-                .get("version")
-                .and_then(Value::as_i64)
-                .unwrap_or(1);
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
             if current_version != req.expected_version {
                 return Err(BookError::Conflict);
             }
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_ver = next_version(current_version)?;
 
-            let recorded_at = next_property_recorded_at(&tx)?;
+            let recorded_at = next_recorded_at_for(&tx, "property_value_observation")?;
             let mut obs = Map::new();
             obs.insert("property_id".to_string(), Value::from(req.property_id));
             obs.insert(
@@ -1053,7 +827,7 @@ mod engine_property {
                 .map_err(map_kit_err)?;
 
             let mut patch = Map::new();
-            patch.insert("version".to_string(), Value::from(next_version));
+            patch.insert("version".to_string(), Value::from(next_ver));
             tx.update("property", &Value::from(req.property_id), patch)
                 .map_err(map_kit_err)?;
 
@@ -1311,6 +1085,3 @@ mod engine_property {
         ))
     }
 }
-
-#[cfg(feature = "engine")]
-pub(crate) use engine_property::{latest_property_value_as_of, load_property_observations};

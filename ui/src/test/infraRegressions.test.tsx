@@ -2,10 +2,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
+import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
+import {
+  bookDataReducer,
+  createEmptyBookDataState,
+  findSelectedAccountRow,
+} from "@/hooks/useBookDataStore";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useIdleLock } from "@/hooks/useIdleLock";
 import { BoundedLruCache } from "@/i18n/cache";
 import {
+  I18nProvider,
   errorCodeToMessageId,
   formatMessageFromBundles,
   getLocaleDisplayName,
@@ -13,22 +20,27 @@ import {
   translateMessage,
 } from "@/i18n/I18nProvider";
 import {
+  decimalRateToRationalStrings,
   formatCivilDate,
   formatMoneyExact,
   formatRationalRate,
   formatUtilization,
   minorUnitsToDecimalString,
+  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import {
   IpcClientError,
   KNOWN_IPC_ERROR_CODES,
   createClient,
   hasIpcErrorCode,
+  isConflictIpcError,
+  isDisconnectedIpcError,
   isIpcClientError,
+  isLockedIpcError,
   normalizeIpcError,
   type IpcTransport,
 } from "@/ipc/client";
-import type { DeviceSettingsDto } from "@/ipc/types";
+import type { DeviceSettingsDto, SearchHitDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 function deferred<T>() {
@@ -319,5 +331,250 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     await user.click(screen.getByRole("button", { name: /^Agenda/i }));
     expect(await screen.findByTestId("disconnected-screen")).toBeInTheDocument();
     expect(screen.queryByTestId("balance-cell-2")).not.toBeInTheDocument();
+  });
+
+  it("Wave 2 (I-06): bookDataReducer atomically purges all book slices, patches rows/custom values cleanly, and resolves selected rows", () => {
+    const row1 = makeQaRow({ id: 1, name: "Checking", balance_minor: "10000", version: 1 });
+    const row2 = makeQaRow({ id: 2, name: "Card", balance_minor: "5000", version: 2 });
+
+    let state = createEmptyBookDataState();
+    state = bookDataReducer(state, {
+      type: "SET_ACCOUNTS",
+      accountsView: {
+        rows: [row1, row2],
+        footer: state.accountsView.footer,
+        snapshot: null,
+        filterable_fields: ["name"],
+      },
+    });
+    expect(findSelectedAccountRow(state, 2)?.name).toBe("Card");
+
+    // Local balance patch updates row1 & footer immediately.
+    const updatedRow1 = { ...row1, balance_minor: "25000", version: 2 };
+    state = bookDataReducer(state, {
+      type: "PATCH_BALANCE_SAVED",
+      res: {
+        outcome: "applied",
+        row: updatedRow1,
+        footer: { ...state.accountsView.footer, visible_total_minor: "30000" },
+        snapshot: null,
+      },
+    });
+    expect(state.accountsView.rows[0]?.balance_minor).toBe("25000");
+    expect(state.accountsView.footer.visible_total_minor).toBe("30000");
+
+    // Local custom column patch inserts, bumps row version, then deletes on null.
+    state = bookDataReducer(state, {
+      type: "PATCH_CUSTOM_VALUE_SAVED",
+      defId: 9,
+      recordId: 1,
+      saved: { id: 99, column_def_id: 9, record_id: 1, value_text: "gold", version: 1 },
+      nextRowVersion: 3,
+    });
+    expect(state.customColumnValues).toHaveLength(1);
+    expect(state.accountsView.rows[0]?.version).toBe(3);
+
+    state = bookDataReducer(state, {
+      type: "PATCH_CUSTOM_VALUE_SAVED",
+      defId: 9,
+      recordId: 1,
+      saved: null,
+      nextRowVersion: 4,
+    });
+    expect(state.customColumnValues).toHaveLength(0);
+    expect(state.accountsView.rows[0]?.version).toBe(4);
+
+    // Atomic PURGE_ALL clears every slice in one transition.
+    state = bookDataReducer(state, { type: "PURGE_ALL" });
+    expect(state.accountsView.rows).toHaveLength(0);
+    expect(state.people).toHaveLength(0);
+    expect(state.customColumnValues).toHaveLength(0);
+    expect(findSelectedAccountRow(state, 1)).toBeNull();
+  });
+
+  it("Wave 2 (I-06): global search routes hits for secondary tables (property, vehicle, loyalty_program, identity_document, service) to their screens", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+    const mockHits: SearchHitDto[] = [
+      { table: "property", record_id: 10, field: "nickname", label: "Maple House" },
+      { table: "vehicle", record_id: 20, field: "nickname", label: "Civic Touring" },
+      { table: "loyalty_program", record_id: 30, field: "name", label: "SkyMiles" },
+      { table: "identity_document", record_id: 40, field: "doc_type", label: "Passport" },
+      { table: "service", record_id: 50, field: "name", label: "Fiber Internet" },
+    ];
+    const wrappedTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "search_book") {
+          return mockHits as T;
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+
+    render(<App client={createClient(wrappedTransport)} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const checkRoute = async (label: string, expectedHeading: RegExp) => {
+      await user.clear(searchInput);
+      await user.type(searchInput, "find");
+      const hitBtn = await screen.findByRole("option", { name: new RegExp(label, "i") });
+      await user.click(hitBtn);
+      expect(await screen.findByRole("heading", { name: expectedHeading })).toBeInTheDocument();
+    };
+
+    await checkRoute("Maple House", /Loans & property/i);
+    await checkRoute("Civic Touring", /Insurance & vehicles/i);
+    await checkRoute("SkyMiles", /Loyalty/i);
+    await checkRoute("Passport", /Identity/i);
+    await checkRoute("Fiber Internet", /Budget/i);
+  });
+
+  it("Wave 2 (I-06): shared-entity sequence guard prevents slow refreshBudget properties from overwriting newer Loans & Property data", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+    await backend.client.createProperty({
+      nickname: "Initial Condo",
+      kind: "primary_residence",
+      primary_owner_id: 1,
+    });
+
+    const slowBudgetPropsGate = deferred<void>();
+    let listPropsCall = 0;
+    const wrappedTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "list_properties") {
+          listPropsCall += 1;
+          const callNum = listPropsCall;
+          const res = await backend.transport.invoke<T>(command, args);
+          if (callNum === 1) {
+            // Stall Budget's background properties fetch while Loans & Property fetches newer data!
+            await slowBudgetPropsGate.promise;
+          }
+          return res;
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+
+    render(<App client={createClient(wrappedTransport)} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // Open Budget -> kicks off stalled list_properties #1 (with only "Initial Condo").
+    await user.click(screen.getByRole("button", { name: /^Budget/i }));
+    await waitFor(() => {
+      expect(listPropsCall).toBe(1);
+    });
+
+    // Add a newer property in backend, then switch to Loans & property -> fetches fresh list_properties #2!
+    await backend.client.createProperty({
+      nickname: "Newer Lakehouse",
+      kind: "rental",
+      primary_owner_id: 1,
+    });
+    await user.click(screen.getByRole("button", { name: /^Loans & property/i }));
+    await user.click(await screen.findByRole("tab", { name: /Property/i }));
+    expect(await screen.findByText("Newer Lakehouse")).toBeInTheDocument();
+
+    // Now release the stale Budget list_properties #1 -> MUST be dropped so Newer Lakehouse stays visible!
+    slowBudgetPropsGate.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByText("Newer Lakehouse")).toBeInTheDocument();
+  });
+
+  it("Wave 2 (I-07): ScreenErrorBoundary isolates render failures with localized fallback and recovers on Retry or resetKey change", async () => {
+    const user = userEvent.setup();
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onRetry = vi.fn();
+
+    let shouldThrow = true;
+    function FlakyScreen() {
+      if (shouldThrow) {
+        throw new Error("simulated render failure");
+      }
+      return <div data-testid="recovered-screen">Healthy screen</div>;
+    }
+
+    try {
+      const { rerender } = render(
+        <I18nProvider initialLocale="en">
+          <ScreenErrorBoundary resetKey="register:0" onRetry={onRetry}>
+            <FlakyScreen />
+          </ScreenErrorBoundary>
+        </I18nProvider>,
+      );
+
+      const fallback = screen.getByTestId("screen-error-boundary");
+      expect(fallback).toHaveAttribute("role", "alert");
+      expect(fallback).toHaveTextContent("Something went wrong on this screen");
+      expect(fallback).not.toHaveTextContent("simulated render failure");
+
+      // Fix underlying condition and click Reload screen -> recovers cleanly & invokes onRetry!
+      shouldThrow = false;
+      await user.click(screen.getByTestId("screen-error-retry-btn"));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("recovered-screen")).toBeInTheDocument();
+
+      // Trigger another error and verify changing resetKey (e.g., switching screen/locking) auto-resets!
+      shouldThrow = true;
+      rerender(
+        <I18nProvider initialLocale="en">
+          <ScreenErrorBoundary resetKey="budget:0" onRetry={onRetry}>
+            <FlakyScreen />
+          </ScreenErrorBoundary>
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId("screen-error-boundary")).toBeInTheDocument();
+
+      shouldThrow = false;
+      rerender(
+        <I18nProvider initialLocale="en">
+          <ScreenErrorBoundary resetKey="agenda:0" onRetry={onRetry}>
+            <FlakyScreen />
+          </ScreenErrorBoundary>
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId("recovered-screen")).toBeInTheDocument();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("Wave 2 (I-08 & I-10): hardens quote-rate parsing against malformed commas/DoS, supports Thai numerals & leading decimals, and provides IPC error predicates", async () => {
+    // Leading decimals & Thai numerals in money sanitizer.
+    expect(trySanitizeMoneyInput(".50", "en-US")).toEqual({ ok: true, value: "0.50" });
+    expect(trySanitizeMoneyInput("$.50", "en-US")).toEqual({ ok: true, value: "0.50" });
+    expect(trySanitizeMoneyInput("($.50)", "en-US")).toEqual({ ok: true, value: "-0.50" });
+    expect(trySanitizeMoneyInput(",50", "de-DE")).toEqual({ ok: true, value: "0.50" });
+    expect(trySanitizeMoneyInput("฿๑,๒๕๐.๕๐", "th")).toEqual({ ok: true, value: "1250.50" });
+    expect(trySanitizeMoneyInput(".", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput(",", "de-DE").ok).toBe(false);
+    expect(trySanitizeMoneyInput("100.", "en-US").ok).toBe(false);
+
+    // Quote-rate parser: leading-dot, valid thousands, Thai digits, malformed comma rejection, and DoS bound.
+    expect(decimalRateToRationalStrings(".03")).toEqual({ numerator: "3", denominator: "100" });
+    expect(decimalRateToRationalStrings("60,000.5")).toEqual({
+      numerator: "120001",
+      denominator: "2",
+    });
+    expect(decimalRateToRationalStrings("๓๕.๒๕")).toEqual({ numerator: "141", denominator: "4" });
+    expect(decimalRateToRationalStrings("1,23")).toBeNull();
+    expect(decimalRateToRationalStrings(".")).toBeNull();
+    expect(decimalRateToRationalStrings("0.00")).toBeNull();
+
+    const t0 = performance.now();
+    expect(decimalRateToRationalStrings(`0.${"1".repeat(50_000)}`)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(5);
+
+    // IPC error predicates & mockTransport i64 overflow parity.
+    expect(isLockedIpcError("locked")).toBe(true);
+    expect(isLockedIpcError("conflict")).toBe(false);
+    expect(isDisconnectedIpcError(new Error('{"code":"disconnected"}'))).toBe(true);
+    expect(isConflictIpcError({ code: "conflict" })).toBe(true);
+
+    const backend = createMockBackend({ unlocked: true });
+    await expect(
+      backend.client.parseMoneyInput("92233720368547758.08", "USD"),
+    ).rejects.toMatchObject({ code: "money_overflow" });
   });
 });

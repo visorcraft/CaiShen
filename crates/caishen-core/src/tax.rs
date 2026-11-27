@@ -251,8 +251,8 @@ mod engine_tax {
     use crate::accounts::{is_card_kind, is_cash_kind};
     use crate::book::map_kit_err;
     use crate::row_util::{
-        checked_i64, clean_opt, load_people_names, row_has_nonempty_str, row_i64 as get_i64,
-        row_opt_date as get_date, row_opt_str as get_str,
+        checked_i64, clean_opt, load_people_names, next_version, row_has_nonempty_str,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -303,6 +303,9 @@ mod engine_tax {
                     installments_by_year.entry(ty_id).or_default().push(row);
                 }
             }
+        }
+        for insts in installments_by_year.values_mut() {
+            insts.sort_by_cached_key(|r| (get_date(r, "due_date"), get_i64(r, "id").unwrap_or(0)));
         }
 
         let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
@@ -365,27 +368,24 @@ mod engine_tax {
         let notes = get_str(ty_row, "notes");
         let version = get_i64(ty_row, "version").unwrap_or(1);
 
-        let mut raw_insts = ctx
+        let raw_insts = ctx
             .installments_by_year
             .get(&id)
-            .cloned()
-            .unwrap_or_default();
-        raw_insts.sort_by(|a, b| {
-            let da = get_date(a, "due_date");
-            let db = get_date(b, "due_date");
-            let ia = get_i64(a, "id").unwrap_or(0);
-            let ib = get_i64(b, "id").unwrap_or(0);
-            (da, ia).cmp(&(db, ib))
-        });
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
 
-        let mut inst_labels: HashMap<i64, String> = HashMap::new();
-        for r in &raw_insts {
+        let mut inst_labels: HashMap<i64, String> = HashMap::with_capacity(raw_insts.len());
+        for r in raw_insts {
             if let Some(iid) = get_i64(r, "id") {
                 inst_labels.insert(iid, get_str(r, "period_label").unwrap_or_default());
             }
         }
 
-        let raw_payments = ctx.payments_by_year.get(&id).cloned().unwrap_or_default();
+        let raw_payments = ctx
+            .payments_by_year
+            .get(&id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         let mut payments = Vec::with_capacity(raw_payments.len());
         let mut linked_net_by_inst: HashMap<i64, i128> = HashMap::new();
         let mut unlinked_net_total: i128 = 0;
@@ -393,7 +393,7 @@ mod engine_tax {
         let mut total_fees: i128 = 0;
         let mut total_net: i128 = 0;
 
-        for prow in &raw_payments {
+        for prow in raw_payments {
             let pid = get_i64(prow, "id").unwrap_or(0);
             let inst_id = get_i64(prow, "installment_id");
             let paid_on = get_date(prow, "paid_on")
@@ -446,7 +446,7 @@ mod engine_tax {
         let mut has_unknown_installments = false;
         let mut latest_due: Option<Date> = None;
 
-        for r in &raw_insts {
+        for r in raw_insts {
             let iid = get_i64(r, "id").unwrap_or(0);
             let due = get_date(r, "due_date")
                 .ok_or_else(|| BookError::Other("tax_installment.due_date missing".into()))?;
@@ -703,6 +703,9 @@ mod engine_tax {
                 }
             }
         }
+        for insts in installments_by_year.values_mut() {
+            insts.sort_by_cached_key(|r| (get_date(r, "due_date"), get_i64(r, "id").unwrap_or(0)));
+        }
 
         let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
         if let Ok(rows) = tx.all_rows("tax_payment") {
@@ -716,7 +719,7 @@ mod engine_tax {
         let mut out = Vec::new();
         for ty_row in ty_rows {
             let id = get_i64(&ty_row, "id").unwrap_or(0);
-            let Some(mut raw_insts) = installments_by_year.remove(&id) else {
+            let Some(raw_insts) = installments_by_year.remove(&id) else {
                 continue;
             };
             if raw_insts.is_empty() {
@@ -726,14 +729,6 @@ mod engine_tax {
             let person_id = get_i64(&ty_row, "person_id");
             let person_name = person_id.and_then(|pid| people.get(&pid).cloned());
             let label = get_str(&ty_row, "label");
-
-            raw_insts.sort_by(|a, b| {
-                let da = get_date(a, "due_date");
-                let db = get_date(b, "due_date");
-                let ia = get_i64(a, "id").unwrap_or(0);
-                let ib = get_i64(b, "id").unwrap_or(0);
-                (da, ia).cmp(&(db, ib))
-            });
 
             let mut linked_net_by_inst: HashMap<i64, i128> = HashMap::new();
             let mut unlinked_net_total: i128 = 0;
@@ -1053,7 +1048,10 @@ mod engine_tax {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             tx.update("tax_installment", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
@@ -1246,7 +1244,10 @@ mod engine_tax {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             tx.update("tax_payment", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
@@ -1278,12 +1279,7 @@ mod engine_tax {
         ) -> Result<Vec<PinnedLinkRow>, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let mut people = HashMap::new();
-            for row in tx.all_rows("person").map_err(map_kit_err)? {
-                if let Some(id) = get_i64(&row, "id") {
-                    people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-                }
-            }
+            let people = load_people_names(&tx)?;
             let mut out = Vec::new();
             for row in tx.all_rows("pinned_link").map_err(map_kit_err)? {
                 let link = build_pinned_link_row(&row, &people);
@@ -1326,12 +1322,7 @@ mod engine_tax {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("pinned_link", rec).map_err(map_kit_err)?;
-            let mut people = HashMap::new();
-            for row in tx.all_rows("person").map_err(map_kit_err)? {
-                if let Some(id) = get_i64(&row, "id") {
-                    people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-                }
-            }
+            let people = load_people_names(&tx)?;
             let out = build_pinned_link_row(&inserted, &people);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
@@ -1371,17 +1362,15 @@ mod engine_tax {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("pinned_link", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let mut people = HashMap::new();
-            for row in tx.all_rows("person").map_err(map_kit_err)? {
-                if let Some(id) = get_i64(&row, "id") {
-                    people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-                }
-            }
+            let people = load_people_names(&tx)?;
             let out = build_pinned_link_row(&updated, &people);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)

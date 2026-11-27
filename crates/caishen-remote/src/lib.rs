@@ -753,12 +753,10 @@ impl Client {
         })
     }
 
-    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}` and returns any
-    /// server-issued opaque `undo_token` header alongside the decoded payload.
-    pub fn rpc_with_undo<T: DeserializeOwned>(
+    fn rpc_raw_with_undo<T: DeserializeOwned>(
         &self,
         method: &str,
-        params: Value,
+        body: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<(T, Option<Uuid>)> {
         if method.is_empty()
             || !method
@@ -782,8 +780,14 @@ impl Client {
                 .post(endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth)
                 .header(HEADER_SCHEMA_VERSION, schema_ver);
-            if !params.is_null() {
-                req = req.json(&params);
+            if let Some(mut payload) = body {
+                let raw = std::mem::take(&mut *payload);
+                req = req
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        reqwest::header::HeaderValue::from_static("application/json"),
+                    )
+                    .body(raw);
             }
             let resp = req
                 .send()
@@ -807,6 +811,45 @@ impl Client {
                 .map_err(|e| RemoteError::Transport(format!("invalid RPC response: {e}")))?
         };
         Ok((parsed, undo_token))
+    }
+
+    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}` serializing `params`
+    /// in a single pass directly to JSON bytes (avoiding an intermediate `serde_json::Value` DOM)
+    /// and returning any server-issued opaque `undo_token` header alongside the decoded payload.
+    pub fn rpc_typed_with_undo<P: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &P,
+    ) -> Result<(T, Option<Uuid>)> {
+        let encoded = Zeroizing::new(serde_json::to_vec(params).map_err(|e| {
+            RemoteError::Transport(format!("failed to serialize RPC params for {method}: {e}"))
+        })?);
+        self.rpc_raw_with_undo(method, Some(encoded))
+    }
+
+    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}` serializing `params`
+    /// in a single pass directly to JSON bytes.
+    pub fn rpc_typed<P: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &P,
+    ) -> Result<T> {
+        let (parsed, _) = self.rpc_typed_with_undo(method, params)?;
+        Ok(parsed)
+    }
+
+    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}` and returns any
+    /// server-issued opaque `undo_token` header alongside the decoded payload.
+    pub fn rpc_with_undo<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(T, Option<Uuid>)> {
+        if params.is_null() {
+            self.rpc_raw_with_undo(method, None)
+        } else {
+            self.rpc_typed_with_undo(method, &params)
+        }
     }
 
     /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}`.
@@ -1042,5 +1085,24 @@ mod tests {
         let (t2, b2) = gateway::format_agenda_notification_text(&item, Some(&custom));
         assert_eq!(t2, "Custom Title");
         assert_eq!(b2, "Custom Body");
+    }
+
+    #[test]
+    fn to_ipc_value_returns_structured_error_instead_of_panicking() {
+        struct FailingSerialize;
+        impl Serialize for FailingSerialize {
+            fn serialize<S: serde::Serializer>(&self, _serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("injected serialize error"))
+            }
+        }
+        let err = gateway::to_ipc_value(FailingSerialize).unwrap_err();
+        assert_eq!(err.code, "internal");
+        assert!(err
+            .details
+            .as_ref()
+            .and_then(|d| d.get("detail"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .contains("injected serialize error"));
     }
 }

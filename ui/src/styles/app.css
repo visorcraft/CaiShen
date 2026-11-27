@@ -695,6 +695,64 @@ input[type="checkbox"] {
   outline-offset: -2px;
 }
 
+/* ---- Password / Secret Input with Inline Reveal Toggle ---- */
+.password-input-wrap {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  background: var(--surface-input);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-input);
+  transition:
+    border-color var(--duration-snap) var(--easing-standard),
+    box-shadow var(--duration-snap) var(--easing-standard);
+}
+
+.password-input-wrap:focus-within {
+  border-color: var(--focus-ring, var(--accent));
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.password-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none !important;
+  border-radius: var(--radius-input) 0 0 var(--radius-input) !important;
+  background: transparent !important;
+  padding: 7px 10px;
+  color: var(--text-primary);
+}
+
+.password-input:focus-visible {
+  outline: none;
+}
+
+.password-toggle-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 11px;
+  border: none;
+  border-left: 1px solid var(--separator-strong);
+  border-radius: 0 calc(var(--radius-input) - 1px) calc(var(--radius-input) - 1px) 0;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.password-toggle-btn:hover:not(:disabled) {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+  border-left-color: var(--accent);
+}
+
+.password-toggle-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: -2px;
+}
+
 .auth-center {
   flex: 1;
   display: flex;
@@ -879,8 +937,9 @@ input[type="checkbox"] {
   border-color: var(--accent);
 }
 
-/* ---- Needs Review ---- */
-.review-list-scroll {
+/* ---- Needs Review & Shared Vertical Scroll Regions ---- */
+.review-list-scroll,
+.nw-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -997,6 +1056,10 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-m);
+}
+
+.screen-shell--fixed {
+  overflow: hidden;
 }
 
 .screen-header {
@@ -1166,6 +1229,11 @@ input[type="checkbox"] {
   color: var(--text-secondary);
   border: 1px dashed var(--separator-strong);
   border-radius: var(--radius-card);
+}
+
+.empty-state--compact {
+  padding: var(--space-m);
+  border-radius: var(--radius-input);
 }
 
 .grid-shell {
@@ -1411,7 +1479,8 @@ input[type="checkbox"] {
   padding: var(--space-l);
 }
 
-.modal-card {
+.modal-card,
+.modal-panel {
   width: 100%;
   max-width: 560px;
   max-height: 90vh;
@@ -1424,6 +1493,11 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-l);
+}
+
+.modal-panel {
+  max-width: 600px;
+  gap: var(--space-m);
 }
 
 .drawer-backdrop {
@@ -1702,15 +1776,6 @@ input[type="checkbox"] {
 }
 
 /* ---- Net Worth Screen & Chart ---- */
-.nw-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-m);
-}
-
 .nw-chart-card {
   background: var(--surface-card);
   border: 1px solid var(--separator-strong);
@@ -1725,6 +1790,27 @@ input[type="checkbox"] {
   width: 100%;
   height: 260px;
   display: block;
+}
+
+.nw-chart-point {
+  cursor: pointer;
+}
+
+.nw-chart-point:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 3px;
+}
+
+.nw-chart-readout {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+  font-size: 12px;
 }
 
 .nw-legend {
@@ -1765,21 +1851,7 @@ input[type="checkbox"] {
   gap: var(--space-s);
 }
 
-/* ---- Modal Panel & Responsive Phone Layout ---- */
-.modal-panel {
-  width: 100%;
-  max-width: 600px;
-  max-height: 90vh;
-  overflow-y: auto;
-  background: var(--surface-card);
-  border: 1px solid var(--separator-strong);
-  border-radius: var(--radius-card);
-  padding: var(--space-xl);
-  box-shadow: var(--shadow-far);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-m);
-}
+/* ---- Responsive Phone Layout ---- */
 
 .app-shell--mobile {
   grid-template-columns: 1fr;

@@ -1343,3 +1343,8 @@ field-name-on-document = ชื่อบนเอกสาร
 ag-notif-due-prefix = ครบกำหนด
 ag-notif-miles-remaining = ไมล์ที่เหลือ
 ag-notif-percent-used = % ที่ใช้แล้ว
+
+## Screen Error Recovery
+screen-error-title = เกิดข้อผิดพลาดบนหน้าจอนี้
+screen-error-body = สมุดบัญชีที่เข้ารหัสของคุณยังปลอดภัย ลองโหลดหน้าจอนี้ใหม่ เปลี่ยนไปหน้าจออื่น หรือล็อกสมุดบัญชีจากแถบด้านข้าง
+screen-error-retry = โหลดหน้าจอใหม่

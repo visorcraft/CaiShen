@@ -18,6 +18,8 @@ import type {
 } from "@/ipc/types";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { TabBar } from "./TabBar";
+import { formatBpsPercent } from "./formHelpers";
 
 const CONTRIBUTION_SOURCES: readonly {
   readonly code: ContributionSource;
@@ -27,14 +29,6 @@ const CONTRIBUTION_SOURCES: readonly {
   { code: "employer", labelKey: "ctr-source-employer" },
   { code: "rollover", labelKey: "ctr-source-rollover" },
 ];
-
-function formatBpsPercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return `${whole}%`;
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}%`;
-}
 
 export interface ContributionsScreenProps {
   client: CaiShenClient;
@@ -415,35 +409,16 @@ export function ContributionsScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
 
-      <div className="tab-row" role="tablist" aria-label={t("ctr-title")}>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "rooms"}
-          onClick={() => setTab("rooms")}
-        >
-          {t("ctr-tab-rooms")} ({overview.rooms.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "limits"}
-          onClick={() => setTab("limits")}
-        >
-          {t("ctr-tab-limits")} ({overview.limits.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "entries"}
-          onClick={() => setTab("entries")}
-        >
-          {t("ctr-tab-entries")} ({overview.entries.length})
-        </button>
-      </div>
+      <TabBar
+        ariaLabel={t("ctr-title")}
+        activeTab={tab}
+        tabs={[
+          { id: "rooms" as const, label: t("ctr-tab-rooms"), count: overview.rooms.length },
+          { id: "limits" as const, label: t("ctr-tab-limits"), count: overview.limits.length },
+          { id: "entries" as const, label: t("ctr-tab-entries"), count: overview.entries.length },
+        ]}
+        onSelect={setTab}
+      />
 
       <div className="nw-scroll">
         {tab === "rooms" && (

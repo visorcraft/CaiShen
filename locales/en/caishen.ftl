@@ -1349,3 +1349,8 @@ field-name-on-document = Name on document
 ag-notif-due-prefix = Due
 ag-notif-miles-remaining = mi remaining
 ag-notif-percent-used = % used
+
+## Screen Error Recovery
+screen-error-title = Something went wrong on this screen
+screen-error-body = Your encrypted book is safe. Try reloading this view, switch to another screen, or lock the book from the sidebar.
+screen-error-retry = Reload screen

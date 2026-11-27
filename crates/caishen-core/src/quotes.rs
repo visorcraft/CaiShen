@@ -106,16 +106,14 @@ mod engine_quotes {
     use mongreldb_kit::Transaction;
     use serde_json::{Map, Value};
 
-    use crate::book::{
-        collect_accounts_and_footer_in_txn, load_settings_in_txn, map_kit_err, Book,
-    };
+    use crate::book::{collect_accounts_and_footer_in_txn, map_kit_err, Book};
     use crate::money::{iso4217_currency_scale, MoneyError, MAX_CURRENCY_SCALE};
-    use crate::row_util::{row_i64, row_parse_date as parse_row_date, row_str};
-    use crate::schema::INVESTMENT_KINDS;
-    use crate::snapshot::{
-        load_quotes, load_snapshot_in_txn, replace_snapshot_in_txn_with_balances,
-        select_snapshot_by_as_of, SnapshotDetail,
+    use crate::row_util::{
+        clean_opt_ref, row_i64, row_opt_str, row_parse_date as parse_row_date, row_req_i64,
+        row_str,
     };
+    use crate::schema::INVESTMENT_KINDS;
+    use crate::snapshot::{load_quotes, load_snapshot_in_txn, SnapshotDetail};
     use crate::time::Date;
     use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
@@ -279,11 +277,7 @@ mod engine_quotes {
             row.insert("denominator".to_string(), Value::from(req.denominator));
             row.insert("as_of".to_string(), Value::from(req.as_of.to_string()));
             let inserted = tx.insert("quote", row).map_err(map_kit_err)?;
-            let id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("quote.id missing".to_string()))?;
+            let id = row_req_i64(&inserted, "quote", "id")?;
             tx.commit().map_err(map_kit_err)?;
 
             Ok(QuoteEntry {
@@ -379,12 +373,7 @@ mod engine_quotes {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
-            let reason = detail
-                .reason
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
+            let reason = clean_opt_ref(detail.reason.as_deref());
             let received_on = match detail.status {
                 ExpectedInflowStatus::Open => None,
                 ExpectedInflowStatus::Received => detail.received_on.or(Some(today)),
@@ -436,25 +425,7 @@ mod engine_quotes {
 
             // Refresh today's computed snapshot in the same transaction when one already exists
             // (imported snapshots remain frozen via `snapshot_write_action`).
-            let today_str = today.to_string();
-            let has_today_snap = select_snapshot_by_as_of(&tx, &today_str)?.is_some();
-            if has_today_snap {
-                let settings = load_settings_in_txn(&tx)?;
-                let obs = self.cached_observations_in_exclusive_tx(&tx)?;
-                let scales = self.cached_currency_scales_in_txn(&tx)?;
-                let precomputed = obs.balances_as_of(today);
-                let _ = replace_snapshot_in_txn_with_balances(
-                    &mut tx,
-                    Some(db),
-                    today,
-                    settings.include_entities,
-                    false,
-                    today,
-                    today,
-                    Some(&precomputed),
-                    Some(scales.as_ref()),
-                )?;
-            }
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
 
             tx.commit().map_err(map_kit_err)?;
             Ok(ExpectedInflowDetail {
@@ -519,35 +490,27 @@ mod engine_quotes {
     ) -> Result<Vec<InvestmentRow>, BookError> {
         let mut receivables: HashMap<i64, String> = HashMap::new();
         for row in tx.all_rows("receivable_detail").map_err(map_kit_err)? {
-            if let (Some(acc_id), Some(cp)) = (
-                row.values.get("account_id").and_then(Value::as_i64),
-                row.values.get("counterparty_name").and_then(Value::as_str),
-            ) {
+            if let (Some(acc_id), Some(cp)) =
+                (row_i64(&row, "account_id"), row_str(&row, "counterparty_name"))
+            {
                 receivables.insert(acc_id, cp.to_string());
             }
         }
 
         let mut inflows: HashMap<i64, ExpectedInflowDetail> = HashMap::new();
         for row in tx.all_rows("expected_inflow_detail").map_err(map_kit_err)? {
-            let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
+            let Some(acc_id) = row_i64(&row, "account_id") else {
                 continue;
             };
-            let status = row
-                .values
-                .get("status")
-                .and_then(Value::as_str)
+            let status = row_str(&row, "status")
                 .and_then(ExpectedInflowStatus::from_str_name)
                 .unwrap_or(ExpectedInflowStatus::Open);
             inflows.insert(
                 acc_id,
                 ExpectedInflowDetail {
                     account_id: acc_id,
-                    reason: row
-                        .values
-                        .get("reason")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                    tax_year: row.values.get("tax_year").and_then(Value::as_i64),
+                    reason: row_opt_str(&row, "reason"),
+                    tax_year: row_i64(&row, "tax_year"),
                     status,
                     received_on: parse_row_date(&row, "received_on")?,
                 },

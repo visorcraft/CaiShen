@@ -1364,3 +1364,279 @@ fn h4_h5_m1_m3_m4_m5_import_hardening_all_cases() {
         );
     }
 }
+
+#[test]
+fn wave2_version_overflow_returns_overflow_error_instead_of_panicking() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, _path, mut book) = open_migrated_book(today);
+    let p1 = add_adult(&mut book, "qa-verify-ver-owner");
+
+    // 1. budget_settings
+    book.run_txn(|tx| {
+        let mut patch = Map::new();
+        patch.insert("version".to_string(), Value::from(i64::MAX));
+        tx.update("budget_settings", &Value::from(1), patch)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        book.set_stated_annual_after_tax_income(Some(100_000), i64::MAX)
+            .err(),
+        Some(BookError::Money(MoneyError::Overflow))
+    );
+
+    // 2. identity_document
+    let doc = book
+        .create_identity_document(NewIdentityDocument {
+            person_id: p1,
+            doc_type: "passport".to_string(),
+            issuing_region: Some("US".to_string()),
+            document_number: None,
+            last4: None,
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: None,
+            expires_on: None,
+            name_on_document: None,
+            notes: None,
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        let mut patch = Map::new();
+        patch.insert("version".to_string(), Value::from(i64::MAX));
+        tx.update("identity_document", &Value::from(doc.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        book.update_identity_document(UpdateIdentityDocument {
+            id: doc.id,
+            expected_version: i64::MAX,
+            person_id: p1,
+            doc_type: "passport".to_string(),
+            issuing_region: Some("US".to_string()),
+            document_number: None,
+            clear_document_number: false,
+            last4: None,
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: None,
+            expires_on: None,
+            name_on_document: None,
+            notes: None,
+        })
+        .err(),
+        Some(BookError::Money(MoneyError::Overflow))
+    );
+
+    // 3. loyalty_program
+    let prog = book
+        .create_loyalty_program(NewLoyaltyProgram {
+            name: "qa-verify-miles".to_string(),
+            kind: "airline".to_string(),
+            unit: "miles".to_string(),
+            primary_owner_id: p1,
+            additional_owner_ids: vec![],
+            linked_account_ids: vec![],
+            expiration_policy: None,
+            next_expiration_on: None,
+            next_expiration_amount: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        let mut patch = Map::new();
+        patch.insert("version".to_string(), Value::from(i64::MAX));
+        tx.update("loyalty_program", &Value::from(prog.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        book.update_loyalty_program(UpdateLoyaltyProgram {
+            id: prog.id,
+            expected_version: i64::MAX,
+            name: "qa-verify-miles".to_string(),
+            kind: "airline".to_string(),
+            unit: "miles".to_string(),
+            primary_owner_id: p1,
+            additional_owner_ids: vec![],
+            linked_account_ids: vec![],
+            expiration_policy: None,
+            next_expiration_on: None,
+            next_expiration_amount: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .err(),
+        Some(BookError::Money(MoneyError::Overflow))
+    );
+
+    // 4. tax_installment
+    let ty = book
+        .create_tax_year(NewTaxYear {
+            year: 2026,
+            person_id: Some(p1),
+            label: Some("2026 Est".to_string()),
+            notes: None,
+            seed_us_quarterly: false,
+        })
+        .unwrap();
+    let inst = book
+        .add_tax_installment(NewTaxInstallment {
+            tax_year_id: ty.id,
+            period_label: "Q1".to_string(),
+            due_date: Date::from_ymd(2026, 4, 15),
+            amount_due: Some(50_000),
+            notes: None,
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        let mut patch = Map::new();
+        patch.insert("version".to_string(), Value::from(i64::MAX));
+        tx.update("tax_installment", &Value::from(inst.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        book.update_tax_installment(UpdateTaxInstallment {
+            id: inst.id,
+            expected_version: i64::MAX,
+            period_label: "Q1".to_string(),
+            due_date: Date::from_ymd(2026, 4, 15),
+            amount_due: Some(60_000),
+            notes: None,
+        })
+        .err(),
+        Some(BookError::Money(MoneyError::Overflow))
+    );
+
+    // 5. contribution_entry
+    let ret = add_account(&mut book, p1, "qa-verify-ira", "retirement", "USD");
+    let entry = book
+        .add_contribution_entry(NewContributionEntry {
+            account_id: ret.id,
+            contributed_on: today,
+            tax_year: 2026,
+            amount: 100_000,
+            source: "employee".to_string(),
+            notes: None,
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        let mut patch = Map::new();
+        patch.insert("version".to_string(), Value::from(i64::MAX));
+        tx.update("contribution_entry", &Value::from(entry.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        book.update_contribution_entry(UpdateContributionEntry {
+            id: entry.id,
+            expected_version: i64::MAX,
+            account_id: ret.id,
+            contributed_on: today,
+            tax_year: 2026,
+            amount: 110_000,
+            source: "employee".to_string(),
+            notes: None,
+        })
+        .err(),
+        Some(BookError::Money(MoneyError::Overflow))
+    );
+}
+
+#[test]
+fn wave2_compiled_register_filter_matches_int_bool_date_and_money_predicates() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, _path, mut book) = open_migrated_book(today);
+    book.upsert_currency("JPY", 0).unwrap();
+    let p1 = add_adult(&mut book, "qa-verify-filt-owner");
+
+    let usd_card = book
+        .create_account(NewAccount {
+            name: "Filter USD Card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: p1,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: Some(500_000),
+            annual_fee: None,
+            due_day: Some(15),
+            statement_close_day: Some(20),
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: Some("4242".to_string()),
+            business: Some(true),
+        })
+        .unwrap();
+    let jpy_cash = add_account(&mut book, p1, "Filter JPY Cash", "checking", "JPY");
+
+    book.save_balance(SaveBalance {
+        account_id: usd_card.id,
+        expected_version: usd_card.version,
+        idempotency_key: uuid::Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(123_456),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: jpy_cash.id,
+        expected_version: jpy_cash.version,
+        idempotency_key: uuid::Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(50_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let run = |field: &str, val: &str| {
+        book.list_accounts(RegisterFilter {
+            include_entities: Some(true),
+            filter_field: Some(field.to_string()),
+            filter_value: Some(val.to_string()),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+
+    // Exact integer semantics (leading zero or '+' must not match).
+    assert_eq!(run("id", &usd_card.id.to_string()).len(), 1);
+    assert!(run("id", &format!("0{}", usd_card.id)).is_empty());
+    assert!(run("id", &format!("+{}", usd_card.id)).is_empty());
+    assert_eq!(run("due_day", "15").len(), 1);
+
+    // Date stack-buffer substring checks.
+    assert_eq!(run("opened_on", "2026-04").len(), 2);
+    assert_eq!(run("last_checked", "2026-04-01").len(), 2);
+    assert!(run("last_checked", "2025-12").is_empty());
+
+    // Boolean equality.
+    assert_eq!(run("business", "true").len(), 1);
+    assert_eq!(run("business", "false").len(), 1);
+    assert_eq!(run("counts_toward_net_worth", "true").len(), 2);
+    assert!(run("business", "yes").is_empty());
+
+    // Money filter (minor integer, currency-formatted, decimal, substring, scale-0 JPY).
+    for needle in ["123456", "$1,234.56", "1234.56", "1234", "234.56"] {
+        let hits = run("balance", needle);
+        assert_eq!(hits.len(), 1, "expected USD card match for {needle:?}");
+        assert_eq!(hits[0].id, usd_card.id);
+    }
+    for needle in ["50000", "¥50,000", "500"] {
+        let hits = run("balance", needle);
+        assert_eq!(hits.len(), 1, "expected JPY cash match for {needle:?}");
+        assert_eq!(hits[0].id, jpy_cash.id);
+    }
+}

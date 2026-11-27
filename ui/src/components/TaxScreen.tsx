@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import {
-  minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
-} from "@/i18n/format";
+import { minorUnitsToEditableString } from "@/i18n/format";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
@@ -16,6 +12,8 @@ import type {
 } from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { TabBar } from "./TabBar";
+import { parseOptionalMoneyMinor, parseRequiredMoneyMinor } from "./formHelpers";
 import { useSecretActions } from "./useSecretActions";
 
 const PAYMENT_METHOD_KINDS = new Set([
@@ -135,22 +133,11 @@ export function TaxScreen({
     setBanner({ kind: "error", text: formatError(ipcErr.code) });
   };
 
-  const parseReqMoney = (raw: string): string => {
-    const sanitized = trySanitizeMoneyInput(raw, locale);
-    if (!sanitized.ok || !sanitized.value) throw new Error("invalid_money");
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
-    if (!parsed.ok) throw new Error("invalid_money");
-    return parsed.minorUnits;
-  };
+  const parseReqMoney = (raw: string): string =>
+    parseRequiredMoneyMinor(raw, reportingScale, locale);
 
-  const parseOptMoney = (raw: string): string | null => {
-    if (!raw.trim()) return null;
-    const sanitized = trySanitizeMoneyInput(raw, locale);
-    if (!sanitized.ok || !sanitized.value) throw new Error("invalid_money");
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
-    if (!parsed.ok) throw new Error("invalid_money");
-    return parsed.minorUnits;
-  };
+  const parseOptMoney = (raw: string): string | null =>
+    parseOptionalMoneyMinor(raw, reportingScale, locale);
 
   const handleCreateTaxYear = async (e: FormEvent) => {
     e.preventDefault();
@@ -245,11 +232,7 @@ export function TaxScreen({
         setBanner({ kind: "success", text: t("tax-inst-created", { label: created.period_label }) });
       }
     } catch (err) {
-      if (err instanceof Error && err.message === "invalid_money") {
-        setBanner({ kind: "error", text: formatError("invalid_money") });
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     } finally {
       setInstBusy(false);
     }
@@ -359,11 +342,7 @@ export function TaxScreen({
         setBanner({ kind: "success", text: t("tax-pay-created") });
       }
     } catch (err) {
-      if (err instanceof Error && err.message === "invalid_money") {
-        setBanner({ kind: "error", text: formatError("invalid_money") });
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     } finally {
       setPayBusy(false);
     }
@@ -641,35 +620,24 @@ export function TaxScreen({
             </div>
           </div>
 
-          <div className="tab-row" role="tablist" aria-label={t("tax-title")}>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={tab === "installments"}
-              onClick={() => setTab("installments")}
-            >
-              {t("tax-tab-installments")} ({selectedYear.installments.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={tab === "payments"}
-              onClick={() => setTab("payments")}
-            >
-              {t("tax-tab-payments")} ({selectedYear.payments.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={tab === "links"}
-              onClick={() => setTab("links")}
-            >
-              {t("tax-tab-links")} ({pinnedLinks.length})
-            </button>
-          </div>
+          <TabBar
+            ariaLabel={t("tax-title")}
+            activeTab={tab}
+            tabs={[
+              {
+                id: "installments" as const,
+                label: t("tax-tab-installments"),
+                count: selectedYear.installments.length,
+              },
+              {
+                id: "payments" as const,
+                label: t("tax-tab-payments"),
+                count: selectedYear.payments.length,
+              },
+              { id: "links" as const, label: t("tax-tab-links"), count: pinnedLinks.length },
+            ]}
+            onSelect={setTab}
+          />
 
           <div className="nw-scroll">
             {tab === "installments" && (

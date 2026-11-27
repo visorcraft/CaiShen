@@ -12,8 +12,11 @@ import type {
   NotificationSyncDto,
   PersonDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
+import { ScreenHeader } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
+import { TabBar } from "./TabBar";
 
 const AGENDA_KINDS: readonly {
   readonly kind: AgendaKind;
@@ -371,32 +374,21 @@ export function AgendaScreen({
 
   return (
     <section className="screen-shell" data-testid="agenda-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("ag-title")}</h2>
-          <p className="screen-subtitle">{t("ag-subtitle")}</p>
-        </div>
-        <div className="tab-row" role="tablist" aria-label={t("ag-title")}>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "list"}
-            onClick={() => setTab("list")}
-          >
-            {t("ag-tab-list")} ({visibleItems.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "settings"}
-            onClick={() => setTab("settings")}
-          >
-            {t("ag-tab-settings")}
-          </button>
-        </div>
-      </div>
+      <ScreenHeader
+        title={t("ag-title")}
+        subtitle={t("ag-subtitle")}
+        actions={
+          <TabBar
+            ariaLabel={t("ag-title")}
+            activeTab={tab}
+            tabs={[
+              { id: "list" as const, label: t("ag-tab-list"), count: visibleItems.length },
+              { id: "settings" as const, label: t("ag-tab-settings") },
+            ]}
+            onSelect={setTab}
+          />
+        }
+      />
 
       {/* Explicit policy note: stale balances stay in Needs Review; loyalty expirations & prose notes excluded */}
       <div className="banner banner--info" data-testid="ag-exclusion-note">
@@ -497,9 +489,7 @@ export function AgendaScreen({
           {/* Read-only Derived Agenda List */}
           <div className="panel" data-testid="ag-list">
             {visibleItems.length === 0 ? (
-              <p className="muted-text" data-testid="ag-empty">
-                {t("ag-empty")}
-              </p>
+              <EmptyState compact={true} testId="ag-empty" message={t("ag-empty")} />
             ) : (
               <div className="table-wrap">
                 <table className="data-table">

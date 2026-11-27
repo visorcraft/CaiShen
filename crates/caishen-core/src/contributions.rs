@@ -237,8 +237,8 @@ mod engine_contributions {
     use crate::accounts::is_retirement_or_education_kind;
     use crate::book::map_kit_err;
     use crate::row_util::{
-        checked_i64, clean_opt, load_people_names, row_bool as get_bool, row_i64 as get_i64,
-        row_opt_date as get_date, row_opt_str as get_str,
+        checked_i64, clean_opt, load_people_names, next_version, row_bool as get_bool,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -992,7 +992,7 @@ mod engine_contributions {
             let clean_note = clean_opt(input.note);
             let saved_id = if let Some(row) = existing {
                 let id = get_i64(&row, "id").unwrap_or(0);
-                let next_ver = get_i64(&row, "version").unwrap_or(1) + 1;
+                let next_ver = next_version(get_i64(&row, "version").unwrap_or(1))?;
                 let mut patch = Map::new();
                 patch.insert("limit_amount".to_string(), Value::from(input.limit_amount));
                 patch.insert(
@@ -1141,7 +1141,10 @@ mod engine_contributions {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             tx.update("contribution_entry", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;

@@ -355,39 +355,74 @@ fn is_blank_or_dash(raw: &str) -> bool {
     t.is_empty() || matches!(t, "-" | "—" | "–" | "N/A" | "n/a")
 }
 
+fn is_valid_currency_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 24
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// Parses an optional money cell into exact `i64` minor units for `scale`.
 ///
 /// Returns `Ok(None)` ONLY for blank or dash markers (`""`, `"-"`, `"—"`, `"–"`, `"N/A"`).
-/// Any malformed, non-numeric, badly grouped, or overflowing input returns `Err(BookError::ImportParse)`.
+/// Any malformed, non-numeric, double-signed, badly grouped, or overflowing input returns
+/// `Err(BookError::ImportParse)`.
 fn parse_money_opt(raw: &str, scale: u32) -> Result<Option<i64>, BookError> {
     if is_blank_or_dash(raw) {
         return Ok(None);
     }
-    let mut s = raw.trim().to_string();
+    let mut s = raw.trim();
     let mut negative = false;
-    if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+    let mut has_sign = false;
+
+    if let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
         negative = true;
-        s = s[1..s.len() - 1].trim().to_string();
+        has_sign = true;
+        s = inner.trim();
     }
     if let Some(rest) = s.strip_prefix('-') {
-        negative = !negative;
-        s = rest.trim().to_string();
+        if has_sign {
+            return Err(BookError::ImportParse(format!(
+                "invalid money value '{raw}'"
+            )));
+        }
+        negative = true;
+        has_sign = true;
+        s = rest.trim();
     } else if let Some(rest) = s.strip_prefix('+') {
-        s = rest.trim().to_string();
+        if has_sign {
+            return Err(BookError::ImportParse(format!(
+                "invalid money value '{raw}'"
+            )));
+        }
+        has_sign = true;
+        s = rest.trim();
     }
-    s = s
-        .trim_start_matches(['$', '€', '£', '¥', '฿'])
-        .trim()
-        .to_string();
+
+    let after_sym = s.trim_start_matches(['$', '€', '£', '¥', '฿']);
+    let had_leading_sym = after_sym.len() != s.len();
+    s = after_sym.trim();
+
     if let Some(rest) = s.strip_prefix('-') {
-        negative = !negative;
-        s = rest.trim().to_string();
+        if !had_leading_sym || has_sign {
+            return Err(BookError::ImportParse(format!(
+                "invalid money value '{raw}'"
+            )));
+        }
+        negative = true;
+        s = rest.trim();
+    } else if let Some(rest) = s.strip_prefix('+') {
+        if !had_leading_sym || has_sign {
+            return Err(BookError::ImportParse(format!(
+                "invalid money value '{raw}'"
+            )));
+        }
+        s = rest.trim();
     }
-    s = s
-        .trim_end_matches(['$', '€', '£', '¥', '฿'])
-        .trim()
-        .to_string();
-    if s.is_empty() || s.chars().any(char::is_whitespace) {
+
+    s = s.trim_end_matches(['$', '€', '£', '¥', '฿']).trim();
+    if s.is_empty() || s.starts_with(['+', '-']) || s.chars().any(char::is_whitespace) {
         return Err(BookError::ImportParse(format!(
             "invalid money value '{raw}'"
         )));
@@ -408,34 +443,44 @@ fn parse_money_opt(raw: &str, scale: u32) -> Result<Option<i64>, BookError> {
             )));
         }
     }
-    let clean_int = if int_part.contains(',') {
-        let groups: Vec<&str> = int_part.split(',').collect();
-        if groups.is_empty()
-            || groups[0].is_empty()
-            || groups[0].len() > 3
-            || !groups[0].bytes().all(|b| b.is_ascii_digit())
-            || groups[1..]
-                .iter()
-                .any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
+
+    let has_commas = int_part.contains(',');
+    if has_commas {
+        let mut groups = int_part.split(',');
+        let first = groups.next().unwrap_or("");
+        if first.is_empty()
+            || first.len() > 3
+            || !first.bytes().all(|b| b.is_ascii_digit())
+            || groups.any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
         {
             return Err(BookError::ImportParse(format!(
                 "invalid thousands grouping in money value '{raw}'"
             )));
         }
-        groups.concat()
-    } else {
-        int_part.to_string()
-    };
+    }
 
-    let number = match frac_part {
-        Some(frac) => format!("{clean_int}.{frac}"),
-        None => clean_int,
-    };
-    let canonical = if negative {
-        format!("-{number}")
+    if !negative && !has_commas {
+        return parse_minor_units(s, scale).map(Some).map_err(|e| {
+            BookError::ImportParse(format!("invalid money '{raw}' (scale {scale}): {e}"))
+        });
+    }
+
+    let mut canonical = String::with_capacity(s.len() + usize::from(negative));
+    if negative {
+        canonical.push('-');
+    }
+    if has_commas {
+        for group in int_part.split(',') {
+            canonical.push_str(group);
+        }
+        if let Some(frac) = frac_part {
+            canonical.push('.');
+            canonical.push_str(frac);
+        }
     } else {
-        number
-    };
+        canonical.push_str(s);
+    }
+
     parse_minor_units(&canonical, scale)
         .map(Some)
         .map_err(|e| BookError::ImportParse(format!("invalid money '{raw}' (scale {scale}): {e}")))
@@ -507,7 +552,7 @@ impl ImportPlan {
     /// across all matching rows in this plan, re-parsing their raw money cells with `scale`.
     pub fn set_currency_scale(&mut self, currency: &str, scale: u32) -> Result<(), BookError> {
         let code = currency.trim().to_ascii_uppercase();
-        if code.is_empty() || scale > MAX_CURRENCY_SCALE {
+        if !is_valid_currency_code(&code) || scale > MAX_CURRENCY_SCALE {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
         if let Some(canonical) = iso4217_currency_scale(&code) {
@@ -1139,6 +1184,8 @@ mod engine_import {
         let upper = code.trim().to_ascii_uppercase();
         let eff = if upper.is_empty() {
             "USD".to_string()
+        } else if !super::is_valid_currency_code(&upper) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         } else {
             upper
         };
@@ -3365,6 +3412,75 @@ mod engine_import {
             }
             out.sort_by(|a, b| b.imported_at.cmp(&a.imported_at).then_with(|| b.id.cmp(&a.id)));
             Ok(out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_money_opt, ImportPlan};
+    use crate::{BookError, ConstraintKind};
+
+    #[test]
+    fn parse_money_opt_accepts_valid_signs_symbols_and_grouping() {
+        assert_eq!(parse_money_opt("", 2).unwrap(), None);
+        assert_eq!(parse_money_opt("  -  ", 2).unwrap(), None);
+        assert_eq!(parse_money_opt("N/A", 2).unwrap(), None);
+
+        assert_eq!(parse_money_opt("1234.56", 2).unwrap(), Some(123_456));
+        assert_eq!(parse_money_opt("$1,234.56", 2).unwrap(), Some(123_456));
+        assert_eq!(parse_money_opt("+1,234.56", 2).unwrap(), Some(123_456));
+        assert_eq!(parse_money_opt("-$1,234.56", 2).unwrap(), Some(-123_456));
+        assert_eq!(parse_money_opt("$-1,234.56", 2).unwrap(), Some(-123_456));
+        assert_eq!(parse_money_opt("($1,234.56)", 2).unwrap(), Some(-123_456));
+        assert_eq!(parse_money_opt("(100.00)", 2).unwrap(), Some(-10_000));
+        assert_eq!(parse_money_opt("100€", 2).unwrap(), Some(10_000));
+        assert_eq!(parse_money_opt("-100.50€", 2).unwrap(), Some(-10_050));
+        assert_eq!(parse_money_opt("¥50,000", 0).unwrap(), Some(50_000));
+    }
+
+    #[test]
+    fn parse_money_opt_rejects_double_or_contradictory_signs() {
+        for bad in [
+            "--100.00",
+            "++100.00",
+            "+-100.00",
+            "-+100.00",
+            "-$-100.00",
+            "+$-100.00",
+            "-$+100.00",
+            "(-100.00)",
+            "(+100.00)",
+            "($-100.00)",
+            "($+100.00)",
+            "$--100.00",
+            "$-+100.00",
+            "($)",
+            "()",
+            "1,23.45",
+            "1,234,56.78",
+        ] {
+            assert!(
+                matches!(parse_money_opt(bad, 2), Err(BookError::ImportParse(_))),
+                "expected ImportParse for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn set_currency_scale_validates_currency_code_format() {
+        let mut plan = ImportPlan {
+            source_file_name: "test.xlsx".to_string(),
+            rows: Vec::new(),
+        };
+        assert!(plan.set_currency_scale("BTC", 8).is_ok());
+        assert!(plan.set_currency_scale("MY_UNIT-1", 4).is_ok());
+        for bad in ["", "   ", "USD$", "A B", "A/B", &"X".repeat(25)] {
+            assert_eq!(
+                plan.set_currency_scale(bad, 2).err(),
+                Some(BookError::InvalidConstraint(ConstraintKind::Validation)),
+                "expected Validation error for currency code {bad:?}"
+            );
         }
     }
 }

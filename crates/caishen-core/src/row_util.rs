@@ -7,8 +7,9 @@ use serde_json::{Map, Value};
 
 use crate::book::map_kit_err;
 use crate::money::MoneyError;
+use crate::schema::CADENCE_NAMES;
 use crate::time::Date;
-use crate::BookError;
+use crate::{BookError, ConstraintKind, OwnerSummary};
 
 /// Borrows a string column value from a Kit row without allocating.
 #[inline]
@@ -174,6 +175,183 @@ pub(crate) fn put_opt_date(map: &mut Map<String, Value>, key: &str, value: Optio
 #[inline]
 pub(crate) fn checked_i64(val: i128) -> Result<i64, BookError> {
     i64::try_from(val).map_err(|_| BookError::Money(MoneyError::Overflow))
+}
+
+/// Checked monotonic optimistic-concurrency version increment (`current + 1`).
+#[inline]
+pub(crate) fn next_version(current: i64) -> Result<i64, BookError> {
+    current
+        .checked_add(1)
+        .ok_or(BookError::Money(MoneyError::Overflow))
+}
+
+/// Validates an optional cadence string against [`CADENCE_NAMES`], trimming blanks to `None`.
+pub(crate) fn validate_opt_cadence(cadence: Option<&str>) -> Result<Option<String>, BookError> {
+    match clean_opt_ref(cadence) {
+        None => Ok(None),
+        Some(c) if CADENCE_NAMES.contains(&c.as_str()) => Ok(Some(c)),
+        Some(_) => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+    }
+}
+
+/// Rejects negative optional amounts (`val < 0`).
+#[inline]
+pub(crate) fn validate_opt_nonneg(val: Option<i64>) -> Result<(), BookError> {
+    if let Some(v) = val {
+        if v < 0 {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+    }
+    Ok(())
+}
+
+/// Generic dated valuation observation (`property_value_observation`,
+/// `policy_cash_value_observation`, `vehicle_value_observation`).
+#[derive(Debug, Clone)]
+pub(crate) struct DatedAmountObservation {
+    pub id: i64,
+    pub amount: Option<i64>,
+    pub as_of: Date,
+    pub recorded_at: i64,
+}
+
+pub(crate) type DatedObservationMap = HashMap<i64, Vec<DatedAmountObservation>>;
+
+/// Loads dated amount observations grouped by `parent_col` and sorted ascending by
+/// `(as_of, recorded_at, id)`. Returns an empty map if `table` is absent.
+pub(crate) fn load_dated_observations(
+    tx: &Transaction<'_>,
+    table: &str,
+    parent_col: &str,
+) -> Result<DatedObservationMap, BookError> {
+    let rows = match tx.all_rows(table) {
+        Ok(rows) => rows,
+        Err(_) => return Ok(HashMap::new()),
+    };
+    let mut by_parent: DatedObservationMap = HashMap::new();
+    for row in rows {
+        let (Some(id), Some(parent_id)) = (row_i64(&row, "id"), row_i64(&row, parent_col)) else {
+            continue;
+        };
+        let Some(as_of) = row_parse_date(&row, "as_of")? else {
+            continue;
+        };
+        by_parent
+            .entry(parent_id)
+            .or_default()
+            .push(DatedAmountObservation {
+                id,
+                amount: row_i64(&row, "amount"),
+                as_of,
+                recorded_at: row_i64(&row, "recorded_at").unwrap_or(0),
+            });
+    }
+    for list in by_parent.values_mut() {
+        list.sort_by_key(|o| (o.as_of, o.recorded_at, o.id));
+    }
+    Ok(by_parent)
+}
+
+/// Looks up the latest `(amount, as_of)` observation on or before `target_date` in O(1) for the
+/// current date and O(log k) for historical dates.
+pub(crate) fn latest_dated_amount_as_of(
+    observations: &DatedObservationMap,
+    parent_id: i64,
+    target_date: Date,
+) -> (Option<i64>, Option<Date>) {
+    let Some(list) = observations.get(&parent_id) else {
+        return (None, None);
+    };
+    let Some(last) = list.last() else {
+        return (None, None);
+    };
+    if last.as_of <= target_date {
+        return (last.amount, Some(last.as_of));
+    }
+    let idx = list.partition_point(|o| o.as_of <= target_date);
+    if idx == 0 {
+        (None, None)
+    } else {
+        let obs = &list[idx - 1];
+        (obs.amount, Some(obs.as_of))
+    }
+}
+
+/// Computes a strictly monotonic microsecond `recorded_at` timestamp for `table`.
+pub(crate) fn next_recorded_at_for(tx: &Transaction<'_>, table: &str) -> Result<i64, BookError> {
+    let now_micros = now_unix_micros();
+    let max_existing = tx
+        .all_rows(table)
+        .map_err(map_kit_err)?
+        .into_iter()
+        .filter_map(|row| row_i64(&row, "recorded_at"))
+        .max()
+        .unwrap_or(0);
+    Ok(now_micros.max(max_existing.saturating_add(1)))
+}
+
+/// Shared owner join entry (`account_owner`, `property_owner`, `policy_owner`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OwnerEntry {
+    pub position: i64,
+    pub person_id: i64,
+    pub share_weight: i64,
+}
+
+pub(crate) type OwnerEntriesByParent = HashMap<i64, Vec<OwnerEntry>>;
+
+/// Loads owner join rows from `table` grouped by `fk_col` and sorted ascending by
+/// `(position, person_id)`. Returns an empty map if `table` does not exist yet.
+pub(crate) fn load_owner_entries(
+    tx: &Transaction<'_>,
+    table: &str,
+    fk_col: &str,
+) -> Result<OwnerEntriesByParent, BookError> {
+    let rows = match tx.all_rows(table) {
+        Ok(rows) => rows,
+        Err(_) => return Ok(HashMap::new()),
+    };
+    let mut map: OwnerEntriesByParent = HashMap::new();
+    for row in rows {
+        let (Some(parent_id), Some(person_id)) = (row_i64(&row, fk_col), row_i64(&row, "person_id"))
+        else {
+            continue;
+        };
+        map.entry(parent_id).or_default().push(OwnerEntry {
+            position: row_i64(&row, "position").unwrap_or(0),
+            person_id,
+            share_weight: row_i64(&row, "share_weight").unwrap_or(1),
+        });
+    }
+    for owners in map.values_mut() {
+        owners.sort_by_key(|o| (o.position, o.person_id));
+    }
+    Ok(map)
+}
+
+/// Builds `(owner_ids, owners, is_joint)` display summaries from sorted [`OwnerEntry`] slices.
+pub(crate) fn build_owner_summaries(
+    entries: &[OwnerEntry],
+    people: &HashMap<i64, (String, Option<String>)>,
+) -> (Vec<i64>, Vec<OwnerSummary>, bool) {
+    let mut owner_ids = Vec::with_capacity(entries.len());
+    let mut owners = Vec::with_capacity(entries.len());
+    for o in entries {
+        owner_ids.push(o.person_id);
+        let (preferred_name, color) = people
+            .get(&o.person_id)
+            .cloned()
+            .unwrap_or_else(|| (String::new(), None));
+        owners.push(OwnerSummary {
+            person_id: o.person_id,
+            preferred_name,
+            color,
+            position: o.position,
+            share_weight: o.share_weight,
+        });
+    }
+    let is_joint = owner_ids.len() > 1;
+    (owner_ids, owners, is_joint)
 }
 
 /// Returns current Unix timestamp in seconds, clamped to `i64::MAX`.

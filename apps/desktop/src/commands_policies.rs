@@ -163,8 +163,15 @@ pub struct PolicyRowDto {
 
 impl From<PolicyRow> for PolicyRowDto {
     fn from(r: PolicyRow) -> Self {
-        let owner_names = r.owners.iter().map(|o| o.preferred_name.clone()).collect();
-        let primary_owner_color = r.owners.first().and_then(|o| o.color.clone());
+        let mut owners = r.owners.into_iter();
+        let mut owner_names = Vec::with_capacity(owners.len());
+        let primary_owner_color = if let Some(first) = owners.next() {
+            owner_names.push(first.preferred_name);
+            first.color
+        } else {
+            None
+        };
+        owner_names.extend(owners.map(|o| o.preferred_name));
         Self {
             id: r.id,
             policy_type: r.policy_type,
@@ -559,6 +566,14 @@ pub struct CreateVehicleReq {
     pub notes: Option<String>,
 }
 
+impl Drop for CreateVehicleReq {
+    fn drop(&mut self) {
+        if let Some(ref mut vin) = self.vin {
+            vin.zeroize();
+        }
+    }
+}
+
 impl std::fmt::Debug for CreateVehicleReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CreateVehicleReq")
@@ -596,6 +611,14 @@ pub struct UpdateVehicleReq {
     pub business: bool,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl Drop for UpdateVehicleReq {
+    fn drop(&mut self) {
+        if let Some(ref mut vin) = self.vin {
+            vin.zeroize();
+        }
+    }
 }
 
 impl std::fmt::Debug for UpdateVehicleReq {
@@ -848,7 +871,7 @@ impl DesktopService {
         Ok(rows.into_iter().map(VehicleRowDto::from).collect())
     }
 
-    pub fn create_vehicle(&self, req: CreateVehicleReq) -> Result<VehicleRowDto, IpcError> {
+    pub fn create_vehicle(&self, mut req: CreateVehicleReq) -> Result<VehicleRowDto, IpcError> {
         if let Some(res) = self.try_hosted_with("create_vehicle", || json!({ "req": &req })) {
             return res;
         }
@@ -860,25 +883,25 @@ impl DesktopService {
         };
         let created = self.with_book_write(|book| {
             book.create_vehicle(NewVehicle {
-                nickname: req.nickname,
+                nickname: std::mem::take(&mut req.nickname),
                 year: req.year,
-                make: req.make,
-                model: req.model,
-                vin: req.vin,
-                vin_last: req.vin_last,
-                plate: req.plate,
-                plate_region: req.plate_region,
+                make: req.make.take(),
+                model: req.model.take(),
+                vin: req.vin.take(),
+                vin_last: req.vin_last.take(),
+                plate: req.plate.take(),
+                plate_region: req.plate_region.take(),
                 owner_person_id: req.owner_person_id,
                 bucket,
                 counts_toward_net_worth: req.counts_toward_net_worth,
                 business: req.business,
-                notes: req.notes,
+                notes: req.notes.take(),
             })
         })?;
         Ok(VehicleRowDto::from(created))
     }
 
-    pub fn update_vehicle(&self, req: UpdateVehicleReq) -> Result<VehicleRowDto, IpcError> {
+    pub fn update_vehicle(&self, mut req: UpdateVehicleReq) -> Result<VehicleRowDto, IpcError> {
         if let Some(res) = self.try_hosted_with("update_vehicle", || json!({ "req": &req })) {
             return res;
         }
@@ -888,20 +911,20 @@ impl DesktopService {
             book.update_vehicle(UpdateVehicle {
                 id: req.id,
                 expected_version: req.expected_version,
-                nickname: req.nickname,
+                nickname: std::mem::take(&mut req.nickname),
                 year: req.year,
-                make: req.make,
-                model: req.model,
-                vin: req.vin,
+                make: req.make.take(),
+                model: req.model.take(),
+                vin: req.vin.take(),
                 clear_vin: req.clear_vin,
-                vin_last: req.vin_last,
-                plate: req.plate,
-                plate_region: req.plate_region,
+                vin_last: req.vin_last.take(),
+                plate: req.plate.take(),
+                plate_region: req.plate_region.take(),
                 owner_person_id: req.owner_person_id,
                 bucket,
                 counts_toward_net_worth: req.counts_toward_net_worth,
                 business: req.business,
-                notes: req.notes,
+                notes: req.notes.take(),
             })
         })?;
         Ok(VehicleRowDto::from(updated))

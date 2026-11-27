@@ -94,15 +94,96 @@ export interface MessageVariableMap {
         self.assertIn("missing in keys.ts: expected", mismatches[0])
         self.assertIn("extra in keys.ts: wrong", mismatches[0])
 
-    def test_hygiene_detects_em_dash_and_spaced_brand(self) -> None:
+    def test_hygiene_detects_em_dash_spaced_brand_bom_trailing_and_control_chars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "caishen.ftl"
             spaced = " ".join(["Cai", "Shen"])
-            p.write_text(f"a = Hello \u2014 world\nb = {spaced}\n", encoding="utf-8")
+            p.write_text(
+                f"\ufeffa = Hello \u2014 world\nb = {spaced}\nc = Trailing \nd = Bad\u200bchar\n",
+                encoding="utf-8",
+            )
             issues = cls.check_catalog_hygiene(p)
-            self.assertEqual(len(issues), 2)
-            self.assertIn("U+2014", issues[0])
-            self.assertIn("CaiShen", issues[1])
+            joined = "\n".join(issues)
+            self.assertIn("U+FEFF", joined)
+            self.assertIn("U+2014", joined)
+            self.assertIn("CaiShen", joined)
+            self.assertIn("trailing whitespace", joined)
+            self.assertIn("U+200B", joined)
+
+    def test_detects_dangling_message_and_term_references(self) -> None:
+        entries, errs = cls.parse_ftl_text(
+            """
+-brand = CaiShen
+valid = Welcome to { -brand }
+bad-msg = See { nonexistent-msg }
+bad-term = Using { -missing-term }
+bad-attr = Label { valid.missing-attr }
+"""
+        )
+        self.assertEqual(errs, [])
+        issues = cls.check_dangling_references(entries)
+        joined = "\n".join(issues)
+        self.assertIn("bad-msg: references missing entry 'nonexistent-msg'", joined)
+        self.assertIn("bad-term: references missing entry '-missing-term'", joined)
+        self.assertIn("bad-attr: references missing attribute '.missing-attr' on 'valid'", joined)
+
+    def test_compares_non_plural_select_variants_while_allowing_locale_plurals(self) -> None:
+        en_entries, _ = cls.parse_ftl_text(
+            """
+items = { $count ->
+    [one] 1 item
+   *[other] { $count } items
+}
+mode = { $side ->
+    [client] Client
+   *[server] Server
+}
+"""
+        )
+        th_ok, _ = cls.parse_ftl_text(
+            """
+items = { $count ->
+   *[other] { $count } รายการ
+}
+mode = { $side ->
+    [client] ไคลเอนต์
+   *[server] เซิร์ฟเวอร์
+}
+"""
+        )
+        _, _, mm_ok = cls.compare_catalogs(en_entries, th_ok)
+        self.assertEqual(mm_ok, [])
+
+        th_bad, _ = cls.parse_ftl_text(
+            """
+items = { $count ->
+   *[other] { $count } รายการ
+}
+mode = { $side ->
+    [wrong] ไคลเอนต์
+   *[server] เซิร์ฟเวอร์
+}
+"""
+        )
+        _, _, mm_bad = cls.compare_catalogs(en_entries, th_bad)
+        self.assertEqual(len(mm_bad), 1)
+        self.assertIn("mode [select variants]", mm_bad[0])
+
+    def test_ipc_error_code_parity_parser_and_comparison(self) -> None:
+        en_entries, _ = cls.parse_ftl_text(
+            """
+error-locked = Locked
+error-book-busy = Busy
+error-unknown = Unknown { $code }
+"""
+        )
+        codes, errs = cls.parse_ipc_known_error_codes_text(
+            'export const KNOWN_IPC_ERROR_CODES = new Set<KnownIpcErrorCode>(["locked", "extra_code"]);'
+        )
+        self.assertEqual(errs, [])
+        missing, extra = cls.compare_ipc_error_codes(en_entries, codes)
+        self.assertEqual(missing, ["book_busy"])
+        self.assertEqual(extra, ["extra_code"])
 
     def test_find_unused_keys_respects_dynamic_prefixes_and_ignores_tests(self) -> None:
         en_entries, _ = cls.parse_ftl_text(
@@ -123,10 +204,11 @@ settings-language-en = English
             unused = cls.find_unused_keys(en_entries, src)
             self.assertEqual(unused, ["unused-key"])
 
-    def test_repo_locales_and_keys_ts_pass_in_sync(self) -> None:
+    def test_repo_locales_keys_ts_and_ipc_codes_pass_in_sync(self) -> None:
         rc = cls.check_locales_dir(
             cls.LOCALES_ROOT,
             keys_ts_path=cls.DEFAULT_KEYS_TS_PATH,
+            ipc_client_path=cls.DEFAULT_IPC_CLIENT_PATH,
         )
         self.assertEqual(rc, 0)
 

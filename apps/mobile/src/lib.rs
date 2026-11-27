@@ -245,19 +245,30 @@ impl MobileService {
         Ok((client.clone(), guard.session_gen))
     }
 
-    /// Connects to a hosted `caishen host` endpoint using bearer token + pinned certificate.
-    /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
-    pub fn connect_hosted(&self, mut req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
-        let started_gen = self
-            .inner
-            .state
-            .lock()
-            .expect("mobile state lock poisoned")
-            .session_gen;
-        let token = SecretString::new(std::mem::take(&mut req.token));
-        let cert = Certificate::from_pem(&req.trusted_cert_pem);
-        let res = Client::connect(&req.url, token.clone(), &cert);
+    fn mark_disconnected_if_gen(&self, started_gen: u64) -> bool {
+        let mut cleared = false;
+        {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen == started_gen {
+                guard.session_gen = guard.session_gen.wrapping_add(1);
+                guard.remote = None;
+                guard.disconnected = true;
+                cleared = true;
+            }
+        }
+        if cleared {
+            self.clear_dispatched_agenda_keys();
+        }
+        cleared
+    }
 
+    fn commit_connect_result(
+        &self,
+        started_gen: u64,
+        fallback_url: String,
+        res: Result<Client, RemoteError>,
+        on_connected: impl FnOnce(&Client) -> Result<(), RemoteIpcError>,
+    ) -> Result<BookStatusDto, RemoteIpcError> {
         let mut should_clear_agenda = false;
         let out = {
             let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
@@ -266,14 +277,7 @@ impl MobileService {
             }
             match res {
                 Ok(client) => {
-                    if req.save_to_keychain.unwrap_or(true) {
-                        let entry = KeychainEntry {
-                            url: client.url().to_string(),
-                            token,
-                            trusted_cert_pem: std::mem::take(&mut req.trusted_cert_pem),
-                        };
-                        self.inner.keychain.store(&entry).map_err(map_keychain_error)?;
-                    }
+                    on_connected(&client)?;
                     guard.session_gen = guard.session_gen.wrapping_add(1);
                     guard.host_url = Some(client.url().to_string());
                     guard.remote = Some(client);
@@ -284,7 +288,7 @@ impl MobileService {
                 Err(RemoteError::Disconnected) => {
                     guard.session_gen = guard.session_gen.wrapping_add(1);
                     guard.remote = None;
-                    guard.host_url = Some(req.url.trim().to_string());
+                    guard.host_url = Some(fallback_url);
                     guard.disconnected = true;
                     should_clear_agenda = true;
                     Err(RemoteIpcError::new("disconnected"))
@@ -300,6 +304,35 @@ impl MobileService {
             self.clear_dispatched_agenda_keys();
         }
         out
+    }
+
+    /// Connects to a hosted `caishen host` endpoint using bearer token + pinned certificate.
+    /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
+    pub fn connect_hosted(&self, mut req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
+        let started_gen = self
+            .inner
+            .state
+            .lock()
+            .expect("mobile state lock poisoned")
+            .session_gen;
+        let token = SecretString::new(std::mem::take(&mut req.token));
+        let cert = Certificate::from_pem(&req.trusted_cert_pem);
+        let res = Client::connect(&req.url, token.clone(), &cert);
+        let save_to_keychain = req.save_to_keychain.unwrap_or(true);
+        let fallback_url = req.url.trim().to_string();
+        let trusted_cert_pem = std::mem::take(&mut req.trusted_cert_pem);
+
+        self.commit_connect_result(started_gen, fallback_url, res, |client| {
+            if save_to_keychain {
+                let entry = KeychainEntry {
+                    url: client.url().to_string(),
+                    token,
+                    trusted_cert_pem,
+                };
+                self.inner.keychain.store(&entry).map_err(map_keychain_error)?;
+            }
+            Ok(())
+        })
     }
 
     /// Unlocks a saved mobile connection from the OS user-presence-gated keychain.
@@ -322,41 +355,7 @@ impl MobileService {
 
         let cert = Certificate::from_pem(&entry.trusted_cert_pem);
         let res = Client::connect(&entry.url, entry.token, &cert);
-
-        let mut should_clear_agenda = false;
-        let out = {
-            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-            if guard.session_gen != started_gen {
-                return Err(RemoteIpcError::new("locked"));
-            }
-            match res {
-                Ok(client) => {
-                    guard.session_gen = guard.session_gen.wrapping_add(1);
-                    guard.host_url = Some(client.url().to_string());
-                    guard.remote = Some(client);
-                    guard.disconnected = false;
-                    should_clear_agenda = true;
-                    Ok(self.build_status(&guard))
-                }
-                Err(RemoteError::Disconnected) => {
-                    guard.session_gen = guard.session_gen.wrapping_add(1);
-                    guard.remote = None;
-                    guard.host_url = Some(entry.url);
-                    guard.disconnected = true;
-                    should_clear_agenda = true;
-                    Err(RemoteIpcError::new("disconnected"))
-                }
-                Err(err) => {
-                    guard.remote = None;
-                    guard.disconnected = false;
-                    Err(map_remote_error(err))
-                }
-            }
-        };
-        if should_clear_agenda {
-            self.clear_dispatched_agenda_keys();
-        }
-        out
+        self.commit_connect_result(started_gen, entry.url, res, |_| Ok(()))
     }
 
     /// Wipes any saved keychain token and drops the active client session.
@@ -402,7 +401,7 @@ impl MobileService {
     /// in-flight copy write plaintext after lock.
     pub fn copy_secret_to_clipboard(&self, req: Value) -> Result<Value, RemoteIpcError> {
         let (client, started_gen) = self.snapshot_client()?;
-        let val = match gateway::dispatch(
+        let mut val = match gateway::dispatch(
             &client,
             &Session::new(),
             "reveal_secret",
@@ -411,41 +410,31 @@ impl MobileService {
             Ok(v) => v,
             Err(err) => {
                 if err.code == "disconnected" {
-                    let mut cleared = false;
-                    {
-                        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-                        if guard.session_gen == started_gen {
-                            guard.session_gen = guard.session_gen.wrapping_add(1);
-                            guard.remote = None;
-                            guard.disconnected = true;
-                            cleared = true;
-                        }
-                    }
-                    if cleared {
-                        self.clear_dispatched_agenda_keys();
-                    }
+                    self.mark_disconnected_if_gen(started_gen);
                 }
                 return Err(err);
             }
         };
-        let Some(secret_str) = val.get("value").and_then(Value::as_str) else {
-            let still_same = self
-                .inner
-                .state
-                .lock()
-                .expect("mobile state lock poisoned")
-                .session_gen
-                == started_gen;
-            if !still_same {
-                return Err(RemoteIpcError::new("locked"));
+        let secret = match val.get_mut("value") {
+            Some(Value::String(raw)) => Zeroizing::new(std::mem::take(raw)),
+            _ => {
+                let still_same = self
+                    .inner
+                    .state
+                    .lock()
+                    .expect("mobile state lock poisoned")
+                    .session_gen
+                    == started_gen;
+                if !still_same {
+                    return Err(RemoteIpcError::new("locked"));
+                }
+                return Ok(json!({
+                    "copied": false,
+                    "auto_clear_supported": false,
+                    "clear_after_seconds": 30,
+                }));
             }
-            return Ok(json!({
-                "copied": false,
-                "auto_clear_supported": false,
-                "clear_after_seconds": 30,
-            }));
         };
-        let secret = Zeroizing::new(secret_str.to_string());
         {
             let guard = self.inner.state.lock().expect("mobile state lock poisoned");
             if guard.session_gen != started_gen {
@@ -472,19 +461,7 @@ impl MobileService {
             Ok(v) => v,
             Err(err) => {
                 if err.code == "disconnected" {
-                    let mut cleared = false;
-                    {
-                        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-                        if guard.session_gen == started_gen {
-                            guard.session_gen = guard.session_gen.wrapping_add(1);
-                            guard.remote = None;
-                            guard.disconnected = true;
-                            cleared = true;
-                        }
-                    }
-                    if cleared {
-                        self.clear_dispatched_agenda_keys();
-                    }
+                    self.mark_disconnected_if_gen(started_gen);
                 }
                 return Err(err);
             }
@@ -581,39 +558,38 @@ impl MobileService {
     /// holding the `MobileService.state` mutex across blocking HTTP I/O (`H2`).
     pub fn dispatch_hosted(&self, command: &str, args: Value) -> Result<Value, RemoteIpcError> {
         if command == "get_about_info" {
-            return Ok(serde_json::to_value(about_info()).unwrap());
+            return gateway::to_ipc_value(about_info());
         }
         let (client, started_gen) = self.snapshot_client()?;
         let res = gateway::dispatch(&client, &Session::new(), command, args);
 
-        let mut should_clear_agenda = false;
-        let out = {
-            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-            if guard.session_gen != started_gen {
-                return Err(RemoteIpcError::new("locked"));
-            }
-            match res {
-                Ok(val) => {
-                    if command == "update_agenda_settings" {
-                        should_clear_agenda = true;
+        match res {
+            Ok(val) => {
+                {
+                    let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+                    if guard.session_gen != started_gen {
+                        return Err(RemoteIpcError::new("locked"));
                     }
-                    Ok(val)
                 }
-                Err(err) => {
-                    if err.code == "disconnected" {
-                        guard.session_gen = guard.session_gen.wrapping_add(1);
-                        guard.remote = None;
-                        guard.disconnected = true;
-                        should_clear_agenda = true;
-                    }
-                    Err(err)
+                if command == "update_agenda_settings" {
+                    self.clear_dispatched_agenda_keys();
                 }
+                Ok(val)
             }
-        };
-        if should_clear_agenda {
-            self.clear_dispatched_agenda_keys();
+            Err(err) => {
+                if err.code == "disconnected" {
+                    if !self.mark_disconnected_if_gen(started_gen) {
+                        return Err(RemoteIpcError::new("locked"));
+                    }
+                } else {
+                    let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+                    if guard.session_gen != started_gen {
+                        return Err(RemoteIpcError::new("locked"));
+                    }
+                }
+                Err(err)
+            }
         }
-        out
     }
 
     pub fn has_active_client(&self) -> bool {
@@ -976,94 +952,34 @@ hosted_cmd_no_args!(get_about_info);
 hosted_cmd_no_args!(list_exportable_registers);
 hosted_cmd_req!(export_register_csv);
 
-#[tauri::command(rename_all = "snake_case")]
-async fn parse_money_input(
-    state: State<'_, MobileService>,
-    input: String,
-    currency_code: String,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted(
-            "parse_money_input",
-            json!({ "input": input, "currency_code": currency_code }),
-        )
-    })
-    .await
+macro_rules! hosted_cmd_args {
+    ($fn_name:ident ( $( $arg:ident : $arg_ty:ty ),+ $(,)? )) => {
+        #[tauri::command(rename_all = "snake_case")]
+        async fn $fn_name(
+            state: State<'_, MobileService>,
+            $( $arg: $arg_ty ),+
+        ) -> Result<Value, RemoteIpcError> {
+            run_blocking(state, move |svc| {
+                svc.dispatch_hosted(
+                    stringify!($fn_name),
+                    json!({ $( stringify!($arg): $arg ),+ }),
+                )
+            })
+            .await
+        }
+    };
 }
 
-#[tauri::command(rename_all = "snake_case")]
-async fn search_book(
-    state: State<'_, MobileService>,
-    query: String,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted("search_book", json!({ "query": query }))
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn list_account_subtypes(
-    state: State<'_, MobileService>,
-    account_kind: Option<String>,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted(
-            "list_account_subtypes",
-            json!({ "account_kind": account_kind }),
-        )
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn revise_snapshot(
-    state: State<'_, MobileService>,
-    as_of: String,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted("revise_snapshot", json!({ "as_of": as_of }))
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn set_include_entities(
-    state: State<'_, MobileService>,
-    include: bool,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted("set_include_entities", json!({ "include": include }))
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn get_budget_view(
-    state: State<'_, MobileService>,
-    year: i32,
-    month: u8,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted("get_budget_view", json!({ "year": year, "month": month }))
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn get_agenda(
-    state: State<'_, MobileService>,
-    as_of: Option<String>,
-    person_id: Option<i64>,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted(
-            "get_agenda",
-            json!({ "as_of": as_of, "person_id": person_id }),
-        )
-    })
-    .await
-}
+hosted_cmd_args!(parse_money_input(input: String, currency_code: String));
+hosted_cmd_args!(search_book(query: String));
+hosted_cmd_args!(list_account_subtypes(account_kind: Option<String>));
+hosted_cmd_args!(revise_snapshot(as_of: String));
+hosted_cmd_args!(set_include_entities(include: bool));
+hosted_cmd_args!(get_budget_view(year: i32, month: u8));
+hosted_cmd_args!(get_agenda(as_of: Option<String>, person_id: Option<i64>));
+hosted_cmd_args!(list_custom_column_defs(register: Option<String>));
+hosted_cmd_args!(list_custom_column_values(register: String, record_id: Option<i64>));
+hosted_cmd_args!(list_attachments_meta(record_table: Option<String>, record_id: Option<i64>));
 
 #[tauri::command(rename_all = "snake_case")]
 async fn sync_agenda_notifications(
@@ -1073,47 +989,6 @@ async fn sync_agenda_notifications(
 ) -> Result<Value, RemoteIpcError> {
     run_blocking(state, move |svc| {
         svc.sync_agenda_notifications(as_of, labels)
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn list_custom_column_defs(
-    state: State<'_, MobileService>,
-    register: Option<String>,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted("list_custom_column_defs", json!({ "register": register }))
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn list_custom_column_values(
-    state: State<'_, MobileService>,
-    register: String,
-    record_id: Option<i64>,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted(
-            "list_custom_column_values",
-            json!({ "register": register, "record_id": record_id }),
-        )
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn list_attachments_meta(
-    state: State<'_, MobileService>,
-    record_table: Option<String>,
-    record_id: Option<i64>,
-) -> Result<Value, RemoteIpcError> {
-    run_blocking(state, move |svc| {
-        svc.dispatch_hosted(
-            "list_attachments_meta",
-            json!({ "record_table": record_table, "record_id": record_id }),
-        )
     })
     .await
 }
@@ -1528,5 +1403,22 @@ mod tests {
         assert_eq!(res.unwrap_err().code, "locked");
         assert!(!svc.has_active_client());
         let _ = accept_thread.join();
+    }
+
+    #[test]
+    fn mobile_mark_disconnected_if_gen_fences_stale_session_generations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keychain = Arc::new(MemoryKeychainBackend::default());
+        let svc = MobileService::new(tmp.path().join("settings.json"), keychain);
+
+        let initial_gen = svc.inner.state.lock().unwrap().session_gen;
+        // Stale generation must not flip disconnected.
+        svc.mark_disconnected_if_gen(initial_gen.wrapping_add(99));
+        assert!(!svc.book_status().unwrap().disconnected);
+
+        // Matching generation transitions to disconnected and advances generation.
+        svc.mark_disconnected_if_gen(initial_gen);
+        assert!(svc.book_status().unwrap().disconnected);
+        assert_ne!(svc.inner.state.lock().unwrap().session_gen, initial_gen);
     }
 }

@@ -1,9 +1,18 @@
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use caishen_remote::SecretString;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
+
+/// Maximum wrapped keychain ciphertext file size (64 KiB; ample for URL + bearer token + PEM cert).
+pub(crate) const MAX_KEYCHAIN_BLOB_BYTES: usize = 64 * 1024;
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Connection credential bundle stored in the mobile OS keychain (Android Keystore / iOS Keychain).
 ///
@@ -45,6 +54,155 @@ struct StoredPayload {
     url: String,
     token: String,
     trusted_cert_pem: String,
+}
+
+#[allow(dead_code)]
+pub(crate) fn encode_wrapped_blob(iv: &[u8], ct: &[u8]) -> Result<Vec<u8>, KeychainError> {
+    if iv.is_empty() || ct.is_empty() {
+        return Err(KeychainError::Io(
+            "wrapped keychain blob requires non-empty IV and ciphertext".to_string(),
+        ));
+    }
+    let iv_len =
+        u8::try_from(iv.len()).map_err(|_| KeychainError::Io("unexpected GCM IV length".to_string()))?;
+    let total = 1usize
+        .saturating_add(iv.len())
+        .saturating_add(ct.len());
+    if total > MAX_KEYCHAIN_BLOB_BYTES {
+        return Err(KeychainError::Io(format!(
+            "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
+        )));
+    }
+    let mut out = Vec::with_capacity(total);
+    out.push(iv_len);
+    out.extend_from_slice(iv);
+    out.extend_from_slice(ct);
+    Ok(out)
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_wrapped_blob(blob: &[u8]) -> Result<(&[u8], &[u8]), KeychainError> {
+    if blob.len() > MAX_KEYCHAIN_BLOB_BYTES {
+        return Err(KeychainError::Io(format!(
+            "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
+        )));
+    }
+    if blob.len() < 2 {
+        return Err(KeychainError::Io("corrupt wrapped keychain blob".to_string()));
+    }
+    let iv_len = blob[0] as usize;
+    if iv_len == 0 || blob.len() <= 1 + iv_len {
+        return Err(KeychainError::Io(
+            "truncated wrapped keychain blob".to_string(),
+        ));
+    }
+    Ok((&blob[1..1 + iv_len], &blob[1 + iv_len..]))
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_stored_payload(plaintext: &[u8]) -> Result<KeychainEntry, KeychainError> {
+    let mut parsed: StoredPayload =
+        serde_json::from_slice(plaintext).map_err(|e| KeychainError::Io(e.to_string()))?;
+    Ok(KeychainEntry {
+        url: std::mem::take(&mut parsed.url),
+        token: SecretString::new(std::mem::take(&mut parsed.token)),
+        trusted_cert_pem: std::mem::take(&mut parsed.trusted_cert_pem),
+    })
+}
+
+#[allow(dead_code)]
+pub(crate) fn read_bounded_blob(path: &Path) -> Result<Vec<u8>, KeychainError> {
+    let file = File::open(path).map_err(|e| KeychainError::Io(e.to_string()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| KeychainError::Io(e.to_string()))?;
+    if meta.is_dir() {
+        return Err(KeychainError::Io(
+            "keychain blob path is a directory".to_string(),
+        ));
+    }
+    let mut blob = Vec::new();
+    file.take((MAX_KEYCHAIN_BLOB_BYTES + 1) as u64)
+        .read_to_end(&mut blob)
+        .map_err(|e| KeychainError::Io(e.to_string()))?;
+    if blob.len() > MAX_KEYCHAIN_BLOB_BYTES {
+        return Err(KeychainError::Io(format!(
+            "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
+        )));
+    }
+    Ok(blob)
+}
+
+#[allow(dead_code)]
+pub(crate) fn write_blob_atomic_0600(path: &Path, blob: &[u8]) -> Result<(), KeychainError> {
+    if blob.len() > MAX_KEYCHAIN_BLOB_BYTES {
+        return Err(KeychainError::Io(format!(
+            "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
+        )));
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| KeychainError::Io(e.to_string()))?;
+        }
+    }
+    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        ".{}.tmp.{}.{seq}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("keychain_wrapped.bin"),
+        std::process::id(),
+    );
+    let tmp_path: PathBuf = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    };
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = opts.open(&tmp_path)?;
+        f.write_all(blob)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(KeychainError::Io(e.to_string()));
+    }
+    fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        KeychainError::Io(e.to_string())
+    })
+}
+
+#[allow(dead_code)]
+pub(crate) fn wipe_and_remove_file(path: &Path) -> Result<(), KeychainError> {
+    if !path.exists() {
+        return Ok(());
+    }
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            if let Ok(mut file) = OpenOptions::new().write(true).open(path) {
+                let zeros = [0u8; 4096];
+                let mut remaining = meta
+                    .len()
+                    .min((MAX_KEYCHAIN_BLOB_BYTES as u64).saturating_mul(2));
+                while remaining > 0 {
+                    let chunk = (remaining as usize).min(zeros.len());
+                    if file.write_all(&zeros[..chunk]).is_err() {
+                        break;
+                    }
+                    remaining -= chunk as u64;
+                }
+                let _ = file.sync_all();
+            }
+        }
+    }
+    fs::remove_file(path).map_err(|e| KeychainError::Io(e.to_string()))
 }
 
 /// Returns the production OS-unlock-gated keychain backend for the current target platform.
@@ -100,18 +258,18 @@ impl KeychainBackend for UnavailableKeychainBackend {
 
 #[cfg(target_os = "android")]
 mod android {
-    use std::fs::{self, File};
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::sync::Mutex;
 
-    use caishen_remote::SecretString;
     use jni::objects::{JByteArray, JObject, JValue};
     use jni::{JNIEnv, JavaVM};
     use zeroize::Zeroizing;
 
-    use super::{KeychainBackend, KeychainEntry, KeychainError, StoredPayload};
+    use super::{
+        decode_stored_payload, decode_wrapped_blob, encode_wrapped_blob, read_bounded_blob,
+        wipe_and_remove_file, write_blob_atomic_0600, KeychainBackend, KeychainEntry,
+        KeychainError, StoredPayload,
+    };
 
     const KEYSTORE_PROVIDER: &str = "AndroidKeyStore";
     const KEY_ALIAS: &str = "org.visorcraft.caishen.mobile.connection_token";
@@ -486,13 +644,18 @@ mod android {
                 let pt_arr = env
                     .byte_array_from_slice(plaintext.as_slice())
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
-                let ct_obj = env
-                    .call_method(
-                        &cipher,
-                        "doFinal",
-                        "([B)[B",
-                        &[JValue::Object(&pt_arr)],
-                    )
+                let enc_res = env.call_method(
+                    &cipher,
+                    "doFinal",
+                    "([B)[B",
+                    &[JValue::Object(&pt_arr)],
+                );
+                // Scrub the plaintext JVM byte array immediately after encryption completes.
+                if !plaintext.is_empty() {
+                    let zeros = vec![0i8; plaintext.len()];
+                    let _ = env.set_byte_array_region(&pt_arr, 0, &zeros);
+                }
+                let ct_obj = enc_res
                     .map_err(|_| Self::map_jni_exception(env, "Cipher.doFinal(ENCRYPT)"))?
                     .l()
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
@@ -500,37 +663,10 @@ mod android {
                     .convert_byte_array(JByteArray::from(ct_obj))
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
 
-                let iv_len = u8::try_from(iv.len())
-                    .map_err(|_| KeychainError::Io("unexpected GCM IV length".to_string()))?;
-                let mut out = Vec::with_capacity(1 + iv.len() + ct.len());
-                out.push(iv_len);
-                out.extend_from_slice(&iv);
-                out.extend_from_slice(&ct);
-                Ok(out)
+                encode_wrapped_blob(&iv, &ct)
             })?;
 
-            if let Some(parent) = self.path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    fs::create_dir_all(parent).map_err(|e| KeychainError::Io(e.to_string()))?;
-                }
-            }
-            let tmp_path = self.path.with_extension("bin.tmp");
-            {
-                let mut f =
-                    File::create(&tmp_path).map_err(|e| KeychainError::Io(e.to_string()))?;
-                f.write_all(&blob)
-                    .map_err(|e| KeychainError::Io(e.to_string()))?;
-                f.sync_all().map_err(|e| KeychainError::Io(e.to_string()))?;
-            }
-            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                KeychainError::Io(format!("chmod 0600 keychain ciphertext failed: {e}"))
-            })?;
-            fs::rename(&tmp_path, &self.path).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                KeychainError::Io(e.to_string())
-            })?;
-            Ok(())
+            write_blob_atomic_0600(&self.path, &blob)
         }
 
         fn load(&self) -> Result<Option<KeychainEntry>, KeychainError> {
@@ -538,16 +674,8 @@ mod android {
             if !self.path.exists() {
                 return Ok(None);
             }
-            let blob = fs::read(&self.path).map_err(|e| KeychainError::Io(e.to_string()))?;
-            if blob.len() < 2 {
-                return Err(KeychainError::Io("corrupt wrapped keychain blob".to_string()));
-            }
-            let iv_len = blob[0] as usize;
-            if blob.len() <= 1 + iv_len {
-                return Err(KeychainError::Io("truncated wrapped keychain blob".to_string()));
-            }
-            let iv = &blob[1..1 + iv_len];
-            let ct = &blob[1 + iv_len..];
+            let blob = read_bounded_blob(&self.path)?;
+            let (iv, ct) = decode_wrapped_blob(&blob)?;
 
             let plaintext = self.with_jni(|env, activity| {
                 Self::ensure_device_secure(env, activity)?;
@@ -608,23 +736,22 @@ mod android {
                     .map_err(|_| Self::map_jni_exception(env, "Cipher.doFinal(DECRYPT)"))?
                     .l()
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
-                let pt = Zeroizing::new(
-                    env.convert_byte_array(JByteArray::from(pt_obj))
-                        .map_err(|e| KeychainError::Io(e.to_string()))?,
-                );
+                let pt_arr = JByteArray::from(pt_obj);
+                let pt_res = env.convert_byte_array(&pt_arr);
+                if let Ok(len) = env.get_array_length(&pt_arr) {
+                    if len > 0 {
+                        let zeros = vec![0i8; len as usize];
+                        let _ = env.set_byte_array_region(&pt_arr, 0, &zeros);
+                    }
+                }
+                let pt = Zeroizing::new(pt_res.map_err(|e| KeychainError::Io(e.to_string()))?);
                 Ok(Some(pt))
             })?;
 
             let Some(pt) = plaintext else {
                 return Ok(None);
             };
-            let parsed: StoredPayload =
-                serde_json::from_slice(&pt).map_err(|e| KeychainError::Io(e.to_string()))?;
-            Ok(Some(KeychainEntry {
-                url: parsed.url.clone(),
-                token: SecretString::new(parsed.token.clone()),
-                trusted_cert_pem: parsed.trusted_cert_pem.clone(),
-            }))
+            Ok(Some(decode_stored_payload(&pt)?))
         }
 
         fn has_entry(&self) -> bool {
@@ -648,14 +775,7 @@ mod android {
                 let _ = env.exception_clear();
                 Ok(())
             });
-            if self.path.exists() {
-                if let Ok(meta) = fs::metadata(&self.path) {
-                    let zeros = vec![0u8; meta.len() as usize];
-                    let _ = fs::write(&self.path, &zeros);
-                }
-                fs::remove_file(&self.path).map_err(|e| KeychainError::Io(e.to_string()))?;
-            }
-            Ok(())
+            wipe_and_remove_file(&self.path)
         }
     }
 }
@@ -669,7 +789,7 @@ mod ios {
     use caishen_remote::SecretString;
     use zeroize::Zeroizing;
 
-    use super::{KeychainBackend, KeychainEntry, KeychainError, StoredPayload};
+    use super::{decode_stored_payload, KeychainBackend, KeychainEntry, KeychainError, StoredPayload};
 
     type CFAllocatorRef = *const c_void;
     type CFTypeRef = *const c_void;
@@ -913,13 +1033,7 @@ mod ios {
                     }
                     let slice = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
                     let raw = Zeroizing::new(slice.to_vec());
-                    let parsed: StoredPayload = serde_json::from_slice(&raw)
-                        .map_err(|e| KeychainError::Io(e.to_string()))?;
-                    Ok(Some(KeychainEntry {
-                        url: parsed.url.clone(),
-                        token: SecretString::new(parsed.token.clone()),
-                        trusted_cert_pem: parsed.trusted_cert_pem.clone(),
-                    }))
+                    Ok(Some(decode_stored_payload(&raw)?))
                 }
                 ERR_SEC_ITEM_NOT_FOUND => Ok(None),
                 ERR_SEC_USER_CANCELED | ERR_SEC_AUTH_FAILED | ERR_SEC_INTERACTION_NOT_ALLOWED => {
@@ -1033,5 +1147,56 @@ impl KeychainBackend for MemoryKeychainBackend {
     fn clear(&self) -> Result<(), KeychainError> {
         *self.entry.lock().expect("keychain lock poisoned") = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_blob_codec_and_bounded_atomic_io() {
+        let iv = [0x11u8; 12];
+        let ct = [0xABu8; 48];
+        let encoded = encode_wrapped_blob(&iv, &ct).unwrap();
+        let (dec_iv, dec_ct) = decode_wrapped_blob(&encoded).unwrap();
+        assert_eq!(dec_iv, &iv);
+        assert_eq!(dec_ct, &ct);
+
+        assert!(encode_wrapped_blob(&[], &ct).is_err());
+        assert!(encode_wrapped_blob(&iv, &[]).is_err());
+        assert!(decode_wrapped_blob(&[]).is_err());
+        assert!(decode_wrapped_blob(&[0, 1, 2]).is_err());
+        assert!(decode_wrapped_blob(&[12, 1, 2, 3]).is_err());
+        assert!(decode_wrapped_blob(&vec![12; MAX_KEYCHAIN_BLOB_BYTES + 1]).is_err());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let blob_path = tmp.path().join("keychain_wrapped.bin");
+        write_blob_atomic_0600(&blob_path, &encoded).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&blob_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert_eq!(read_bounded_blob(&blob_path).unwrap(), encoded);
+
+        wipe_and_remove_file(&blob_path).unwrap();
+        assert!(!blob_path.exists());
+
+        let huge_path = tmp.path().join("huge.bin");
+        fs::write(&huge_path, vec![0x22u8; MAX_KEYCHAIN_BLOB_BYTES + 1]).unwrap();
+        assert!(read_bounded_blob(&huge_path).is_err());
+
+        let payload_json = serde_json::to_vec(&StoredPayload {
+            url: "https://127.0.0.1:8443".to_string(),
+            token: "bearer-secret-value".to_string(),
+            trusted_cert_pem: "PEM".to_string(),
+        })
+        .unwrap();
+        let entry = decode_stored_payload(&payload_json).unwrap();
+        assert_eq!(entry.url, "https://127.0.0.1:8443");
+        assert_eq!(entry.token.expose_secret(), "bearer-secret-value");
+        assert_eq!(entry.trusted_cert_pem, "PEM");
     }
 }

@@ -10,54 +10,18 @@ import type {
   RetirementEducationRowDto,
   RetirementEducationViewDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import {
+  bpsToEditablePercent,
+  formatBpsPercent,
+  parsePercentToBps,
+} from "./formHelpers";
 import { useSecretActions } from "./useSecretActions";
-
-function formatBpsPercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) {
-    return "";
-  }
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) {
-    return `${whole}%`;
-  }
-  const frac = String(rem).padStart(2, "0").replace(/0+$/, "");
-  return `${whole}.${frac}%`;
-}
-
-function bpsToEditablePercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) {
-    return "";
-  }
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) {
-    return String(whole);
-  }
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
-}
-
-function parsePercentToBps(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(trimmed);
-  if (!match) {
-    return NaN;
-  }
-  const whole = Number(match[1]);
-  const frac = Number((match[2] ?? "").padEnd(2, "0"));
-  const bps = whole * 100 + frac;
-  if (bps < 0 || bps > 10000) {
-    return NaN;
-  }
-  return bps;
-}
 
 interface DetailDraft {
   custodian_person_id: string;
@@ -378,16 +342,16 @@ export function RetirementEducationScreen({
   const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{t("ret-title")}</h2>
-          <div className="field-hint">{t("ret-subtitle")}</div>
-        </div>
-        <span className="tag-badge" data-testid="ret-row-count">
-          {t("register-row-count", { count: view.rows.length })}
-        </span>
-      </div>
+    <section className="screen-shell screen-shell--fixed">
+      <ScreenHeader
+        title={t("ret-title")}
+        subtitle={t("ret-subtitle")}
+        actions={
+          <span className="tag-badge" data-testid="ret-row-count">
+            {t("register-row-count", { count: view.rows.length })}
+          </span>
+        }
+      />
 
       <div className="field-hint">
         {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
@@ -403,7 +367,7 @@ export function RetirementEducationScreen({
           data-testid="retirement-list"
         >
           {view.rows.length === 0 ? (
-            <div className="banner">{t("ret-empty")}</div>
+            <EmptyState message={t("ret-empty")} />
           ) : (
             view.rows.map((row) => {
               const acct = row.account;
@@ -1005,6 +969,6 @@ export function RetirementEducationScreen({
         reportingScale={reportingScale}
         isFiltered={true}
       />
-    </div>
+    </section>
   );
 }

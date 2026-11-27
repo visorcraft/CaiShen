@@ -1,28 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
 import type { BookStatusDto, DeviceSettingsDto, PassphraseValidationDto } from "@/ipc/types";
+import { FolderPathInput } from "./FolderPathInput";
 import { QuickAppearanceBar } from "./SettingsModal";
-
-function FolderPickerIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7l1.4 1.6a2 2 0 0 0 1.5.7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-    </svg>
-  );
-}
+import { StatusBanner } from "./StatusBanner";
+import { TabBar, type TabOption } from "./TabBar";
 
 const COMMON_TIME_ZONES = [
   "America/New_York",
@@ -88,6 +73,8 @@ export interface UnlockScreenProps {
   onUnlocked: (status: BookStatusDto) => void;
 }
 
+type AuthTabId = "unlock" | "create" | "hosted";
+
 export function UnlockScreen({
   client,
   initialPath,
@@ -102,15 +89,14 @@ export function UnlockScreen({
   onUnlocked,
 }: UnlockScreenProps) {
   const { t, formatError } = useI18n();
-  const [tab, setTab] = useState<"unlock" | "create" | "hosted">(
-    isMobile ? "hosted" : "unlock",
-  );
+  const [tab, setTab] = useState<AuthTabId>(isMobile ? "hosted" : "unlock");
   const [showMobileManualConnect, setShowMobileManualConnect] = useState(
     !keychainHasToken,
   );
   const [path, setPath] = useState(initialPath ?? "");
   const [passphrase, setPassphrase] = useState("");
   const [confirmed, setConfirmed] = useState("");
+  const [showSecretInput, setShowSecretInput] = useState(false);
   const [acknowledgedLoss, setAcknowledgedLoss] = useState(false);
   const [timeZone, setTimeZone] = useState<string>(() => detectLocalTimeZone());
   const [validation, setValidation] = useState<PassphraseValidationDto>(() =>
@@ -171,6 +157,15 @@ export function UnlockScreen({
     ? COMMON_TIME_ZONES
     : [timeZone, ...COMMON_TIME_ZONES];
 
+  const authTabs = useMemo<readonly TabOption<AuthTabId>[]>(
+    () => [
+      { id: "unlock", label: t("auth-tab-unlock") },
+      { id: "create", label: t("auth-tab-create") },
+      { id: "hosted", label: t("auth-tab-hosted"), testId: "auth-tab-hosted" },
+    ],
+    [t],
+  );
+
   const canCreate =
     !submitting &&
     path.trim().length > 0 &&
@@ -192,6 +187,13 @@ export function UnlockScreen({
     setPassphrase("");
     setConfirmed("");
     setHostToken("");
+    setShowSecretInput(false);
+  };
+
+  const handleTabSelect = (nextTab: AuthTabId) => {
+    setTab(nextTab);
+    setErrorCode(null);
+    clearPassphrases();
   };
 
   const handleBrowseDirectory = async (mode: "open" | "create") => {
@@ -289,6 +291,7 @@ export function UnlockScreen({
     const token = hostToken.trim();
     const certPem = trustedCertPem.trim();
     setHostToken("");
+    setShowSecretInput(false);
 
     try {
       const status = await client.connectHosted({
@@ -342,6 +345,8 @@ export function UnlockScreen({
     }
   };
 
+  const errorBanner = errorCode ? { kind: "error" as const, text: formatError(errorCode) } : null;
+
   return (
     <div className="auth-page" data-testid={isMobile ? "mobile-unlock-screen" : "unlock-screen"}>
       <header className="auth-topbar">
@@ -369,57 +374,18 @@ export function UnlockScreen({
       <main className="auth-center">
         <section className="auth-card">
           {!isMobile ? (
-            <div className="auth-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "unlock"}
-                className="auth-tab"
-                onClick={() => {
-                  setTab("unlock");
-                  setErrorCode(null);
-                  clearPassphrases();
-                }}
-              >
-                {t("auth-tab-unlock")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "create"}
-                className="auth-tab"
-                onClick={() => {
-                  setTab("create");
-                  setErrorCode(null);
-                  clearPassphrases();
-                }}
-              >
-                {t("auth-tab-create")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "hosted"}
-                className="auth-tab"
-                data-testid="auth-tab-hosted"
-                onClick={() => {
-                  setTab("hosted");
-                  setErrorCode(null);
-                  clearPassphrases();
-                }}
-              >
-                {t("auth-tab-hosted")}
-              </button>
-            </div>
+            <TabBar
+              tabs={authTabs}
+              activeTab={tab}
+              variant="auth"
+              ariaLabel={t("app-name")}
+              onSelect={handleTabSelect}
+            />
           ) : (
             <h2 style={{ margin: 0 }}>{t("auth-mobile-title")}</h2>
           )}
 
-          {errorCode && (
-            <div className="banner banner--error" role="alert" data-testid="auth-error-banner">
-              <span>{formatError(errorCode)}</span>
-            </div>
-          )}
+          <StatusBanner banner={errorBanner} testId="auth-error-banner" role="alert" />
 
           {isMobile && keychainHasToken && !showMobileManualConnect ? (
             <div className="form-grid" data-testid="mobile-keychain-unlock-card">
@@ -508,14 +474,26 @@ export function UnlockScreen({
                 <label className="field-label" htmlFor="hosted-token">
                   {t("auth-hosted-token")}
                 </label>
-                <input
-                  id="hosted-token"
-                  type="password"
-                  data-testid="hosted-token-input"
-                  value={hostToken}
-                  onChange={(e) => setHostToken(e.target.value)}
-                  autoComplete="off"
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="hosted-token"
+                    className="password-input"
+                    type={showSecretInput ? "text" : "password"}
+                    data-testid="hosted-token-input"
+                    value={hostToken}
+                    onChange={(e) => setHostToken(e.target.value)}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    aria-pressed={showSecretInput}
+                    data-testid="hosted-token-toggle-btn"
+                    onClick={() => setShowSecretInput((prev) => !prev)}
+                  >
+                    {showSecretInput ? t("secret-hide") : t("secret-reveal")}
+                  </button>
+                </div>
                 <div className="field-hint">{t("auth-hosted-token-hint")}</div>
               </div>
 
@@ -574,43 +552,44 @@ export function UnlockScreen({
                 <label className="field-label" htmlFor="unlock-path">
                   {t("auth-book-path")}
                 </label>
-                <div className="path-picker">
-                  <input
-                    ref={unlockPathInputRef}
-                    id="unlock-path"
-                    data-testid="unlock-path-input"
-                    className="path-picker-input"
-                    type="text"
-                    value={path}
-                    onChange={(e) => setPath(e.target.value)}
-                    placeholder={t("auth-book-path-placeholder")}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    className="path-picker-btn"
-                    data-testid="unlock-browse-btn"
-                    title={t("auth-browse-folder-aria")}
-                    disabled={submitting || browsing}
-                    onClick={() => void handleBrowseDirectory("open")}
-                  >
-                    <FolderPickerIcon />
-                    <span>{t("auth-browse-folder")}</span>
-                  </button>
-                </div>
+                <FolderPathInput
+                  id="unlock-path"
+                  inputRef={unlockPathInputRef}
+                  value={path}
+                  placeholder={t("auth-book-path-placeholder")}
+                  inputTestId="unlock-path-input"
+                  browseTestId="unlock-browse-btn"
+                  browseTitle={t("auth-browse-folder-aria")}
+                  browseLabel={t("auth-browse-folder")}
+                  disabled={submitting || browsing}
+                  onChange={setPath}
+                  onBrowse={() => void handleBrowseDirectory("open")}
+                />
               </div>
 
               <div className="field">
                 <label className="field-label" htmlFor="unlock-passphrase">
                   {t("auth-passphrase")}
                 </label>
-                <input
-                  id="unlock-passphrase"
-                  type="password"
-                  value={passphrase}
-                  onChange={(e) => setPassphrase(e.target.value)}
-                  autoComplete="current-password"
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="unlock-passphrase"
+                    className="password-input"
+                    type={showSecretInput ? "text" : "password"}
+                    value={passphrase}
+                    onChange={(e) => setPassphrase(e.target.value)}
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    aria-pressed={showSecretInput}
+                    data-testid="unlock-passphrase-toggle-btn"
+                    onClick={() => setShowSecretInput((prev) => !prev)}
+                  >
+                    {showSecretInput ? t("secret-hide") : t("secret-reveal")}
+                  </button>
+                </div>
               </div>
 
               <button type="submit" className="btn-primary" disabled={!canUnlock}>
@@ -627,30 +606,19 @@ export function UnlockScreen({
                 <label className="field-label" htmlFor="create-path">
                   {t("auth-book-path")}
                 </label>
-                <div className="path-picker">
-                  <input
-                    ref={createPathInputRef}
-                    id="create-path"
-                    data-testid="create-path-input"
-                    className="path-picker-input"
-                    type="text"
-                    value={path}
-                    onChange={(e) => setPath(e.target.value)}
-                    placeholder={t("auth-book-path-placeholder")}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    className="path-picker-btn"
-                    data-testid="create-browse-btn"
-                    title={t("auth-browse-folder-aria")}
-                    disabled={submitting || browsing}
-                    onClick={() => void handleBrowseDirectory("create")}
-                  >
-                    <FolderPickerIcon />
-                    <span>{t("auth-browse-folder")}</span>
-                  </button>
-                </div>
+                <FolderPathInput
+                  id="create-path"
+                  inputRef={createPathInputRef}
+                  value={path}
+                  placeholder={t("auth-book-path-placeholder")}
+                  inputTestId="create-path-input"
+                  browseTestId="create-browse-btn"
+                  browseTitle={t("auth-browse-folder-aria")}
+                  browseLabel={t("auth-browse-folder")}
+                  disabled={submitting || browsing}
+                  onChange={setPath}
+                  onBrowse={() => void handleBrowseDirectory("create")}
+                />
                 <div className="field-hint">{t("auth-book-create-path-hint")}</div>
               </div>
 
@@ -658,13 +626,25 @@ export function UnlockScreen({
                 <label className="field-label" htmlFor="create-passphrase">
                   {t("auth-passphrase")}
                 </label>
-                <input
-                  id="create-passphrase"
-                  type="password"
-                  value={passphrase}
-                  onChange={(e) => setPassphrase(e.target.value)}
-                  autoComplete="new-password"
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="create-passphrase"
+                    className="password-input"
+                    type={showSecretInput ? "text" : "password"}
+                    value={passphrase}
+                    onChange={(e) => setPassphrase(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    aria-pressed={showSecretInput}
+                    data-testid="create-passphrase-toggle-btn"
+                    onClick={() => setShowSecretInput((prev) => !prev)}
+                  >
+                    {showSecretInput ? t("secret-hide") : t("secret-reveal")}
+                  </button>
+                </div>
                 <div className="field-hint">{t("auth-passphrase-hint")}</div>
               </div>
 
@@ -674,7 +654,7 @@ export function UnlockScreen({
                 </label>
                 <input
                   id="create-passphrase-confirm"
-                  type="password"
+                  type={showSecretInput ? "text" : "password"}
                   value={confirmed}
                   onChange={(e) => setConfirmed(e.target.value)}
                   autoComplete="new-password"

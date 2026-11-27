@@ -4,15 +4,12 @@ import {
   defaultCurrencyScale,
   formatInteger,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   AutopayKind,
-  CadenceCode,
   CardRowDto,
   CardsViewDto,
   CashAccountRowDto,
@@ -21,19 +18,21 @@ import type {
   SignupBonusStatus,
 } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeKind, StalenessBadge } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { TabBar } from "./TabBar";
+import {
+  STANDARD_CADENCES,
+  bpsToEditablePercent,
+  formatBpsPercent,
+  parseOptionalMoneyMinor,
+  parsePercentToBps as parseSharedPercentToBps,
+} from "./formHelpers";
 import { useSecretActions } from "./useSecretActions";
 
-const CADENCES: readonly { readonly code: CadenceCode; readonly labelKey: StaticMessageId }[] = [
-  { code: "weekly", labelKey: "cadence-weekly" },
-  { code: "biweekly", labelKey: "cadence-biweekly" },
-  { code: "semimonthly", labelKey: "cadence-semimonthly" },
-  { code: "monthly", labelKey: "cadence-monthly" },
-  { code: "quarterly", labelKey: "cadence-quarterly" },
-  { code: "annual", labelKey: "cadence-annual" },
-];
+const CADENCES = STANDARD_CADENCES;
 
 const BONUS_STATUSES: readonly {
   readonly code: SignupBonusStatus;
@@ -57,31 +56,8 @@ const AUTOPAY_MODES: readonly {
   { code: "fixed", labelKey: "cc-autopay-fixed" },
 ];
 
-function formatBpsPercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return `${whole}%`;
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}%`;
-}
-
-function bpsToEditablePercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return String(whole);
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
-}
-
-function parsePercentToBps(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const match = /^(\d{1,4})(?:\.(\d{1,2}))?$/.exec(trimmed);
-  if (!match) return NaN;
-  const whole = Number(match[1]);
-  const frac = Number((match[2] ?? "").padEnd(2, "0"));
-  return whole * 100 + frac;
-}
+const parsePercentToBps = (raw: string): number | null =>
+  parseSharedPercentToBps(raw, 999999);
 
 interface CardExtrasDraft {
   full_number: string;
@@ -383,18 +359,8 @@ export function CardsCashExtrasScreen({
     setBanner({ kind: "error", text: formatError(ipcErr.code) });
   };
 
-  const parseOptMoney = (raw: string, scale: number): string | null => {
-    if (!raw.trim()) return null;
-    const sanitized = trySanitizeMoneyInput(raw, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      throw new IpcClientError("invalid_money");
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
-    if (!parsed.ok) {
-      throw new IpcClientError("invalid_money");
-    }
-    return parsed.minorUnits;
-  };
+  const parseOptMoney = (raw: string, scale: number): string | null =>
+    parseOptionalMoneyMinor(raw, scale, locale);
 
   const updateCardDraft = (accountId: number, patch: Partial<CardExtrasDraft>) => {
     setCardDrafts((prev) => {
@@ -711,32 +677,21 @@ export function CardsCashExtrasScreen({
 
   return (
     <section className="screen-shell" data-testid="cards-cash-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("cc-title")}</h2>
-          <p className="screen-subtitle">{t("cc-subtitle")}</p>
-        </div>
-        <div className="tab-row" role="tablist" aria-label={t("cc-title")}>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "cards"}
-            onClick={() => setTab("cards")}
-          >
-            {t("cc-tab-cards")} ({cardsView.rows.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "cash"}
-            onClick={() => setTab("cash")}
-          >
-            {t("cc-tab-cash")} ({cashView.rows.length})
-          </button>
-        </div>
-      </div>
+      <ScreenHeader
+        title={t("cc-title")}
+        subtitle={t("cc-subtitle")}
+        actions={
+          <TabBar
+            ariaLabel={t("cc-title")}
+            activeTab={tab}
+            tabs={[
+              { id: "cards" as const, label: t("cc-tab-cards"), count: cardsView.rows.length },
+              { id: "cash" as const, label: t("cc-tab-cash"), count: cashView.rows.length },
+            ]}
+            onSelect={setTab}
+          />
+        }
+      />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="cc-banner" />
 

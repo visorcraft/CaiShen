@@ -10,8 +10,10 @@ import type {
   LoyaltyProgramKind,
   PersonDto,
 } from "@/ipc/types";
+import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { TabBar } from "./TabBar";
 
 const PROGRAM_KINDS: readonly {
   readonly code: LoyaltyProgramKind;
@@ -410,41 +412,22 @@ export function LoyaltyScreen({
 
   return (
     <section className="screen-shell" data-testid="loyalty-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("loy-title")}</h2>
-          <p className="screen-subtitle">{t("loy-subtitle")}</p>
-        </div>
-        <div className="tab-row" role="tablist" aria-label={t("loy-title")}>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "programs"}
-            onClick={() => setTab("programs")}
-          >
-            {t("loy-tab-programs")} ({programs.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "transfer"}
-            onClick={() => setTab("transfer")}
-          >
-            {t("loy-tab-transfer")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "activity"}
-            onClick={() => setTab("activity")}
-          >
-            {t("loy-tab-activity")} ({activities.length})
-          </button>
-        </div>
-      </div>
+      <ScreenHeader
+        title={t("loy-title")}
+        subtitle={t("loy-subtitle")}
+        actions={
+          <TabBar
+            ariaLabel={t("loy-title")}
+            activeTab={tab}
+            tabs={[
+              { id: "programs" as const, label: t("loy-tab-programs"), count: programs.length },
+              { id: "transfer" as const, label: t("loy-tab-transfer") },
+              { id: "activity" as const, label: t("loy-tab-activity"), count: activities.length },
+            ]}
+            onSelect={setTab}
+          />
+        }
+      />
 
       <div className="field-hint" data-testid="loy-nw-note">
         {t("loy-nw-excluded-note")}

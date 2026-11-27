@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { StatusBanner } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
 
@@ -243,7 +244,7 @@ export function CustomColumnsModal({
 
         <div className="panel" data-testid="ccol-defs-list">
           {registerDefs.length === 0 ? (
-            <p className="muted-text">{t("ccol-list-empty")}</p>
+            <EmptyState compact={true} message={t("ccol-list-empty")} />
           ) : (
             <div className="table-wrap">
               <table className="data-table">

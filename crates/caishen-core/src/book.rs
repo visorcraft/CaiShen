@@ -9,8 +9,9 @@ use serde_json::{Map, Value};
 use crate::money::{format_minor_units, parse_minor_units, split_joint, MoneyError};
 use crate::passphrase::passphrase_accepted;
 use crate::row_util::{
-    now_unix_micros, row_bool, row_bool_or, row_has_nonempty_str, row_i64, row_opt_str,
-    row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
+    load_owner_entries, next_version, now_unix_micros, row_bool, row_bool_or,
+    row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date, row_req_i64,
+    row_req_str, row_str, row_str_or_empty, OwnerEntriesByParent,
 };
 use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
 pub use crate::schema::{proof_schema, KitSchema};
@@ -234,9 +235,7 @@ fn apply_balance_edit_in_txn_with_hints(
     }
 
     let previous_last_checked = parse_row_date(&acc_row, "last_checked")?;
-    let next_version = current_version
-        .checked_add(1)
-        .ok_or(BookError::Money(MoneyError::Overflow))?;
+    let next_version = next_version(current_version)?;
 
     match cmd.edit {
         BalanceEdit::ConfirmUnchanged => {
@@ -329,35 +328,10 @@ fn apply_balance_edit_in_txn_with_hints(
     }
 }
 
-pub(crate) struct AccountOwnerEntry {
-    pub(crate) position: i64,
-    pub(crate) person_id: i64,
-    pub(crate) share_weight: i64,
-}
-
-pub(crate) type OwnersByAccount = HashMap<i64, Vec<AccountOwnerEntry>>;
+pub(crate) type OwnersByAccount = OwnerEntriesByParent;
 
 pub(crate) fn load_owners_by_account(tx: &Transaction<'_>) -> Result<OwnersByAccount, BookError> {
-    let rows = tx.all_rows("account_owner").map_err(map_kit_err)?;
-    let mut map: OwnersByAccount = HashMap::new();
-    for row in rows {
-        let (Some(acc_id), Some(person_id)) =
-            (row_i64(&row, "account_id"), row_i64(&row, "person_id"))
-        else {
-            continue;
-        };
-        let position = row_i64(&row, "position").unwrap_or(0);
-        let share_weight = row_i64(&row, "share_weight").unwrap_or(1);
-        map.entry(acc_id).or_default().push(AccountOwnerEntry {
-            position,
-            person_id,
-            share_weight,
-        });
-    }
-    for owners in map.values_mut() {
-        owners.sort_by_key(|o| (o.position, o.person_id));
-    }
-    Ok(map)
+    load_owner_entries(tx, "account_owner", "account_id")
 }
 
 pub(crate) struct PersonDisplay {
@@ -1333,9 +1307,7 @@ impl Book {
             return Ok(UndoOutcome::VersionMismatch { current_row });
         }
 
-        let next_version = current_version
-            .checked_add(1)
-            .ok_or(BookError::Money(MoneyError::Overflow))?;
+        let next_version = next_version(current_version)?;
 
         let mut deleted_obs: Option<(i64, i64)> = None;
         let mut obs_after = obs_before;
@@ -2062,9 +2034,7 @@ impl Book {
             .and_then(Value::as_i64)
             .unwrap_or(1);
         let prev_last_checked = parse_row_date(&row, "last_checked")?;
-        let next_version = prev_version
-            .checked_add(1)
-            .ok_or(BookError::Money(MoneyError::Overflow))?;
+        let next_version = next_version(prev_version)?;
 
         let combined_notes = match prev_notes.as_deref() {
             Some(existing) if !existing.is_empty() => format!("{existing}\n{secret_text}"),
@@ -2118,9 +2088,7 @@ impl Book {
             .and_then(Value::as_i64)
             .unwrap_or(1);
         let prev_last_checked = parse_row_date(&row, "last_checked")?;
-        let next_version = prev_version
-            .checked_add(1)
-            .ok_or(BookError::Money(MoneyError::Overflow))?;
+        let next_version = next_version(prev_version)?;
 
         let mut patch = Map::new();
         patch.insert("secret_note".to_string(), Value::Null);
@@ -2169,9 +2137,7 @@ impl Book {
             .and_then(Value::as_i64)
             .unwrap_or(1);
         let prev_last_checked = parse_row_date(&row, "last_checked")?;
-        let next_version = prev_version
-            .checked_add(1)
-            .ok_or(BookError::Money(MoneyError::Overflow))?;
+        let next_version = next_version(prev_version)?;
 
         let mut patch = Map::new();
         patch.insert(
@@ -2304,22 +2270,101 @@ fn replay_from_row(row: &Row) -> Result<SaveOutcome, BookError> {
     })
 }
 
-fn matches_money_filter(opt_minor: Option<i64>, scale: u32, needle: &str) -> bool {
-    let Some(minor) = opt_minor else {
-        return false;
-    };
-    if minor.to_string() == needle {
-        return true;
+struct CompiledFieldFilter<'a> {
+    field: &'a str,
+    needle: String,
+    needle_is_ascii: bool,
+    needle_i64: Option<i64>,
+    needle_bool: Option<bool>,
+    money_cleaned: String,
+    money_scale2: Option<i64>,
+}
+
+impl<'a> CompiledFieldFilter<'a> {
+    fn new(field: Option<&'a str>, raw_value: Option<&str>) -> Option<Self> {
+        let field = field?;
+        let needle = raw_value?.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        let needle_is_ascii = needle.is_ascii();
+        let needle_i64 = needle
+            .parse::<i64>()
+            .ok()
+            .filter(|v| v.to_string() == needle);
+        let needle_bool = match needle.as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+        let money_cleaned = if matches!(
+            field,
+            "credit_limit" | "pending_amount" | "annual_fee" | "balance"
+        ) {
+            needle
+                .trim_start_matches(['$', '€', '£', '¥', '฿'])
+                .trim_end_matches(['$', '€', '£', '¥', '฿'])
+                .replace([',', ' '], "")
+        } else {
+            String::new()
+        };
+        let money_scale2 = if !money_cleaned.is_empty() {
+            parse_minor_units(&money_cleaned, 2).ok()
+        } else {
+            None
+        };
+        Some(Self {
+            field,
+            needle,
+            needle_is_ascii,
+            needle_i64,
+            needle_bool,
+            money_cleaned,
+            money_scale2,
+        })
     }
-    let formatted = format_minor_units(minor, scale);
-    if formatted.contains(needle) {
-        return true;
+
+    fn matches_money(&self, opt_minor: Option<i64>, scale: u32) -> bool {
+        let Some(minor) = opt_minor else {
+            return false;
+        };
+        if self.needle_i64 == Some(minor) {
+            return true;
+        }
+        let parsed = if scale == 2 {
+            self.money_scale2
+        } else {
+            parse_minor_units(&self.money_cleaned, scale).ok()
+        };
+        if parsed == Some(minor) {
+            return true;
+        }
+        format_minor_units(minor, scale).contains(self.needle.as_str())
     }
-    let cleaned: String = needle
-        .trim_start_matches(['$', '€', '£', '¥', '฿'])
-        .trim_end_matches(['$', '€', '£', '¥', '฿'])
-        .replace([',', ' '], "");
-    parse_minor_units(&cleaned, scale).ok() == Some(minor)
+}
+
+fn date_contains_needle(d: Date, needle: &str) -> bool {
+    let y = d.year();
+    if (0..=9999).contains(&y) {
+        let m = d.month();
+        let day = d.day();
+        let buf = [
+            b'0' + ((y / 1000) % 10) as u8,
+            b'0' + ((y / 100) % 10) as u8,
+            b'0' + ((y / 10) % 10) as u8,
+            b'0' + (y % 10) as u8,
+            b'-',
+            b'0' + (m / 10),
+            b'0' + (m % 10),
+            b'-',
+            b'0' + (day / 10),
+            b'0' + (day % 10),
+        ];
+        let iso = std::str::from_utf8(&buf).unwrap_or("");
+        iso.contains(needle)
+    } else {
+        d.to_string().contains(needle)
+    }
 }
 
 fn staleness_label(s: crate::Staleness) -> &'static str {
@@ -2527,18 +2572,8 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
         HashSet::new()
     };
 
-    let needle_lower = match (filter.filter_field.as_deref(), filter.filter_value.as_deref()) {
-        (Some(_), Some(raw_val)) => {
-            let n = raw_val.trim().to_lowercase();
-            if n.is_empty() {
-                None
-            } else {
-                Some(n)
-            }
-        }
-        _ => None,
-    };
-    let needle_is_ascii = needle_lower.as_deref().is_some_and(str::is_ascii);
+    let compiled_filter =
+        CompiledFieldFilter::new(filter.filter_field.as_deref(), filter.filter_value.as_deref());
     let mut lower_buf = String::new();
 
     let mut pairs: Vec<(Row, AccountRow, String)> = Vec::new();
@@ -2557,30 +2592,18 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
         if is_closed && !filter.include_closed {
             continue;
         }
-        let business = acc
-            .values
-            .get("business")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let business = row_bool(&acc, "business");
         if business && !include_entities {
             continue;
         }
-        let kind = acc
-            .values
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let kind = row_str(&acc, "kind").unwrap_or_default();
         if let Some(ref kinds) = filter.kinds {
             if !kinds.iter().any(|k| k == kind) {
                 continue;
             }
         }
         if let Some(filter_bucket) = filter.bucket {
-            let bucket_str = acc
-                .values
-                .get("bucket")
-                .and_then(Value::as_str)
-                .unwrap_or("cash");
+            let bucket_str = row_str(&acc, "bucket").unwrap_or("cash");
             let bucket = Bucket::from_str_name(bucket_str)
                 .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?;
             if bucket != filter_bucket {
@@ -2589,11 +2612,7 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
         }
         if !want_footer {
             if let Some(pid) = filter.person_id {
-                let id = acc
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
+                let id = row_req_i64(&acc, "account", "id")?;
                 let has_owner = ctx
                     .owners_map
                     .get(&id)
@@ -2608,14 +2627,10 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
         let person_matches = filter
             .person_id
             .is_none_or(|pid| row.owner_ids.contains(&pid));
-        let field_matches = matches_field_filter_prelower(
-            &acc,
-            &row,
-            filter.filter_field.as_deref(),
-            needle_lower.as_deref(),
-            needle_is_ascii,
-            &mut lower_buf,
-        )?;
+        let field_matches = match compiled_filter.as_ref() {
+            Some(cf) => matches_field_filter_compiled(&acc, &row, cf, &mut lower_buf)?,
+            None => true,
+        };
 
         if want_footer && !(row.kind == "expected_inflow" && received_inflows.contains(&row.id)) {
             footer_acc.accumulate(&row, ctx, is_closed, field_matches, person_matches)?;
@@ -2687,71 +2702,55 @@ pub(crate) fn contains_ignore_case(
     scratch.contains(needle_lower)
 }
 
-fn matches_field_filter_prelower(
+fn matches_field_filter_compiled(
     acc: &Row,
     row: &AccountRow,
-    field: Option<&str>,
-    needle: Option<&str>,
-    needle_is_ascii: bool,
+    cf: &CompiledFieldFilter<'_>,
     scratch: &mut String,
 ) -> Result<bool, BookError> {
-    let (Some(field), Some(needle)) = (field, needle) else {
-        return Ok(true);
-    };
-    let matched = match field {
-        "id" => row.id.to_string() == needle,
-        "name" => contains_ignore_case(&row.name, needle, needle_is_ascii, scratch),
-        "kind" => contains_ignore_case(&row.kind, needle, needle_is_ascii, scratch),
+    let needle = cf.needle.as_str();
+    let ascii = cf.needle_is_ascii;
+    let matched = match cf.field {
+        "id" => cf.needle_i64 == Some(row.id),
+        "name" => contains_ignore_case(&row.name, needle, ascii, scratch),
+        "kind" => contains_ignore_case(&row.kind, needle, ascii, scratch),
         "subtype" => row
             .subtype
             .as_deref()
-            .is_some_and(|s| contains_ignore_case(s, needle, needle_is_ascii, scratch)),
-        "institution_id" => acc
-            .values
-            .get("institution_id")
-            .and_then(Value::as_i64)
-            .is_some_and(|v| v.to_string() == needle),
-        "login_id" => row.login_id.is_some_and(|v| v.to_string() == needle),
-        "currency" => contains_ignore_case(&row.currency, needle, needle_is_ascii, scratch),
-        "opened_on" => row
-            .opened_on
-            .is_some_and(|d| d.to_string().contains(needle)),
-        "closed_on" => row
-            .closed_on
-            .is_some_and(|d| d.to_string().contains(needle)),
+            .is_some_and(|s| contains_ignore_case(s, needle, ascii, scratch)),
+        "institution_id" => cf.needle_i64.is_some() && row_i64(acc, "institution_id") == cf.needle_i64,
+        "login_id" => cf.needle_i64.is_some() && row.login_id == cf.needle_i64,
+        "currency" => contains_ignore_case(&row.currency, needle, ascii, scratch),
+        "opened_on" => row.opened_on.is_some_and(|d| date_contains_needle(d, needle)),
+        "closed_on" => row.closed_on.is_some_and(|d| date_contains_needle(d, needle)),
         "last_checked" => row
             .last_checked
-            .is_some_and(|d| d.to_string().contains(needle)),
-        "counts_toward_net_worth" => row.counts_toward_net_worth.to_string() == needle,
+            .is_some_and(|d| date_contains_needle(d, needle)),
+        "counts_toward_net_worth" => cf.needle_bool == Some(row.counts_toward_net_worth),
         "bucket" => row.bucket.as_str().contains(needle),
-        "business" => row.business.to_string() == needle,
+        "business" => cf.needle_bool == Some(row.business),
         "notes" => row
             .notes
             .as_deref()
-            .is_some_and(|s| contains_ignore_case(s, needle, needle_is_ascii, scratch)),
-        "version" => row.version.to_string() == needle,
+            .is_some_and(|s| contains_ignore_case(s, needle, ascii, scratch)),
+        "version" => cf.needle_i64 == Some(row.version),
         "last4" => row
             .last4
             .as_deref()
-            .is_some_and(|s| contains_ignore_case(s, needle, needle_is_ascii, scratch)),
-        "due_day" => row.due_day.is_some_and(|v| v.to_string() == needle),
-        "statement_close_day" => row
-            .statement_close_day
-            .is_some_and(|v| v.to_string() == needle),
-        "credit_limit" => matches_money_filter(row.credit_limit, row.currency_scale, needle),
-        "pending_amount" => matches_money_filter(row.pending_amount, row.currency_scale, needle),
-        "annual_fee" => matches_money_filter(row.annual_fee, row.currency_scale, needle),
-        "autopay_kind" => acc
-            .values
-            .get("autopay_kind")
-            .and_then(Value::as_str)
-            .is_some_and(|s| contains_ignore_case(s, needle, needle_is_ascii, scratch)),
-        "pay_from_account_id" => acc
-            .values
-            .get("pay_from_account_id")
-            .and_then(Value::as_i64)
-            .is_some_and(|v| v.to_string() == needle),
-        "balance" => matches_money_filter(row.balance_minor, row.currency_scale, needle),
+            .is_some_and(|s| contains_ignore_case(s, needle, ascii, scratch)),
+        "due_day" => cf.needle_i64.is_some() && row.due_day == cf.needle_i64,
+        "statement_close_day" => {
+            cf.needle_i64.is_some() && row.statement_close_day == cf.needle_i64
+        }
+        "credit_limit" => cf.matches_money(row.credit_limit, row.currency_scale),
+        "pending_amount" => cf.matches_money(row.pending_amount, row.currency_scale),
+        "annual_fee" => cf.matches_money(row.annual_fee, row.currency_scale),
+        "autopay_kind" => row_str(acc, "autopay_kind")
+            .is_some_and(|s| contains_ignore_case(s, needle, ascii, scratch)),
+        "pay_from_account_id" => {
+            cf.needle_i64.is_some() && row_i64(acc, "pay_from_account_id") == cf.needle_i64
+        }
+        "balance" => cf.matches_money(row.balance_minor, row.currency_scale),
         "staleness" => staleness_label(row.staleness).contains(needle),
         "utilization" => row.utilization().is_some_and(|u| {
             let pct = u * 100.0;
@@ -2775,11 +2774,7 @@ fn compare_account_rows(
         "name" => name_lower_a.cmp(name_lower_b),
         "kind" => a.kind.cmp(&b.kind),
         "subtype" => a.subtype.cmp(&b.subtype),
-        "institution_id" => acc_a
-            .values
-            .get("institution_id")
-            .and_then(Value::as_i64)
-            .cmp(&acc_b.values.get("institution_id").and_then(Value::as_i64)),
+        "institution_id" => row_i64(acc_a, "institution_id").cmp(&row_i64(acc_b, "institution_id")),
         "login_id" => a.login_id.cmp(&b.login_id),
         "currency" => a.currency.cmp(&b.currency),
         "bucket" => a.bucket.as_str().cmp(b.bucket.as_str()),
@@ -2799,16 +2794,10 @@ fn compare_account_rows(
         "annual_fee" => a.annual_fee.cmp(&b.annual_fee),
         "due_day" => a.due_day.cmp(&b.due_day),
         "statement_close_day" => a.statement_close_day.cmp(&b.statement_close_day),
-        "autopay_kind" => acc_a
-            .values
-            .get("autopay_kind")
-            .and_then(Value::as_str)
-            .cmp(&acc_b.values.get("autopay_kind").and_then(Value::as_str)),
-        "pay_from_account_id" => acc_a
-            .values
-            .get("pay_from_account_id")
-            .and_then(Value::as_i64)
-            .cmp(&acc_b.values.get("pay_from_account_id").and_then(Value::as_i64)),
+        "autopay_kind" => row_str(acc_a, "autopay_kind").cmp(&row_str(acc_b, "autopay_kind")),
+        "pay_from_account_id" => {
+            row_i64(acc_a, "pay_from_account_id").cmp(&row_i64(acc_b, "pay_from_account_id"))
+        }
         "last4" => a.last4.cmp(&b.last4),
         "version" => a.version.cmp(&b.version),
         "business" => a.business.cmp(&b.business),

@@ -371,8 +371,15 @@ pub(crate) fn staleness_name(s: Staleness) -> &'static str {
 impl From<AccountRow> for AccountRowDto {
     fn from(r: AccountRow) -> Self {
         let utilization = r.utilization();
-        let owner_names = r.owners.iter().map(|o| o.preferred_name.clone()).collect();
-        let primary_owner_color = r.owners.first().and_then(|o| o.color.clone());
+        let mut owners = r.owners.into_iter();
+        let mut owner_names = Vec::with_capacity(owners.len());
+        let primary_owner_color = if let Some(first) = owners.next() {
+            owner_names.push(first.preferred_name);
+            first.color
+        } else {
+            None
+        };
+        owner_names.extend(owners.map(|o| o.preferred_name));
         Self {
             id: r.id,
             name: r.name,
@@ -1213,8 +1220,15 @@ pub struct PropertyRowDto {
 
 impl From<PropertyRow> for PropertyRowDto {
     fn from(r: PropertyRow) -> Self {
-        let owner_names = r.owners.iter().map(|o| o.preferred_name.clone()).collect();
-        let primary_owner_color = r.owners.first().and_then(|o| o.color.clone());
+        let mut owners = r.owners.into_iter();
+        let mut owner_names = Vec::with_capacity(owners.len());
+        let primary_owner_color = if let Some(first) = owners.next() {
+            owner_names.push(first.preferred_name);
+            first.color
+        } else {
+            None
+        };
+        owner_names.extend(owners.map(|o| o.preferred_name));
         Self {
             id: r.id,
             nickname: r.nickname,
@@ -1613,18 +1627,37 @@ fn clipboard_worker_loop(
                     continue;
                 };
                 if cb.set_text(secret.as_str()).is_err() {
-                    drop(secret);
-                    let _ = reply.send(Some(CopySecretDto {
-                        copied: false,
-                        auto_clear_supported: false,
-                        clear_after_seconds,
-                    }));
-                    continue;
+                    // Drop the potentially stale display-server clipboard handle and retry once
+                    // with a fresh backend before reporting failure.
+                    backend = None;
+                    let recovered = match factory() {
+                        Ok(mut fresh) => {
+                            if fresh.set_text(secret.as_str()).is_ok() {
+                                backend = Some(fresh);
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Err(_) => false,
+                    };
+                    if !recovered {
+                        drop(secret);
+                        let _ = reply.send(Some(CopySecretDto {
+                            copied: false,
+                            auto_clear_supported: false,
+                            clear_after_seconds,
+                        }));
+                        continue;
+                    }
                 }
 
                 // Report auto-clear capability from the backend without blocking copy on an
                 // immediate X11/Wayland/WebKitGTK `set_text -> get_text` round-trip.
-                let auto_clear_supported = cb.supports_auto_clear();
+                let auto_clear_supported = backend
+                    .as_ref()
+                    .map(|cb| cb.supports_auto_clear())
+                    .unwrap_or(false);
                 if auto_clear_supported {
                     pending = Some((secret, Instant::now() + clear_after));
                     has_pending.store(true, Ordering::Release);
@@ -1668,7 +1701,7 @@ fn clipboard_worker_loop(
 /// pending secrets in `Zeroizing<String>` with a reusable deadline timer, fences stale copies
 /// by `session_gen`, and immediately clears and zeroizes on `lock_book()` or `Drop`.
 pub struct ClipboardManager {
-    factory: Mutex<Option<ClipboardFactory>>,
+    factory: Arc<Mutex<ClipboardFactory>>,
     worker: Mutex<Option<ClipboardWorker>>,
     has_pending: Arc<AtomicBool>,
     min_session_gen: Arc<AtomicU64>,
@@ -1689,7 +1722,7 @@ impl ClipboardManager {
 
     pub fn with_factory(factory: ClipboardFactory, clear_after: Duration) -> Self {
         Self {
-            factory: Mutex::new(Some(factory)),
+            factory: Arc::new(Mutex::new(factory)),
             worker: Mutex::new(None),
             has_pending: Arc::new(AtomicBool::new(false)),
             min_session_gen: Arc::new(AtomicU64::new(0)),
@@ -1702,17 +1735,23 @@ impl ClipboardManager {
         if let Some(ref w) = *guard {
             return Some(w.tx.clone());
         }
-        let factory = self
-            .factory
-            .lock()
-            .expect("clipboard factory lock poisoned")
-            .take()?;
+        let factory = Arc::clone(&self.factory);
         let (tx, rx) = mpsc::channel();
         let has_pending = Arc::clone(&self.has_pending);
         let min_session_gen = Arc::clone(&self.min_session_gen);
         let join = std::thread::Builder::new()
             .name("caishen-clipboard".to_string())
-            .spawn(move || clipboard_worker_loop(factory, rx, has_pending, min_session_gen))
+            .spawn(move || {
+                clipboard_worker_loop(
+                    Box::new(move || {
+                        let guard = factory.lock().expect("clipboard factory lock poisoned");
+                        (guard)()
+                    }),
+                    rx,
+                    has_pending,
+                    min_session_gen,
+                )
+            })
             .ok()?;
         let tx_clone = tx.clone();
         *guard = Some(ClipboardWorker {
@@ -1730,6 +1769,7 @@ impl ClipboardManager {
         secret: Zeroizing<String>,
         session_gen: u64,
     ) -> Option<CopySecretDto> {
+        const CLIPBOARD_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
         let clear_after_seconds = self.clear_after.as_secs().max(1);
         if session_gen < self.min_session_gen.load(Ordering::Acquire) {
             drop(secret);
@@ -1763,11 +1803,13 @@ impl ClipboardManager {
                 clear_after_seconds,
             });
         }
-        reply_rx.recv().unwrap_or(Some(CopySecretDto {
-            copied: false,
-            auto_clear_supported: false,
-            clear_after_seconds,
-        }))
+        reply_rx
+            .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
+            .unwrap_or(Some(CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds,
+            }))
     }
 
     pub fn copy_secret(&self, secret: Zeroizing<String>) -> CopySecretDto {
@@ -3496,5 +3538,59 @@ mod tests {
             !called.load(Ordering::SeqCst),
             "embedded mode must never evaluate hosted JSON builder"
         );
+    }
+
+    #[test]
+    fn clipboard_manager_recovers_after_transient_backend_disconnect() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct FlakyBackend {
+            generation: usize,
+            contents: Arc<Mutex<String>>,
+        }
+
+        impl DesktopClipboardBackend for FlakyBackend {
+            fn set_text(&mut self, text: &str) -> Result<(), String> {
+                if self.generation == 0 {
+                    return Err("display connection dropped".to_string());
+                }
+                *self.contents.lock().unwrap() = text.to_string();
+                Ok(())
+            }
+
+            fn get_text(&mut self) -> Result<String, String> {
+                Ok(self.contents.lock().unwrap().clone())
+            }
+
+            fn clear(&mut self) -> Result<(), String> {
+                self.contents.lock().unwrap().clear();
+                Ok(())
+            }
+        }
+
+        let created = Arc::new(AtomicUsize::new(0));
+        let contents = Arc::new(Mutex::new(String::new()));
+        let created_c = Arc::clone(&created);
+        let contents_c = Arc::clone(&contents);
+        let mgr = ClipboardManager::with_factory(
+            Box::new(move || {
+                let gen = created_c.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(FlakyBackend {
+                    generation: gen,
+                    contents: Arc::clone(&contents_c),
+                }))
+            }),
+            Duration::from_secs(30),
+        );
+
+        let dto = mgr.copy_secret(Zeroizing::new("secret-recovered".to_string()));
+        assert!(dto.copied, "clipboard should recover on fresh backend retry");
+        assert!(dto.auto_clear_supported);
+        assert_eq!(created.load(Ordering::SeqCst), 2);
+        assert_eq!(contents.lock().unwrap().as_str(), "secret-recovered");
+
+        mgr.clear_immediately();
+        assert!(contents.lock().unwrap().is_empty());
+        assert!(!mgr.has_pending_secret());
     }
 }

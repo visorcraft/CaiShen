@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +15,9 @@ import type {
   ExportRegisterCsvDto,
   ExportableRegistersDto,
 } from "@/ipc/types";
+import { FolderPathInput } from "./FolderPathInput";
+import { ScreenHeader } from "./ScreenHeader";
+import { formatByteSize } from "./formHelpers";
 
 const REGISTER_LABEL_KEYS: Record<string, StaticMessageId> = {
   account: "ccol-reg-account",
@@ -48,6 +52,36 @@ function countCsvDataRows(csv: string): number {
   return Math.max(0, lines.length - 1);
 }
 
+interface ScopedExportState {
+  lockEpoch: number;
+  destPath: string;
+  backupResult: BackupResultDto | null;
+  hostedBackupDone: boolean | null;
+  backupError: string | null;
+  outputPath: string;
+  includeSecrets: boolean;
+  plaintextConfirmed: boolean;
+  typedBookName: string;
+  csvResult: ExportRegisterCsvDto | null;
+  csvError: string | null;
+}
+
+function emptyScopedExportState(lockEpoch: number): ScopedExportState {
+  return {
+    lockEpoch,
+    destPath: "",
+    backupResult: null,
+    hostedBackupDone: null,
+    backupError: null,
+    outputPath: "",
+    includeSecrets: false,
+    plaintextConfirmed: false,
+    typedBookName: "",
+    csvResult: null,
+    csvError: null,
+  };
+}
+
 export interface BackupExportScreenProps {
   client: CaiShenClient;
   exportable: ExportableRegistersDto;
@@ -71,13 +105,38 @@ export function BackupExportScreen({
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const isHosted = mode === "hosted";
   const localGenRef = useRef(0);
-  const prevLockEpochRef = useRef(lockEpoch);
+  const latestLockEpochRef = useRef(lockEpoch);
   const mountedRef = useRef(true);
 
-  if (prevLockEpochRef.current !== lockEpoch) {
-    prevLockEpochRef.current = lockEpoch;
-    localGenRef.current += 1;
-  }
+  const [scoped, setScoped] = useState<ScopedExportState>(() =>
+    emptyScopedExportState(lockEpoch),
+  );
+  const [browsingDest, setBrowsingDest] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [csvBusy, setCsvBusy] = useState(false);
+  const destPathInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Pure render-time derivation: never leak stale CSV previews or paths across lockEpoch under StrictMode.
+  const viewState =
+    scoped.lockEpoch === lockEpoch ? scoped : emptyScopedExportState(lockEpoch);
+
+  const patchScoped = (patch: Partial<Omit<ScopedExportState, "lockEpoch">>) => {
+    setScoped((prev) => {
+      const base =
+        prev.lockEpoch === latestLockEpochRef.current
+          ? prev
+          : emptyScopedExportState(latestLockEpochRef.current);
+      return { ...base, ...patch };
+    });
+  };
+
+  useLayoutEffect(() => {
+    if (latestLockEpochRef.current !== lockEpoch) {
+      latestLockEpochRef.current = lockEpoch;
+      localGenRef.current += 1;
+      setScoped(emptyScopedExportState(lockEpoch));
+    }
+  }, [lockEpoch]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -90,21 +149,18 @@ export function BackupExportScreen({
   const captureSessionToken = () => ({
     sessionGen: sessionGenRef?.current ?? 0,
     localGen: localGenRef.current,
+    lockEpoch: latestLockEpochRef.current,
   });
 
-  const isSessionTokenValid = (token: { sessionGen: number; localGen: number }) =>
+  const isSessionTokenValid = (token: {
+    sessionGen: number;
+    localGen: number;
+    lockEpoch: number;
+  }) =>
     mountedRef.current &&
     (sessionGenRef ? sessionGenRef.current === token.sessionGen : true) &&
-    localGenRef.current === token.localGen;
-
-  // Encrypted backup state
-  const [destPath, setDestPath] = useState("");
-  const [browsingDest, setBrowsingDest] = useState(false);
-  const [backupBusy, setBackupBusy] = useState(false);
-  const [backupResult, setBackupResult] = useState<BackupResultDto | null>(null);
-  const [hostedBackupDone, setHostedBackupDone] = useState<boolean | null>(null);
-  const [backupError, setBackupError] = useState<string | null>(null);
-  const destPathInputRef = useRef<HTMLInputElement | null>(null);
+    localGenRef.current === token.localGen &&
+    latestLockEpochRef.current === token.lockEpoch;
 
   // Per-register CSV export state (include_secrets STRICTLY defaults false)
   const safeRegisters = useMemo(
@@ -114,13 +170,6 @@ export function BackupExportScreen({
   const [selectedRegister, setSelectedRegister] = useState<string>(
     safeRegisters[0] ?? "account",
   );
-  const [outputPath, setOutputPath] = useState("");
-  const [includeSecrets, setIncludeSecrets] = useState(false);
-  const [plaintextConfirmed, setPlaintextConfirmed] = useState(false);
-  const [typedBookName, setTypedBookName] = useState("");
-  const [csvBusy, setCsvBusy] = useState(false);
-  const [csvResult, setCsvResult] = useState<ExportRegisterCsvDto | null>(null);
-  const [csvError, setCsvError] = useState<string | null>(null);
 
   // Keep selected register valid when exportable list updates.
   useEffect(() => {
@@ -128,34 +177,6 @@ export function BackupExportScreen({
       setSelectedRegister(safeRegisters[0]!);
     }
   }, [safeRegisters, selectedRegister]);
-
-  // Wipe exported CSV previews, paths, and secret confirmations immediately on lock.
-  useEffect(() => {
-    setDestPath("");
-    setBackupResult(null);
-    setHostedBackupDone(null);
-    setBackupError(null);
-    setOutputPath("");
-    setIncludeSecrets(false);
-    setPlaintextConfirmed(false);
-    setTypedBookName("");
-    setCsvResult(null);
-    setCsvError(null);
-  }, [lockEpoch]);
-
-  const formatByteLen = (byteLen: number): string => {
-    if (byteLen >= 1024 * 1024) {
-      const whole = Math.floor(byteLen / (1024 * 1024));
-      const tenths = Math.floor(((byteLen % (1024 * 1024)) * 10) / (1024 * 1024));
-      return t("att-size-mb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
-    }
-    if (byteLen >= 1024) {
-      const whole = Math.floor(byteLen / 1024);
-      const tenths = Math.floor(((byteLen % 1024) * 10) / 1024);
-      return t("att-size-kb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
-    }
-    return t("att-size-bytes", { value: numFmt.format(byteLen) });
-  };
 
   const localizeRegister = (reg: string): string => {
     const key = REGISTER_LABEL_KEYS[reg];
@@ -166,10 +187,10 @@ export function BackupExportScreen({
   // Export button stays disabled until typed book name matches EXACTLY (no `.trim()`)
   // AND plaintext confirmation is accepted.
   const secretsGuardSatisfied =
-    !includeSecrets ||
-    (plaintextConfirmed &&
+    !viewState.includeSecrets ||
+    (viewState.plaintextConfirmed &&
       exportable.book_name.length > 0 &&
-      typedBookName === exportable.book_name);
+      viewState.typedBookName === exportable.book_name);
   const canExportCsv = !csvBusy && selectedRegister.length > 0 && secretsGuardSatisfied;
 
   const handleBrowseBackupDest = async () => {
@@ -179,13 +200,12 @@ export function BackupExportScreen({
     const token = captureSessionToken();
     setBrowsingDest(true);
     try {
-      const picked = await client.pickBookDirectory("backup", destPath.trim() || null);
+      const picked = await client.pickBookDirectory("backup", viewState.destPath.trim() || null);
       if (!isSessionTokenValid(token)) {
         return;
       }
       if (picked && picked.trim().length > 0) {
-        setDestPath(picked);
-        setBackupError(null);
+        patchScoped({ destPath: picked, backupError: null });
         const inputEl = destPathInputRef.current;
         if (inputEl) {
           inputEl.focus();
@@ -204,20 +224,19 @@ export function BackupExportScreen({
 
   const handleRunBackup = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = destPath.trim();
+    const trimmed = viewState.destPath.trim();
     if (!trimmed || backupBusy || readOnly) {
       return;
     }
     const token = captureSessionToken();
     setBackupBusy(true);
-    setBackupError(null);
-    setBackupResult(null);
+    patchScoped({ backupError: null, backupResult: null });
     try {
       const res = await client.backupBook(trimmed);
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setBackupResult(res);
+      patchScoped({ backupResult: res });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -227,7 +246,7 @@ export function BackupExportScreen({
         onLockedError();
         return;
       }
-      setBackupError(formatError(ipcErr.code));
+      patchScoped({ backupError: formatError(ipcErr.code) });
     } finally {
       if (mountedRef.current) {
         setBackupBusy(false);
@@ -241,17 +260,16 @@ export function BackupExportScreen({
     }
     const token = captureSessionToken();
     setBackupBusy(true);
-    setBackupError(null);
-    setHostedBackupDone(null);
+    patchScoped({ backupError: null, hostedBackupDone: null });
     try {
       const res = await client.hostedRequestBackup();
       if (!isSessionTokenValid(token)) {
         return;
       }
       if (res.backup_completed) {
-        setHostedBackupDone(true);
+        patchScoped({ hostedBackupDone: true });
       } else {
-        setBackupError(t("bk-hosted-backup-failed"));
+        patchScoped({ backupError: t("bk-hosted-backup-failed") });
       }
     } catch (err) {
       if (!isSessionTokenValid(token)) {
@@ -262,7 +280,7 @@ export function BackupExportScreen({
         onLockedError();
         return;
       }
-      setBackupError(formatError(ipcErr.code));
+      patchScoped({ backupError: formatError(ipcErr.code) });
     } finally {
       if (mountedRef.current) {
         setBackupBusy(false);
@@ -271,12 +289,11 @@ export function BackupExportScreen({
   };
 
   const handleToggleIncludeSecrets = (checked: boolean) => {
-    setIncludeSecrets(checked);
-    setCsvError(null);
-    if (!checked) {
-      setPlaintextConfirmed(false);
-      setTypedBookName("");
-    }
+    patchScoped({
+      includeSecrets: checked,
+      csvError: null,
+      ...(checked ? {} : { plaintextConfirmed: false, typedBookName: "" }),
+    });
   };
 
   const handleExportCsv = async (e: FormEvent) => {
@@ -286,29 +303,28 @@ export function BackupExportScreen({
       return;
     }
     if (
-      includeSecrets &&
-      (!plaintextConfirmed || typedBookName !== exportable.book_name)
+      viewState.includeSecrets &&
+      (!viewState.plaintextConfirmed || viewState.typedBookName !== exportable.book_name)
     ) {
       return;
     }
 
     const token = captureSessionToken();
     setCsvBusy(true);
-    setCsvError(null);
-    setCsvResult(null);
+    patchScoped({ csvError: null, csvResult: null });
     try {
-      const trimmedOut = outputPath.trim();
+      const trimmedOut = viewState.outputPath.trim();
       const res = await client.exportRegisterCsv({
         register: selectedRegister,
-        include_secrets: includeSecrets,
-        typed_book_name: includeSecrets ? typedBookName : null,
-        plaintext_confirmed: includeSecrets ? plaintextConfirmed : false,
+        include_secrets: viewState.includeSecrets,
+        typed_book_name: viewState.includeSecrets ? viewState.typedBookName : null,
+        plaintext_confirmed: viewState.includeSecrets ? viewState.plaintextConfirmed : false,
         output_path: trimmedOut.length > 0 ? trimmedOut : null,
       });
       if (!isSessionTokenValid(token)) {
         return;
       }
-      setCsvResult(res);
+      patchScoped({ csvResult: res });
 
       // Browser/WebView download fallback when no desktop file path was specified.
       if (
@@ -343,7 +359,7 @@ export function BackupExportScreen({
         onLockedError();
         return;
       }
-      setCsvError(formatError(ipcErr.code));
+      patchScoped({ csvError: formatError(ipcErr.code) });
     } finally {
       if (mountedRef.current) {
         setCsvBusy(false);
@@ -353,12 +369,7 @@ export function BackupExportScreen({
 
   return (
     <section className="screen-shell" data-testid="backup-export-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("bk-title")}</h2>
-          <p className="screen-subtitle">{t("bk-subtitle")}</p>
-        </div>
-      </div>
+      <ScreenHeader title={t("bk-title")} subtitle={t("bk-subtitle")} />
 
       <div className="banner banner--info" data-testid="bk-policy-note">
         <span>{t("bk-policy-note")}</span>
@@ -372,13 +383,13 @@ export function BackupExportScreen({
             {t("bk-hosted-backup-note")}
           </p>
 
-          {backupError && (
+          {viewState.backupError && (
             <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-              <span>{backupError}</span>
+              <span>{viewState.backupError}</span>
             </div>
           )}
 
-          {hostedBackupDone && (
+          {viewState.hostedBackupDone && (
             <div
               className="banner banner--success"
               role="status"
@@ -411,19 +422,19 @@ export function BackupExportScreen({
             {t("bk-backup-security-note")}
           </p>
 
-          {backupError && (
+          {viewState.backupError && (
             <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-              <span>{backupError}</span>
+              <span>{viewState.backupError}</span>
             </div>
           )}
 
-          {backupResult && (
+          {viewState.backupResult && (
             <div className="banner banner--success" role="status" data-testid="bk-backup-result">
               <span>
                 {t("bk-backup-success", {
-                  path: backupResult.dest_path,
-                  files: backupResult.files_copied,
-                  size: formatByteLen(backupResult.bytes_copied),
+                  path: viewState.backupResult.dest_path,
+                  files: viewState.backupResult.files_copied,
+                  size: formatByteSize(viewState.backupResult.bytes_copied, t, numFmt),
                 })}
               </span>
             </div>
@@ -434,41 +445,19 @@ export function BackupExportScreen({
               <label className="field-label" htmlFor="bk-dest-path">
                 {t("bk-dest-path-label")}
               </label>
-              <div className="path-picker">
-                <input
-                  ref={destPathInputRef}
-                  id="bk-dest-path"
-                  type="text"
-                  className="path-picker-input"
-                  data-testid="bk-dest-path-input"
-                  placeholder={t("bk-dest-path-placeholder")}
-                  value={destPath}
-                  onChange={(e) => setDestPath(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="path-picker-btn"
-                  data-testid="bk-dest-browse-btn"
-                  title={t("bk-browse-folder-aria")}
-                  disabled={backupBusy || browsingDest || readOnly}
-                  onClick={() => void handleBrowseBackupDest()}
-                >
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7l1.4 1.6a2 2 0 0 0 1.5.7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                  </svg>
-                  <span>{t("auth-browse-folder")}</span>
-                </button>
-              </div>
+              <FolderPathInput
+                id="bk-dest-path"
+                inputRef={destPathInputRef}
+                value={viewState.destPath}
+                placeholder={t("bk-dest-path-placeholder")}
+                inputTestId="bk-dest-path-input"
+                browseTestId="bk-dest-browse-btn"
+                browseTitle={t("bk-browse-folder-aria")}
+                browseLabel={t("auth-browse-folder")}
+                disabled={backupBusy || browsingDest || readOnly}
+                onChange={(nextValue) => patchScoped({ destPath: nextValue })}
+                onBrowse={() => void handleBrowseBackupDest()}
+              />
             </div>
           </div>
 
@@ -476,7 +465,7 @@ export function BackupExportScreen({
             <button
               type="submit"
               className="btn-primary"
-              disabled={backupBusy || readOnly || destPath.trim().length === 0}
+              disabled={backupBusy || readOnly || viewState.destPath.trim().length === 0}
               data-testid="bk-run-backup-btn"
             >
               {t("bk-run-backup")}
@@ -493,9 +482,9 @@ export function BackupExportScreen({
       >
         <h3>{t("bk-csv-title")}</h3>
 
-        {csvError && (
+        {viewState.csvError && (
           <div className="banner banner--error" role="alert" data-testid="bk-csv-error">
-            <span>{csvError}</span>
+            <span>{viewState.csvError}</span>
           </div>
         )}
 
@@ -522,8 +511,8 @@ export function BackupExportScreen({
                 type="text"
                 data-testid="bk-output-path-input"
                 placeholder={t("bk-output-path-placeholder")}
-                value={outputPath}
-                onChange={(e) => setOutputPath(e.target.value)}
+                value={viewState.outputPath}
+                onChange={(e) => patchScoped({ outputPath: e.target.value })}
               />
             </label>
           )}
@@ -534,19 +523,19 @@ export function BackupExportScreen({
             <input
               type="checkbox"
               data-testid="bk-include-secrets-toggle"
-              checked={includeSecrets}
+              checked={viewState.includeSecrets}
               onChange={(e) => handleToggleIncludeSecrets(e.target.checked)}
             />
             <span>{t("bk-include-secrets")}</span>
           </label>
-          {!includeSecrets && (
+          {!viewState.includeSecrets && (
             <p className="muted-text" data-testid="bk-secrets-omitted-note">
               {t("bk-secrets-omitted-note")}
             </p>
           )}
         </div>
 
-        {includeSecrets && (
+        {viewState.includeSecrets && (
           <div className="secret-box" data-testid="bk-secrets-guard">
             <div className="banner banner--error" role="alert" data-testid="bk-plaintext-warning">
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -559,8 +548,8 @@ export function BackupExportScreen({
               <input
                 type="checkbox"
                 data-testid="bk-plaintext-confirm-checkbox"
-                checked={plaintextConfirmed}
-                onChange={(e) => setPlaintextConfirmed(e.target.checked)}
+                checked={viewState.plaintextConfirmed}
+                onChange={(e) => patchScoped({ plaintextConfirmed: e.target.checked })}
               />
               <span>{t("bk-plaintext-confirm")}</span>
             </label>
@@ -574,8 +563,8 @@ export function BackupExportScreen({
                 placeholder={t("bk-type-book-name-placeholder", {
                   bookName: exportable.book_name,
                 })}
-                value={typedBookName}
-                onChange={(e) => setTypedBookName(e.target.value)}
+                value={viewState.typedBookName}
+                onChange={(e) => patchScoped({ typedBookName: e.target.value })}
               />
             </label>
           </div>
@@ -584,39 +573,41 @@ export function BackupExportScreen({
         <div className="form-actions">
           <button
             type="submit"
-            className={includeSecrets ? "btn-danger" : "btn-primary"}
+            className={viewState.includeSecrets ? "btn-danger" : "btn-primary"}
             disabled={!canExportCsv}
             data-testid="bk-export-csv-btn"
           >
-            {includeSecrets ? t("bk-export-csv-with-secrets") : t("bk-export-csv")}
+            {viewState.includeSecrets ? t("bk-export-csv-with-secrets") : t("bk-export-csv")}
           </button>
         </div>
 
-        {csvResult && (
+        {viewState.csvResult && (
           <div className="secret-box" data-testid="bk-csv-result">
             <div className="banner banner--success" role="status">
               <span>
-                {csvResult.saved_path
+                {viewState.csvResult.saved_path
                   ? t("bk-csv-saved", {
-                      register: localizeRegister(csvResult.register),
-                      path: csvResult.saved_path,
-                      rows: countCsvDataRows(csvResult.csv),
+                      register: localizeRegister(viewState.csvResult.register),
+                      path: viewState.csvResult.saved_path,
+                      rows: countCsvDataRows(viewState.csvResult.csv),
                     })
                   : t("bk-csv-downloaded", {
-                      register: localizeRegister(csvResult.register),
-                      rows: countCsvDataRows(csvResult.csv),
+                      register: localizeRegister(viewState.csvResult.register),
+                      rows: countCsvDataRows(viewState.csvResult.csv),
                     })}
               </span>
             </div>
             <div className="field-label">
-              {t("bk-csv-preview-label", { register: localizeRegister(csvResult.register) })}
+              {t("bk-csv-preview-label", {
+                register: localizeRegister(viewState.csvResult.register),
+              })}
             </div>
             <pre
               className="mono"
               style={{ overflowX: "auto", maxHeight: "220px" }}
               data-testid="bk-csv-preview"
             >
-              {csvResult.csv}
+              {viewState.csvResult.csv}
             </pre>
           </div>
         )}

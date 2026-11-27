@@ -131,7 +131,7 @@ mod engine_loyalty {
 
     use crate::book::map_kit_err;
     use crate::row_util::{
-        clean_opt, load_people_display, now_unix_millis, row_i64 as get_i64,
+        clean_opt, load_people_display, next_version, now_unix_millis, row_i64 as get_i64,
         row_opt_date as get_date, row_opt_str as get_str, upsert_institution_by_name,
     };
     use crate::schema::LOYALTY_PROGRAM_KINDS;
@@ -213,32 +213,35 @@ mod engine_loyalty {
             }
         }
 
-        let mut existing_by_person: HashMap<i64, i64> = HashMap::new();
+        let mut existing_by_person: HashMap<i64, (i64, Option<i64>)> = HashMap::new();
         for row in tx.all_rows("loyalty_program_owner").map_err(map_kit_err)? {
             if get_i64(&row, "program_id") == Some(program_id) {
                 if let (Some(id), Some(pid)) = (get_i64(&row, "id"), get_i64(&row, "person_id")) {
-                    existing_by_person.insert(pid, id);
+                    existing_by_person.insert(pid, (id, get_i64(&row, "position")));
                 }
             }
         }
         let desired_set: BTreeSet<i64> = desired_order.iter().copied().collect();
-        for (&pid, &row_id) in &existing_by_person {
+        for (&pid, &(row_id, _)) in &existing_by_person {
             if !desired_set.contains(&pid) {
                 tx.delete("loyalty_program_owner", &Value::from(row_id))
                     .map_err(map_kit_err)?;
             }
         }
         for (pos, pid) in desired_order.into_iter().enumerate() {
-            if let Some(&row_id) = existing_by_person.get(&pid) {
-                let mut patch = Map::new();
-                patch.insert("position".to_string(), Value::from(pos as i64));
-                tx.update("loyalty_program_owner", &Value::from(row_id), patch)
-                    .map_err(map_kit_err)?;
+            let desired_pos = pos as i64;
+            if let Some(&(row_id, existing_pos)) = existing_by_person.get(&pid) {
+                if existing_pos != Some(desired_pos) {
+                    let mut patch = Map::new();
+                    patch.insert("position".to_string(), Value::from(desired_pos));
+                    tx.update("loyalty_program_owner", &Value::from(row_id), patch)
+                        .map_err(map_kit_err)?;
+                }
             } else {
                 let mut rec = Map::new();
                 rec.insert("program_id".to_string(), Value::from(program_id));
                 rec.insert("person_id".to_string(), Value::from(pid));
-                rec.insert("position".to_string(), Value::from(pos as i64));
+                rec.insert("position".to_string(), Value::from(desired_pos));
                 tx.insert("loyalty_program_owner", rec)
                     .map_err(map_kit_err)?;
             }
@@ -544,7 +547,10 @@ mod engine_loyalty {
         tx.insert("loyalty_observation", obs).map_err(map_kit_err)?;
 
         let mut patch = Map::new();
-        patch.insert("version".to_string(), Value::from(current_version + 1));
+        patch.insert(
+            "version".to_string(),
+            Value::from(next_version(current_version)?),
+        );
         if as_of >= today {
             patch.insert("last_checked".to_string(), Value::from(today.to_string()));
         }
@@ -689,7 +695,10 @@ mod engine_loyalty {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+            "version".to_string(),
+            Value::from(next_version(current_version)?),
+        );
 
             let updated = tx
                 .update("loyalty_program", &Value::from(input.id), patch)

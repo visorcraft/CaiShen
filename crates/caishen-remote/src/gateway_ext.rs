@@ -13,12 +13,13 @@ use caishen_core::{
     UpdateIncomeLine, UpdateLoyaltyProgram, UpdatePinnedLink, UpdateService, UpdateTaxInstallment,
     UpdateTaxPayment, UpsertContributionLimit,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::gateway::{
     map_remote_error, opt_bool, opt_date_str, opt_i32, opt_i64, opt_minor_str, opt_str,
     opt_vec_i64, parse_opt_date, parse_opt_minor, parse_req_date, parse_req_minor, req_i32,
-    req_i64, req_str, req_u8, staleness_str, RemoteIpcError,
+    req_i64, req_str, req_u8, staleness_str, to_ipc_value, RemoteIpcError,
 };
 use crate::Client;
 
@@ -506,7 +507,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: BudgetLineRow = client
-                .rpc("create_budget_line", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_budget_line", &input)
                 .map_err(map_remote_error)?;
             Ok(budget_line_dto(row))
         }
@@ -539,7 +540,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: BudgetLineRow = client
-                .rpc("update_budget_line", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_budget_line", &input)
                 .map_err(map_remote_error)?;
             Ok(budget_line_dto(row))
         }
@@ -587,7 +588,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: EmploymentRow = client
-                .rpc("create_employment", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_employment", &input)
                 .map_err(map_remote_error)?;
             Ok(employment_dto(row))
         }
@@ -618,7 +619,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: EmploymentRow = client
-                .rpc("update_employment", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_employment", &input)
                 .map_err(map_remote_error)?;
             Ok(employment_dto(row))
         }
@@ -631,17 +632,17 @@ pub(crate) fn dispatch_ext(
         "set_payroll_splits" => {
             let req = args.get("req").unwrap_or(&args);
             let employment_id = req_i64(req, "employment_id")?;
-            let mut splits = Vec::new();
-            for item in req
+            let raw_items = req
                 .get("splits")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut splits = Vec::with_capacity(raw_items.len());
+            for item in raw_items {
                 splits.push(PayrollSplitInput {
-                    account_id: req_i64(&item, "account_id")?,
-                    split_kind: req_str(&item, "split_kind")?,
-                    amount_or_bps: parse_opt_minor(&item, "amount_or_bps")?,
+                    account_id: req_i64(item, "account_id")?,
+                    split_kind: req_str(item, "split_kind")?,
+                    amount_or_bps: parse_opt_minor(item, "amount_or_bps")?,
                 });
             }
             let res: Vec<PayrollSplitRecord> = client
@@ -666,7 +667,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: IncomeLineRow = client
-                .rpc("create_income_line", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_income_line", &input)
                 .map_err(map_remote_error)?;
             Ok(income_line_dto(row))
         }
@@ -684,7 +685,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: IncomeLineRow = client
-                .rpc("update_income_line", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_income_line", &input)
                 .map_err(map_remote_error)?;
             Ok(income_line_dto(row))
         }
@@ -723,7 +724,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: ServiceRow = client
-                .rpc("create_service", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_service", &input)
                 .map_err(map_remote_error)?;
             Ok(service_dto(row))
         }
@@ -754,7 +755,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: ServiceRow = client
-                .rpc("update_service", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_service", &input)
                 .map_err(map_remote_error)?;
             Ok(service_dto(row))
         }
@@ -807,10 +808,7 @@ pub(crate) fn dispatch_ext(
                 note: opt_str(req, "note"),
             };
             let row: ContributionLimitRow = client
-                .rpc(
-                    "upsert_contribution_limit",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("upsert_contribution_limit", &input)
                 .map_err(map_remote_error)?;
             Ok(contrib_limit_dto(row))
         }
@@ -831,7 +829,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: ContributionEntryRow = client
-                .rpc("add_contribution_entry", serde_json::to_value(input).unwrap())
+                .rpc_typed("add_contribution_entry", &input)
                 .map_err(map_remote_error)?;
             Ok(contrib_entry_dto(row))
         }
@@ -848,10 +846,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: ContributionEntryRow = client
-                .rpc(
-                    "update_contribution_entry",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("update_contribution_entry", &input)
                 .map_err(map_remote_error)?;
             Ok(contrib_entry_dto(row))
         }
@@ -883,7 +878,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: TaxYearRow = client
-                .rpc("create_tax_year", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_tax_year", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_year_dto(row))
         }
@@ -903,7 +898,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: TaxInstallmentRow = client
-                .rpc("add_tax_installment", serde_json::to_value(input).unwrap())
+                .rpc_typed("add_tax_installment", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_installment_dto(row))
         }
@@ -918,7 +913,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: TaxInstallmentRow = client
-                .rpc("update_tax_installment", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_tax_installment", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_installment_dto(row))
         }
@@ -944,7 +939,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: TaxPaymentRow = client
-                .rpc("add_tax_payment", serde_json::to_value(input).unwrap())
+                .rpc_typed("add_tax_payment", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_payment_dto(row))
         }
@@ -968,7 +963,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: TaxPaymentRow = client
-                .rpc("update_tax_payment", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_tax_payment", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_payment_dto(row))
         }
@@ -985,7 +980,7 @@ pub(crate) fn dispatch_ext(
                     json!({ "tax_year_id": opt_i64(&args, "tax_year_id") }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(res).unwrap())
+            to_ipc_value(res)
         }
         "create_pinned_link" => {
             let req = args.get("req").unwrap_or(&args);
@@ -997,9 +992,9 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: PinnedLinkRow = client
-                .rpc("create_pinned_link", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_pinned_link", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(row).unwrap())
+            to_ipc_value(row)
         }
         "update_pinned_link" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1013,9 +1008,9 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: PinnedLinkRow = client
-                .rpc("update_pinned_link", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_pinned_link", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(row).unwrap())
+            to_ipc_value(row)
         }
         "delete_pinned_link" => {
             let _: Value = client
@@ -1048,10 +1043,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: LoyaltyProgramRow = client
-                .rpc(
-                    "create_loyalty_program",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("create_loyalty_program", &input)
                 .map_err(map_remote_error)?;
             Ok(loyalty_program_dto(row))
         }
@@ -1074,10 +1066,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: LoyaltyProgramRow = client
-                .rpc(
-                    "update_loyalty_program",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("update_loyalty_program", &input)
                 .map_err(map_remote_error)?;
             Ok(loyalty_program_dto(row))
         }
@@ -1114,10 +1103,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: LoyaltyProgramRow = client
-                .rpc(
-                    "record_loyalty_activity",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("record_loyalty_activity", &input)
                 .map_err(map_remote_error)?;
             Ok(loyalty_program_dto(row))
         }
@@ -1134,10 +1120,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let (from_p, to_p): (LoyaltyProgramRow, LoyaltyProgramRow) = client
-                .rpc(
-                    "transfer_loyalty_points",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("transfer_loyalty_points", &input)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "from_program": loyalty_program_dto(from_p),
@@ -1183,10 +1166,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: IdentityDocumentRow = client
-                .rpc(
-                    "create_identity_document",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("create_identity_document", &input)
                 .map_err(map_remote_error)?;
             Ok(identity_doc_dto(row))
         }
@@ -1210,10 +1190,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: IdentityDocumentRow = client
-                .rpc(
-                    "update_identity_document",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("update_identity_document", &input)
                 .map_err(map_remote_error)?;
             Ok(identity_doc_dto(row))
         }
@@ -1255,7 +1232,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: CreditScoreRow = client
-                .rpc("add_credit_score", serde_json::to_value(input).unwrap())
+                .rpc_typed("add_credit_score", &input)
                 .map_err(map_remote_error)?;
             Ok(credit_score_dto(row))
         }
@@ -1271,7 +1248,7 @@ pub(crate) fn dispatch_ext(
                 notes: opt_str(req, "notes"),
             };
             let row: CreditScoreRow = client
-                .rpc("update_credit_score", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_credit_score", &input)
                 .map_err(map_remote_error)?;
             Ok(credit_score_dto(row))
         }
@@ -1301,16 +1278,16 @@ pub(crate) fn dispatch_ext(
             let s: AgendaSettings = client
                 .rpc("get_agenda_settings", Value::Null)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(s).unwrap())
+            to_ipc_value(s)
         }
         "update_agenda_settings" => {
             let req = args.get("req").unwrap_or(&args);
-            let input: UpdateAgendaSettings = serde_json::from_value(req.clone())
+            let input = UpdateAgendaSettings::deserialize(req)
                 .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
             let s: AgendaSettings = client
-                .rpc("update_agenda_settings", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_agenda_settings", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(s).unwrap())
+            to_ipc_value(s)
         }
         "sync_agenda_notifications" => {
             let view: AgendaView = client
@@ -1331,7 +1308,7 @@ pub(crate) fn dispatch_ext(
                     json!({ "register": opt_str(&args, "register") }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(list).unwrap())
+            to_ipc_value(list)
         }
         "create_custom_column_def" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1342,12 +1319,9 @@ pub(crate) fn dispatch_ext(
                 sort_order: opt_i64(req, "sort_order").unwrap_or(0),
             };
             let row: CustomColumnDefRow = client
-                .rpc(
-                    "create_custom_column_def",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("create_custom_column_def", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(row).unwrap())
+            to_ipc_value(row)
         }
         "update_custom_column_def" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1358,12 +1332,9 @@ pub(crate) fn dispatch_ext(
                 sort_order: opt_i64(req, "sort_order").unwrap_or(0),
             };
             let row: CustomColumnDefRow = client
-                .rpc(
-                    "update_custom_column_def",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("update_custom_column_def", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(row).unwrap())
+            to_ipc_value(row)
         }
         "delete_custom_column_def" => {
             let _: Value = client
@@ -1381,7 +1352,7 @@ pub(crate) fn dispatch_ext(
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(list).unwrap())
+            to_ipc_value(list)
         }
         "set_custom_column_value" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1403,7 +1374,7 @@ pub(crate) fn dispatch_ext(
                 expected_record_version,
                 expected_cell_version,
             };
-            let mut payload = serde_json::to_value(&input).unwrap();
+            let mut payload = to_ipc_value(&input)?;
             if let Value::Object(ref mut map) = payload {
                 match expected_cell_version {
                     None => {
@@ -1420,7 +1391,7 @@ pub(crate) fn dispatch_ext(
             let row: Option<CustomColumnValueRow> = client
                 .rpc("set_custom_column_value", payload)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(row).unwrap())
+            to_ipc_value(row)
         }
         "list_attachments_meta" => {
             let list: Vec<AttachmentMetaRow> = client
@@ -1432,14 +1403,14 @@ pub(crate) fn dispatch_ext(
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(list).unwrap())
+            to_ipc_value(list)
         }
         "add_attachment" => {
             let req = args.get("req").unwrap_or(&args);
             let row: AttachmentMetaRow = client
-                .rpc("add_attachment", req.clone())
+                .rpc_typed("add_attachment", req)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(row).unwrap())
+            to_ipc_value(row)
         }
         "read_attachment_bytes" => {
             let res: Value = client
@@ -1467,7 +1438,7 @@ pub(crate) fn dispatch_ext(
         }
         "export_register_csv" => {
             let req = args.get("req").unwrap_or(&args);
-            let res: Value = client
+            let mut res: Value = client
                 .rpc(
                     "export_csv",
                     json!({
@@ -1478,10 +1449,19 @@ pub(crate) fn dispatch_ext(
                     }),
                 )
                 .map_err(map_remote_error)?;
+            let register = res
+                .get_mut("register")
+                .map(Value::take)
+                .unwrap_or(Value::Null);
+            let include_secrets = res
+                .get_mut("include_secrets")
+                .map(Value::take)
+                .unwrap_or(Value::Null);
+            let csv = res.get_mut("csv").map(Value::take).unwrap_or(Value::Null);
             Ok(json!({
-                "register": res["register"],
-                "include_secrets": res["include_secrets"],
-                "csv": res["csv"],
+                "register": register,
+                "include_secrets": include_secrets,
+                "csv": csv,
                 "saved_path": Value::Null,
             }))
         }

@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import {
-  minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
-} from "@/i18n/format";
+import { minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   BudgetAmountKind,
@@ -27,6 +23,14 @@ import type {
 } from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { TabBar } from "./TabBar";
+import {
+  bpsToEditablePercent,
+  formatBpsPercent,
+  parseOptionalMoneyMinor,
+  parsePercentToBps,
+  parseRequiredMoneyMinor,
+} from "./formHelpers";
 import { useSecretActions } from "./useSecretActions";
 
 const BUDGET_CADENCES: readonly { readonly code: BudgetCadence; readonly labelKey: StaticMessageId }[] = [
@@ -90,31 +94,6 @@ const CATEGORY_SUGGESTIONS = [
   "debt",
   "other",
 ] as const;
-
-function formatBpsPercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return `${whole}%`;
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}%`;
-}
-
-function bpsToEditablePercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) return "";
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) return String(whole);
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
-}
-
-function parsePercentToBps(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(trimmed);
-  if (!match) return NaN;
-  const bps = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  return bps >= 0 && bps <= 10000 ? bps : NaN;
-}
 
 interface SplitDraft {
   account_id: number;
@@ -367,30 +346,11 @@ export function BudgetScreen({
     setBanner({ kind: "error", text: formatError(ipcErr.code) });
   };
 
-  const parseReqMoney = (raw: string): string => {
-    const sanitized = trySanitizeMoneyInput(raw, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      throw new IpcClientError("invalid_money");
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
-    if (!parsed.ok) {
-      throw new IpcClientError("invalid_money");
-    }
-    return parsed.minorUnits;
-  };
+  const parseReqMoney = (raw: string): string =>
+    parseRequiredMoneyMinor(raw, reportingScale, locale);
 
-  const parseOptMoney = (raw: string): string | null => {
-    if (!raw.trim()) return null;
-    const sanitized = trySanitizeMoneyInput(raw, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      throw new IpcClientError("invalid_money");
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
-    if (!parsed.ok) {
-      throw new IpcClientError("invalid_money");
-    }
-    return parsed.minorUnits;
-  };
+  const parseOptMoney = (raw: string): string | null =>
+    parseOptionalMoneyMinor(raw, reportingScale, locale);
 
   const stepMonth = (delta: number) => {
     const total = year * 12 + (month - 1) + delta;
@@ -537,11 +497,7 @@ export function BudgetScreen({
         setBanner({ kind: "success", text: t("bgt-line-created", { name: created.name }) });
       }
     } catch (err) {
-      if (err instanceof Error && err.message === "invalid_money") {
-        setBanner({ kind: "error", text: formatError("invalid_money") });
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     } finally {
       setLineBusy(false);
     }
@@ -684,11 +640,7 @@ export function BudgetScreen({
         setBanner({ kind: "success", text: t("bgt-emp-created", { name: created.employer_name }) });
       }
     } catch (err) {
-      if (err instanceof Error && err.message === "invalid_money") {
-        setBanner({ kind: "error", text: formatError("invalid_money") });
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     } finally {
       setEmpBusy(false);
     }
@@ -764,11 +716,7 @@ export function BudgetScreen({
       await onDataUpdated();
       setBanner({ kind: "success", text: t("bgt-split-saved", { name: emp.employer_name }) });
     } catch (err) {
-      if (err instanceof Error && err.message === "invalid_money") {
-        setBanner({ kind: "error", text: formatError("invalid_money") });
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     } finally {
       setBusySplitEmpId(null);
     }
@@ -833,11 +781,7 @@ export function BudgetScreen({
         setBanner({ kind: "success", text: t("bgt-inc-created", { name: created.name }) });
       }
     } catch (err) {
-      if (err instanceof Error && err.message === "invalid_money") {
-        setBanner({ kind: "error", text: formatError("invalid_money") });
-      } else {
-        handleError(err);
-      }
+      handleError(err);
     } finally {
       setIncBusy(false);
     }
@@ -1158,44 +1102,21 @@ export function BudgetScreen({
       </div>
 
       {/* Sub-tabs */}
-      <div className="tab-row" role="tablist" aria-label={t("bgt-title")}>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "bills"}
-          onClick={() => setTab("bills")}
-        >
-          {t("bgt-tab-bills")} ({view.lines.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "income"}
-          onClick={() => setTab("income")}
-        >
-          {t("bgt-tab-income")} ({view.employments.length + view.income_lines.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "services"}
-          onClick={() => setTab("services")}
-        >
-          {t("bgt-tab-services")} ({view.services.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="tab-btn"
-          aria-selected={tab === "facts"}
-          onClick={() => setTab("facts")}
-        >
-          {t("bgt-tab-facts")}
-        </button>
-      </div>
+      <TabBar
+        ariaLabel={t("bgt-title")}
+        activeTab={tab}
+        tabs={[
+          { id: "bills" as const, label: t("bgt-tab-bills"), count: view.lines.length },
+          {
+            id: "income" as const,
+            label: t("bgt-tab-income"),
+            count: view.employments.length + view.income_lines.length,
+          },
+          { id: "services" as const, label: t("bgt-tab-services"), count: view.services.length },
+          { id: "facts" as const, label: t("bgt-tab-facts") },
+        ]}
+        onSelect={setTab}
+      />
 
       <div className="nw-scroll">
         {tab === "bills" && (

@@ -8,8 +8,10 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { PersonFilterBar } from "./PersonFilterBar";
+import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { TabBar } from "./TabBar";
 import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_DOC_TYPES: readonly {
@@ -303,32 +305,25 @@ export function IdentityScoresScreen({
 
   return (
     <section className="screen-shell" data-testid="identity-scores-screen">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">{t("id-title")}</h2>
-          <p className="screen-subtitle">{t("id-subtitle")}</p>
-        </div>
-        <div className="tab-row" role="tablist" aria-label={t("id-title")}>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "documents"}
-            onClick={() => setTab("documents")}
-          >
-            {t("id-tab-documents")} ({visibleDocs.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={tab === "scores"}
-            onClick={() => setTab("scores")}
-          >
-            {t("id-tab-scores")} ({visibleLatestScores.length})
-          </button>
-        </div>
-      </div>
+      <ScreenHeader
+        title={t("id-title")}
+        subtitle={t("id-subtitle")}
+        actions={
+          <TabBar
+            ariaLabel={t("id-title")}
+            activeTab={tab}
+            tabs={[
+              { id: "documents" as const, label: t("id-tab-documents"), count: visibleDocs.length },
+              {
+                id: "scores" as const,
+                label: t("id-tab-scores"),
+                count: visibleLatestScores.length,
+              },
+            ]}
+            onSelect={setTab}
+          />
+        }
+      />
 
       {/* Person filter chips */}
       <PersonFilterBar

@@ -3,19 +3,15 @@ import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import {
-  IpcClientError,
   createIdempotencyKey,
   normalizeIpcError,
   type CaiShenClient,
 } from "@/ipc/client";
 import type {
   AccountRowDto,
-  CadenceCode,
   LoanRowDto,
   LoansViewDto,
   PersonDto,
@@ -24,18 +20,20 @@ import type {
   PropertyKind,
   PropertyRowDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeBucket, localizeSnapshotBucket } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { TabBar } from "./TabBar";
+import {
+  STANDARD_CADENCES,
+  bpsToEditablePercent,
+  parseOptionalMoneyMinor,
+  parsePercentToBps,
+} from "./formHelpers";
 
-const CADENCES: readonly { readonly code: CadenceCode; readonly labelKey: StaticMessageId }[] = [
-  { code: "weekly", labelKey: "cadence-weekly" },
-  { code: "biweekly", labelKey: "cadence-biweekly" },
-  { code: "semimonthly", labelKey: "cadence-semimonthly" },
-  { code: "monthly", labelKey: "cadence-monthly" },
-  { code: "quarterly", labelKey: "cadence-quarterly" },
-  { code: "annual", labelKey: "cadence-annual" },
-];
+const CADENCES = STANDARD_CADENCES;
 
 const PROPERTY_KINDS: readonly {
   readonly code: PropertyKind;
@@ -55,35 +53,8 @@ const LOAN_SUBTYPE_LABELS: Record<string, StaticMessageId> = {
   other: "lp-loan-subtype-other",
 };
 
-function formatBpsRate(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) {
-    return "";
-  }
-  const whole = Math.trunc(bps / 100);
-  const rem = Math.abs(bps % 100);
-  if (rem === 0) {
-    return String(whole);
-  }
-  return `${whole}.${String(rem).padStart(2, "0").replace(/0+$/, "")}`;
-}
-
-function parseRatePercentToBps(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(trimmed);
-  if (!match) {
-    return NaN;
-  }
-  const whole = Number(match[1]);
-  const frac = Number((match[2] ?? "").padEnd(2, "0"));
-  const bps = whole * 100 + frac;
-  if (bps < 0 || bps > 100000) {
-    return NaN;
-  }
-  return bps;
-}
+const formatBpsRate = bpsToEditablePercent;
+const parseRatePercentToBps = (raw: string): number | null => parsePercentToBps(raw, 100000);
 
 interface LoanDetailDraft {
   rate_pct: string;
@@ -276,19 +247,8 @@ export function LoansPropertyScreen({
     setPropValueDrafts((prev) => buildPropValueDrafts(propertiesView.rows, reportingScale, prev));
   }, [propertiesView.rows, reportingScale]);
 
-  const parseLocalOptMoney = (raw: string, scale: number): string | null => {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const sanitized = trySanitizeMoneyInput(trimmed, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      throw new IpcClientError("invalid_money");
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
-    if (!parsed.ok) {
-      throw new IpcClientError("invalid_money");
-    }
-    return parsed.minorUnits;
-  };
+  const parseLocalOptMoney = (raw: string, scale: number): string | null =>
+    parseOptionalMoneyMinor(raw, scale, locale);
 
   const localizeCadence = (code: string | null | undefined): string => {
     if (!code) return t("balance-unknown-dash");
@@ -580,35 +540,23 @@ export function LoansPropertyScreen({
   const propSnapshot = propertiesView.snapshot;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{t("lp-title")}</h2>
-          <div className="field-hint">{t("lp-subtitle")}</div>
-        </div>
-        <div className="chip-group" role="tablist" aria-label={t("lp-title")}>
-          <button
-            type="button"
-            role="tab"
-            className="chip"
-            aria-selected={tab === "property"}
-            aria-pressed={tab === "property"}
-            onClick={() => setTab("property")}
-          >
-            {t("lp-tab-property")} ({propertiesView.rows.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="chip"
-            aria-selected={tab === "loans"}
-            aria-pressed={tab === "loans"}
-            onClick={() => setTab("loans")}
-          >
-            {t("lp-tab-loans")} ({loansView.rows.length})
-          </button>
-        </div>
-      </div>
+    <section className="screen-shell screen-shell--fixed">
+      <ScreenHeader
+        title={t("lp-title")}
+        subtitle={t("lp-subtitle")}
+        actions={
+          <TabBar
+            variant="chip"
+            ariaLabel={t("lp-title")}
+            activeTab={tab}
+            tabs={[
+              { id: "property" as const, label: t("lp-tab-property"), count: propertiesView.rows.length },
+              { id: "loans" as const, label: t("lp-tab-loans"), count: loansView.rows.length },
+            ]}
+            onSelect={setTab}
+          />
+        }
+      />
 
       <div className="field-hint">{t("lp-equity-note")}</div>
 
@@ -618,7 +566,7 @@ export function LoansPropertyScreen({
         <>
           <section className="review-list-scroll" aria-label={t("lp-tab-loans")} data-testid="loans-list">
             {loansView.rows.length === 0 ? (
-              <div className="banner">{t("lp-loans-empty")}</div>
+              <EmptyState message={t("lp-loans-empty")} />
             ) : (
               loansView.rows.map((item) => {
                 const acct = item.account;
@@ -911,7 +859,7 @@ export function LoansPropertyScreen({
               data-testid="property-list"
             >
               {propertiesView.rows.length === 0 ? (
-                <div className="banner">{t("lp-prop-empty")}</div>
+                <EmptyState message={t("lp-prop-empty")} />
               ) : (
                 propertiesView.rows.map((prop) => {
                   const accentColor = prop.is_joint
@@ -1432,6 +1380,6 @@ export function LoansPropertyScreen({
           </section>
         </>
       )}
-    </div>
+    </section>
   );
 }

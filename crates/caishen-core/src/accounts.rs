@@ -756,13 +756,15 @@ mod engine_accounts {
                     continue;
                 };
                 if let Some(pct) = desired.remove(&pid) {
-                    let mut patch = Map::new();
-                    patch.insert(
-                        "percent_bps".to_string(),
-                        pct.map_or(Value::Null, Value::from),
-                    );
-                    tx.update("account_beneficiary", &Value::from(id), patch)
-                        .map_err(map_kit_err)?;
+                    if row_i64(&row, "percent_bps") != pct {
+                        let mut patch = Map::new();
+                        patch.insert(
+                            "percent_bps".to_string(),
+                            pct.map_or(Value::Null, Value::from),
+                        );
+                        tx.update("account_beneficiary", &Value::from(id), patch)
+                            .map_err(map_kit_err)?;
+                    }
                     out.push(BeneficiaryRecord {
                         id,
                         account_id,

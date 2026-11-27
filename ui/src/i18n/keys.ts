@@ -1304,6 +1304,10 @@ export interface MessageVariableMap {
   "ag-notif-due-prefix": undefined;
   "ag-notif-miles-remaining": undefined;
   "ag-notif-percent-used": undefined;
+
+  "screen-error-title": undefined;
+  "screen-error-body": undefined;
+  "screen-error-retry": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -177,6 +177,12 @@ pub fn format_agenda_notification_text(
     (title, body)
 }
 
+pub fn to_ipc_value<T: Serialize>(value: T) -> Result<Value, RemoteIpcError> {
+    serde_json::to_value(value).map_err(|e| {
+        RemoteIpcError::with_details("internal", json!({ "detail": e.to_string() }))
+    })
+}
+
 pub(crate) fn staleness_str(s: Staleness) -> &'static str {
     match s {
         Staleness::Unknown => "unknown",
@@ -340,8 +346,15 @@ pub(crate) fn person_dto(p: PersonRecord) -> Value {
 
 pub(crate) fn account_row_dto(a: AccountRow) -> Value {
     let utilization = a.utilization();
-    let owner_names: Vec<String> = a.owners.iter().map(|o| o.preferred_name.clone()).collect();
-    let primary_owner_color = a.owners.first().and_then(|o| o.color.clone());
+    let mut owners = a.owners.into_iter();
+    let mut owner_names = Vec::with_capacity(owners.len());
+    let primary_owner_color = if let Some(first) = owners.next() {
+        owner_names.push(first.preferred_name);
+        first.color
+    } else {
+        None
+    };
+    owner_names.extend(owners.map(|o| o.preferred_name));
     json!({
         "id": a.id,
         "name": a.name,
@@ -399,10 +412,10 @@ fn gap_dto(
 ) -> Value {
     let label = g
         .account_id
-        .and_then(|id| acc_labels.and_then(|m| m.get(&id).cloned()))
+        .and_then(|id| acc_labels.and_then(|m| m.get(&id).map(String::as_str)))
         .or_else(|| {
             g.property_id
-                .and_then(|id| prop_labels.and_then(|m| m.get(&id).cloned()))
+                .and_then(|id| prop_labels.and_then(|m| m.get(&id).map(String::as_str)))
         });
     match label {
         Some(lbl) => json!({
@@ -550,8 +563,15 @@ fn loan_row_dto(r: LoanRow) -> Value {
 }
 
 fn property_row_dto(p: PropertyRow) -> Value {
-    let owner_names: Vec<String> = p.owners.iter().map(|o| o.preferred_name.clone()).collect();
-    let primary_owner_color = p.owners.first().and_then(|o| o.color.clone());
+    let mut owners = p.owners.into_iter();
+    let mut owner_names = Vec::with_capacity(owners.len());
+    let primary_owner_color = if let Some(first) = owners.next() {
+        owner_names.push(first.preferred_name);
+        first.color
+    } else {
+        None
+    };
+    owner_names.extend(owners.map(|o| o.preferred_name));
     json!({
         "id": p.id,
         "nickname": p.nickname,
@@ -622,8 +642,15 @@ fn policy_beneficiary_dto(b: PolicyBeneficiaryRecord) -> Value {
 }
 
 fn policy_row_dto(p: PolicyRow) -> Value {
-    let owner_names: Vec<String> = p.owners.iter().map(|o| o.preferred_name.clone()).collect();
-    let primary_owner_color = p.owners.first().and_then(|o| o.color.clone());
+    let mut owners = p.owners.into_iter();
+    let mut owner_names = Vec::with_capacity(owners.len());
+    let primary_owner_color = if let Some(first) = owners.next() {
+        owner_names.push(first.preferred_name);
+        first.color
+    } else {
+        None
+    };
+    owner_names.extend(owners.map(|o| o.preferred_name));
     json!({
         "id": p.id,
         "policy_type": p.policy_type,
@@ -922,7 +949,7 @@ pub fn dispatch(
     args: Value,
 ) -> Result<Value, RemoteIpcError> {
     match command {
-        "get_about_info" => Ok(serde_json::to_value(about_info()).unwrap()),
+        "get_about_info" => to_ipc_value(about_info()),
         "hosted_request_backup" => {
             client.request_backup().map_err(map_remote_error)?;
             Ok(json!({ "backup_completed": true }))
@@ -942,14 +969,14 @@ pub fn dispatch(
                 relationship: opt_str(req, "relationship"),
             };
             let p: PersonRecord = client
-                .rpc("create_person", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_person", &input)
                 .map_err(map_remote_error)?;
             Ok(person_dto(p))
         }
         "list_accounts" => {
             let filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
             let resp: AccountsViewRpc = client
-                .rpc("accounts_view", serde_json::to_value(&filter).unwrap())
+                .rpc_typed("accounts_view", &filter)
                 .map_err(map_remote_error)?;
             let filterable_fields: Vec<String> = RegisterFilter::field_names("account")
                 .iter()
@@ -984,7 +1011,7 @@ pub fn dispatch(
                 business: opt_bool(req, "business"),
             };
             let acc: AccountRow = client
-                .rpc("create_account", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_account", &input)
                 .map_err(map_remote_error)?;
             Ok(account_row_dto(acc))
         }
@@ -1046,7 +1073,7 @@ pub fn dispatch(
             // Composite 1-RTT RPC: saves balance, records server undo token header, and returns
             // the updated single row + footer + today's snapshot in one round-trip.
             let (resp, _): (SaveBalanceFullRpc, _) = client
-                .rpc_with_undo("save_balance_full", serde_json::to_value(cmd).unwrap())
+                .rpc_typed_with_undo("save_balance_full", &cmd)
                 .map_err(map_remote_error)?;
 
             let (outcome_str, current_version) = match resp.outcome {
@@ -1102,7 +1129,7 @@ pub fn dispatch(
             let hits: Vec<SearchHit> = client
                 .rpc("search_book", json!({ "query": query }))
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(hits).unwrap())
+            to_ipc_value(hits)
         }
         "reveal_secret" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1123,7 +1150,7 @@ pub fn dispatch(
                 .rpc("list_currencies", Value::Null)
                 .map_err(map_remote_error)?;
             client.cache_currency_scales(&list);
-            Ok(serde_json::to_value(list).unwrap())
+            to_ipc_value(list)
         }
         "upsert_currency" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1136,7 +1163,7 @@ pub fn dispatch(
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(cur).unwrap())
+            to_ipc_value(cur)
         }
         "list_quotes" => {
             let list: Vec<QuoteEntry> =
@@ -1153,7 +1180,7 @@ pub fn dispatch(
                 as_of: parse_req_date(req, "as_of")?,
             };
             let q: QuoteEntry = client
-                .rpc("add_quote", serde_json::to_value(input).unwrap())
+                .rpc_typed("add_quote", &input)
                 .map_err(map_remote_error)?;
             Ok(quote_dto(q))
         }
@@ -1172,7 +1199,7 @@ pub fn dispatch(
                 filter.kinds = Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect());
             }
             let resp: InvestmentsViewRpc = client
-                .rpc("investments_view", serde_json::to_value(&filter).unwrap())
+                .rpc_typed("investments_view", &filter)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "rows": resp.rows.into_iter().map(investment_row_dto).collect::<Vec<_>>(),
@@ -1191,7 +1218,7 @@ pub fn dispatch(
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(d).unwrap())
+            to_ipc_value(d)
         }
         "set_expected_inflow_detail" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1208,10 +1235,7 @@ pub fn dispatch(
                 received_on: parse_opt_date(req, "received_on")?,
             };
             let resp: ExpectedInflowFullRpc = client
-                .rpc(
-                    "set_expected_inflow_detail_full",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("set_expected_inflow_detail_full", &input)
                 .map_err(map_remote_error)?;
             let status_s = match resp.detail.status {
                 ExpectedInflowStatus::Open => "open",
@@ -1236,7 +1260,7 @@ pub fn dispatch(
                     json!({ "account_kind": opt_str(&args, "account_kind") }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(list).unwrap())
+            to_ipc_value(list)
         }
         "add_account_subtype" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1250,7 +1274,7 @@ pub fn dispatch(
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(sub).unwrap())
+            to_ipc_value(sub)
         }
         "list_retirement_and_education" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
@@ -1263,10 +1287,7 @@ pub fn dispatch(
                 );
             }
             let resp: RetirementEducationViewRpc = client
-                .rpc(
-                    "retirement_education_view",
-                    serde_json::to_value(&filter).unwrap(),
-                )
+                .rpc_typed("retirement_education_view", &filter)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "rows": resp.rows.into_iter().map(ret_ed_row_dto).collect::<Vec<_>>(),
@@ -1286,20 +1307,18 @@ pub fn dispatch(
                     .unwrap_or(false),
             };
             let res: RetirementEducationDetailRecord = client
-                .rpc(
-                    "set_retirement_education_detail",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("set_retirement_education_detail", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(res).unwrap())
+            to_ipc_value(res)
         }
         "set_account_beneficiaries" => {
             let req = args.get("req").unwrap_or(&args);
             let account_id = req_i64(req, "account_id")?;
-            let list: Vec<BeneficiaryInput> = serde_json::from_value(
-                req.get("beneficiaries").cloned().unwrap_or(json!([])),
-            )
-            .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
+            let list: Vec<BeneficiaryInput> = match req.get("beneficiaries") {
+                Some(v) => Vec::<BeneficiaryInput>::deserialize(v)
+                    .map_err(|_| RemoteIpcError::new("invalid_constraint"))?,
+                None => Vec::new(),
+            };
             let res: Vec<BeneficiaryRecord> = client
                 .rpc(
                     "set_account_beneficiaries",
@@ -1315,7 +1334,7 @@ pub fn dispatch(
                     json!({ "person_id": opt_i64(&args, "person_id") }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(res).unwrap())
+            to_ipc_value(res)
         }
         "create_benefits_record" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1327,9 +1346,9 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let res: BenefitsRecord = client
-                .rpc("create_benefits_record", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_benefits_record", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(res).unwrap())
+            to_ipc_value(res)
         }
         "update_benefits_record" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1343,9 +1362,9 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let res: BenefitsRecord = client
-                .rpc("update_benefits_record", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_benefits_record", &input)
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(res).unwrap())
+            to_ipc_value(res)
         }
         "delete_benefits_record" => {
             let _: Value = client
@@ -1359,7 +1378,7 @@ pub fn dispatch(
                 filter.kinds = Some(vec!["loan".to_string()]);
             }
             let resp: LoansViewRpc = client
-                .rpc("loans_view", serde_json::to_value(&filter).unwrap())
+                .rpc_typed("loans_view", &filter)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "rows": resp.rows.into_iter().map(loan_row_dto).collect::<Vec<_>>(),
@@ -1383,7 +1402,7 @@ pub fn dispatch(
                 linked_vehicle_id: opt_i64(req, "linked_vehicle_id"),
             };
             let res: LoanRow = client
-                .rpc("set_loan_detail", serde_json::to_value(input).unwrap())
+                .rpc_typed("set_loan_detail", &input)
                 .map_err(map_remote_error)?;
             Ok(loan_row_dto(res))
         }
@@ -1430,7 +1449,7 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let res: PropertyRow = client
-                .rpc("create_property", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_property", &input)
                 .map_err(map_remote_error)?;
             Ok(property_row_dto(res))
         }
@@ -1463,7 +1482,7 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let res: PropertyRow = client
-                .rpc("update_property", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_property", &input)
                 .map_err(map_remote_error)?;
             Ok(property_row_dto(res))
         }
@@ -1476,10 +1495,7 @@ pub fn dispatch(
                 as_of: parse_req_date(req, "as_of")?,
             };
             let resp: SavePropertyValueFullRpc = client
-                .rpc(
-                    "save_property_value_full",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("save_property_value_full", &input)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "row": property_row_dto(resp.row),
@@ -1589,7 +1605,7 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let row: PolicyRow = client
-                .rpc("create_policy", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_policy", &input)
                 .map_err(map_remote_error)?;
             Ok(policy_row_dto(row))
         }
@@ -1633,7 +1649,7 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let row: PolicyRow = client
-                .rpc("update_policy", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_policy", &input)
                 .map_err(map_remote_error)?;
             Ok(policy_row_dto(row))
         }
@@ -1649,19 +1665,19 @@ pub fn dispatch(
         "set_policy_coverages" => {
             let req = args.get("req").unwrap_or(&args);
             let policy_id = req_i64(req, "policy_id")?;
-            let mut coverages = Vec::new();
-            for item in req
+            let items = req
                 .get("coverages")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut coverages = Vec::with_capacity(items.len());
+            for item in items {
                 coverages.push(PolicyCoverageInput {
-                    name: req_str(&item, "name")?,
-                    limit_amount: parse_opt_minor(&item, "limit_amount_minor")?,
-                    deductible_amount: parse_opt_minor(&item, "deductible_amount_minor")?,
-                    premium_allocation: parse_opt_minor(&item, "premium_allocation_minor")?,
-                    vehicle_id: opt_i64(&item, "vehicle_id"),
+                    name: req_str(item, "name")?,
+                    limit_amount: parse_opt_minor(item, "limit_amount_minor")?,
+                    deductible_amount: parse_opt_minor(item, "deductible_amount_minor")?,
+                    premium_allocation: parse_opt_minor(item, "premium_allocation_minor")?,
+                    vehicle_id: opt_i64(item, "vehicle_id"),
                 });
             }
             let res: Vec<PolicyCoverageRecord> = client
@@ -1675,10 +1691,11 @@ pub fn dispatch(
         "set_policy_beneficiaries" => {
             let req = args.get("req").unwrap_or(&args);
             let policy_id = req_i64(req, "policy_id")?;
-            let bens: Vec<PolicyBeneficiaryInput> = serde_json::from_value(
-                req.get("beneficiaries").cloned().unwrap_or(json!([])),
-            )
-            .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
+            let bens: Vec<PolicyBeneficiaryInput> = match req.get("beneficiaries") {
+                Some(v) => Vec::<PolicyBeneficiaryInput>::deserialize(v)
+                    .map_err(|_| RemoteIpcError::new("invalid_constraint"))?,
+                None => Vec::new(),
+            };
             let res: Vec<PolicyBeneficiaryRecord> = client
                 .rpc(
                     "set_policy_beneficiaries",
@@ -1698,10 +1715,7 @@ pub fn dispatch(
                 as_of: parse_req_date(req, "as_of")?,
             };
             let resp: SavePolicyCashValueFullRpc = client
-                .rpc(
-                    "save_policy_cash_value_full",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("save_policy_cash_value_full", &input)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "row": policy_row_dto(resp.row),
@@ -1739,7 +1753,7 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let row: VehicleRow = client
-                .rpc("create_vehicle", serde_json::to_value(input).unwrap())
+                .rpc_typed("create_vehicle", &input)
                 .map_err(map_remote_error)?;
             Ok(vehicle_row_dto(row))
         }
@@ -1764,7 +1778,7 @@ pub fn dispatch(
                 notes: opt_str(req, "notes"),
             };
             let row: VehicleRow = client
-                .rpc("update_vehicle", serde_json::to_value(input).unwrap())
+                .rpc_typed("update_vehicle", &input)
                 .map_err(map_remote_error)?;
             Ok(vehicle_row_dto(row))
         }
@@ -1785,7 +1799,7 @@ pub fn dispatch(
                 as_of: parse_req_date(req, "as_of")?,
             };
             let rec: VehicleOdometerRecord = client
-                .rpc("add_vehicle_odometer", serde_json::to_value(input).unwrap())
+                .rpc_typed("add_vehicle_odometer", &input)
                 .map_err(map_remote_error)?;
             Ok(vehicle_odometer_dto(rec))
         }
@@ -1798,10 +1812,7 @@ pub fn dispatch(
                 as_of: parse_req_date(req, "as_of")?,
             };
             let resp: SaveVehicleValueFullRpc = client
-                .rpc(
-                    "save_vehicle_value_full",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("save_vehicle_value_full", &input)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "row": vehicle_row_dto(resp.row),
@@ -1811,18 +1822,18 @@ pub fn dispatch(
         "set_vehicle_warranties" => {
             let req = args.get("req").unwrap_or(&args);
             let vehicle_id = req_i64(req, "vehicle_id")?;
-            let mut list = Vec::new();
-            for item in req
+            let raw_items = req
                 .get("warranties")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut list = Vec::with_capacity(raw_items.len());
+            for item in raw_items {
                 list.push(VehicleWarrantyInput {
-                    name: req_str(&item, "name")?,
-                    end_date: parse_opt_date(&item, "end_date")?,
-                    mileage_cap: opt_i64(&item, "mileage_cap"),
-                    notes: opt_str(&item, "notes"),
+                    name: req_str(item, "name")?,
+                    end_date: parse_opt_date(item, "end_date")?,
+                    mileage_cap: opt_i64(item, "mileage_cap"),
+                    notes: opt_str(item, "notes"),
                 });
             }
             let res: Vec<VehicleWarrantyRecord> = client
@@ -1841,7 +1852,7 @@ pub fn dispatch(
                 filter.kinds = Some(vec!["credit_card".into(), "debit_card".into()]);
             }
             let resp: CardsViewRpc = client
-                .rpc("cards_view", serde_json::to_value(&filter).unwrap())
+                .rpc_typed("cards_view", &filter)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "rows": resp.rows.into_iter().map(card_row_dto).collect::<Vec<_>>(),
@@ -1887,23 +1898,23 @@ pub fn dispatch(
                 debit_draws_from_account_id: opt_i64(req, "debit_draws_from_account_id"),
             };
             let row: CardRow = client
-                .rpc("set_card_extras", serde_json::to_value(input).unwrap())
+                .rpc_typed("set_card_extras", &input)
                 .map_err(map_remote_error)?;
             Ok(card_row_dto(row))
         }
         "set_card_prior_products" => {
             let req = args.get("req").unwrap_or(&args);
             let account_id = req_i64(req, "account_id")?;
-            let mut items = Vec::new();
-            for item in req
+            let raw_items = req
                 .get("items")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut items = Vec::with_capacity(raw_items.len());
+            for item in raw_items {
                 items.push(CardPriorProductInput {
-                    changed_on: parse_req_date(&item, "changed_on")?,
-                    prior_name: req_str(&item, "prior_name")?,
+                    changed_on: parse_req_date(item, "changed_on")?,
+                    prior_name: req_str(item, "prior_name")?,
                 });
             }
             let res: Vec<CardPriorProductRecord> = client
@@ -1924,23 +1935,23 @@ pub fn dispatch(
                     json!({ "account_id": account_id, "person_ids": person_ids }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(serde_json::to_value(res).unwrap())
+            to_ipc_value(res)
         }
         "set_card_reward_rules" => {
             let req = args.get("req").unwrap_or(&args);
             let account_id = req_i64(req, "account_id")?;
-            let mut rules = Vec::new();
-            for item in req
+            let raw_items = req
                 .get("rules")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut rules = Vec::with_capacity(raw_items.len());
+            for item in raw_items {
                 rules.push(CardRewardRuleInput {
-                    category: req_str(&item, "category")?,
-                    rate_bps: req_i64(&item, "rate_bps")?,
-                    cap_amount: parse_opt_minor(&item, "cap_amount_minor")?,
-                    ends_on: parse_opt_date(&item, "ends_on")?,
+                    category: req_str(item, "category")?,
+                    rate_bps: req_i64(item, "rate_bps")?,
+                    cap_amount: parse_opt_minor(item, "cap_amount_minor")?,
+                    ends_on: parse_opt_date(item, "ends_on")?,
                 });
             }
             let res: Vec<CardRewardRuleRecord> = client
@@ -1962,7 +1973,7 @@ pub fn dispatch(
                 ]);
             }
             let resp: CashAccountsViewRpc = client
-                .rpc("cash_accounts_view", serde_json::to_value(&filter).unwrap())
+                .rpc_typed("cash_accounts_view", &filter)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "rows": resp.rows.into_iter().map(cash_row_dto).collect::<Vec<_>>(),
@@ -1991,10 +2002,7 @@ pub fn dispatch(
                 atm_rebate: opt_str(req, "atm_rebate"),
             };
             let row: CashAccountRow = client
-                .rpc(
-                    "set_cash_account_extras",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc_typed("set_cash_account_extras", &input)
                 .map_err(map_remote_error)?;
             Ok(cash_row_dto(row))
         }

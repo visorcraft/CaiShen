@@ -14,7 +14,9 @@ import type {
   InvestmentsViewDto,
   QuoteDto,
 } from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 
@@ -300,16 +302,16 @@ export function InvestmentsQuotesScreen({
   const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{t("inv-title")}</h2>
-          <div className="field-hint">{t("inv-subtitle")}</div>
-        </div>
-        <span className="tag-badge" data-testid="inv-row-count">
-          {t("register-row-count", { count: view.rows.length })}
-        </span>
-      </div>
+    <section className="screen-shell screen-shell--fixed">
+      <ScreenHeader
+        title={t("inv-title")}
+        subtitle={t("inv-subtitle")}
+        actions={
+          <span className="tag-badge" data-testid="inv-row-count">
+            {t("register-row-count", { count: view.rows.length })}
+          </span>
+        }
+      />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="inv-banner" />
 
@@ -317,7 +319,7 @@ export function InvestmentsQuotesScreen({
         {/* Left/Top: Investment Rows */}
         <section className="investments-list" aria-label={t("inv-title")} data-testid="investments-list">
           {view.rows.length === 0 ? (
-            <div className="banner">{t("inv-empty")}</div>
+            <EmptyState message={t("inv-empty")} />
           ) : (
             view.rows.map((item) => {
               const acct = item.account;
@@ -703,6 +705,6 @@ export function InvestmentsQuotesScreen({
         reportingScale={reportingScale}
         isFiltered={true}
       />
-    </div>
+    </section>
   );
 }

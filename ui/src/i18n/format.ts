@@ -24,6 +24,7 @@ const MAX_CURRENCY_SCALE = 18;
 const I64_MIN = -9223372036854775808n;
 const I64_MAX = 9223372036854775807n;
 const MAX_MONEY_INPUT_LENGTH = 128;
+const MAX_RATE_INPUT_LENGTH = 64;
 export const MAX_INVALID_PASTE_DISPLAY_LENGTH = 256;
 
 const isoCurrencyCache = new BoundedLruCache<string, boolean>(256);
@@ -315,6 +316,15 @@ function isHorizontalSpaceCode(code: number): boolean {
   return code === 0x20 || code === 0x00a0 || code === 0x202f;
 }
 
+function normalizeThaiDigits(text: string): string {
+  if (!/[\u0E50-\u0E59]/.test(text)) {
+    return text;
+  }
+  return text.replace(/[\u0E50-\u0E59]/g, (ch) =>
+    String.fromCharCode(0x30 + (ch.charCodeAt(0) - 0x0e50)),
+  );
+}
+
 function trimHorizontalSpaces(s: string): string {
   let start = 0;
   let end = s.length;
@@ -365,8 +375,8 @@ export function trySanitizeMoneyInput(
     return { ok: false, raw, reason: "invalid_format" };
   }
 
-  // Normalize unicode minus signs (U+2212, en/em dash) to ASCII hyphen.
-  text = text.replace(/[\u2212\u2013\u2014]/g, "-");
+  // Normalize unicode minus signs (U+2212, en/em dash) and Thai numerals (๐-๙) to ASCII.
+  text = normalizeThaiDigits(text.replace(/[\u2212\u2013\u2014]/g, "-"));
 
   // Extract optional leading sign before currency code/symbol.
   let explicitSign: "+" | "-" | null = null;
@@ -448,11 +458,13 @@ export function trySanitizeMoneyInput(
         return { ok: false, raw, reason: "invalid_grouping" };
       }
       const [intPart = "", fracPart = ""] = commaParts;
-      const validInt = /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
+      const validInt =
+        intPart === "" || /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
       if (!validInt || !/^\d+$/.test(fracPart)) {
         return { ok: false, raw, reason: "invalid_grouping" };
       }
-      cleanCore = `${intPart.replace(/[ \u00A0\u202F_]/g, "")}.${fracPart}`;
+      const cleanInt = intPart === "" ? "0" : intPart.replace(/[ \u00A0\u202F_]/g, "");
+      cleanCore = `${cleanInt}.${fracPart}`;
     } else {
       // In dot-decimal locales (en, th, etc.), comma is strictly a 3-digit thousands separator.
       if (hasSpaceGroup || !STRICT_COMMA_GROUPS.test(text)) {
@@ -470,11 +482,13 @@ export function trySanitizeMoneyInput(
       }
     } else {
       const [intPart = "", fracPart = ""] = dotParts;
-      const validInt = /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
+      const validInt =
+        intPart === "" || /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
       if (!validInt || !/^\d+$/.test(fracPart)) {
         return { ok: false, raw, reason: "invalid_grouping" };
       }
-      cleanCore = `${intPart.replace(/[ \u00A0\u202F_]/g, "")}.${fracPart}`;
+      const cleanInt = intPart === "" ? "0" : intPart.replace(/[ \u00A0\u202F_]/g, "");
+      cleanCore = `${cleanInt}.${fracPart}`;
     }
   } else {
     if (/^\d+$/.test(text)) {
@@ -667,19 +681,50 @@ function gcdBigInt(a: bigint, b: bigint): bigint {
 }
 
 /**
- * Parses a positive decimal quote rate string (e.g. "0.03", "60000", "1.25")
+ * Parses a positive decimal quote rate string (e.g. "0.03", ".03", "60,000", "1.25")
  * into reduced positive integer strings `{ numerator, denominator }` using BigInt only.
+ * Enforces bounded length (avoiding huge BigInt exponentiation stalls) and strict
+ * 3-digit comma grouping so malformed strings like "1,23" are rejected instead of
+ * silently turning into "123".
  */
 export function decimalRateToRationalStrings(
   raw: string,
 ): { numerator: string; denominator: string } | null {
-  const cleaned = raw.trim().replaceAll(",", "");
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
-  if (!match) {
+  const trimmed = normalizeThaiDigits(raw.trim());
+  if (!trimmed || trimmed.length > MAX_RATE_INPUT_LENGTH) {
     return null;
   }
-  const intPart = match[1] ?? "0";
-  const fracPart = match[2] ?? "";
+  const dotIdx = trimmed.indexOf(".");
+  let rawInt: string;
+  let fracPart: string;
+  if (dotIdx === -1) {
+    rawInt = trimmed;
+    fracPart = "";
+  } else {
+    if (trimmed.indexOf(".", dotIdx + 1) !== -1) {
+      return null;
+    }
+    rawInt = trimmed.slice(0, dotIdx);
+    fracPart = trimmed.slice(dotIdx + 1);
+    if (!/^\d+$/.test(fracPart)) {
+      return null;
+    }
+  }
+
+  let intPart: string;
+  if (rawInt === "") {
+    if (fracPart === "") {
+      return null;
+    }
+    intPart = "0";
+  } else if (/^\d+$/.test(rawInt)) {
+    intPart = rawInt;
+  } else if (STRICT_COMMA_GROUPS.test(rawInt)) {
+    intPart = rawInt.replaceAll(",", "");
+  } else {
+    return null;
+  }
+
   const den = 10n ** BigInt(fracPart.length);
   const num = BigInt(intPart) * den + BigInt(fracPart || "0");
   if (num <= 0n || den <= 0n) {

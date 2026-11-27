@@ -302,16 +302,15 @@ mod engine_policies {
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
     use crate::money::MoneyError;
     use crate::row_util::{
-        clean_opt_ref as clean_opt, derive_last4, load_people_display, now_unix_micros,
-        row_bool, row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date,
-        row_req_i64, row_str, row_str_or_empty,
+        build_owner_summaries, clean_opt_ref as clean_opt, derive_last4, latest_dated_amount_as_of,
+        load_dated_observations, load_owner_entries, load_people_display, load_people_names,
+        next_recorded_at_for, next_version, row_bool, row_has_nonempty_str, row_i64, row_opt_str,
+        row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
+        validate_opt_cadence, validate_opt_nonneg, DatedObservationMap, OwnerEntriesByParent,
     };
-    use crate::schema::CADENCE_NAMES;
-    use crate::snapshot::{
-        replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, Bucket,
-    };
+    use crate::snapshot::{replace_snapshot_in_txn_with_balances, Bucket};
     use crate::time::Date;
-    use crate::{BookError, ConstraintKind, OwnerSummary};
+    use crate::{BookError, ConstraintKind};
 
     use super::{
         warranty_remaining_miles, NewPolicy, NewVehicle, PolicyBeneficiaryInput,
@@ -319,136 +318,6 @@ mod engine_policies {
         PolicyRow, UpdatePolicy, UpdateVehicle, VehicleOdometerInput, VehicleOdometerRecord,
         VehicleRow, VehicleValueEdit, VehicleWarrantyInput, VehicleWarrantyRecord,
     };
-
-    #[derive(Debug, Clone)]
-    pub(crate) struct DatedAmountObservation {
-        pub id: i64,
-        pub amount: Option<i64>,
-        pub as_of: Date,
-        pub recorded_at: i64,
-    }
-
-    pub(crate) type DatedObservationMap = HashMap<i64, Vec<DatedAmountObservation>>;
-
-    pub(crate) fn load_dated_observations(
-        tx: &Transaction<'_>,
-        table: &str,
-        parent_col: &str,
-    ) -> Result<DatedObservationMap, BookError> {
-        let rows = match tx.all_rows(table) {
-            Ok(rows) => rows,
-            Err(_) => return Ok(HashMap::new()),
-        };
-        let mut by_parent: DatedObservationMap = HashMap::new();
-        for row in rows {
-            let (Some(id), Some(parent_id)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get(parent_col).and_then(Value::as_i64),
-            ) else {
-                continue;
-            };
-            let Some(as_of) = parse_row_date(&row, "as_of")? else {
-                continue;
-            };
-            by_parent
-                .entry(parent_id)
-                .or_default()
-                .push(DatedAmountObservation {
-                    id,
-                    amount: row.values.get("amount").and_then(Value::as_i64),
-                    as_of,
-                    recorded_at: row
-                        .values
-                        .get("recorded_at")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0),
-                });
-        }
-        for list in by_parent.values_mut() {
-            list.sort_by_key(|o| (o.as_of, o.recorded_at, o.id));
-        }
-        Ok(by_parent)
-    }
-
-    pub(crate) fn latest_dated_amount_as_of(
-        observations: &DatedObservationMap,
-        parent_id: i64,
-        target_date: Date,
-    ) -> (Option<i64>, Option<Date>) {
-        let Some(list) = observations.get(&parent_id) else {
-            return (None, None);
-        };
-        let Some(last) = list.last() else {
-            return (None, None);
-        };
-        if last.as_of <= target_date {
-            return (last.amount, Some(last.as_of));
-        }
-        let idx = list.partition_point(|o| o.as_of <= target_date);
-        if idx == 0 {
-            (None, None)
-        } else {
-            let obs = &list[idx - 1];
-            (obs.amount, Some(obs.as_of))
-        }
-    }
-
-    fn next_recorded_at_for(tx: &Transaction<'_>, table: &str) -> Result<i64, BookError> {
-        let now_micros = now_unix_micros();
-        let max_existing = tx
-            .all_rows(table)
-            .map_err(map_kit_err)?
-            .into_iter()
-            .filter_map(|row| row_i64(&row, "recorded_at"))
-            .max()
-            .unwrap_or(0);
-        Ok(now_micros.max(max_existing.saturating_add(1)))
-    }
-
-    fn validate_opt_cadence(cadence: Option<&str>) -> Result<Option<String>, BookError> {
-        match clean_opt(cadence) {
-            None => Ok(None),
-            Some(c) if CADENCE_NAMES.contains(&c.as_str()) => Ok(Some(c)),
-            Some(_) => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
-        }
-    }
-
-    fn validate_opt_nonneg(val: Option<i64>) -> Result<(), BookError> {
-        if let Some(v) = val {
-            if v < 0 {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-        }
-        Ok(())
-    }
-
-    fn refresh_today_snapshot_if_present(
-        book: &Book,
-        tx: &mut Transaction<'_>,
-        today: Date,
-    ) -> Result<(), BookError> {
-        let today_str = today.to_string();
-        let has_today_snap = select_snapshot_by_as_of(tx, &today_str)?.is_some();
-        if has_today_snap {
-            let settings = load_settings_in_txn(tx)?;
-            let obs = book.cached_observations_in_exclusive_tx(tx)?;
-            let scales = book.cached_currency_scales_in_txn(tx)?;
-            let precomputed = obs.balances_as_of(today);
-            let db = book.db_ref().ok();
-            let _ = replace_snapshot_in_txn_with_balances(
-                tx,
-                db,
-                today,
-                settings.include_entities,
-                false,
-                today,
-                today,
-                Some(&precomputed),
-                Some(scales.as_ref()),
-            )?;
-        }
-        Ok(())
-    }
 
     fn upsert_policy_login(
         tx: &mut Transaction<'_>,
@@ -519,18 +388,12 @@ mod engine_policies {
         Ok((Some(inst_id), Some(lid)))
     }
 
-    struct PolicyOwnerEntry {
-        position: i64,
-        person_id: i64,
-        share_weight: i64,
-    }
-
     struct PolicyLoadContext {
         people: HashMap<i64, (String, Option<String>)>,
         accounts: HashMap<i64, String>,
         properties: HashMap<i64, String>,
         logins: HashMap<i64, (Option<String>, Option<String>)>,
-        owners_by_pol: HashMap<i64, Vec<PolicyOwnerEntry>>,
+        owners_by_pol: OwnerEntriesByParent,
         links_by_pol: HashMap<i64, Vec<i64>>,
         coverages_by_pol: HashMap<i64, Vec<PolicyCoverageRecord>>,
         beneficiaries_by_pol: HashMap<i64, Vec<PolicyBeneficiaryRecord>>,
@@ -573,30 +436,7 @@ mod engine_policies {
                 );
             }
         }
-        let mut owners_by_pol: HashMap<i64, Vec<PolicyOwnerEntry>> = HashMap::new();
-        for row in tx.all_rows("policy_owner").map_err(map_kit_err)? {
-            let (Some(pol_id), Some(pid)) = (
-                row.values.get("policy_id").and_then(Value::as_i64),
-                row.values.get("person_id").and_then(Value::as_i64),
-            ) else {
-                continue;
-            };
-            owners_by_pol
-                .entry(pol_id)
-                .or_default()
-                .push(PolicyOwnerEntry {
-                    position: row.values.get("position").and_then(Value::as_i64).unwrap_or(0),
-                    person_id: pid,
-                    share_weight: row
-                        .values
-                        .get("share_weight")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(1),
-                });
-        }
-        for owners in owners_by_pol.values_mut() {
-            owners.sort_by_key(|o| (o.position, o.person_id));
-        }
+        let owners_by_pol = load_owner_entries(tx, "policy_owner", "policy_id")?;
 
         let mut links_by_pol: HashMap<i64, Vec<i64>> = HashMap::new();
         for row in tx.all_rows("policy_vehicle_link").map_err(map_kit_err)? {
@@ -717,25 +557,7 @@ mod engine_policies {
             .get(&id)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let owner_ids: Vec<i64> = owner_entries.iter().map(|o| o.person_id).collect();
-        let owners: Vec<OwnerSummary> = owner_entries
-            .iter()
-            .map(|o| {
-                let (name, color) = ctx
-                    .people
-                    .get(&o.person_id)
-                    .cloned()
-                    .unwrap_or_else(|| (String::new(), None));
-                OwnerSummary {
-                    person_id: o.person_id,
-                    preferred_name: name,
-                    color,
-                    position: o.position,
-                    share_weight: o.share_weight,
-                }
-            })
-            .collect();
-        let is_joint = owner_ids.len() > 1;
+        let (owner_ids, owners, is_joint) = build_owner_summaries(owner_entries, &ctx.people);
 
         Ok(PolicyRow {
             id,
@@ -1143,17 +965,11 @@ mod engine_policies {
                 .get_by_pk("policy", &Value::from(req.id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("policy {} not found", req.id)))?;
-            let current_version = existing
-                .values
-                .get("version")
-                .and_then(Value::as_i64)
-                .unwrap_or(1);
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
             if current_version != req.expected_version {
                 return Err(BookError::Conflict);
             }
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_version = next_version(current_version)?;
 
             let mut owner_ids = vec![req.primary_owner_id];
             for pid in req.additional_owner_ids {
@@ -1306,17 +1122,16 @@ mod engine_policies {
                 .into_iter()
                 .filter(|r| r.values.get("policy_id").and_then(Value::as_i64) == Some(req.id))
             {
-                let (Some(oid), Some(pid)) = (
-                    r.values.get("id").and_then(Value::as_i64),
-                    r.values.get("person_id").and_then(Value::as_i64),
-                ) else {
+                let (Some(oid), Some(pid)) = (row_i64(&r, "id"), row_i64(&r, "person_id")) else {
                     continue;
                 };
                 if let Some(pos) = desired_owners.remove(&pid) {
-                    let mut p = Map::new();
-                    p.insert("position".to_string(), Value::from(pos));
-                    tx.update("policy_owner", &Value::from(oid), p)
-                        .map_err(map_kit_err)?;
+                    if row_i64(&r, "position") != Some(pos) {
+                        let mut p = Map::new();
+                        p.insert("position".to_string(), Value::from(pos));
+                        tx.update("policy_owner", &Value::from(oid), p)
+                            .map_err(map_kit_err)?;
+                    }
                 } else {
                     tx.delete("policy_owner", &Value::from(oid))
                         .map_err(map_kit_err)?;
@@ -1357,7 +1172,7 @@ mod engine_policies {
                 tx.insert("policy_vehicle_link", link).map_err(map_kit_err)?;
             }
 
-            refresh_today_snapshot_if_present(self, &mut tx, today)?;
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
             let updated_row = tx
                 .get_by_pk("policy", &Value::from(req.id))
                 .map_err(map_kit_err)?
@@ -1401,7 +1216,7 @@ mod engine_policies {
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "policy", policy_id)?;
             tx.delete("policy", &Value::from(policy_id))
                 .map_err(map_kit_err)?;
-            refresh_today_snapshot_if_present(self, &mut tx, today)?;
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
             tx.commit().map_err(map_kit_err)
         }
 
@@ -1533,19 +1348,7 @@ mod engine_policies {
             {
                 return Err(BookError::Other(format!("policy {policy_id} not found")));
             }
-            let mut people = HashMap::new();
-            for row in tx.all_rows("person").map_err(map_kit_err)? {
-                if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                    people.insert(
-                        id,
-                        row.values
-                            .get("preferred_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    );
-                }
-            }
+            let people = load_people_names(&tx)?;
             for b in &beneficiaries {
                 if !people.contains_key(&b.person_id) {
                     return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
@@ -1561,19 +1364,22 @@ mod engine_policies {
                 .all_rows("policy_beneficiary")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("policy_id").and_then(Value::as_i64) == Some(policy_id))
+                .filter(|r| row_i64(r, "policy_id") == Some(policy_id))
             {
-                let (Some(id), Some(pid)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("person_id").and_then(Value::as_i64),
-                ) else {
+                let (Some(id), Some(pid)) = (row_i64(&row, "id"), row_i64(&row, "person_id"))
+                else {
                     continue;
                 };
                 if let Some(pct) = desired.remove(&pid) {
-                    let mut p = Map::new();
-                    p.insert("percent_bps".to_string(), pct.map_or(Value::Null, Value::from));
-                    tx.update("policy_beneficiary", &Value::from(id), p)
-                        .map_err(map_kit_err)?;
+                    if row_i64(&row, "percent_bps") != pct {
+                        let mut p = Map::new();
+                        p.insert(
+                            "percent_bps".to_string(),
+                            pct.map_or(Value::Null, Value::from),
+                        );
+                        tx.update("policy_beneficiary", &Value::from(id), p)
+                            .map_err(map_kit_err)?;
+                    }
                     out.push(PolicyBeneficiaryRecord {
                         id,
                         policy_id,
@@ -1626,17 +1432,11 @@ mod engine_policies {
                 .get_by_pk("policy", &Value::from(req.policy_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("policy {} not found", req.policy_id)))?;
-            let current_version = existing
-                .values
-                .get("version")
-                .and_then(Value::as_i64)
-                .unwrap_or(1);
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
             if current_version != req.expected_version {
                 return Err(BookError::Conflict);
             }
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_version = next_version(current_version)?;
 
             let rec_at = next_recorded_at_for(&tx, "policy_cash_value_observation")?;
             let mut obs = Map::new();
@@ -1702,16 +1502,20 @@ mod engine_policies {
 
             let mut out = Vec::new();
             for raw in tx.all_rows("policy").map_err(map_kit_err)? {
-                let row = build_policy_row(&raw, &ctx, today)?;
-                if row.business && !eff_entities {
+                if row_bool(&raw, "business") && !eff_entities {
                     continue;
                 }
                 if let Some(pid) = person_id {
-                    if !row.owner_ids.contains(&pid) {
+                    let id = row_req_i64(&raw, "policy", "id")?;
+                    let has_owner = ctx
+                        .owners_by_pol
+                        .get(&id)
+                        .is_some_and(|os| os.iter().any(|o| o.person_id == pid));
+                    if !has_owner {
                         continue;
                     }
                 }
-                out.push(row);
+                out.push(build_policy_row(&raw, &ctx, today)?);
             }
             out.sort_by_cached_key(|a| (a.carrier_name.to_lowercase(), a.policy_type.clone(), a.id));
             Ok(out)
@@ -1811,17 +1615,11 @@ mod engine_policies {
                 .get_by_pk("vehicle", &Value::from(req.id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("vehicle {} not found", req.id)))?;
-            let current_version = existing
-                .values
-                .get("version")
-                .and_then(Value::as_i64)
-                .unwrap_or(1);
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
             if current_version != req.expected_version {
                 return Err(BookError::Conflict);
             }
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_version = next_version(current_version)?;
 
             if tx
                 .get_by_pk("person", &Value::from(req.owner_person_id))
@@ -1879,7 +1677,7 @@ mod engine_policies {
             tx.update("vehicle", &Value::from(req.id), patch)
                 .map_err(map_kit_err)?;
 
-            refresh_today_snapshot_if_present(self, &mut tx, today)?;
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
             let updated_row = tx
                 .get_by_pk("vehicle", &Value::from(req.id))
                 .map_err(map_kit_err)?
@@ -1933,7 +1731,7 @@ mod engine_policies {
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "vehicle", vehicle_id)?;
             tx.delete("vehicle", &Value::from(vehicle_id))
                 .map_err(map_kit_err)?;
-            refresh_today_snapshot_if_present(self, &mut tx, today)?;
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
             tx.commit().map_err(map_kit_err)
         }
 
@@ -1991,17 +1789,11 @@ mod engine_policies {
                 .get_by_pk("vehicle", &Value::from(req.vehicle_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("vehicle {} not found", req.vehicle_id)))?;
-            let current_version = existing
-                .values
-                .get("version")
-                .and_then(Value::as_i64)
-                .unwrap_or(1);
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
             if current_version != req.expected_version {
                 return Err(BookError::Conflict);
             }
-            let next_version = current_version
-                .checked_add(1)
-                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            let next_version = next_version(current_version)?;
             let counts = existing
                 .values
                 .get("counts_toward_net_worth")
@@ -2130,22 +1922,18 @@ mod engine_policies {
 
             let mut out = Vec::new();
             for raw in tx.all_rows("vehicle").map_err(map_kit_err)? {
-                let row = build_vehicle_row(&raw, &ctx, today)?;
-                if row.business && !eff_entities {
+                if row_bool(&raw, "business") && !eff_entities {
                     continue;
                 }
                 if let Some(pid) = person_id {
-                    if row.owner_person_id != pid {
+                    if row_i64(&raw, "owner_person_id").unwrap_or(0) != pid {
                         continue;
                     }
                 }
-                out.push(row);
+                out.push(build_vehicle_row(&raw, &ctx, today)?);
             }
             out.sort_by_cached_key(|a| (a.nickname.to_lowercase(), a.id));
             Ok(out)
         }
     }
 }
-
-#[cfg(feature = "engine")]
-pub(crate) use engine_policies::{latest_dated_amount_as_of, load_dated_observations};

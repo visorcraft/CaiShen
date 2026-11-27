@@ -38,9 +38,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCALES_ROOT = REPO_ROOT / "locales"
 DEFAULT_KEYS_TS_PATH = REPO_ROOT / "ui" / "src" / "i18n" / "keys.ts"
+DEFAULT_IPC_CLIENT_PATH = REPO_ROOT / "ui" / "src" / "ipc" / "client.ts"
 DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
+CLDR_PLURAL_CATEGORIES = frozenset({"zero", "one", "two", "few", "many", "other"})
 
 # Prefixes resolved dynamically at runtime via template literals in `ui/src/`.
 DYNAMIC_KEY_PREFIXES: tuple[str, ...] = (
@@ -84,6 +86,8 @@ class ParsedEntry:
     has_value: bool
     value_vars: set[str]
     attr_vars: dict[str, set[str]]
+    refs: set[str] = dataclasses.field(default_factory=set)
+    non_plural_select_keys: set[frozenset[str]] = dataclasses.field(default_factory=set)
 
 
 class FluentSyntaxError(Exception):
@@ -107,6 +111,8 @@ class FluentParser:
         self.filename = filename
         self.errors: list[str] = []
         self.entries: dict[str, ParsedEntry] = {}
+        self._current_refs: set[str] = set()
+        self._current_selects: set[frozenset[str]] = set()
 
     def peek(self, offset: int = 0) -> str:
         idx = self.pos + offset
@@ -321,12 +327,14 @@ class FluentParser:
                 return "number"
             if self.is_id_start(nxt):
                 self.advance()  # '-'
-                self.parse_identifier()
+                term_name = "-" + self.parse_identifier()
                 has_attr = False
+                attr_name = ""
                 if self.peek() == ".":
                     self.advance()
-                    self.parse_identifier()
+                    attr_name = self.parse_identifier()
                     has_attr = True
+                self._current_refs.add(f"{term_name}.{attr_name}" if has_attr else term_name)
                 if self.peek() == "(":
                     self.parse_call_arguments(vars_out)
                 return "term_attr" if has_attr else "term"
@@ -345,8 +353,10 @@ class FluentParser:
                 return "function"
             if self.peek() == ".":
                 self.advance()
-                self.parse_identifier()
+                attr_name = self.parse_identifier()
+                self._current_refs.add(f"{ident}.{attr_name}")
                 return "message_attr"
+            self._current_refs.add(ident)
             return "message"
         raise self.error(f"invalid expression token starting with {ch!r}")
 
@@ -405,6 +415,15 @@ class FluentParser:
             raise self.error("select expression is missing a default '*' variant")
         if default_count > 1:
             raise self.error("select expression must have only one default '*' variant")
+
+        # Record non-plural enum select key sets so translations must match exact enum keys.
+        non_plural = frozenset(
+            k
+            for k in seen_keys
+            if k not in CLDR_PLURAL_CATEGORIES and not re.fullmatch(r"-?\d+(?:\.\d+)?", k)
+        )
+        if non_plural:
+            self._current_selects.add(frozenset(seen_keys))
 
     def parse_placeable(self, vars_out: set[str]) -> None:
         start_line, start_col = self.line, self.col
@@ -605,6 +624,8 @@ class FluentParser:
                 self.skip_blank_inline()
 
                 value_vars: set[str] = set()
+                self._current_refs = set()
+                self._current_selects = set()
                 has_value = self.parse_pattern(value_vars)
                 attrs = self.parse_attributes(entry_id)
 
@@ -626,6 +647,8 @@ class FluentParser:
                     has_value=has_value,
                     value_vars=value_vars,
                     attr_vars=attrs,
+                    refs=set(self._current_refs),
+                    non_plural_select_keys=set(self._current_selects),
                 )
 
                 # Consume trailing blank inline spaces before EOL.
@@ -712,17 +735,62 @@ def compare_catalogs(
                     parts.append(f"extra ${', $'.join(extra_v)}")
                 mismatches.append(f"{entry_id}.{attr_name} ({'; '.join(parts)})")
 
+        if c_entry.non_plural_select_keys != t_entry.non_plural_select_keys:
+            c_sets = sorted(sorted(s) for s in c_entry.non_plural_select_keys)
+            t_sets = sorted(sorted(s) for s in t_entry.non_plural_select_keys)
+            mismatches.append(
+                f"{entry_id} [select variants] (expected {c_sets}, got {t_sets})"
+            )
+
     return missing, extra, mismatches
 
 
-def check_catalog_hygiene(path: Path) -> list[str]:
-    """Ensure a file contains zero U+2014 em-dashes and zero spaced 'Cai Shen'."""
+def check_dangling_references(entries: dict[str, ParsedEntry]) -> list[str]:
+    """Verify every `{ msg }`, `{ msg.attr }`, `{ -term }`, or `{ -term.attr }` reference exists."""
     issues: list[str] = []
-    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for entry_id, entry in sorted(entries.items()):
+        for ref in sorted(entry.refs):
+            if "." in ref:
+                target_id, attr_name = ref.split(".", 1)
+                target = entries.get(target_id)
+                if target is None:
+                    issues.append(f"{entry_id}: references missing entry '{target_id}'")
+                elif attr_name not in target.attr_vars:
+                    issues.append(
+                        f"{entry_id}: references missing attribute '.{attr_name}' on '{target_id}'"
+                    )
+            else:
+                target = entries.get(ref)
+                if target is None:
+                    issues.append(f"{entry_id}: references missing entry '{ref}'")
+                elif not target.has_value:
+                    issues.append(
+                        f"{entry_id}: references value-less entry '{ref}'"
+                    )
+    return issues
+
+
+_DISALLOWED_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b]")
+
+
+def check_catalog_hygiene(path: Path) -> list[str]:
+    """Ensure a file has zero BOM, U+2014 em-dashes, spaced brand, trailing spaces, or control chars."""
+    issues: list[str] = []
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith("\ufeff"):
+        issues.append(f"{path}:1: contains UTF-8 BOM (U+FEFF)")
+    for line_no, line in enumerate(raw.splitlines(), start=1):
         if "\u2014" in line:
             issues.append(f"{path}:{line_no}: contains forbidden em-dash (U+2014); use '-' instead")
         if "Cai Shen" in line:
             issues.append(f"{path}:{line_no}: contains spaced 'Cai Shen'; use 'CaiShen' instead")
+        if line.endswith(" ") or line.endswith("\t"):
+            issues.append(f"{path}:{line_no}: contains trailing whitespace")
+        ctrl = _DISALLOWED_CONTROL_RE.search(line)
+        if ctrl:
+            issues.append(
+                f"{path}:{line_no}: contains disallowed control/zero-width character U+{ord(ctrl.group(0)):04X}"
+            )
     return issues
 
 
@@ -961,10 +1029,48 @@ def find_unused_keys(
     return unused
 
 
+def parse_ipc_known_error_codes_text(
+    source: str, filename: str = "client.ts"
+) -> tuple[set[str], list[str]]:
+    """Parse `KNOWN_IPC_ERROR_CODES` entries from `ui/src/ipc/client.ts`."""
+    cleaned = _strip_ts_comments(source)
+    m = re.search(
+        r"KNOWN_IPC_ERROR_CODES\b[^=]*=\s*new\s+Set(?:<[^>]+>)?\(\s*\[(.*?)\]\s*\)",
+        cleaned,
+        re.S,
+    )
+    if not m:
+        return set(), [f"{filename}: could not locate `KNOWN_IPC_ERROR_CODES` set"]
+
+    codes: set[str] = set()
+    errors: list[str] = []
+    for item in re.finditer(r'["\']([^"\']+)["\']', m.group(1)):
+        code = item.group(1)
+        if code in codes:
+            errors.append(f"{filename}: duplicate IPC error code '{code}' in KNOWN_IPC_ERROR_CODES")
+        codes.add(code)
+    return codes, errors
+
+
+def compare_ipc_error_codes(
+    canonical: dict[str, ParsedEntry], known_codes: set[str]
+) -> tuple[list[str], list[str]]:
+    """Compare Fluent `error-*` message IDs (excluding `error-unknown`) against `KNOWN_IPC_ERROR_CODES`."""
+    expected_from_ftl = {
+        k[len("error-"):].replace("-", "_")
+        for k, entry in canonical.items()
+        if not entry.is_term and k.startswith("error-") and k != "error-unknown"
+    }
+    missing_in_ts = sorted(expected_from_ftl - known_codes)
+    extra_in_ts = sorted(known_codes - expected_from_ftl)
+    return missing_in_ts, extra_in_ts
+
+
 def check_locales_dir(
     locales_root: Path,
     *,
     keys_ts_path: Path | None = None,
+    ipc_client_path: Path | None = None,
     ui_src_root: Path | None = None,
     report_unused: bool = False,
     fail_on_unused: bool = False,
@@ -988,6 +1094,13 @@ def check_locales_dir(
         return 1
 
     ok = True
+    canonical_refs = check_dangling_references(canonical_msgs)
+    if canonical_refs:
+        ok = False
+        print(f"ERROR: locale '{CANONICAL_LOCALE}' dangling references:", file=sys.stderr)
+        for issue in canonical_refs:
+            print(f"  {issue}", file=sys.stderr)
+
     canonical_hygiene = check_catalog_hygiene(canonical_path)
     if canonical_hygiene:
         ok = False
@@ -1024,6 +1137,13 @@ def check_locales_dir(
             for err in errs:
                 print(f"  {err}", file=sys.stderr)
             continue
+
+        ref_issues = check_dangling_references(msgs)
+        if ref_issues:
+            ok = False
+            print(f"ERROR: locale '{tag}' dangling references:", file=sys.stderr)
+            for issue in ref_issues:
+                print(f"  {issue}", file=sys.stderr)
 
         hygiene_issues = check_catalog_hygiene(catalog_path)
         if hygiene_issues:
@@ -1108,6 +1228,42 @@ def check_locales_dir(
                         f"TypeScript keys '{keys_ts_path.name}': OK ({len(ts_keys)} keys, 100% key and $variable parity with '{CANONICAL_LOCALE}')."
                     )
 
+    if ipc_client_path is not None:
+        if not ipc_client_path.exists():
+            ok = False
+            print(f"ERROR: IPC client file not found: {ipc_client_path}", file=sys.stderr)
+        else:
+            known_codes, ipc_errs = parse_ipc_known_error_codes_text(
+                ipc_client_path.read_text(encoding="utf-8"), str(ipc_client_path)
+            )
+            if ipc_errs:
+                ok = False
+                print(f"ERROR: failed to parse {ipc_client_path}:", file=sys.stderr)
+                for err in ipc_errs:
+                    print(f"  {err}", file=sys.stderr)
+            else:
+                missing_ipc, extra_ipc = compare_ipc_error_codes(canonical_msgs, known_codes)
+                if missing_ipc or extra_ipc:
+                    ok = False
+                    print(
+                        f"ERROR: {ipc_client_path} KNOWN_IPC_ERROR_CODES is out of sync with 'error-*' in '{CANONICAL_LOCALE}':",
+                        file=sys.stderr,
+                    )
+                    if missing_ipc:
+                        print(
+                            f"  missing in KNOWN_IPC_ERROR_CODES ({len(missing_ipc)}): {', '.join(missing_ipc)}",
+                            file=sys.stderr,
+                        )
+                    if extra_ipc:
+                        print(
+                            f"  missing error-* Fluent key ({len(extra_ipc)}): {', '.join(extra_ipc)}",
+                            file=sys.stderr,
+                        )
+                else:
+                    print(
+                        f"IPC error codes '{ipc_client_path.name}': OK ({len(known_codes)} codes, 100% parity with error-* in '{CANONICAL_LOCALE}')."
+                    )
+
     if (report_unused or fail_on_unused) and ui_src_root is not None:
         unused = find_unused_keys(canonical_msgs, ui_src_root)
         if unused:
@@ -1140,9 +1296,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to TypeScript keys.ts (default: ui/src/i18n/keys.ts when using default locales dir)",
     )
     parser.add_argument(
+        "--ipc-client-ts",
+        type=Path,
+        default=None,
+        help="Path to TypeScript client.ts for KNOWN_IPC_ERROR_CODES parity (default: ui/src/ipc/client.ts when using default locales dir)",
+    )
+    parser.add_argument(
         "--skip-ts-keys",
         action="store_true",
-        help="Skip verifying ui/src/i18n/keys.ts parity",
+        help="Skip verifying ui/src/i18n/keys.ts and KNOWN_IPC_ERROR_CODES parity",
     )
     parser.add_argument(
         "--ui-src-dir",
@@ -1165,16 +1327,26 @@ def main(argv: list[str] | None = None) -> int:
     locales_dir = args.locales_dir if args.locales_dir is not None else LOCALES_ROOT
     if args.skip_ts_keys:
         keys_ts_path = None
-    elif args.keys_ts is not None:
-        keys_ts_path = args.keys_ts
-    elif args.locales_dir is None:
-        keys_ts_path = DEFAULT_KEYS_TS_PATH
+        ipc_client_path = None
     else:
-        keys_ts_path = None
+        if args.keys_ts is not None:
+            keys_ts_path = args.keys_ts
+        elif args.locales_dir is None:
+            keys_ts_path = DEFAULT_KEYS_TS_PATH
+        else:
+            keys_ts_path = None
+
+        if args.ipc_client_ts is not None:
+            ipc_client_path = args.ipc_client_ts
+        elif args.locales_dir is None:
+            ipc_client_path = DEFAULT_IPC_CLIENT_PATH
+        else:
+            ipc_client_path = None
 
     return check_locales_dir(
         locales_dir,
         keys_ts_path=keys_ts_path,
+        ipc_client_path=ipc_client_path,
         ui_src_root=args.ui_src_dir,
         report_unused=args.report_unused,
         fail_on_unused=args.fail_on_unused,

@@ -12,9 +12,9 @@ pub struct SearchHit {
 #[cfg(feature = "engine")]
 mod engine_search {
     use mongreldb_kit::{Row, Transaction};
-    use serde_json::Value;
 
     use crate::book::{contains_ignore_case, map_kit_err};
+    use crate::row_util::{row_i64, row_str, row_str_or_empty};
     use crate::BookError;
 
     use super::SearchHit;
@@ -42,23 +42,17 @@ mod engine_search {
                 let mut cached_label: Option<String> = None;
                 let mut cached_id: Option<i64> = None;
                 for &field in fields {
-                    if let Some(val) = row.values.get(field).and_then(Value::as_str) {
+                    if let Some(val) = row_str(&row, field) {
                         if contains_ignore_case(
                             val,
                             &self.needle,
                             self.needle_is_ascii,
                             &mut self.scratch,
                         ) {
-                            let id = *cached_id.get_or_insert_with(|| {
-                                row.values.get("id").and_then(Value::as_i64).unwrap_or(0)
-                            });
-                            let label = cached_label.get_or_insert_with(|| {
-                                row.values
-                                    .get(label_col)
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_string()
-                            });
+                            let id = *cached_id
+                                .get_or_insert_with(|| row_i64(&row, "id").unwrap_or(0));
+                            let label = cached_label
+                                .get_or_insert_with(|| row_str_or_empty(&row, label_col));
                             self.hits.push(SearchHit {
                                 table: table.to_string(),
                                 record_id: id,

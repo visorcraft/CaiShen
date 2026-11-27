@@ -472,8 +472,8 @@ mod engine_budget {
     use crate::book::map_kit_err;
     use crate::money::round_half_away;
     use crate::row_util::{
-        checked_i64, clean_opt, derive_last4, load_people_names, put_opt_date, put_opt_i64,
-        put_opt_str, row_bool as get_bool, row_has_nonempty_str, row_i64 as get_i64,
+        checked_i64, clean_opt, derive_last4, load_people_names, next_version, put_opt_date,
+        put_opt_i64, put_opt_str, row_bool as get_bool, row_has_nonempty_str, row_i64 as get_i64,
         row_opt_date as get_date, row_opt_str as get_str, upsert_institution_by_name,
     };
     use crate::schema::{
@@ -1800,7 +1800,7 @@ mod engine_budget {
                 if current_version != expected_version {
                     return Err(BookError::Conflict);
                 }
-                let next_ver = current_version + 1;
+                let next_ver = next_version(current_version)?;
                 let mut patch = Map::new();
                 put_opt_i64(&mut patch, "stated_annual_after_tax_income", amount_minor);
                 patch.insert("version".to_string(), Value::from(next_ver));
@@ -2045,7 +2045,10 @@ mod engine_budget {
                 },
             );
             put_opt_str(&mut patch, "notes", input.notes);
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("budget_line", &Value::from(input.id), patch)
@@ -2121,7 +2124,10 @@ mod engine_budget {
             patch.insert("amount".to_string(), Value::from(new_amount));
             patch.insert("cadence".to_string(), Value::from(new_cadence));
             patch.insert("times_per_year".to_string(), Value::Null);
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("budget_line", &Value::from(id), patch)
@@ -2297,7 +2303,10 @@ mod engine_budget {
             put_opt_i64(&mut patch, "match_percent_bps", input.match_percent_bps);
             put_opt_i64(&mut patch, "annual_match_cap", input.annual_match_cap);
             put_opt_str(&mut patch, "notes", input.notes);
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("employment", &Value::from(input.id), patch)
@@ -2511,7 +2520,10 @@ mod engine_budget {
             put_opt_i64(&mut patch, "times_per_year", tpy);
             patch.insert("included".to_string(), Value::from(input.included));
             put_opt_str(&mut patch, "notes", input.notes);
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("income_line", &Value::from(input.id), patch)
@@ -2664,7 +2676,10 @@ mod engine_budget {
             put_opt_date(&mut patch, "prepaid_through", input.prepaid_through);
             put_opt_str(&mut patch, "url", input.url);
             put_opt_str(&mut patch, "notes", input.notes);
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("service", &Value::from(input.id), patch)

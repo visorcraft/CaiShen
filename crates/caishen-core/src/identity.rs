@@ -109,8 +109,8 @@ mod engine_identity {
 
     use crate::book::map_kit_err;
     use crate::row_util::{
-        clean_opt, derive_last4, load_people_names, row_has_nonempty_str, row_i64 as get_i64,
-        row_opt_date as get_date, row_opt_str as get_str,
+        clean_opt, derive_last4, load_people_names, next_version, row_has_nonempty_str,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -352,7 +352,10 @@ mod engine_identity {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("identity_document", &Value::from(input.id), patch)
@@ -495,7 +498,10 @@ mod engine_identity {
                 "notes".to_string(),
                 clean_opt(input.notes).map_or(Value::Null, Value::from),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert(
+                "version".to_string(),
+                Value::from(next_version(current_version)?),
+            );
 
             let updated = tx
                 .update("credit_score", &Value::from(input.id), patch)

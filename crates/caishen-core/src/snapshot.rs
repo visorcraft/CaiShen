@@ -236,8 +236,9 @@ mod engine_snapshot {
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
     use crate::money::{convert_minor, minor_ratio, split_joint, MoneyError};
     use crate::row_util::{
-        row_bool, row_bool_or, row_i64, row_parse_date as parse_row_date, row_req_i64, row_req_str,
-        row_str,
+        latest_dated_amount_as_of, load_dated_observations, load_owner_entries, row_bool,
+        row_bool_or, row_i64, row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str,
+        OwnerEntry,
     };
     use crate::time::Date;
     use crate::BookError;
@@ -865,35 +866,19 @@ mod engine_snapshot {
         // rules as accounts (`SPEC.md` sections 9 and 10). Equity is NEVER a stored bucket.
         if let Ok(properties) = tx.all_rows("property") {
             if !properties.is_empty() {
-                let prop_obs = crate::property::load_property_observations(tx)?;
+                let prop_obs =
+                    load_dated_observations(tx, "property_value_observation", "property_id")?;
                 for prop in properties {
-                    let prop_id = prop
-                        .values
-                        .get("id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("property.id missing".to_string()))?;
+                    let prop_id = row_req_i64(&prop, "property", "id")?;
                     let acquired_on = parse_row_date(&prop, "acquired_on")?;
                     let closed_on = parse_row_date(&prop, "closed_on")?;
-                    let bucket_str = prop
-                        .values
-                        .get("bucket")
-                        .and_then(Value::as_str)
-                        .unwrap_or("real_estate");
+                    let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
                     let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
                         BookError::Other(format!("invalid property bucket: {bucket_str}"))
                     })?;
-                    let counts_toward_net_worth = prop
-                        .values
-                        .get("counts_toward_net_worth")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    let business = prop
-                        .values
-                        .get("business")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let (value_minor, _) =
-                        crate::property::latest_property_value_as_of(&prop_obs, prop_id, as_of);
+                    let counts_toward_net_worth = row_bool_or(&prop, "counts_toward_net_worth", true);
+                    let business = row_bool(&prop, "business");
+                    let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
 
                     let status = contributor_status(
                         ContributorInput {
@@ -933,38 +918,18 @@ mod engine_snapshot {
         // death benefit NEVER counts (`SPEC.md` section 11).
         if let Ok(policies) = tx.all_rows("policy") {
             if !policies.is_empty() {
-                let cash_obs = crate::policies::load_dated_observations(
-                    tx,
-                    "policy_cash_value_observation",
-                    "policy_id",
-                )?;
+                let cash_obs =
+                    load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
                 for pol in policies {
-                    let pol_id = pol
-                        .values
-                        .get("id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("policy.id missing".to_string()))?;
-                    let counts = pol
-                        .values
-                        .get("cash_value_counts_toward_net_worth")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let business = pol
-                        .values
-                        .get("business")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                    let pol_id = row_req_i64(&pol, "policy", "id")?;
+                    let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
+                    let business = row_bool(&pol, "business");
                     if !counts || (business && !include_entities) {
                         continue;
                     }
-                    let (val_opt, _) =
-                        crate::policies::latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
+                    let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
                     if let Some(val) = val_opt {
-                        let bucket_str = pol
-                            .values
-                            .get("cash_value_bucket")
-                            .and_then(Value::as_str)
-                            .unwrap_or("retirement");
+                        let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
                         let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
                             BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
                         })?;
@@ -981,38 +946,18 @@ mod engine_snapshot {
         // Vehicle values count ONLY when explicitly enabled (`SPEC.md` section 12).
         if let Ok(vehicles) = tx.all_rows("vehicle") {
             if !vehicles.is_empty() {
-                let veh_obs = crate::policies::load_dated_observations(
-                    tx,
-                    "vehicle_value_observation",
-                    "vehicle_id",
-                )?;
+                let veh_obs =
+                    load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
                 for veh in vehicles {
-                    let veh_id = veh
-                        .values
-                        .get("id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("vehicle.id missing".to_string()))?;
-                    let counts = veh
-                        .values
-                        .get("counts_toward_net_worth")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let business = veh
-                        .values
-                        .get("business")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                    let veh_id = row_req_i64(&veh, "vehicle", "id")?;
+                    let counts = row_bool(&veh, "counts_toward_net_worth");
+                    let business = row_bool(&veh, "business");
                     if !counts || (business && !include_entities) {
                         continue;
                     }
-                    let (val_opt, _) =
-                        crate::policies::latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
+                    let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
                     if let Some(val) = val_opt {
-                        let bucket_str = veh
-                            .values
-                            .get("bucket")
-                            .and_then(Value::as_str)
-                            .unwrap_or("other_asset");
+                        let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
                         let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
                             BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
                         })?;
@@ -1372,48 +1317,9 @@ mod engine_snapshot {
         })
     }
 
-    struct OwnerShareEntry {
-        position: i64,
-        person_id: i64,
-        share_weight: i64,
-    }
-
-    fn load_owner_shares(
-        tx: &Transaction<'_>,
-        table: &str,
-        fk_col: &str,
-    ) -> Result<HashMap<i64, Vec<OwnerShareEntry>>, BookError> {
-        let rows = match tx.all_rows(table) {
-            Ok(rows) => rows,
-            Err(_) => return Ok(HashMap::new()),
-        };
-        let mut map: HashMap<i64, Vec<OwnerShareEntry>> = HashMap::new();
-        for row in rows {
-            let (Some(parent_id), Some(person_id)) = (
-                row.values.get(fk_col).and_then(Value::as_i64),
-                row.values.get("person_id").and_then(Value::as_i64),
-            ) else {
-                continue;
-            };
-            map.entry(parent_id).or_default().push(OwnerShareEntry {
-                position: row.values.get("position").and_then(Value::as_i64).unwrap_or(0),
-                person_id,
-                share_weight: row
-                    .values
-                    .get("share_weight")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(1),
-            });
-        }
-        for owners in map.values_mut() {
-            owners.sort_by_key(|o| (o.position, o.person_id));
-        }
-        Ok(map)
-    }
-
     fn owner_share_for_person(
         amount: i64,
-        owners: &[OwnerShareEntry],
+        owners: &[OwnerEntry],
         person_id: Option<i64>,
     ) -> Result<i64, BookError> {
         let Some(pid) = person_id else {
@@ -1619,7 +1525,7 @@ mod engine_snapshot {
     ) -> Result<LiveNetWorth, BookError> {
         let quotes = QuoteIndex::load_for_reporting(tx, reporting_currency, as_of)?;
         let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
-        let acc_owners = load_owner_shares(tx, "account_owner", "account_id")?;
+        let acc_owners = load_owner_entries(tx, "account_owner", "account_id")?;
 
         let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
         let mut gaps: Vec<SnapshotGapRow> = Vec::new();
@@ -1727,14 +1633,11 @@ mod engine_snapshot {
 
         if let Ok(properties) = tx.all_rows("property") {
             if !properties.is_empty() {
-                let prop_owners = load_owner_shares(tx, "property_owner", "property_id")?;
-                let prop_obs = crate::property::load_property_observations(tx)?;
+                let prop_owners = load_owner_entries(tx, "property_owner", "property_id")?;
+                let prop_obs =
+                    load_dated_observations(tx, "property_value_observation", "property_id")?;
                 for prop in properties {
-                    let prop_id = prop
-                        .values
-                        .get("id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("property.id missing".to_string()))?;
+                    let prop_id = row_req_i64(&prop, "property", "id")?;
                     let owners = prop_owners.get(&prop_id).map(Vec::as_slice).unwrap_or(&[]);
                     if let Some(pid) = person_id {
                         if !owners.iter().any(|o| o.person_id == pid) {
@@ -1744,26 +1647,13 @@ mod engine_snapshot {
 
                     let acquired_on = parse_row_date(&prop, "acquired_on")?;
                     let closed_on = parse_row_date(&prop, "closed_on")?;
-                    let bucket_str = prop
-                        .values
-                        .get("bucket")
-                        .and_then(Value::as_str)
-                        .unwrap_or("real_estate");
+                    let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
                     let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
                         BookError::Other(format!("invalid property bucket: {bucket_str}"))
                     })?;
-                    let counts_toward_net_worth = prop
-                        .values
-                        .get("counts_toward_net_worth")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    let business = prop
-                        .values
-                        .get("business")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let (value_minor, _) =
-                        crate::property::latest_property_value_as_of(&prop_obs, prop_id, as_of);
+                    let counts_toward_net_worth = row_bool_or(&prop, "counts_toward_net_worth", true);
+                    let business = row_bool(&prop, "business");
+                    let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
 
                     let status = contributor_status(
                         ContributorInput {
@@ -1802,28 +1692,13 @@ mod engine_snapshot {
 
         if let Ok(policies) = tx.all_rows("policy") {
             if !policies.is_empty() {
-                let pol_owners = load_owner_shares(tx, "policy_owner", "policy_id")?;
-                let cash_obs = crate::policies::load_dated_observations(
-                    tx,
-                    "policy_cash_value_observation",
-                    "policy_id",
-                )?;
+                let pol_owners = load_owner_entries(tx, "policy_owner", "policy_id")?;
+                let cash_obs =
+                    load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
                 for pol in policies {
-                    let pol_id = pol
-                        .values
-                        .get("id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("policy.id missing".to_string()))?;
-                    let counts = pol
-                        .values
-                        .get("cash_value_counts_toward_net_worth")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let business = pol
-                        .values
-                        .get("business")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                    let pol_id = row_req_i64(&pol, "policy", "id")?;
+                    let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
+                    let business = row_bool(&pol, "business");
                     if !counts || (business && !include_entities) {
                         continue;
                     }
@@ -1833,8 +1708,7 @@ mod engine_snapshot {
                             continue;
                         }
                     }
-                    let (val_opt, _) =
-                        crate::policies::latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
+                    let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
                     if let Some(val) = val_opt {
                         let share = owner_share_for_person(val, owners, person_id)?;
                         let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
@@ -1853,44 +1727,24 @@ mod engine_snapshot {
 
         if let Ok(vehicles) = tx.all_rows("vehicle") {
             if !vehicles.is_empty() {
-                let veh_obs = crate::policies::load_dated_observations(
-                    tx,
-                    "vehicle_value_observation",
-                    "vehicle_id",
-                )?;
+                let veh_obs =
+                    load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
                 for veh in vehicles {
-                    let veh_id = veh
-                        .values
-                        .get("id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| BookError::Other("vehicle.id missing".to_string()))?;
-                    let counts = veh
-                        .values
-                        .get("counts_toward_net_worth")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let business = veh
-                        .values
-                        .get("business")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                    let veh_id = row_req_i64(&veh, "vehicle", "id")?;
+                    let counts = row_bool(&veh, "counts_toward_net_worth");
+                    let business = row_bool(&veh, "business");
                     if !counts || (business && !include_entities) {
                         continue;
                     }
-                    let owner_pid = veh.values.get("owner_person_id").and_then(Value::as_i64);
+                    let owner_pid = row_i64(&veh, "owner_person_id");
                     if let Some(pid) = person_id {
                         if owner_pid != Some(pid) {
                             continue;
                         }
                     }
-                    let (val_opt, _) =
-                        crate::policies::latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
+                    let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
                     if let Some(val) = val_opt {
-                        let bucket_str = veh
-                            .values
-                            .get("bucket")
-                            .and_then(Value::as_str)
-                            .unwrap_or("other_asset");
+                        let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
                         let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
                             BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
                         })?;
@@ -1926,6 +1780,35 @@ mod engine_snapshot {
     }
 
     impl Book {
+        /// Refreshes today's computed household snapshot inside an open exclusive write
+        /// transaction when one already exists (imported snapshots stay frozen).
+        pub(crate) fn refresh_today_snapshot_if_present_in_txn(
+            &self,
+            tx: &mut Transaction<'_>,
+            today: Date,
+        ) -> Result<(), BookError> {
+            let today_str = today.to_string();
+            if select_snapshot_by_as_of(tx, &today_str)?.is_some() {
+                let settings = load_settings_in_txn(tx)?;
+                let obs = self.cached_observations_in_exclusive_tx(tx)?;
+                let scales = self.cached_currency_scales_in_txn(tx)?;
+                let precomputed = obs.balances_as_of(today);
+                let db = self.db_ref().ok();
+                let _ = replace_snapshot_in_txn_with_balances(
+                    tx,
+                    db,
+                    today,
+                    settings.include_entities,
+                    false,
+                    today,
+                    today,
+                    Some(&precomputed),
+                    Some(scales.as_ref()),
+                )?;
+            }
+            Ok(())
+        }
+
         /// Writes today's household snapshot (`SPEC.md` section 10).
         ///
         /// If today already holds an imported snapshot, "Snapshot now" triggers an explicit revise
@@ -2094,8 +1977,7 @@ mod engine_snapshot {
 #[cfg(feature = "engine")]
 pub(crate) use engine_snapshot::{
     convert_to_reporting_indexed, load_currency_scales, load_observations, load_quotes,
-    replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, ObservationCache,
-    ObservationRecord, QuoteIndex,
+    replace_snapshot_in_txn_with_balances, ObservationCache, ObservationRecord, QuoteIndex,
 };
 #[cfg(feature = "engine")]
 pub use engine_snapshot::{

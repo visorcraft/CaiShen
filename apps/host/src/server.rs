@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{
     open_or_create_and_migrate, validate_loopback_bind, HostConfig, LoadedSecrets, ENV_PASSPHRASE,
-    ENV_TOKEN,
+    ENV_PASSPHRASE_FILE, ENV_TOKEN, ENV_TOKEN_FILE,
 };
 use crate::rpc::{dispatch_rpc, is_mutating_rpc, RpcError};
 
@@ -438,8 +438,10 @@ async fn handle_status(State(state): State<Arc<HostState>>) -> Response {
     })
     .await;
 
-    let env_secrets_cleared =
-        std::env::var(ENV_PASSPHRASE).is_err() && std::env::var(ENV_TOKEN).is_err();
+    let env_secrets_cleared = std::env::var(ENV_PASSPHRASE).is_err()
+        && std::env::var(ENV_TOKEN).is_err()
+        && std::env::var(ENV_PASSPHRASE_FILE).is_err()
+        && std::env::var(ENV_TOKEN_FILE).is_err();
 
     blocking_response(res, |(settings, today)| {
         (

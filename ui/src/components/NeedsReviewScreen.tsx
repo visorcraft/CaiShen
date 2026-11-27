@@ -18,6 +18,7 @@ import {
 import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, NeedsReviewDto, SaveBalanceResponseDto } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 
@@ -536,18 +537,16 @@ export function NeedsReviewScreen({
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{t("review-title")}</h2>
-          <div className="field-hint">
-            {t("review-subtitle", { today: formatDate(data.today) })}
-          </div>
-        </div>
-        <span className="tag-badge" data-testid="review-count-badge">
-          {t("review-count", { count: data.rows.length })}
-        </span>
-      </div>
+    <section className="screen-shell screen-shell--fixed">
+      <ScreenHeader
+        title={t("review-title")}
+        subtitle={t("review-subtitle", { today: formatDate(data.today) })}
+        actions={
+          <span className="tag-badge" data-testid="review-count-badge">
+            {t("review-count", { count: data.rows.length })}
+          </span>
+        }
+      />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 
@@ -589,6 +588,6 @@ export function NeedsReviewScreen({
         reportingScale={reportingScale}
         isFiltered={false}
       />
-    </div>
+    </section>
   );
 }
