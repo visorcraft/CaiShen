@@ -506,3 +506,150 @@ fn property_and_loan_validation_person_in_use_and_concurrency() {
         Some(BookError::PersonInUse)
     );
 }
+
+#[test]
+fn property_scoped_mutations_handle_fx_loan_and_person_filtered_household_footer() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = add_person(&mut book, "alice", "adult");
+    let p2 = add_person(&mut book, "bob", "adult");
+
+    book.upsert_currency("EUR", 2).unwrap();
+    book.add_quote(NewQuote {
+        base_code: "EUR".to_string(),
+        quote_currency: "USD".to_string(),
+        numerator: 110,
+        denominator: 100,
+        as_of: today,
+    })
+    .unwrap();
+
+    let eur_loan = book
+        .create_account(NewAccount {
+            name: "Villa Mortgage".to_string(),
+            kind: "loan".to_string(),
+            subtype: Some("mortgage".to_string()),
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            currency: "EUR".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: eur_loan.id,
+        expected_version: eur_loan.version,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(10_000_000), // EUR 100,000 -> USD 110,000
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let villa = book
+        .create_property(NewProperty {
+            nickname: "Villa".to_string(),
+            kind: "rental".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            acquired_on: None,
+            closed_on: None,
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: Some(eur_loan.id),
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(villa.linked_loan_name.as_deref(), Some("Villa Mortgage"));
+    assert_eq!(villa.linked_loan_balance_minor, Some(11_000_000));
+    assert_eq!(villa.equity_minor, None);
+
+    let valued = book
+        .save_property_value(PropertyValueEdit {
+            property_id: villa.id,
+            expected_version: villa.version,
+            amount: Some(30_000_000),
+            as_of: today,
+        })
+        .unwrap();
+    assert_eq!(valued.equity_minor, Some(19_000_000));
+
+    // Second person owns an unvalued property -> person filter skips building it while keeping
+    // household_excluded_count == 1!
+    let _bob_lot = book
+        .create_property(NewProperty {
+            nickname: "Bob Lot".to_string(),
+            kind: "land".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p2,
+            additional_owner_ids: Vec::new(),
+            acquired_on: None,
+            closed_on: None,
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+
+    let (alice_props, footer) = book.list_properties(Some(p1), false, None).unwrap();
+    assert_eq!(alice_props.len(), 1);
+    assert_eq!(alice_props[0].id, villa.id);
+    assert_eq!(footer.visible_value_total_minor, 30_000_000);
+    assert_eq!(footer.household_value_total_minor, 30_000_000);
+    assert_eq!(footer.visible_excluded_count, 0);
+    assert_eq!(footer.household_excluded_count, 1);
+
+    // Atomic set_loan_detail returns fresh AccountRow with converted balance.
+    let loan_row = book
+        .set_loan_detail(LoanDetailInput {
+            account_id: eur_loan.id,
+            interest_rate_bps: Some(450),
+            payment_amount: Some(75_000),
+            payment_cadence: Some("monthly".to_string()),
+            next_due_on: None,
+            original_amount: None,
+            payoff_payment_amount: None,
+            payoff_cadence: None,
+            payoff_target_date: None,
+            linked_property_id: Some(villa.id),
+            linked_vehicle_id: None,
+        })
+        .unwrap();
+    assert_eq!(loan_row.account.id, eur_loan.id);
+    assert_eq!(loan_row.account.converted_balance_minor, Some(11_000_000));
+    assert_eq!(loan_row.linked_property_nickname.as_deref(), Some("Villa"));
+}

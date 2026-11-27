@@ -283,9 +283,14 @@ where
     let book_dir = book_dir.ok_or_else(|| {
         "missing book directory; pass --book-dir <PATH> or set CAISHEN_BOOK_DIR".to_string()
     })?;
-    let parsed_addr: SocketAddr = bind_str
+    let time_zone = time_zone.trim().to_string();
+    if time_zone.is_empty() || time_zone.chars().any(char::is_control) {
+        return Err("invalid time zone value".to_string());
+    }
+    let bind_trimmed = bind_str.trim();
+    let parsed_addr: SocketAddr = bind_trimmed
         .parse()
-        .map_err(|e| format!("invalid bind address '{bind_str}': {e}"))?;
+        .map_err(|e| format!("invalid bind address '{bind_trimmed}': {e}"))?;
     let bind_addr = validate_loopback_bind(parsed_addr)?;
     let fail_migrate_for_test = std::env::var(ENV_TEST_FAIL_MIGRATE)
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
@@ -411,6 +416,7 @@ mod tests {
             vec!["caishen", "host", "--book-dir", "   "],
             vec!["caishen", "host", "--book-dir=/tmp/b", "--backup-dir="],
             vec!["caishen", "host", "--book-dir=/tmp/b", "--time-zone="],
+            vec!["caishen", "host", "--book-dir=/tmp/b", "--time-zone=UTC\nBAD"],
             vec!["caishen", "host", "--book-dir=/tmp/b", "--bind=0.0.0.0:8080"],
         ] {
             assert!(
@@ -418,6 +424,19 @@ mod tests {
                 "expected error for {bad_args:?}"
             );
         }
+
+        let trimmed = parse_cli_args([
+            "caishen",
+            "host",
+            "--book-dir=/tmp/b",
+            "--bind",
+            " 127.0.0.1:8081 ",
+            "--time-zone",
+            " UTC ",
+        ])
+        .unwrap();
+        assert_eq!(trimmed.bind_addr, "127.0.0.1:8081".parse::<SocketAddr>().unwrap());
+        assert_eq!(trimmed.time_zone, "UTC");
 
         let secret_err =
             parse_cli_args(["caishen", "host", "--passphrase=do-not-echo-secret"]).unwrap_err();

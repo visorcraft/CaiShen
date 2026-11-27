@@ -1236,7 +1236,13 @@ export interface MessageVariableMap {
   "error-disconnected": undefined;
   "error-schema-mismatch": undefined;
   "error-keychain-unlock-required": undefined;
+  "error-keychain-unavailable": undefined;
   "error-hosted-mode-unsupported": undefined;
+  "error-invalid-date": undefined;
+  "error-import-blocked-unclassified": undefined;
+  "error-import-blocked-conflict": undefined;
+  "error-import-already-populated": undefined;
+  "error-import-parse": undefined;
 
   "auth-tab-hosted": undefined;
   "auth-hosted-notice": undefined;

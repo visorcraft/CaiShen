@@ -1280,7 +1280,13 @@ error-unauthorized = Bearer token was rejected by the server.
 error-disconnected = Cannot reach the household server. Check your connection and retry.
 error-schema-mismatch = Schema version mismatch between this app and the hosted book. Editing is disabled until upgraded.
 error-keychain-unlock-required = OS authentication is required before reading the saved keychain token.
+error-keychain-unavailable = The OS keychain is unavailable on this device. Connect with a bearer token directly instead.
 error-hosted-mode-unsupported = This action is only available in local embedded mode.
+error-invalid-date = Invalid date. Enter a valid calendar date in YYYY-MM-DD format.
+error-import-blocked-unclassified = Import was blocked because some rows are still unclassified. Review and classify them first.
+error-import-blocked-conflict = Import was blocked due to conflicting records. Resolve the conflicts and try again.
+error-import-already-populated = This book already contains data and cannot run an initial import.
+error-import-parse = Could not parse the import file. Check the file format and try again.
 
 auth-tab-hosted = Connect to host
 auth-hosted-notice = Connect to your household caishen host over HTTPS using your bearer token and trusted TLS certificate. Never enter the book passphrase here.

@@ -252,7 +252,8 @@ mod engine_tax {
     use crate::book::map_kit_err;
     use crate::row_util::{
         checked_i64, clean_opt, load_people_names, next_version, row_has_nonempty_str,
-        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str, row_str,
+        row_str_or_empty,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -286,44 +287,67 @@ mod engine_tax {
         pinned_by_year: HashMap<i64, Vec<PinnedLinkRow>>,
     }
 
+    fn lookup_person_name(
+        tx: &Transaction<'_>,
+        person_id: Option<i64>,
+    ) -> Result<Option<String>, BookError> {
+        let Some(pid) = person_id else {
+            return Ok(None);
+        };
+        Ok(tx
+            .get_by_pk("person", &Value::from(pid))
+            .map_err(map_kit_err)?
+            .map(|p| row_str_or_empty(&p, "preferred_name")))
+    }
+
+    fn load_installments_by_year(
+        tx: &Transaction<'_>,
+        sort: bool,
+    ) -> Result<HashMap<i64, Vec<Row>>, BookError> {
+        let mut by_year: HashMap<i64, Vec<Row>> = HashMap::new();
+        for row in tx.all_rows("tax_installment").map_err(map_kit_err)? {
+            if let Some(ty_id) = get_i64(&row, "tax_year_id") {
+                by_year.entry(ty_id).or_default().push(row);
+            }
+        }
+        if sort {
+            for insts in by_year.values_mut() {
+                insts.sort_by_cached_key(|r| {
+                    (get_date(r, "due_date"), get_i64(r, "id").unwrap_or(0))
+                });
+            }
+        }
+        Ok(by_year)
+    }
+
+    fn load_payments_by_year(tx: &Transaction<'_>) -> Result<HashMap<i64, Vec<Row>>, BookError> {
+        let mut by_year: HashMap<i64, Vec<Row>> = HashMap::new();
+        for row in tx.all_rows("tax_payment").map_err(map_kit_err)? {
+            if let Some(ty_id) = get_i64(&row, "tax_year_id") {
+                by_year.entry(ty_id).or_default().push(row);
+            }
+        }
+        Ok(by_year)
+    }
+
     fn load_tax_context(tx: &Transaction<'_>) -> Result<TaxContext, BookError> {
         let people = load_people_names(tx)?;
 
         let mut accounts = HashMap::new();
         for row in tx.all_rows("account").map_err(map_kit_err)? {
             if let Some(id) = get_i64(&row, "id") {
-                accounts.insert(id, get_str(&row, "name").unwrap_or_default());
+                accounts.insert(id, row_str_or_empty(&row, "name"));
             }
         }
 
-        let mut installments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("tax_installment") {
-            for row in rows {
-                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
-                    installments_by_year.entry(ty_id).or_default().push(row);
-                }
-            }
-        }
-        for insts in installments_by_year.values_mut() {
-            insts.sort_by_cached_key(|r| (get_date(r, "due_date"), get_i64(r, "id").unwrap_or(0)));
-        }
-
-        let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("tax_payment") {
-            for row in rows {
-                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
-                    payments_by_year.entry(ty_id).or_default().push(row);
-                }
-            }
-        }
+        let installments_by_year = load_installments_by_year(tx, true)?;
+        let payments_by_year = load_payments_by_year(tx)?;
 
         let mut pinned_by_year: HashMap<i64, Vec<PinnedLinkRow>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("pinned_link") {
-            for row in rows {
+        for row in tx.all_rows("pinned_link").map_err(map_kit_err)? {
+            if let Some(ty_id) = get_i64(&row, "tax_year_id") {
                 let link = build_pinned_link_row(&row, &people);
-                if let Some(ty_id) = link.tax_year_id {
-                    pinned_by_year.entry(ty_id).or_default().push(link);
-                }
+                pinned_by_year.entry(ty_id).or_default().push(link);
             }
         }
         for links in pinned_by_year.values_mut() {
@@ -339,19 +363,131 @@ mod engine_tax {
         })
     }
 
-    fn build_pinned_link_row(row: &Row, people: &HashMap<i64, String>) -> PinnedLinkRow {
-        let person_id = get_i64(row, "person_id");
-        let person_name = person_id.and_then(|pid| people.get(&pid).cloned());
+    /// Scoped single-year context loader avoiding full `person` and `account` table scans on
+    /// single-year reads and installment writes.
+    fn load_tax_context_for_year(
+        tx: &Transaction<'_>,
+        ty_row: &Row,
+    ) -> Result<TaxContext, BookError> {
+        let ty_id = get_i64(ty_row, "id").unwrap_or(0);
+        let mut people = HashMap::new();
+        if let Some(pid) = get_i64(ty_row, "person_id") {
+            if let Some(name) = lookup_person_name(tx, Some(pid))? {
+                people.insert(pid, name);
+            }
+        }
+
+        let mut insts: Vec<Row> = tx
+            .all_rows("tax_installment")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|r| get_i64(r, "tax_year_id") == Some(ty_id))
+            .collect();
+        insts.sort_by_cached_key(|r| (get_date(r, "due_date"), get_i64(r, "id").unwrap_or(0)));
+        let mut installments_by_year = HashMap::new();
+        if !insts.is_empty() {
+            installments_by_year.insert(ty_id, insts);
+        }
+
+        let mut accounts = HashMap::new();
+        let mut year_payments = Vec::new();
+        for row in tx.all_rows("tax_payment").map_err(map_kit_err)? {
+            if get_i64(&row, "tax_year_id") != Some(ty_id) {
+                continue;
+            }
+            if let Some(aid) = get_i64(&row, "method_account_id") {
+                if let std::collections::hash_map::Entry::Vacant(e) = accounts.entry(aid) {
+                    if let Some(acc) = tx
+                        .get_by_pk("account", &Value::from(aid))
+                        .map_err(map_kit_err)?
+                    {
+                        e.insert(row_str_or_empty(&acc, "name"));
+                    }
+                }
+            }
+            year_payments.push(row);
+        }
+        let mut payments_by_year = HashMap::new();
+        if !year_payments.is_empty() {
+            payments_by_year.insert(ty_id, year_payments);
+        }
+
+        let mut links = Vec::new();
+        for row in tx.all_rows("pinned_link").map_err(map_kit_err)? {
+            if get_i64(&row, "tax_year_id") != Some(ty_id) {
+                continue;
+            }
+            if let Some(pid) = get_i64(&row, "person_id") {
+                if let std::collections::hash_map::Entry::Vacant(e) = people.entry(pid) {
+                    if let Some(name) = lookup_person_name(tx, Some(pid))? {
+                        e.insert(name);
+                    }
+                }
+            }
+            links.push(build_pinned_link_row(&row, &people));
+        }
+        links.sort_by(|a, b| (&a.label, a.id).cmp(&(&b.label, b.id)));
+        let mut pinned_by_year = HashMap::new();
+        if !links.is_empty() {
+            pinned_by_year.insert(ty_id, links);
+        }
+
+        Ok(TaxContext {
+            people,
+            accounts,
+            installments_by_year,
+            payments_by_year,
+            pinned_by_year,
+        })
+    }
+
+    fn build_pinned_link_row_with_name(row: &Row, person_name: Option<String>) -> PinnedLinkRow {
         PinnedLinkRow {
             id: get_i64(row, "id").unwrap_or(0),
             label: get_str(row, "label").unwrap_or_default(),
             url: get_str(row, "url").unwrap_or_default(),
             tax_year_id: get_i64(row, "tax_year_id"),
-            person_id,
+            person_id: get_i64(row, "person_id"),
             person_name,
             notes: get_str(row, "notes"),
             version: get_i64(row, "version").unwrap_or(1),
         }
+    }
+
+    fn build_pinned_link_row(row: &Row, people: &HashMap<i64, String>) -> PinnedLinkRow {
+        let person_name = get_i64(row, "person_id").and_then(|pid| people.get(&pid).cloned());
+        build_pinned_link_row_with_name(row, person_name)
+    }
+
+    fn build_single_tax_payment_row(
+        prow: &Row,
+        tax_year_id: i64,
+        installment_label: Option<String>,
+        method_account_name: Option<String>,
+    ) -> Result<TaxPaymentRow, BookError> {
+        let paid_on = get_date(prow, "paid_on")
+            .ok_or_else(|| BookError::Other("tax_payment.paid_on missing".into()))?;
+        let amount = get_i64(prow, "amount").unwrap_or(0);
+        let fee = get_i64(prow, "processor_fee").unwrap_or(0);
+        let net = checked_i64((amount as i128) - (fee as i128))?;
+        Ok(TaxPaymentRow {
+            id: get_i64(prow, "id").unwrap_or(0),
+            tax_year_id,
+            installment_id: get_i64(prow, "installment_id"),
+            installment_label,
+            paid_on,
+            amount,
+            processor_fee: fee,
+            net_minor: net,
+            method_account_id: get_i64(prow, "method_account_id"),
+            method_account_name,
+            processor_name: get_str(prow, "processor_name"),
+            site_url: get_str(prow, "site_url"),
+            has_confirmation_number: row_has_nonempty_str(prow, "confirmation_number"),
+            has_eft_number: row_has_nonempty_str(prow, "eft_number"),
+            notes: get_str(prow, "notes"),
+            version: get_i64(prow, "version").unwrap_or(1),
+        })
     }
 
     fn build_tax_year_row(
@@ -555,56 +691,39 @@ mod engine_tax {
         tx: &Transaction<'_>,
     ) -> Result<TaxBudgetContext, BookError> {
         let mut primary_tax_year_by_year: HashMap<i32, Row> = HashMap::new();
-        if let Ok(ty_rows) = tx.all_rows("tax_year") {
-            for row in ty_rows {
-                let Some(year) = get_i64(&row, "year").map(|v| v as i32) else {
-                    continue;
-                };
-                let key = (
-                    if get_i64(&row, "person_id").is_none() {
-                        0u8
-                    } else {
-                        1u8
-                    },
-                    get_i64(&row, "id").unwrap_or(0),
-                );
-                let replace = match primary_tax_year_by_year.get(&year) {
-                    None => true,
-                    Some(prev) => {
-                        let prev_key = (
-                            if get_i64(prev, "person_id").is_none() {
-                                0u8
-                            } else {
-                                1u8
-                            },
-                            get_i64(prev, "id").unwrap_or(0),
-                        );
-                        key < prev_key
-                    }
-                };
-                if replace {
-                    primary_tax_year_by_year.insert(year, row);
+        for row in tx.all_rows("tax_year").map_err(map_kit_err)? {
+            let Some(year) = get_i64(&row, "year").map(|v| v as i32) else {
+                continue;
+            };
+            let key = (
+                if get_i64(&row, "person_id").is_none() {
+                    0u8
+                } else {
+                    1u8
+                },
+                get_i64(&row, "id").unwrap_or(0),
+            );
+            let replace = match primary_tax_year_by_year.get(&year) {
+                None => true,
+                Some(prev) => {
+                    let prev_key = (
+                        if get_i64(prev, "person_id").is_none() {
+                            0u8
+                        } else {
+                            1u8
+                        },
+                        get_i64(prev, "id").unwrap_or(0),
+                    );
+                    key < prev_key
                 }
+            };
+            if replace {
+                primary_tax_year_by_year.insert(year, row);
             }
         }
 
-        let mut installments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("tax_installment") {
-            for row in rows {
-                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
-                    installments_by_year.entry(ty_id).or_default().push(row);
-                }
-            }
-        }
-
-        let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("tax_payment") {
-            for row in rows {
-                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
-                    payments_by_year.entry(ty_id).or_default().push(row);
-                }
-            }
-        }
+        let installments_by_year = load_installments_by_year(tx, false)?;
+        let payments_by_year = load_payments_by_year(tx)?;
 
         Ok(TaxBudgetContext {
             primary_tax_year_by_year,
@@ -688,33 +807,13 @@ mod engine_tax {
         tx: &Transaction<'_>,
         people: &HashMap<i64, String>,
     ) -> Result<Vec<AgendaTaxInstallment>, BookError> {
-        let Ok(ty_rows) = tx.all_rows("tax_year") else {
-            return Ok(Vec::new());
-        };
+        let ty_rows = tx.all_rows("tax_year").map_err(map_kit_err)?;
         if ty_rows.is_empty() {
             return Ok(Vec::new());
         }
 
-        let mut installments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("tax_installment") {
-            for row in rows {
-                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
-                    installments_by_year.entry(ty_id).or_default().push(row);
-                }
-            }
-        }
-        for insts in installments_by_year.values_mut() {
-            insts.sort_by_cached_key(|r| (get_date(r, "due_date"), get_i64(r, "id").unwrap_or(0)));
-        }
-
-        let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("tax_payment") {
-            for row in rows {
-                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
-                    payments_by_year.entry(ty_id).or_default().push(row);
-                }
-            }
-        }
+        let mut installments_by_year = load_installments_by_year(tx, true)?;
+        let payments_by_year = load_payments_by_year(tx)?;
 
         let mut out = Vec::new();
         for ty_row in ty_rows {
@@ -790,18 +889,19 @@ mod engine_tax {
     fn validate_payment_method_account(
         tx: &Transaction<'_>,
         method_account_id: Option<i64>,
-    ) -> Result<(), BookError> {
-        if let Some(acc_id) = method_account_id {
-            let acc = tx
-                .get_by_pk("account", &Value::from(acc_id))
-                .map_err(map_kit_err)?
-                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            let kind = get_str(&acc, "kind").unwrap_or_default();
-            if !is_cash_kind(&kind) && !is_card_kind(&kind) {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
+    ) -> Result<Option<String>, BookError> {
+        let Some(acc_id) = method_account_id else {
+            return Ok(None);
+        };
+        let acc = tx
+            .get_by_pk("account", &Value::from(acc_id))
+            .map_err(map_kit_err)?
+            .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+        let kind = row_str(&acc, "kind").unwrap_or_default();
+        if !is_cash_kind(kind) && !is_card_kind(kind) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
-        Ok(())
+        Ok(Some(row_str_or_empty(&acc, "name")))
     }
 
     impl Book {
@@ -813,14 +913,13 @@ mod engine_tax {
             let today = self.today()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
+            let mut people = HashMap::new();
             if let Some(pid) = input.person_id {
-                if tx
+                let p = tx
                     .get_by_pk("person", &Value::from(pid))
                     .map_err(map_kit_err)?
-                    .is_none()
-                {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-                }
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                people.insert(pid, row_str_or_empty(&p, "preferred_name"));
             }
 
             // Enforce uniqueness of `(year, person_id)` including NULL (household joint).
@@ -852,6 +951,7 @@ mod engine_tax {
             let ty_id = get_i64(&inserted, "id")
                 .ok_or_else(|| BookError::Other("tax_year id missing".into()))?;
 
+            let mut seeded_insts = Vec::new();
             if input.seed_us_quarterly {
                 for (period_label, due_date) in starter_us_tax_installments(input.year) {
                     let mut inst = Map::new();
@@ -860,11 +960,21 @@ mod engine_tax {
                     inst.insert("due_date".to_string(), Value::from(due_date.to_string()));
                     inst.insert("amount_due".to_string(), Value::Null);
                     inst.insert("version".to_string(), Value::from(1));
-                    tx.insert("tax_installment", inst).map_err(map_kit_err)?;
+                    seeded_insts.push(tx.insert("tax_installment", inst).map_err(map_kit_err)?);
                 }
             }
 
-            let ctx = load_tax_context(&tx)?;
+            let mut installments_by_year = HashMap::new();
+            if !seeded_insts.is_empty() {
+                installments_by_year.insert(ty_id, seeded_insts);
+            }
+            let ctx = TaxContext {
+                people,
+                accounts: HashMap::new(),
+                installments_by_year,
+                payments_by_year: HashMap::new(),
+                pinned_by_year: HashMap::new(),
+            };
             let out = build_tax_year_row(&inserted, &ctx, today.year(), today.month())?;
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
@@ -939,7 +1049,7 @@ mod engine_tax {
                 .get_by_pk("tax_year", &Value::from(id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("tax_year {id} not found")))?;
-            let ctx = load_tax_context(&tx)?;
+            let ctx = load_tax_context_for_year(&tx, &row)?;
             build_tax_year_row(&row, &ctx, today.year(), today.month())
         }
 
@@ -987,7 +1097,7 @@ mod engine_tax {
             let inserted = tx.insert("tax_installment", rec).map_err(map_kit_err)?;
             let id = get_i64(&inserted, "id")
                 .ok_or_else(|| BookError::Other("tax_installment id missing".into()))?;
-            let ctx = load_tax_context(&tx)?;
+            let ctx = load_tax_context_for_year(&tx, &ty_row)?;
             let ty = build_tax_year_row(&ty_row, &ctx, today.year(), today.month())?;
             let row = ty
                 .installments
@@ -1055,7 +1165,7 @@ mod engine_tax {
 
             tx.update("tax_installment", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let ctx = load_tax_context(&tx)?;
+            let ctx = load_tax_context_for_year(&tx, &ty_row)?;
             let ty = build_tax_year_row(&ty_row, &ctx, today.year(), today.month())?;
             let row = ty
                 .installments
@@ -1089,15 +1199,17 @@ mod engine_tax {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
-            let today = self.today()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
-            let ty_row = tx
+            if tx
                 .get_by_pk("tax_year", &Value::from(input.tax_year_id))
                 .map_err(map_kit_err)?
-                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                .is_none()
+            {
+                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+            }
 
-            if let Some(iid) = input.installment_id {
+            let installment_label = if let Some(iid) = input.installment_id {
                 let inst = tx
                     .get_by_pk("tax_installment", &Value::from(iid))
                     .map_err(map_kit_err)?
@@ -1105,8 +1217,12 @@ mod engine_tax {
                 if get_i64(&inst, "tax_year_id") != Some(input.tax_year_id) {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
-            }
-            validate_payment_method_account(&tx, input.method_account_id)?;
+                Some(row_str_or_empty(&inst, "period_label"))
+            } else {
+                None
+            };
+            let method_account_name =
+                validate_payment_method_account(&tx, input.method_account_id)?;
 
             let mut rec = Map::new();
             rec.insert("tax_year_id".to_string(), Value::from(input.tax_year_id));
@@ -1150,15 +1266,12 @@ mod engine_tax {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("tax_payment", rec).map_err(map_kit_err)?;
-            let id = get_i64(&inserted, "id")
-                .ok_or_else(|| BookError::Other("tax_payment id missing".into()))?;
-            let ctx = load_tax_context(&tx)?;
-            let ty = build_tax_year_row(&ty_row, &ctx, today.year(), today.month())?;
-            let row = ty
-                .payments
-                .into_iter()
-                .find(|p| p.id == id)
-                .ok_or_else(|| BookError::Other("inserted tax_payment missing".into()))?;
+            let row = build_single_tax_payment_row(
+                &inserted,
+                input.tax_year_id,
+                installment_label,
+                method_account_name,
+            )?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -1175,7 +1288,6 @@ mod engine_tax {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
-            let today = self.today()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -1188,12 +1300,15 @@ mod engine_tax {
             }
             let tax_year_id = get_i64(&existing, "tax_year_id")
                 .ok_or_else(|| BookError::Other("tax_payment.tax_year_id missing".into()))?;
-            let ty_row = tx
+            if tx
                 .get_by_pk("tax_year", &Value::from(tax_year_id))
                 .map_err(map_kit_err)?
-                .ok_or_else(|| BookError::Other(format!("tax_year {tax_year_id} not found")))?;
+                .is_none()
+            {
+                return Err(BookError::Other(format!("tax_year {tax_year_id} not found")));
+            }
 
-            if let Some(iid) = input.installment_id {
+            let installment_label = if let Some(iid) = input.installment_id {
                 let inst = tx
                     .get_by_pk("tax_installment", &Value::from(iid))
                     .map_err(map_kit_err)?
@@ -1201,8 +1316,12 @@ mod engine_tax {
                 if get_i64(&inst, "tax_year_id") != Some(tax_year_id) {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
-            }
-            validate_payment_method_account(&tx, input.method_account_id)?;
+                Some(row_str_or_empty(&inst, "period_label"))
+            } else {
+                None
+            };
+            let method_account_name =
+                validate_payment_method_account(&tx, input.method_account_id)?;
 
             let mut patch = Map::new();
             patch.insert(
@@ -1249,15 +1368,15 @@ mod engine_tax {
                 Value::from(next_version(current_version)?),
             );
 
-            tx.update("tax_payment", &Value::from(input.id), patch)
+            let updated = tx
+                .update("tax_payment", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let ctx = load_tax_context(&tx)?;
-            let ty = build_tax_year_row(&ty_row, &ctx, today.year(), today.month())?;
-            let row = ty
-                .payments
-                .into_iter()
-                .find(|p| p.id == input.id)
-                .ok_or_else(|| BookError::Other("updated tax_payment missing".into()))?;
+            let row = build_single_tax_payment_row(
+                &updated,
+                tax_year_id,
+                installment_label,
+                method_account_name,
+            )?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -1282,13 +1401,12 @@ mod engine_tax {
             let people = load_people_names(&tx)?;
             let mut out = Vec::new();
             for row in tx.all_rows("pinned_link").map_err(map_kit_err)? {
-                let link = build_pinned_link_row(&row, &people);
                 if let Some(filter_ty) = tax_year_id {
-                    if link.tax_year_id != Some(filter_ty) {
+                    if get_i64(&row, "tax_year_id") != Some(filter_ty) {
                         continue;
                     }
                 }
-                out.push(link);
+                out.push(build_pinned_link_row(&row, &people));
             }
             out.sort_by(|a, b| (&a.label, a.id).cmp(&(&b.label, b.id)));
             Ok(out)
@@ -1322,8 +1440,8 @@ mod engine_tax {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("pinned_link", rec).map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-            let out = build_pinned_link_row(&inserted, &people);
+            let person_name = lookup_person_name(&tx, input.person_id)?;
+            let out = build_pinned_link_row_with_name(&inserted, person_name);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
@@ -1370,8 +1488,8 @@ mod engine_tax {
             let updated = tx
                 .update("pinned_link", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-            let out = build_pinned_link_row(&updated, &people);
+            let person_name = lookup_person_name(&tx, input.person_id)?;
+            let out = build_pinned_link_row_with_name(&updated, person_name);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }

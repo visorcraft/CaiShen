@@ -1014,3 +1014,174 @@ fn service_secret_account_number_and_non_secret_search_and_filters() {
     assert!(!gas_cleared.has_account_number);
     assert_eq!(gas_cleared.last4, None);
 }
+
+#[test]
+fn budget_scoped_mutations_resolve_linked_names_and_validate_bounds() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book, person_id, checking_id) = open_budget_book(today);
+
+    let prop = book
+        .create_property(NewProperty {
+            nickname: "Oak House".to_string(),
+            kind: "primary_residence".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: person_id,
+            additional_owner_ids: Vec::new(),
+            acquired_on: None,
+            closed_on: None,
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+
+    // Service create + update + list_services resolve login, property, and pay_from_account names.
+    let svc = book
+        .create_service(NewService {
+            name: "Fiber".to_string(),
+            provider_name: "FastNet".to_string(),
+            account_number: Some("FN-998877".to_string()),
+            last4: None,
+            login_url: Some("https://fastnet.example.invalid".to_string()),
+            login_username: Some("alex".to_string()),
+            service_address: None,
+            property_id: Some(prop.id),
+            started_on: None,
+            rate_text: Some("$70/mo".to_string()),
+            rate_detail: None,
+            rate_numeric_bps: None,
+            rate_lock_ends_on: None,
+            autopay: true,
+            pay_from_account_id: Some(checking_id),
+            autopay_day: Some(15),
+            prepaid_through: None,
+            url: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(svc.property_nickname.as_deref(), Some("Oak House"));
+    assert_eq!(
+        svc.pay_from_account_name.as_deref(),
+        Some("qa-verify-checking")
+    );
+    assert_eq!(svc.login_username.as_deref(), Some("alex"));
+    assert_eq!(
+        svc.login_url.as_deref(),
+        Some("https://fastnet.example.invalid")
+    );
+    assert_eq!(book.list_services().unwrap(), vec![svc.clone()]);
+
+    // Income line create + update resolves person_name without scanning unrelated tables.
+    let inc = book
+        .create_income_line(NewIncomeLine {
+            name: "Advisory".to_string(),
+            person_id: Some(person_id),
+            amount: 120_000,
+            cadence: "quarterly".to_string(),
+            times_per_year: None,
+            included: true,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(inc.person_name.as_deref(), Some("qa-verify-budget-adult"));
+    assert_eq!(inc.monthly_share_minor, 40_000);
+    let inc2 = book
+        .update_income_line(UpdateIncomeLine {
+            id: inc.id,
+            expected_version: inc.version,
+            name: "Advisory".to_string(),
+            person_id: None,
+            amount: 120_000,
+            cadence: "quarterly".to_string(),
+            times_per_year: None,
+            included: true,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(inc2.person_name, None);
+
+    // Employment create + set_payroll_splits + update_employment preserves split account names.
+    let emp = book
+        .create_employment(NewEmployment {
+            person_id,
+            employer_name: "Acme Corp".to_string(),
+            job_title: Some("Engineer".to_string()),
+            hired_on: Date::from_ymd(2025, 1, 1),
+            ended_on: None,
+            work_phone: None,
+            work_address: None,
+            pay_amount: 500_000,
+            pay_cadence: "monthly".to_string(),
+            pay_times_per_year: None,
+            pay_basis: "net".to_string(),
+            included: true,
+            payroll_url: None,
+            retirement_plan_url: None,
+            employee_deferral_bps: Some(500),
+            retirement_account_id: None,
+            match_description: None,
+            match_percent_bps: Some(300),
+            annual_match_cap: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(emp.person_name, "qa-verify-budget-adult");
+    assert!(emp.splits.is_empty());
+
+    let splits = book
+        .set_payroll_splits(
+            emp.id,
+            vec![PayrollSplitInput {
+                account_id: checking_id,
+                split_kind: "remainder".to_string(),
+                amount_or_bps: None,
+            }],
+        )
+        .unwrap();
+    assert_eq!(splits.len(), 1);
+    assert_eq!(splits[0].account_name, "qa-verify-checking");
+
+    let emp2 = book
+        .update_employment(UpdateEmployment {
+            id: emp.id,
+            expected_version: emp.version,
+            person_id,
+            employer_name: "Acme Corp".to_string(),
+            job_title: Some("Staff Engineer".to_string()),
+            hired_on: Date::from_ymd(2025, 1, 1),
+            ended_on: None,
+            work_phone: None,
+            work_address: None,
+            pay_amount: 550_000,
+            pay_cadence: "monthly".to_string(),
+            pay_times_per_year: None,
+            pay_basis: "net".to_string(),
+            included: true,
+            payroll_url: None,
+            retirement_plan_url: None,
+            employee_deferral_bps: Some(600),
+            retirement_account_id: None,
+            match_description: None,
+            match_percent_bps: Some(300),
+            annual_match_cap: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(emp2.splits, splits);
+    assert_eq!(
+        book.budget_view(2026, 6).unwrap().services,
+        vec![svc]
+    );
+}

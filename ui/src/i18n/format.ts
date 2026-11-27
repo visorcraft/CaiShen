@@ -312,6 +312,7 @@ export type MoneySanitizeResult =
 const STRICT_COMMA_GROUPS = /^\d{1,3}(?:,\d{3})+$/;
 const STRICT_DOT_GROUPS = /^\d{1,3}(?:\.\d{3})+$/;
 const STRICT_SPACE_GROUPS = /^\d{1,3}(?:[ \u00A0\u202F_]\d{3})+$/;
+const STRICT_APOSTROPHE_GROUPS = /^\d{1,3}(?:['\u2019]\d{3})+$/;
 
 function detectLocaleDecimalSeparator(uiLocale: string): string {
   const cached = decimalSepCache.get(uiLocale);
@@ -428,11 +429,21 @@ export function trySanitizeMoneyInput(
     text = trimHorizontalSpaces(text.slice(1));
   }
 
+  // Also allow bank/mainframe trailing sign (e.g. "1,234.56-", "$1,234.56-", "1,234.56- USD")
+  // while rejecting ambiguous double signs such as "-1,234.56-" or "(1,234.56-)".
+  if (text.endsWith("-") || text.endsWith("+")) {
+    if (explicitSign !== null || accountingNegative) {
+      return { ok: false, raw, reason: "invalid_format" };
+    }
+    explicitSign = text[text.length - 1] as "+" | "-";
+    text = trimHorizontalSpaces(text.slice(0, -1));
+  }
+
   if (accountingNegative && explicitSign !== null) {
     return { ok: false, raw, reason: "invalid_format" };
   }
 
-  if (!text || /[^0-9,.\u00A0\u202F _]/.test(text)) {
+  if (!text || /[^0-9,.'\u2019\u00A0\u202F _]/.test(text)) {
     return { ok: false, raw, reason: "invalid_format" };
   }
 
@@ -440,11 +451,12 @@ export function trySanitizeMoneyInput(
   const hasComma = text.includes(",");
   const hasDot = text.includes(".");
   const hasSpaceGroup = /[ \u00A0\u202F_]/.test(text);
+  const hasApostropheGroup = /['\u2019]/.test(text);
 
   let cleanCore: string;
 
   if (hasComma && hasDot) {
-    if (hasSpaceGroup) {
+    if (hasSpaceGroup || hasApostropheGroup) {
       return { ok: false, raw, reason: "invalid_grouping" };
     }
     const lastComma = text.lastIndexOf(",");
@@ -479,15 +491,18 @@ export function trySanitizeMoneyInput(
       }
       const [intPart = "", fracPart = ""] = commaParts;
       const validInt =
-        intPart === "" || /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
+        intPart === "" ||
+        /^\d+$/.test(intPart) ||
+        STRICT_SPACE_GROUPS.test(intPart) ||
+        STRICT_APOSTROPHE_GROUPS.test(intPart);
       if (!validInt || !/^\d+$/.test(fracPart)) {
         return { ok: false, raw, reason: "invalid_grouping" };
       }
-      const cleanInt = intPart === "" ? "0" : intPart.replace(/[ \u00A0\u202F_]/g, "");
+      const cleanInt = intPart === "" ? "0" : intPart.replace(/[ \u00A0\u202F_'\u2019]/g, "");
       cleanCore = `${cleanInt}.${fracPart}`;
     } else {
       // In dot-decimal locales (en, th, etc.), comma is strictly a 3-digit thousands separator.
-      if (hasSpaceGroup || !STRICT_COMMA_GROUPS.test(text)) {
+      if (hasSpaceGroup || hasApostropheGroup || !STRICT_COMMA_GROUPS.test(text)) {
         return { ok: false, raw, reason: "invalid_grouping" };
       }
       cleanCore = text.replaceAll(",", "");
@@ -495,7 +510,12 @@ export function trySanitizeMoneyInput(
   } else if (hasDot) {
     const dotParts = text.split(".");
     if (dotParts.length > 2) {
-      if (localeDecimal === "," && !hasSpaceGroup && STRICT_DOT_GROUPS.test(text)) {
+      if (
+        localeDecimal === "," &&
+        !hasSpaceGroup &&
+        !hasApostropheGroup &&
+        STRICT_DOT_GROUPS.test(text)
+      ) {
         cleanCore = text.replaceAll(".", "");
       } else {
         return { ok: false, raw, reason: "invalid_grouping" };
@@ -503,11 +523,14 @@ export function trySanitizeMoneyInput(
     } else {
       const [intPart = "", fracPart = ""] = dotParts;
       const validInt =
-        intPart === "" || /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
+        intPart === "" ||
+        /^\d+$/.test(intPart) ||
+        STRICT_SPACE_GROUPS.test(intPart) ||
+        STRICT_APOSTROPHE_GROUPS.test(intPart);
       if (!validInt || !/^\d+$/.test(fracPart)) {
         return { ok: false, raw, reason: "invalid_grouping" };
       }
-      const cleanInt = intPart === "" ? "0" : intPart.replace(/[ \u00A0\u202F_]/g, "");
+      const cleanInt = intPart === "" ? "0" : intPart.replace(/[ \u00A0\u202F_'\u2019]/g, "");
       cleanCore = `${cleanInt}.${fracPart}`;
     }
   } else {
@@ -515,6 +538,8 @@ export function trySanitizeMoneyInput(
       cleanCore = text;
     } else if (STRICT_SPACE_GROUPS.test(text)) {
       cleanCore = text.replace(/[ \u00A0\u202F_]/g, "");
+    } else if (STRICT_APOSTROPHE_GROUPS.test(text)) {
+      cleanCore = text.replace(/['\u2019]/g, "");
     } else {
       return { ok: false, raw, reason: "invalid_grouping" };
     }

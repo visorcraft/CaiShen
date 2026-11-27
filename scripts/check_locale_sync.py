@@ -38,8 +38,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCALES_ROOT = REPO_ROOT / "locales"
 DEFAULT_KEYS_TS_PATH = REPO_ROOT / "ui" / "src" / "i18n" / "keys.ts"
+DEFAULT_IPC_TYPES_PATH = REPO_ROOT / "ui" / "src" / "ipc" / "types.ts"
 DEFAULT_IPC_CLIENT_PATH = REPO_ROOT / "ui" / "src" / "ipc" / "client.ts"
 DEFAULT_DESKTOP_LIB_RS_PATH = REPO_ROOT / "apps" / "desktop" / "src" / "lib.rs"
+DEFAULT_MOBILE_LIB_RS_PATH = REPO_ROOT / "apps" / "mobile" / "src" / "lib.rs"
 DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
@@ -89,6 +91,7 @@ class ParsedEntry:
     attr_vars: dict[str, set[str]]
     refs: set[str] = dataclasses.field(default_factory=set)
     non_plural_select_keys: set[frozenset[str]] = dataclasses.field(default_factory=set)
+    plural_vars: set[str] = dataclasses.field(default_factory=set)
 
 
 class FluentSyntaxError(Exception):
@@ -114,6 +117,8 @@ class FluentParser:
         self.entries: dict[str, ParsedEntry] = {}
         self._current_refs: set[str] = set()
         self._current_selects: set[frozenset[str]] = set()
+        self._current_plural_vars: set[str] = set()
+        self._last_selector_var: str | None = None
 
     def peek(self, offset: int = 0) -> str:
         idx = self.pos + offset
@@ -309,6 +314,7 @@ class FluentParser:
 
     def parse_inline_expression(self, vars_out: set[str]) -> str:
         """Parse a Fluent InlineExpression and return its kind tag."""
+        self._last_selector_var = None
         ch = self.peek()
         if ch == '"':
             self.parse_string_literal()
@@ -317,6 +323,7 @@ class FluentParser:
             self.advance()
             var_name = self.parse_identifier()
             vars_out.add(var_name)
+            self._last_selector_var = var_name
             return "var"
         if ch == "{":
             self.parse_placeable(vars_out)
@@ -350,7 +357,11 @@ class FluentParser:
                     raise self.error(
                         f"function reference '{ident}' must be uppercase ASCII [A-Z0-9_-]"
                     )
-                self.parse_call_arguments(vars_out)
+                call_vars: set[str] = set()
+                self.parse_call_arguments(call_vars)
+                vars_out.update(call_vars)
+                if ident == "NUMBER" and len(call_vars) == 1:
+                    self._last_selector_var = next(iter(call_vars))
                 return "function"
             if self.peek() == ".":
                 self.advance()
@@ -376,7 +387,9 @@ class FluentParser:
         self.advance()
         return key
 
-    def parse_select_variants(self, vars_out: set[str]) -> None:
+    def parse_select_variants(
+        self, vars_out: set[str], selector_var: str | None = None
+    ) -> None:
         default_count = 0
         variant_count = 0
         seen_keys: set[str] = set()
@@ -417,7 +430,8 @@ class FluentParser:
         if default_count > 1:
             raise self.error("select expression must have only one default '*' variant")
 
-        # Record non-plural enum select key sets so translations must match exact enum keys.
+        # Record non-plural enum select key sets so translations must match exact enum keys,
+        # and record plural selector variables so keys.ts enforces `number` typing.
         non_plural = frozenset(
             k
             for k in seen_keys
@@ -425,6 +439,8 @@ class FluentParser:
         )
         if non_plural:
             self._current_selects.add(frozenset(seen_keys))
+        elif selector_var is not None:
+            self._current_plural_vars.add(selector_var)
 
     def parse_placeable(self, vars_out: set[str]) -> None:
         start_line, start_col = self.line, self.col
@@ -436,6 +452,7 @@ class FluentParser:
             raise self.error("empty placeable '{}'", start_line, start_col)
 
         expr_kind = self.parse_inline_expression(vars_out)
+        selector_var = self._last_selector_var if expr_kind in ("var", "function") else None
         self.skip_blank()
 
         if self.peek() == "-" and self.peek(1) == ">":
@@ -448,7 +465,7 @@ class FluentParser:
             if self.peek() != "\n":
                 raise self.error("expected newline after '->' in select expression")
             self.advance()
-            self.parse_select_variants(vars_out)
+            self.parse_select_variants(vars_out, selector_var=selector_var)
             self.skip_blank()
 
         if self.peek() != "}":
@@ -627,6 +644,7 @@ class FluentParser:
                 value_vars: set[str] = set()
                 self._current_refs = set()
                 self._current_selects = set()
+                self._current_plural_vars = set()
                 has_value = self.parse_pattern(value_vars)
                 attrs = self.parse_attributes(entry_id)
 
@@ -650,6 +668,7 @@ class FluentParser:
                     attr_vars=attrs,
                     refs=set(self._current_refs),
                     non_plural_select_keys=set(self._current_selects),
+                    plural_vars=set(self._current_plural_vars),
                 )
 
                 # Consume trailing blank inline spaces before EOL.
@@ -835,10 +854,10 @@ def _strip_ts_comments(source: str) -> str:
     return "".join(out)
 
 
-def parse_ts_message_keys_text(
+def parse_ts_message_keys_with_types_text(
     source: str, filename: str = "keys.ts"
-) -> tuple[dict[str, set[str]], list[str]]:
-    """Parse `export interface MessageVariableMap { ... }` into `{msg_id: set(var_names)}`.
+) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Parse `export interface MessageVariableMap { ... }` into `{msg_id: {var: ts_type}}`.
 
     Handles `undefined`, single-line `{ a: string; b: number }`, and multi-line
     object payload types, while detecting duplicate keys and malformed entries.
@@ -879,7 +898,7 @@ def parse_ts_message_keys_text(
         return {}, [f"{filename}: unterminated `MessageVariableMap` interface body"]
 
     body = cleaned[body_start:pos]
-    entries: dict[str, set[str]] = {}
+    entries: dict[str, dict[str, str]] = {}
     errors: list[str] = []
 
     idx = 0
@@ -938,28 +957,29 @@ def parse_ts_message_keys_text(
             continue
 
         if type_str == "undefined":
-            entries[key] = set()
+            entries[key] = {}
         elif type_str.startswith("{") and type_str.endswith("}"):
             inner = type_str[1:-1].strip()
-            var_names: set[str] = set()
+            var_types: dict[str, str] = {}
             if inner:
                 for field in re.split(r"[;,]", inner):
                     field = field.strip()
                     if not field:
                         continue
-                    fm = re.match(r"^(?:readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)\??\s*:", field)
+                    fm = re.match(r"^(?:readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(.+)$", field)
                     if not fm:
                         errors.append(
                             f"{filename}: malformed variable declaration {field!r} on key '{key}'"
                         )
                         continue
                     vname = fm.group(1)
-                    if vname in var_names:
+                    vtype = " ".join(fm.group(2).split())
+                    if vname in var_types:
                         errors.append(
                             f"{filename}: duplicate variable '{vname}' on key '{key}'"
                         )
-                    var_names.add(vname)
-            entries[key] = var_names
+                    var_types[vname] = vtype
+            entries[key] = var_types
         else:
             errors.append(
                 f"{filename}: unsupported variable payload type {type_str!r} on key '{key}'"
@@ -968,9 +988,42 @@ def parse_ts_message_keys_text(
     return entries, errors
 
 
+def parse_ts_message_keys_text(
+    source: str, filename: str = "keys.ts"
+) -> tuple[dict[str, set[str]], list[str]]:
+    """Parse `export interface MessageVariableMap { ... }` into `{msg_id: set(var_names)}`."""
+    typed, errors = parse_ts_message_keys_with_types_text(source, filename)
+    return {k: set(v.keys()) for k, v in typed.items()}, errors
+
+
 def parse_ts_message_keys(path: Path) -> tuple[dict[str, set[str]], list[str]]:
     """Parse `ui/src/i18n/keys.ts`."""
     return parse_ts_message_keys_text(path.read_text(encoding="utf-8"), str(path))
+
+
+def parse_ts_message_keys_with_types(path: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Parse `ui/src/i18n/keys.ts` preserving variable TypeScript types."""
+    return parse_ts_message_keys_with_types_text(path.read_text(encoding="utf-8"), str(path))
+
+
+def check_ts_plural_var_types(
+    canonical: dict[str, ParsedEntry], ts_key_types: dict[str, dict[str, str]]
+) -> list[str]:
+    """Verify every Fluent CLDR plural selector variable is typed as `number` in `keys.ts`."""
+    mismatches: list[str] = []
+    for msg_id, entry in sorted(canonical.items()):
+        if entry.is_term or not entry.plural_vars:
+            continue
+        var_types = ts_key_types.get(msg_id)
+        if var_types is None:
+            continue
+        for pvar in sorted(entry.plural_vars):
+            ts_type = var_types.get(pvar)
+            if ts_type is not None and ts_type != "number":
+                mismatches.append(
+                    f"{msg_id} (${pvar}: Fluent plural selector must be typed 'number' in keys.ts, got '{ts_type}')"
+                )
+    return mismatches
 
 
 def compare_with_ts_keys(
@@ -1031,24 +1084,32 @@ def find_unused_keys(
 
 
 def parse_ipc_known_error_codes_text(
-    source: str, filename: str = "client.ts"
+    source: str, filename: str = "types.ts"
 ) -> tuple[set[str], list[str]]:
-    """Parse `KNOWN_IPC_ERROR_CODES` entries from `ui/src/ipc/client.ts`."""
+    """Parse `KNOWN_IPC_ERROR_CODE_LIST` (in `types.ts`) or `KNOWN_IPC_ERROR_CODES` set."""
     cleaned = _strip_ts_comments(source)
     m = re.search(
-        r"KNOWN_IPC_ERROR_CODES\b[^=]*=\s*new\s+Set(?:<[^>]+>)?\(\s*\[(.*?)\]\s*\)",
+        r"KNOWN_IPC_ERROR_CODE_LIST\b[^=]*=\s*\[(.*?)\]\s*(?:as\s+const)?",
         cleaned,
         re.S,
     )
     if not m:
-        return set(), [f"{filename}: could not locate `KNOWN_IPC_ERROR_CODES` set"]
+        m = re.search(
+            r"KNOWN_IPC_ERROR_CODES\b[^=]*=\s*new\s+Set(?:<[^>]+>)?\(\s*\[(.*?)\]\s*\)",
+            cleaned,
+            re.S,
+        )
+    if not m:
+        return set(), [
+            f"{filename}: could not locate `KNOWN_IPC_ERROR_CODE_LIST` or `KNOWN_IPC_ERROR_CODES`"
+        ]
 
     codes: set[str] = set()
     errors: list[str] = []
     for item in re.finditer(r'["\']([^"\']+)["\']', m.group(1)):
         code = item.group(1)
         if code in codes:
-            errors.append(f"{filename}: duplicate IPC error code '{code}' in KNOWN_IPC_ERROR_CODES")
+            errors.append(f"{filename}: duplicate IPC error code '{code}'")
         codes.add(code)
     return codes, errors
 
@@ -1124,8 +1185,10 @@ def check_locales_dir(
     locales_root: Path,
     *,
     keys_ts_path: Path | None = None,
+    ipc_types_path: Path | None = None,
     ipc_client_path: Path | None = None,
     desktop_lib_rs_path: Path | None = None,
+    mobile_lib_rs_path: Path | None = None,
     ui_src_root: Path | None = None,
     report_unused: bool = False,
     fail_on_unused: bool = False,
@@ -1247,15 +1310,17 @@ def check_locales_dir(
                 print(f"ERROR: {keys_ts_path} hygiene issues:", file=sys.stderr)
                 for issue in ts_hygiene:
                     print(f"  {issue}", file=sys.stderr)
-            ts_keys, ts_errs = parse_ts_message_keys(keys_ts_path)
+            ts_key_types, ts_errs = parse_ts_message_keys_with_types(keys_ts_path)
             if ts_errs:
                 ok = False
                 print(f"ERROR: failed to parse {keys_ts_path}:", file=sys.stderr)
                 for err in ts_errs:
                     print(f"  {err}", file=sys.stderr)
             else:
+                ts_keys = {k: set(v.keys()) for k, v in ts_key_types.items()}
                 missing_ts, extra_ts, var_mm = compare_with_ts_keys(canonical_msgs, ts_keys)
-                if missing_ts or extra_ts or var_mm:
+                plural_type_mm = check_ts_plural_var_types(canonical_msgs, ts_key_types)
+                if missing_ts or extra_ts or var_mm or plural_type_mm:
                     ok = False
                     print(
                         f"ERROR: {keys_ts_path} is out of sync with '{CANONICAL_LOCALE}':",
@@ -1278,22 +1343,37 @@ def check_locales_dir(
                         )
                         for mm in var_mm:
                             print(f"    {mm}", file=sys.stderr)
+                    if plural_type_mm:
+                        print(
+                            f"  plural variable type mismatches ({len(plural_type_mm)}):",
+                            file=sys.stderr,
+                        )
+                        for mm in plural_type_mm:
+                            print(f"    {mm}", file=sys.stderr)
                 else:
                     print(
-                        f"TypeScript keys '{keys_ts_path.name}': OK ({len(ts_keys)} keys, 100% key and $variable parity with '{CANONICAL_LOCALE}')."
+                        f"TypeScript keys '{keys_ts_path.name}': OK ({len(ts_keys)} keys, 100% key, $variable, and plural-type parity with '{CANONICAL_LOCALE}')."
                     )
 
-    if ipc_client_path is not None:
-        if not ipc_client_path.exists():
+    error_code_source = ipc_types_path
+    if error_code_source is None and ipc_client_path is not None:
+        sibling_types = ipc_client_path.with_name("types.ts")
+        if sibling_types.exists():
+            error_code_source = sibling_types
+        else:
+            error_code_source = ipc_client_path
+
+    if error_code_source is not None:
+        if not error_code_source.exists():
             ok = False
-            print(f"ERROR: IPC client file not found: {ipc_client_path}", file=sys.stderr)
+            print(f"ERROR: IPC types/client file not found: {error_code_source}", file=sys.stderr)
         else:
             known_codes, ipc_errs = parse_ipc_known_error_codes_text(
-                ipc_client_path.read_text(encoding="utf-8"), str(ipc_client_path)
+                error_code_source.read_text(encoding="utf-8"), str(error_code_source)
             )
             if ipc_errs:
                 ok = False
-                print(f"ERROR: failed to parse {ipc_client_path}:", file=sys.stderr)
+                print(f"ERROR: failed to parse {error_code_source}:", file=sys.stderr)
                 for err in ipc_errs:
                     print(f"  {err}", file=sys.stderr)
             else:
@@ -1301,12 +1381,12 @@ def check_locales_dir(
                 if missing_ipc or extra_ipc:
                     ok = False
                     print(
-                        f"ERROR: {ipc_client_path} KNOWN_IPC_ERROR_CODES is out of sync with 'error-*' in '{CANONICAL_LOCALE}':",
+                        f"ERROR: {error_code_source} IPC error codes out of sync with 'error-*' in '{CANONICAL_LOCALE}':",
                         file=sys.stderr,
                     )
                     if missing_ipc:
                         print(
-                            f"  missing in KNOWN_IPC_ERROR_CODES ({len(missing_ipc)}): {', '.join(missing_ipc)}",
+                            f"  missing in TypeScript ({len(missing_ipc)}): {', '.join(missing_ipc)}",
                             file=sys.stderr,
                         )
                     if extra_ipc:
@@ -1316,38 +1396,55 @@ def check_locales_dir(
                         )
                 else:
                     print(
-                        f"IPC error codes '{ipc_client_path.name}': OK ({len(known_codes)} codes, 100% parity with error-* in '{CANONICAL_LOCALE}')."
+                        f"IPC error codes '{error_code_source.name}': OK ({len(known_codes)} codes, 100% parity with error-* in '{CANONICAL_LOCALE}')."
                     )
 
+    if ipc_client_path is not None:
+        if not ipc_client_path.exists():
+            ok = False
+            print(f"ERROR: IPC client file not found: {ipc_client_path}", file=sys.stderr)
+        else:
+            rust_targets: list[tuple[str, Path]] = []
             if desktop_lib_rs_path is not None:
-                if not desktop_lib_rs_path.exists():
+                rust_targets.append(("desktop", desktop_lib_rs_path))
+            if mobile_lib_rs_path is not None:
+                rust_targets.append(("mobile", mobile_lib_rs_path))
+
+            if rust_targets:
+                ts_cmds, ts_cmd_errs = parse_ts_ipc_command_names_text(
+                    ipc_client_path.read_text(encoding="utf-8"), str(ipc_client_path)
+                )
+                if ts_cmd_errs:
                     ok = False
-                    print(
-                        f"ERROR: Desktop lib.rs not found: {desktop_lib_rs_path}",
-                        file=sys.stderr,
-                    )
+                    for err in ts_cmd_errs:
+                        print(f"ERROR: {err}", file=sys.stderr)
                 else:
-                    ts_cmds, ts_cmd_errs = parse_ts_ipc_command_names_text(
-                        ipc_client_path.read_text(encoding="utf-8"), str(ipc_client_path)
-                    )
-                    rust_cmds, rust_cmd_errs = parse_rust_tauri_handlers_text(
-                        desktop_lib_rs_path.read_text(encoding="utf-8"), str(desktop_lib_rs_path)
-                    )
-                    if ts_cmd_errs or rust_cmd_errs:
-                        ok = False
-                        for err in [*ts_cmd_errs, *rust_cmd_errs]:
-                            print(f"ERROR: {err}", file=sys.stderr)
-                    else:
+                    for target_name, rs_path in rust_targets:
+                        if not rs_path.exists():
+                            ok = False
+                            print(
+                                f"ERROR: {target_name} lib.rs not found: {rs_path}",
+                                file=sys.stderr,
+                            )
+                            continue
+                        rust_cmds, rust_cmd_errs = parse_rust_tauri_handlers_text(
+                            rs_path.read_text(encoding="utf-8"), str(rs_path)
+                        )
+                        if rust_cmd_errs:
+                            ok = False
+                            for err in rust_cmd_errs:
+                                print(f"ERROR: {err}", file=sys.stderr)
+                            continue
                         missing_rust, missing_ts_cmd = compare_ipc_commands(ts_cmds, rust_cmds)
                         if missing_rust or missing_ts_cmd:
                             ok = False
                             print(
-                                f"ERROR: IPC command mismatch between {ipc_client_path.name} and {desktop_lib_rs_path}:",
+                                f"ERROR: IPC command mismatch between {ipc_client_path.name} and {target_name} ({rs_path}):",
                                 file=sys.stderr,
                             )
                             if missing_rust:
                                 print(
-                                    f"  missing in Rust handler ({len(missing_rust)}): {', '.join(missing_rust)}",
+                                    f"  missing in {target_name} Rust handler ({len(missing_rust)}): {', '.join(missing_rust)}",
                                     file=sys.stderr,
                                 )
                             if missing_ts_cmd:
@@ -1357,7 +1454,7 @@ def check_locales_dir(
                                 )
                         else:
                             print(
-                                f"IPC commands '{ipc_client_path.name}' <-> '{desktop_lib_rs_path.name}': OK ({len(ts_cmds)} commands, 100% parity)."
+                                f"IPC commands '{ipc_client_path.name}' <-> {target_name} '{rs_path.name}': OK ({len(ts_cmds)} commands, 100% parity)."
                             )
 
     if (report_unused or fail_on_unused) and ui_src_root is not None:
@@ -1392,21 +1489,33 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to TypeScript keys.ts (default: ui/src/i18n/keys.ts when using default locales dir)",
     )
     parser.add_argument(
+        "--ipc-types-ts",
+        type=Path,
+        default=None,
+        help="Path to TypeScript types.ts for KNOWN_IPC_ERROR_CODE_LIST parity",
+    )
+    parser.add_argument(
         "--ipc-client-ts",
         type=Path,
         default=None,
-        help="Path to TypeScript client.ts for KNOWN_IPC_ERROR_CODES & IpcCommandName parity",
+        help="Path to TypeScript client.ts for IpcCommandName parity",
     )
     parser.add_argument(
         "--desktop-lib-rs",
         type=Path,
         default=None,
-        help="Path to apps/desktop/src/lib.rs for Tauri handler <-> IpcCommandName parity",
+        help="Path to apps/desktop/src/lib.rs for desktop Tauri handler <-> IpcCommandName parity",
+    )
+    parser.add_argument(
+        "--mobile-lib-rs",
+        type=Path,
+        default=None,
+        help="Path to apps/mobile/src/lib.rs for mobile Tauri handler <-> IpcCommandName parity",
     )
     parser.add_argument(
         "--skip-ts-keys",
         action="store_true",
-        help="Skip verifying ui/src/i18n/keys.ts, KNOWN_IPC_ERROR_CODES, and IPC command parity",
+        help="Skip verifying ui/src/i18n/keys.ts, IPC error codes, and desktop/mobile IPC command parity",
     )
     parser.add_argument(
         "--ui-src-dir",
@@ -1429,8 +1538,10 @@ def main(argv: list[str] | None = None) -> int:
     locales_dir = args.locales_dir if args.locales_dir is not None else LOCALES_ROOT
     if args.skip_ts_keys:
         keys_ts_path = None
+        ipc_types_path = None
         ipc_client_path = None
         desktop_lib_rs_path = None
+        mobile_lib_rs_path = None
     else:
         if args.keys_ts is not None:
             keys_ts_path = args.keys_ts
@@ -1438,6 +1549,13 @@ def main(argv: list[str] | None = None) -> int:
             keys_ts_path = DEFAULT_KEYS_TS_PATH
         else:
             keys_ts_path = None
+
+        if args.ipc_types_ts is not None:
+            ipc_types_path = args.ipc_types_ts
+        elif args.locales_dir is None:
+            ipc_types_path = DEFAULT_IPC_TYPES_PATH
+        else:
+            ipc_types_path = None
 
         if args.ipc_client_ts is not None:
             ipc_client_path = args.ipc_client_ts
@@ -1453,11 +1571,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             desktop_lib_rs_path = None
 
+        if args.mobile_lib_rs is not None:
+            mobile_lib_rs_path = args.mobile_lib_rs
+        elif args.locales_dir is None:
+            mobile_lib_rs_path = DEFAULT_MOBILE_LIB_RS_PATH
+        else:
+            mobile_lib_rs_path = None
+
     return check_locales_dir(
         locales_dir,
         keys_ts_path=keys_ts_path,
+        ipc_types_path=ipc_types_path,
         ipc_client_path=ipc_client_path,
         desktop_lib_rs_path=desktop_lib_rs_path,
+        mobile_lib_rs_path=mobile_lib_rs_path,
         ui_src_root=args.ui_src_dir,
         report_unused=args.report_unused,
         fail_on_unused=args.fail_on_unused,

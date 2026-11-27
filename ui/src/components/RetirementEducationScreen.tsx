@@ -10,6 +10,7 @@ import type {
   RetirementEducationRowDto,
   RetirementEducationViewDto,
 } from "@/ipc/types";
+import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ScreenHeader } from "./ScreenHeader";
@@ -18,7 +19,6 @@ import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   bpsToEditablePercent,
-  formatBpsPercent,
   ownerAccentColor,
   parsePercentToBps,
 } from "./formHelpers";
@@ -31,11 +31,6 @@ interface DetailDraft {
   account_number: string;
   last4: string;
   clear_account_number: boolean;
-}
-
-interface BeneficiaryDraftRow {
-  person_id: number;
-  percent: string;
 }
 
 export interface RetirementEducationScreenProps {
@@ -388,7 +383,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       </span>
                     </div>
 
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       {acct.login_url && (
                         <button
                           type="button"
@@ -413,14 +408,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       <span className="metric-label">
                         {t("col-balance")} ({acct.currency})
                       </span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {formatMoney(acct.balance_minor, acct.currency, scale)}
                       </span>
                     </div>
 
                     <div className="metric-item" data-testid={`ret-ytd-${acct.id}`}>
                       <span className="metric-label">{t("ret-ytd-employee")}</span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {formatMoney(
                           row.ytd_employee_contributions_minor,
                           reportingCurrency,
@@ -431,7 +426,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
 
                     <div className="metric-item" data-testid={`ret-room-${acct.id}`}>
                       <span className="metric-label">{t("ret-shared-room")}</span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {row.shared_owner_room_minor != null
                           ? formatMoney(
                               row.shared_owner_room_minor,
@@ -565,7 +560,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                         />
                       </label>
 
-                      <label className="checkbox-field" style={{ alignItems: "center" }}>
+                      <label className="checkbox-field checkbox-field--center">
                         <input
                           type="checkbox"
                           checked={detailDraft.accepts_employer_contributions}
@@ -584,7 +579,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       </label>
 
                       {row.has_account_number && (
-                        <label className="checkbox-field" style={{ alignItems: "center" }}>
+                        <label className="checkbox-field checkbox-field--center">
                           <input
                             type="checkbox"
                             checked={detailDraft.clear_account_number}
@@ -608,6 +603,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                         type="button"
                         className="btn-primary btn-sm"
                         disabled={isBusy}
+                        aria-busy={isBusy || undefined}
                         onClick={() => void handleSaveDetail(row)}
                       >
                         {t("ret-detail-save")}
@@ -616,114 +612,48 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                   )}
 
                   {/* Beneficiaries Section */}
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "8px",
-                      paddingTop: "8px",
-                      borderTop: "1px solid var(--separator)",
-                    }}
-                  >
-                    <div className="secret-row">
-                      <strong>{t("ret-beneficiaries-title")}</strong>
-                      <div style={{ display: "flex", gap: "6px" }}>
-                        {activePeople.length > 0 && (
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={isBusy}
-                            onClick={() =>
-                              setBeneficiaryDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: [
-                                  ...(prev[acct.id] ?? []),
-                                  { person_id: activePeople[0]!.id, percent: "" },
-                                ],
-                              }))
-                            }
-                          >
-                            {t("ret-beneficiary-add")}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-primary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => void handleSaveBeneficiaries(row)}
-                        >
-                          {t("ret-beneficiaries-save")}
-                        </button>
-                      </div>
-                    </div>
-
-                    {row.beneficiaries.length > 0 && (
-                      <div className="chip-group" data-testid={`ret-beneficiaries-summary-${acct.id}`}>
-                        {row.beneficiaries.map((b) => (
-                          <span key={b.id} className="tag-badge">
-                            {b.person_name}
-                            {b.percent_bps != null ? ` (${formatBpsPercent(b.percent_bps)})` : ""}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {benDrafts.length === 0 ? (
-                      <div className="field-hint">{t("ret-beneficiaries-empty")}</div>
-                    ) : (
-                      benDrafts.map((bd, idx) => (
-                        <div key={idx} className="quotes-form-inline">
-                          <select
-                            aria-label={`${acct.name} ${t("ret-beneficiary-person")} ${idx + 1}`}
-                            value={bd.person_id}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setBeneficiaryDrafts((prev) => {
-                                const list = [...(prev[acct.id] ?? [])];
-                                list[idx] = { ...bd, person_id: Number(e.target.value) };
-                                return { ...prev, [acct.id]: list };
-                              })
-                            }
-                          >
-                            {activePeople.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.preferred_name}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            style={{ width: "86px" }}
-                            aria-label={`${acct.name} ${t("ret-beneficiary-percent")} ${idx + 1}`}
-                            placeholder="50"
-                            value={bd.percent}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setBeneficiaryDrafts((prev) => {
-                                const list = [...(prev[acct.id] ?? [])];
-                                list[idx] = { ...bd, percent: e.target.value };
-                                return { ...prev, [acct.id]: list };
-                              })
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="btn-sm btn-danger"
-                            disabled={isBusy}
-                            onClick={() =>
-                              setBeneficiaryDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: (prev[acct.id] ?? []).filter((_, i) => i !== idx),
-                              }))
-                            }
-                          >
-                            {t("ret-beneficiary-remove")}
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
+                  <BeneficiariesEditor
+                    recordLabel={acct.name}
+                    savedBeneficiaries={row.beneficiaries}
+                    drafts={benDrafts}
+                    people={activePeople}
+                    busy={isBusy}
+                    summaryTestId={`ret-beneficiaries-summary-${acct.id}`}
+                    onAdd={() =>
+                      setBeneficiaryDrafts((prev) => ({
+                        ...prev,
+                        [acct.id]: [
+                          ...(prev[acct.id] ?? []),
+                          { person_id: activePeople[0]!.id, percent: "" },
+                        ],
+                      }))
+                    }
+                    onChangePerson={(idx, personId) =>
+                      setBeneficiaryDrafts((prev) => {
+                        const list = [...(prev[acct.id] ?? [])];
+                        const existing = list[idx];
+                        if (!existing) return prev;
+                        list[idx] = { ...existing, person_id: personId };
+                        return { ...prev, [acct.id]: list };
+                      })
+                    }
+                    onChangePercent={(idx, percent) =>
+                      setBeneficiaryDrafts((prev) => {
+                        const list = [...(prev[acct.id] ?? [])];
+                        const existing = list[idx];
+                        if (!existing) return prev;
+                        list[idx] = { ...existing, percent };
+                        return { ...prev, [acct.id]: list };
+                      })
+                    }
+                    onRemove={(idx) =>
+                      setBeneficiaryDrafts((prev) => ({
+                        ...prev,
+                        [acct.id]: (prev[acct.id] ?? []).filter((_, i) => i !== idx),
+                      }))
+                    }
+                    onSave={() => void handleSaveBeneficiaries(row)}
+                  />
                 </article>
               );
             })
@@ -802,7 +732,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                   />
                 </label>
 
-                <div style={{ display: "flex", gap: "6px" }}>
+                <div className="btn-row">
                   <button
                     type="submit"
                     className="btn-primary btn-sm"

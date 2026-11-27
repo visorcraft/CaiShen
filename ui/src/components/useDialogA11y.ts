@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -44,10 +44,15 @@ function isTopmostDialog(el: HTMLElement): boolean {
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute("disabled") || el.getAttribute("aria-hidden") === "true") {
+    if (
+      el.hasAttribute("disabled") ||
+      el.hasAttribute("hidden") ||
+      el.getAttribute("aria-hidden") === "true" ||
+      el.tabIndex < 0
+    ) {
       return false;
     }
-    if (el.tabIndex < 0) {
+    if (el.closest("[hidden], [inert], [aria-hidden='true']")) {
       return false;
     }
     return true;
@@ -80,9 +85,12 @@ export function useDialogA11y({
   const registeredElRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useLayoutEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
       const active =
@@ -117,7 +125,7 @@ export function useDialogA11y({
   }, [open, containerRef]);
 
   // Restore focus & clean stack if the dialog component itself unmounts while open.
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       removeDialog(registeredElRef.current);
       registeredElRef.current = null;
@@ -132,7 +140,7 @@ export function useDialogA11y({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || typeof document === "undefined") {
       return;
     }

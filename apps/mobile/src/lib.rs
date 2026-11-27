@@ -356,16 +356,22 @@ impl MobileService {
         self.commit_connect_result(started_gen, entry.url, res, |_| Ok(()))
     }
 
-    /// Wipes any saved keychain token and drops the active client session.
-    pub fn clear_mobile_keychain_token(&self) -> Result<(), RemoteIpcError> {
+    fn reset_session_locked(&self, clear_host_url: bool) {
         {
             let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
             guard.session_gen = guard.session_gen.wrapping_add(1);
             guard.remote = None;
-            guard.host_url = None;
+            if clear_host_url {
+                guard.host_url = None;
+            }
             guard.disconnected = false;
         }
         self.clear_dispatched_agenda_keys();
+    }
+
+    /// Wipes any saved keychain token and drops the active client session.
+    pub fn clear_mobile_keychain_token(&self) -> Result<(), RemoteIpcError> {
+        self.reset_session_locked(true);
         self.inner.keychain.clear().map_err(map_keychain_error)
     }
 
@@ -374,13 +380,7 @@ impl MobileService {
     /// Drops the in-memory `Client` + zeroized token, invalidates any in-flight RPCs via
     /// `session_gen`, and clears agenda notification deduplication state.
     pub fn lock_book(&self) {
-        {
-            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            guard.remote = None;
-            guard.disconnected = false;
-        }
-        self.clear_dispatched_agenda_keys();
+        self.reset_session_locked(false);
     }
 
     /// Requests a server-side encrypted backup on `caishen host` (takes no path).
@@ -500,10 +500,11 @@ impl MobileService {
         let res = gateway::dispatch(&client, &Session::new(), command, args);
 
         match res {
-            Ok(val) => {
+            Ok(mut val) => {
                 {
                     let guard = self.inner.state.lock().expect("mobile state lock poisoned");
                     if guard.session_gen != started_gen {
+                        gateway::zeroize_secret_json_fields(&mut val);
                         return Err(RemoteIpcError::new("locked"));
                     }
                 }
@@ -1356,5 +1357,44 @@ mod tests {
         svc.mark_disconnected_if_gen(initial_gen);
         assert!(svc.book_status().unwrap().disconnected);
         assert_ne!(svc.inner.state.lock().unwrap().session_gen, initial_gen);
+    }
+
+    #[test]
+    fn mobile_service_validates_passphrase_returns_about_info_and_blocks_locked_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keychain = Arc::new(MemoryKeychainBackend::default());
+        let svc = MobileService::new(tmp.path().join("settings.json"), keychain);
+
+        let about = svc.dispatch_hosted("get_about_info", Value::Null).unwrap();
+        assert_eq!(about["product_name"].as_str(), Some("CaiShen"));
+        assert_eq!(about["license"].as_str(), Some("GPL-3.0-only"));
+
+        let err = svc
+            .copy_secret_to_clipboard(json!({ "entity": "account", "id": 1, "field": "secret_note" }))
+            .unwrap_err();
+        assert_eq!(err.code, "locked");
+
+        assert_eq!(
+            tauri::async_runtime::block_on(validate_passphrase("".into(), "".into())),
+            json!({ "ok": false, "error": "empty" })
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(validate_passphrase("1234567".into(), "1234567".into())),
+            json!({ "ok": false, "error": "too_short" })
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(validate_passphrase(
+                "12345678".into(),
+                "87654321".into()
+            )),
+            json!({ "ok": false, "error": "mismatch" })
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(validate_passphrase(
+                "12345678".into(),
+                "12345678".into()
+            )),
+            json!({ "ok": true })
+        );
     }
 }

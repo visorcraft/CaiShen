@@ -453,6 +453,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
         <form
           className="secret-box"
           data-testid="att-upload-form"
+          aria-busy={busy || undefined}
           onSubmit={(e) => void handleUpload(e)}
         >
           <strong>{t("att-upload-title")}</strong>

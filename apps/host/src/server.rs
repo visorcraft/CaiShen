@@ -489,7 +489,7 @@ async fn handle_backup(
         }
     }
 
-    let Some(ref backup_root) = state.backup_dir else {
+    let Some(backup_root) = state.backup_dir.clone() else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "code": "backup_dir_not_configured" })),
@@ -503,21 +503,18 @@ async fn handle_backup(
         .unwrap_or(0);
     let seq = state.backup_seq.fetch_add(1, Ordering::Relaxed);
     let backup_name = format!("backup-{ts_ms}-{seq}");
-    let dest = match validate_backup_root_and_dest(backup_root, &backup_name) {
-        Ok(path) => path,
-        Err(rpc) => return rpc.into_response(),
-    };
 
     let book_lock = Arc::clone(&state.book);
-    let dest_clone = dest.clone();
+    let backup_name_bg = backup_name.clone();
     let res = tokio::task::spawn_blocking(move || {
+        let dest = validate_backup_root_and_dest(&backup_root, &backup_name_bg)?;
         let book = book_lock.read().expect("book lock poisoned");
-        book.backup_to_shared(&dest_clone)
-            .map_err(RpcError::from_book)
+        let report = book.backup_to_shared(&dest).map_err(RpcError::from_book)?;
+        Ok::<_, RpcError>((dest, report))
     })
     .await;
 
-    blocking_response(res, |report| {
+    blocking_response(res, |(dest, report)| {
         (
             StatusCode::OK,
             Json(json!({

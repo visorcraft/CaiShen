@@ -105,7 +105,11 @@ export const AddPersonDialog = memo(function AddPersonDialog({
 
         <StatusBanner banner={errorText ? { kind: "error", text: errorText } : null} />
 
-        <form className="form-grid" onSubmit={(e) => void handleSubmit(e)}>
+        <form
+          className="form-grid"
+          aria-busy={submitting || undefined}
+          onSubmit={(e) => void handleSubmit(e)}
+        >
           <div className="field">
             <label className="field-label" htmlFor="person-legal-name">
               {t("dialog-person-legal-name")}

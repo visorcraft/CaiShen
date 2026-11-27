@@ -487,6 +487,9 @@ export function useBookSession({
 
   const handleRegisterUndoApplied = useCallback(
     (res: UndoResponseDto) => {
+      if (res.status === "refused" && res.reason === "empty") {
+        return;
+      }
       if (res.row) {
         dispatchData({ type: "PATCH_UNDO_APPLIED", res });
       }
@@ -521,9 +524,9 @@ export function useBookSession({
   );
 
   const navigateToScreen = useCallback(
-    (nextScreen: ActiveScreen) => {
+    (nextScreen: ActiveScreen, opts?: { accountsFilterOverride?: RegisterFilterDto }) => {
       if (bookUnlockedRef.current) {
-        void refreshScreen(nextScreen);
+        void refreshScreen(nextScreen, opts);
       }
       startTransition(() => {
         setScreen(nextScreen);
@@ -689,15 +692,34 @@ export function useBookSession({
   const handleSearchHitSelect = useCallback(
     (hit: SearchHitDto) => {
       if (hit.table === "account") {
+        const nextBackendFilter: RegisterFilterDto = {
+          ...accountsBackendFilterRef.current,
+          kinds: null,
+          person_id: null,
+          bucket: null,
+          filter_field: null,
+          filter_value: null,
+        };
         setRegisterTab("all");
+        setFilter((prev) => ({
+          ...prev,
+          person_id: null,
+          bucket: null,
+          filter_field: null,
+          filter_value: null,
+        }));
         setHighlightedRowId(hit.record_id);
         setSelectedRowId(hit.record_id);
-        navigateToScreen("register");
+        navigateToScreen("register", { accountsFilterOverride: nextBackendFilter });
         return;
       }
       if (hit.table === "person") {
+        const nextBackendFilter: RegisterFilterDto = {
+          ...accountsBackendFilterRef.current,
+          person_id: hit.record_id,
+        };
         setFilter((prev) => ({ ...prev, person_id: hit.record_id }));
-        navigateToScreen("register");
+        navigateToScreen("register", { accountsFilterOverride: nextBackendFilter });
         return;
       }
       const targetScreen = SEARCH_TABLE_TO_SCREEN[hit.table];

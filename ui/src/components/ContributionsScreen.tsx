@@ -434,7 +434,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                     data-testid={`ctr-room-${roomKey}`}
                   >
                     <div className="inv-card-header">
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div className="row-wrap">
                         <strong>{room.person_name}</strong>
                         <span className="tag-badge">{room.subtype_label}</span>
                         <span className="tag-badge">{localizeKind(room.account_kind, t)}</span>
@@ -485,7 +485,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("ctr-room-employee-used")}</div>
-                        <div className="mono-num" style={{ fontWeight: 700 }} data-testid={`ctr-room-emp-${roomKey}`}>
+                        <div className="mono-num text-strong" data-testid={`ctr-room-emp-${roomKey}`}>
                           {formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}
                         </div>
                       </div>
@@ -499,7 +499,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       </div>
                       <div>
                         <div className="metric-label">{t("ctr-room-remaining")}</div>
-                        <div className="mono-num" style={{ fontWeight: 700 }} data-testid={`ctr-room-rem-${roomKey}`}>
+                        <div className="mono-num text-strong" data-testid={`ctr-room-rem-${roomKey}`}>
                           {room.remaining_room_minor != null
                             ? formatMoney(room.remaining_room_minor, reportingCurrency, reportingScale)
                             : t("ctr-room-limit-none")}
@@ -635,16 +635,16 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   data-testid={`ctr-limit-row-${lim.id}`}
                 >
                   <div className="inv-card-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <div className="row-wrap">
                       <strong>{lim.person_name}</strong>
                       <span className="tag-badge">{lim.subtype_label}</span>
                       <span className="tag-badge">{localizeKind(lim.account_kind, t)}</span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}
                       </span>
                       {lim.seeded && <span className="tag-badge">{t("ctr-badge-seeded")}</span>}
                     </div>
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       <button
                         type="button"
                         className="btn-sm"
@@ -769,13 +769,13 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   data-testid={`ctr-entry-row-${entry.id}`}
                 >
                   <div className="inv-card-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <div className="row-wrap">
                       <strong>{entry.account_name}</strong>
                       {entry.subtype_label && (
                         <span className="tag-badge">{entry.subtype_label}</span>
                       )}
                       <span className="tag-badge">{localizeSource(entry.source)}</span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {formatMoney(entry.amount_minor, reportingCurrency, reportingScale)}
                       </span>
                       <span className="field-hint mono-num">{formatDate(entry.contributed_on)}</span>
@@ -794,7 +794,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                         </span>
                       )}
                     </div>
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       <button
                         type="button"
                         className="btn-sm"

@@ -1,4 +1,4 @@
-import { memo, useRef, type ReactNode } from "react";
+import { memo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -198,6 +198,7 @@ export const SettingsModal = memo(function SettingsModal({
 }: SettingsModalProps) {
   const { t, locale, supportedLocales, setLocale } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const themeGridRef = useRef<HTMLDivElement | null>(null);
 
   useDialogA11y({
     open,
@@ -218,6 +219,26 @@ export const SettingsModal = memo(function SettingsModal({
 
   const selectedLanguageValue =
     settings.language === "system" ? "system" : locale;
+
+  const handleThemeSwatchKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    const total = GREXA_THEMES.length;
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIndex = (index + 1) % total;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIndex = (index - 1 + total) % total;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = total - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
+    e.preventDefault();
+    const cards = themeGridRef.current?.querySelectorAll<HTMLButtonElement>(".theme-card");
+    cards?.[nextIndex]?.focus();
+  };
 
   return (
     <div
@@ -278,8 +299,13 @@ export const SettingsModal = memo(function SettingsModal({
             ))}
           </select>
 
-          <div className="theme-swatch-grid" role="group" aria-label={t("settings-theme")}>
-            {GREXA_THEMES.map((theme) => (
+          <div
+            ref={themeGridRef}
+            className="theme-swatch-grid"
+            role="group"
+            aria-label={t("settings-theme")}
+          >
+            {GREXA_THEMES.map((theme, index) => (
               <button
                 key={theme.id}
                 type="button"
@@ -287,6 +313,7 @@ export const SettingsModal = memo(function SettingsModal({
                 aria-pressed={settings.theme === theme.id}
                 data-theme-choice={theme.id}
                 onClick={() => update({ theme: theme.id })}
+                onKeyDown={(e) => handleThemeSwatchKeyDown(index, e)}
               >
                 <div className="theme-swatch-dots" aria-hidden="true">
                   <span

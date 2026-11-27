@@ -474,8 +474,8 @@ mod engine_budget {
     use crate::row_util::{
         checked_i64, clean_opt, derive_last4, load_people_names, load_primary_owners, next_version,
         put_opt_date, put_opt_i64, put_opt_str, row_bool as get_bool, row_has_nonempty_str,
-        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
-        upsert_institution_by_name,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str, row_req_i64,
+        row_str_or_empty, upsert_institution_by_name,
     };
     use crate::schema::{
         BUDGET_AMOUNT_KINDS, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS,
@@ -1212,10 +1212,12 @@ mod engine_budget {
         })
     }
 
-    fn build_income_line_row(row: &Row, ctx: &BudgetContext) -> Result<IncomeLineRow, BookError> {
+    fn build_income_line_row_with_name(
+        row: &Row,
+        person_name: Option<String>,
+    ) -> Result<IncomeLineRow, BookError> {
         let id = get_i64(row, "id").unwrap_or(0);
         let person_id = get_i64(row, "person_id");
-        let person_name = person_id.and_then(|pid| ctx.people.get(&pid).cloned());
         let amount = get_i64(row, "amount").unwrap_or(0);
         let cadence = get_str(row, "cadence").unwrap_or_else(|| "monthly".to_string());
         let times_per_year = get_i64(row, "times_per_year");
@@ -1237,6 +1239,257 @@ mod engine_budget {
             notes: get_str(row, "notes"),
             version: get_i64(row, "version").unwrap_or(1),
         })
+    }
+
+    fn build_income_line_row(row: &Row, ctx: &BudgetContext) -> Result<IncomeLineRow, BookError> {
+        let person_name = get_i64(row, "person_id").and_then(|pid| ctx.people.get(&pid).cloned());
+        build_income_line_row_with_name(row, person_name)
+    }
+
+    fn lookup_person_name_in_txn(
+        tx: &Transaction<'_>,
+        person_id: Option<i64>,
+    ) -> Result<Option<String>, BookError> {
+        let Some(pid) = person_id else {
+            return Ok(None);
+        };
+        Ok(tx
+            .get_by_pk("person", &Value::from(pid))
+            .map_err(map_kit_err)?
+            .map(|r| row_str_or_empty(&r, "preferred_name")))
+    }
+
+    fn lookup_account_name_in_txn(
+        tx: &Transaction<'_>,
+        account_id: Option<i64>,
+    ) -> Result<Option<String>, BookError> {
+        let Some(aid) = account_id else {
+            return Ok(None);
+        };
+        Ok(tx
+            .get_by_pk("account", &Value::from(aid))
+            .map_err(map_kit_err)?
+            .map(|r| row_str_or_empty(&r, "name")))
+    }
+
+    fn build_single_income_line_row_in_txn(
+        tx: &Transaction<'_>,
+        row: &Row,
+    ) -> Result<IncomeLineRow, BookError> {
+        let person_name = lookup_person_name_in_txn(tx, get_i64(row, "person_id"))?;
+        build_income_line_row_with_name(row, person_name)
+    }
+
+    fn build_single_service_row_in_txn(
+        tx: &Transaction<'_>,
+        row: &Row,
+    ) -> Result<ServiceRow, BookError> {
+        let mut logins = HashMap::new();
+        if let Some(lid) = get_i64(row, "login_id") {
+            if let Some(lrow) = tx
+                .get_by_pk("login", &Value::from(lid))
+                .map_err(map_kit_err)?
+            {
+                logins.insert(
+                    lid,
+                    LoginInfo {
+                        username: row_str_or_empty(&lrow, "username"),
+                        url: get_str(&lrow, "url"),
+                    },
+                );
+            }
+        }
+        let mut properties = HashMap::new();
+        if let Some(pid) = get_i64(row, "property_id") {
+            if let Some(prow) = tx
+                .get_by_pk("property", &Value::from(pid))
+                .map_err(map_kit_err)?
+            {
+                properties.insert(
+                    pid,
+                    PropertyInfo {
+                        id: pid,
+                        nickname: row_str_or_empty(&prow, "nickname"),
+                        kind: String::new(),
+                        hoa_amount: None,
+                        hoa_cadence: None,
+                        property_tax_amount: None,
+                        property_tax_cadence: None,
+                        linked_policy_id: None,
+                    },
+                );
+            }
+        }
+        let mut accounts = HashMap::new();
+        if let Some(aid) = get_i64(row, "pay_from_account_id") {
+            if let Some(name) = lookup_account_name_in_txn(tx, Some(aid))? {
+                accounts.insert(
+                    aid,
+                    AccountInfo {
+                        name,
+                        kind: String::new(),
+                        subtype: None,
+                        login_id: None,
+                    },
+                );
+            }
+        }
+        Ok(build_service_row(row, &logins, &properties, &accounts))
+    }
+
+    fn build_single_employment_row_in_txn(
+        tx: &Transaction<'_>,
+        row: &Row,
+        load_splits: bool,
+        month_start: Date,
+        month_end: Date,
+    ) -> Result<EmploymentRow, BookError> {
+        let id = get_i64(row, "id").unwrap_or(0);
+        let person_id = get_i64(row, "person_id").unwrap_or(0);
+        let person_name = lookup_person_name_in_txn(tx, Some(person_id))?.unwrap_or_default();
+        let hired_on = get_date(row, "hired_on")
+            .ok_or_else(|| BookError::Other("employment.hired_on missing".into()))?;
+        let ended_on = get_date(row, "ended_on");
+        let pay_amount = get_i64(row, "pay_amount").unwrap_or(0);
+        let pay_cadence = get_str(row, "pay_cadence").unwrap_or_else(|| "monthly".to_string());
+        let pay_times_per_year = get_i64(row, "pay_times_per_year");
+        let included = get_bool(row, "included");
+        let monthly_share_minor =
+            cadence_monthly_share(pay_amount, &pay_cadence, pay_times_per_year)?;
+        let counts_this_month =
+            included && employment_counts(hired_on, ended_on, month_start, month_end);
+        let effective_monthly_minor = if counts_this_month {
+            monthly_share_minor
+        } else {
+            0
+        };
+        let retirement_account_id = get_i64(row, "retirement_account_id");
+        let retirement_account_name = lookup_account_name_in_txn(tx, retirement_account_id)?;
+
+        let mut splits = Vec::new();
+        if load_splits {
+            let mut acc_names: HashMap<i64, String> = HashMap::new();
+            for srow in tx.all_rows("payroll_split").map_err(map_kit_err)? {
+                if get_i64(&srow, "employment_id") != Some(id) {
+                    continue;
+                }
+                let account_id = get_i64(&srow, "account_id").unwrap_or(0);
+                let account_name = if let Some(cached) = acc_names.get(&account_id) {
+                    cached.clone()
+                } else {
+                    let name =
+                        lookup_account_name_in_txn(tx, Some(account_id))?.unwrap_or_default();
+                    acc_names.insert(account_id, name.clone());
+                    name
+                };
+                splits.push(PayrollSplitRecord {
+                    id: get_i64(&srow, "id").unwrap_or(0),
+                    employment_id: id,
+                    position: get_i64(&srow, "position").unwrap_or(0),
+                    account_id,
+                    account_name,
+                    split_kind: get_str(&srow, "split_kind").unwrap_or_default(),
+                    amount_or_bps: get_i64(&srow, "amount_or_bps"),
+                });
+            }
+            splits.sort_by_key(|s| (s.position, s.id));
+        }
+
+        Ok(EmploymentRow {
+            id,
+            person_id,
+            person_name,
+            employer_name: get_str(row, "employer_name").unwrap_or_default(),
+            job_title: get_str(row, "job_title"),
+            hired_on,
+            ended_on,
+            work_phone: get_str(row, "work_phone"),
+            work_address: get_str(row, "work_address"),
+            pay_amount,
+            pay_cadence,
+            pay_times_per_year,
+            pay_basis: get_str(row, "pay_basis").unwrap_or_else(|| "net".to_string()),
+            included,
+            monthly_share_minor,
+            counts_this_month,
+            effective_monthly_minor,
+            payroll_url: get_str(row, "payroll_url"),
+            retirement_plan_url: get_str(row, "retirement_plan_url"),
+            employee_deferral_bps: get_i64(row, "employee_deferral_bps"),
+            retirement_account_id,
+            retirement_account_name,
+            match_description: get_str(row, "match_description"),
+            match_percent_bps: get_i64(row, "match_percent_bps"),
+            annual_match_cap: get_i64(row, "annual_match_cap"),
+            notes: get_str(row, "notes"),
+            version: get_i64(row, "version").unwrap_or(1),
+            splits,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn validate_employment_fields(
+        employer_name: &str,
+        pay_amount: i64,
+        pay_basis: &str,
+        pay_cadence: &str,
+        tpy: Option<i64>,
+        hired_on: Date,
+        ended_on: Option<Date>,
+        employee_deferral_bps: Option<i64>,
+        match_percent_bps: Option<i64>,
+        annual_match_cap: Option<i64>,
+    ) -> Result<(), BookError> {
+        if employer_name.trim().is_empty()
+            || pay_amount < 0
+            || !PAY_BASIS_KINDS.contains(&pay_basis)
+            || cadence_from_str(pay_cadence, tpy).is_none()
+        {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        if let Some(ended) = ended_on {
+            if ended < hired_on {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        if let Some(bps) = employee_deferral_bps {
+            if !(0..=10_000).contains(&bps) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        if let Some(bps) = match_percent_bps {
+            if bps < 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        if let Some(cap) = annual_match_cap {
+            if cap < 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_service_fields(
+        name: &str,
+        provider_name: &str,
+        autopay_day: Option<i64>,
+        rate_numeric_bps: Option<i64>,
+    ) -> Result<(), BookError> {
+        if name.trim().is_empty() || provider_name.trim().is_empty() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        if let Some(day) = autopay_day {
+            if !(1..=31).contains(&day) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        if let Some(bps) = rate_numeric_bps {
+            if bps < 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1544,29 +1797,26 @@ mod engine_budget {
         lines: &[BudgetLineRow],
         employments: &[EmploymentRow],
         services: &[ServiceRow],
-    ) -> Vec<BudgetLinkItem> {
+    ) -> Result<Vec<BudgetLinkItem>, BookError> {
         let mut links = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeSet<(&'static str, i64, String)> = BTreeSet::new();
 
-        let mut push_link = |source_kind: &str, source_id: i64, label: String, url: &str| {
-            let trimmed = url.trim();
-            if trimmed.is_empty() {
-                return;
-            }
-            let key = (
-                source_kind.to_string(),
-                source_id,
-                trimmed.to_string(),
-            );
-            if seen.insert(key) {
-                links.push(BudgetLinkItem {
-                    source_kind: source_kind.to_string(),
-                    source_id,
-                    label,
-                    url: trimmed.to_string(),
-                });
-            }
-        };
+        let mut push_link =
+            |source_kind: &'static str, source_id: i64, label: String, url: &str| {
+                let trimmed = url.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                let trimmed_owned = trimmed.to_string();
+                if seen.insert((source_kind, source_id, trimmed_owned.clone())) {
+                    links.push(BudgetLinkItem {
+                        source_kind: source_kind.to_string(),
+                        source_id,
+                        label,
+                        url: trimmed_owned,
+                    });
+                }
+            };
 
         for line in lines {
             if let Some(ref url) = line.url {
@@ -1627,24 +1877,20 @@ mod engine_budget {
                 }
             }
         }
-        if let Ok(pinned_rows) = tx.all_rows("pinned_link") {
-            for row in pinned_rows {
-                if let (Some(id), Some(label), Some(url)) = (
-                    get_i64(&row, "id"),
-                    get_str(&row, "label"),
-                    get_str(&row, "url"),
-                ) {
-                    push_link("pinned_link", id, label, &url);
-                }
+        for row in tx.all_rows("pinned_link").map_err(map_kit_err)? {
+            if let (Some(id), Some(label), Some(url)) = (
+                get_i64(&row, "id"),
+                get_str(&row, "label"),
+                get_str(&row, "url"),
+            ) {
+                push_link("pinned_link", id, label, &url);
             }
         }
-        if let Ok(pay_rows) = tx.all_rows("tax_payment") {
-            for row in pay_rows {
-                if let (Some(id), Some(url)) = (get_i64(&row, "id"), get_str(&row, "site_url")) {
-                    let label = get_str(&row, "processor_name")
-                        .unwrap_or_else(|| "Tax payment portal".to_string());
-                    push_link("tax_payment", id, label, &url);
-                }
+        for row in tx.all_rows("tax_payment").map_err(map_kit_err)? {
+            if let (Some(id), Some(url)) = (get_i64(&row, "id"), get_str(&row, "site_url")) {
+                let label = get_str(&row, "processor_name")
+                    .unwrap_or_else(|| "Tax payment portal".to_string());
+                push_link("tax_payment", id, label, &url);
             }
         }
 
@@ -1656,7 +1902,7 @@ mod engine_budget {
                 &b.url,
             ))
         });
-        links
+        Ok(links)
     }
 
     impl Book {
@@ -1666,7 +1912,7 @@ mod engine_budget {
             let (month_start, month_end) = Date::month_bounds(year, month)
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
+            let mut ctx = load_budget_context(&tx)?;
 
             let (stated_annual_after_tax_income_minor, budget_settings_version) = tx
                 .get_by_pk("budget_settings", &Value::from(1))
@@ -1720,12 +1966,14 @@ mod engine_budget {
             }
             income_lines.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
 
-            let mut services: Vec<ServiceRow> = ctx.services.values().cloned().collect();
-            services.sort_by(|a, b| (&a.name, &a.provider_name, a.id).cmp(&(&b.name, &b.provider_name, b.id)));
-
             let housing_facts = build_housing_facts(&ctx)?;
             let contribution_facts = build_contribution_facts(&tx, year, &ctx, &lines)?;
-            let links = build_links_panel(&tx, &ctx, &lines, &employments, &services);
+            let mut services: Vec<ServiceRow> =
+                std::mem::take(&mut ctx.services).into_values().collect();
+            services.sort_by(|a, b| {
+                (&a.name, &a.provider_name, a.id).cmp(&(&b.name, &b.provider_name, b.id))
+            });
+            let links = build_links_panel(&tx, &ctx, &lines, &employments, &services)?;
 
             let income_monthly_minor = checked_i64(income_sum)?;
             let bills_monthly_minor = checked_i64(bills_sum)?;
@@ -2137,33 +2385,18 @@ mod engine_budget {
             } else {
                 None
             };
-            if input.employer_name.trim().is_empty()
-                || input.pay_amount < 0
-                || !PAY_BASIS_KINDS.contains(&input.pay_basis.as_str())
-                || cadence_from_str(&input.pay_cadence, tpy).is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-            if let Some(ended) = input.ended_on {
-                if ended < input.hired_on {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(bps) = input.employee_deferral_bps {
-                if !(0..=10_000).contains(&bps) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(bps) = input.match_percent_bps {
-                if bps < 0 {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(cap) = input.annual_match_cap {
-                if cap < 0 {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
+            validate_employment_fields(
+                &input.employer_name,
+                input.pay_amount,
+                &input.pay_basis,
+                &input.pay_cadence,
+                tpy,
+                input.hired_on,
+                input.ended_on,
+                input.employee_deferral_bps,
+                input.match_percent_bps,
+                input.annual_match_cap,
+            )?;
 
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut rec = Map::new();
@@ -2196,8 +2429,8 @@ mod engine_budget {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("employment", rec).map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let row = build_employment_row(&inserted, &ctx, month_start, month_end)?;
+            let row =
+                build_single_employment_row_in_txn(&tx, &inserted, false, month_start, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2216,33 +2449,18 @@ mod engine_budget {
             } else {
                 None
             };
-            if input.employer_name.trim().is_empty()
-                || input.pay_amount < 0
-                || !PAY_BASIS_KINDS.contains(&input.pay_basis.as_str())
-                || cadence_from_str(&input.pay_cadence, tpy).is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-            if let Some(ended) = input.ended_on {
-                if ended < input.hired_on {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(bps) = input.employee_deferral_bps {
-                if !(0..=10_000).contains(&bps) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(bps) = input.match_percent_bps {
-                if bps < 0 {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(cap) = input.annual_match_cap {
-                if cap < 0 {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
+            validate_employment_fields(
+                &input.employer_name,
+                input.pay_amount,
+                &input.pay_basis,
+                &input.pay_cadence,
+                tpy,
+                input.hired_on,
+                input.ended_on,
+                input.employee_deferral_bps,
+                input.match_percent_bps,
+                input.annual_match_cap,
+            )?;
 
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
@@ -2297,8 +2515,8 @@ mod engine_budget {
             let updated = tx
                 .update("employment", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let row = build_employment_row(&updated, &ctx, month_start, month_end)?;
+            let row =
+                build_single_employment_row_in_txn(&tx, &updated, true, month_start, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2344,17 +2562,23 @@ mod engine_budget {
 
             let mut remainder_count = 0usize;
             let mut total_percent_bps: i128 = 0;
+            let mut acc_names: HashMap<i64, String> = HashMap::with_capacity(splits.len());
             for split in &splits {
                 if !PAYROLL_SPLIT_KINDS.contains(&split.split_kind.as_str()) {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
-                let acc = tx
-                    .get_by_pk("account", &Value::from(split.account_id))
-                    .map_err(map_kit_err)?
-                    .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                let acc_kind = get_str(&acc, "kind").unwrap_or_default();
-                if !is_cash_kind(&acc_kind) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                if let std::collections::hash_map::Entry::Vacant(e) =
+                    acc_names.entry(split.account_id)
+                {
+                    let acc = tx
+                        .get_by_pk("account", &Value::from(split.account_id))
+                        .map_err(map_kit_err)?
+                        .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                    let acc_kind = get_str(&acc, "kind").unwrap_or_default();
+                    if !is_cash_kind(&acc_kind) {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    e.insert(row_str_or_empty(&acc, "name"));
                 }
                 match split.split_kind.as_str() {
                     "percent" => {
@@ -2406,32 +2630,48 @@ mod engine_budget {
                 }
             }
 
+            let mut saved = Vec::with_capacity(splits.len());
             for (idx, split) in splits.into_iter().enumerate() {
                 let pos = idx as i64;
-                if let Some(&row_id) = existing_by_pos.get(&pos) {
+                let account_name = acc_names
+                    .get(&split.account_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let id = if let Some(&row_id) = existing_by_pos.get(&pos) {
                     let mut patch = Map::new();
                     patch.insert("account_id".to_string(), Value::from(split.account_id));
-                    patch.insert("split_kind".to_string(), Value::from(split.split_kind));
+                    patch.insert(
+                        "split_kind".to_string(),
+                        Value::from(split.split_kind.as_str()),
+                    );
                     put_opt_i64(&mut patch, "amount_or_bps", split.amount_or_bps);
                     tx.update("payroll_split", &Value::from(row_id), patch)
                         .map_err(map_kit_err)?;
+                    row_id
                 } else {
                     let mut rec = Map::new();
                     rec.insert("employment_id".to_string(), Value::from(employment_id));
                     rec.insert("position".to_string(), Value::from(pos));
                     rec.insert("account_id".to_string(), Value::from(split.account_id));
-                    rec.insert("split_kind".to_string(), Value::from(split.split_kind));
+                    rec.insert(
+                        "split_kind".to_string(),
+                        Value::from(split.split_kind.as_str()),
+                    );
                     put_opt_i64(&mut rec, "amount_or_bps", split.amount_or_bps);
-                    tx.insert("payroll_split", rec).map_err(map_kit_err)?;
-                }
+                    let ins = tx.insert("payroll_split", rec).map_err(map_kit_err)?;
+                    row_req_i64(&ins, "payroll_split", "id")?
+                };
+                saved.push(PayrollSplitRecord {
+                    id,
+                    employment_id,
+                    position: pos,
+                    account_id: split.account_id,
+                    account_name,
+                    split_kind: split.split_kind,
+                    amount_or_bps: split.amount_or_bps,
+                });
             }
 
-            let ctx = load_budget_context(&tx)?;
-            let saved = ctx
-                .splits_by_employment
-                .get(&employment_id)
-                .cloned()
-                .unwrap_or_default();
             tx.commit().map_err(map_kit_err)?;
             Ok(saved)
         }
@@ -2465,8 +2705,7 @@ mod engine_budget {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("income_line", rec).map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let row = build_income_line_row(&inserted, &ctx)?;
+            let row = build_single_income_line_row_in_txn(&tx, &inserted)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2514,8 +2753,7 @@ mod engine_budget {
             let updated = tx
                 .update("income_line", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let row = build_income_line_row(&updated, &ctx)?;
+            let row = build_single_income_line_row_in_txn(&tx, &updated)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2533,19 +2771,12 @@ mod engine_budget {
         /// Creates a utility or subscription service record (`SPEC.md` section 13).
         pub fn create_service(&mut self, input: NewService) -> Result<ServiceRow, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
-            if input.name.trim().is_empty() || input.provider_name.trim().is_empty() {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-            if let Some(day) = input.autopay_day {
-                if !(1..=31).contains(&day) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(bps) = input.rate_numeric_bps {
-                if bps < 0 {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
+            validate_service_fields(
+                &input.name,
+                &input.provider_name,
+                input.autopay_day,
+                input.rate_numeric_bps,
+            )?;
 
             let mut tx = db.begin().map_err(map_kit_err)?;
             let institution_id = upsert_institution_by_name(&mut tx, &input.provider_name)?;
@@ -2588,8 +2819,7 @@ mod engine_budget {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("service", rec).map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let row = build_service_row(&inserted, &ctx.logins, &ctx.properties, &ctx.accounts);
+            let row = build_single_service_row_in_txn(&tx, &inserted)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2597,19 +2827,12 @@ mod engine_budget {
         /// Updates an existing utility or subscription service record with optimistic concurrency.
         pub fn update_service(&mut self, input: UpdateService) -> Result<ServiceRow, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
-            if input.name.trim().is_empty() || input.provider_name.trim().is_empty() {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-            if let Some(day) = input.autopay_day {
-                if !(1..=31).contains(&day) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            if let Some(bps) = input.rate_numeric_bps {
-                if bps < 0 {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
+            validate_service_fields(
+                &input.name,
+                &input.provider_name,
+                input.autopay_day,
+                input.rate_numeric_bps,
+            )?;
 
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
@@ -2670,8 +2893,7 @@ mod engine_budget {
             let updated = tx
                 .update("service", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let row = build_service_row(&updated, &ctx.logins, &ctx.properties, &ctx.accounts);
+            let row = build_single_service_row_in_txn(&tx, &updated)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2689,8 +2911,58 @@ mod engine_budget {
         pub fn list_services(&self) -> Result<Vec<ServiceRow>, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let ctx = load_budget_context(&tx)?;
-            let mut services: Vec<ServiceRow> = ctx.services.into_values().collect();
+            let raw_services = tx.all_rows("service").map_err(map_kit_err)?;
+            let mut logins: HashMap<i64, LoginInfo> = HashMap::new();
+            let mut properties: HashMap<i64, PropertyInfo> = HashMap::new();
+            let mut accounts: HashMap<i64, AccountInfo> = HashMap::new();
+            let mut services = Vec::with_capacity(raw_services.len());
+            for row in raw_services {
+                if let Some(lid) = get_i64(&row, "login_id") {
+                    if let std::collections::hash_map::Entry::Vacant(e) = logins.entry(lid) {
+                        if let Some(lrow) = tx
+                            .get_by_pk("login", &Value::from(lid))
+                            .map_err(map_kit_err)?
+                        {
+                            e.insert(LoginInfo {
+                                username: row_str_or_empty(&lrow, "username"),
+                                url: get_str(&lrow, "url"),
+                            });
+                        }
+                    }
+                }
+                if let Some(pid) = get_i64(&row, "property_id") {
+                    if let std::collections::hash_map::Entry::Vacant(e) = properties.entry(pid) {
+                        if let Some(prow) = tx
+                            .get_by_pk("property", &Value::from(pid))
+                            .map_err(map_kit_err)?
+                        {
+                            e.insert(PropertyInfo {
+                                id: pid,
+                                nickname: row_str_or_empty(&prow, "nickname"),
+                                kind: String::new(),
+                                hoa_amount: None,
+                                hoa_cadence: None,
+                                property_tax_amount: None,
+                                property_tax_cadence: None,
+                                linked_policy_id: None,
+                            });
+                        }
+                    }
+                }
+                if let Some(aid) = get_i64(&row, "pay_from_account_id") {
+                    if let std::collections::hash_map::Entry::Vacant(e) = accounts.entry(aid) {
+                        if let Some(name) = lookup_account_name_in_txn(&tx, Some(aid))? {
+                            e.insert(AccountInfo {
+                                name,
+                                kind: String::new(),
+                                subtype: None,
+                                login_id: None,
+                            });
+                        }
+                    }
+                }
+                services.push(build_service_row(&row, &logins, &properties, &accounts));
+            }
             services.sort_by(|a, b| {
                 (&a.name, &a.provider_name, a.id).cmp(&(&b.name, &b.provider_name, b.id))
             });

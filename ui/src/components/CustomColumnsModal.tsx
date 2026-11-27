@@ -289,6 +289,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
         <form
           className="panel"
           data-testid="ccol-form"
+          aria-busy={busy || undefined}
           onSubmit={(e) => void handleSubmit(e)}
         >
           <h3>{editingId !== null ? t("ccol-edit-title") : t("ccol-add-title")}</h3>

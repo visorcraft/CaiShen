@@ -56,7 +56,12 @@ export interface UseScopedRefreshResult {
   refreshContributions: (opts?: { year?: number; includeDeps?: boolean }) => Promise<void>;
   refreshScreen: (
     targetScreen: ActiveScreen,
-    opts?: { force?: boolean; includeCore?: boolean; knownStatus?: BookStatusDto },
+    opts?: {
+      force?: boolean;
+      includeCore?: boolean;
+      knownStatus?: BookStatusDto;
+      accountsFilterOverride?: RegisterFilterDto;
+    },
   ) => Promise<void>;
   runBackgroundNotificationSync: () => Promise<void>;
 }
@@ -765,7 +770,12 @@ export function useScopedRefresh({
   const refreshScreen = useCallback(
     async (
       targetScreen: ActiveScreen,
-      opts?: { force?: boolean; includeCore?: boolean; knownStatus?: BookStatusDto },
+      opts?: {
+        force?: boolean;
+        includeCore?: boolean;
+        knownStatus?: BookStatusDto;
+        accountsFilterOverride?: RegisterFilterDto;
+      },
     ) => {
       const force = Boolean(opts?.force);
       const tasks: Promise<unknown>[] = [];
@@ -781,12 +791,13 @@ export function useScopedRefresh({
           }
           break;
         case "register": {
-          const curFilterKey = serializeAccountsBackendFilter(accountsBackendFilterRef.current);
+          const targetFilter = opts?.accountsFilterOverride ?? accountsBackendFilterRef.current;
+          const curFilterKey = serializeAccountsBackendFilter(targetFilter);
           if (
             needsLoad("accounts", force) ||
             lastFetchedAccountsFilterKeyRef.current !== curFilterKey
           ) {
-            tasks.push(refreshAccounts(accountsBackendFilterRef.current));
+            tasks.push(refreshAccounts(targetFilter));
           }
           if (needsLoad("register-meta", force)) {
             tasks.push(refreshRegisterMeta());

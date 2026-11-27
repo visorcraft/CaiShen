@@ -6,12 +6,12 @@ use std::sync::{Arc, RwLock};
 use mongreldb_kit::{Database, KitError, Row, Transaction};
 use serde_json::{Map, Value};
 
-use crate::money::{format_minor_units, parse_minor_units, split_joint, MoneyError};
+use crate::money::{format_minor_units, parse_minor_units, MoneyError};
 use crate::passphrase::passphrase_accepted;
 use crate::row_util::{
-    load_owner_entries, next_version, now_unix_micros, row_bool, row_bool_or,
-    row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date, row_req_i64,
-    row_req_str, row_str, row_str_or_empty, OwnerEntriesByParent,
+    load_owner_entries, next_version, now_unix_micros, owner_share_for_person, row_bool,
+    row_bool_or, row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date,
+    row_req_i64, row_req_str, row_str, row_str_or_empty, OwnerEntriesByParent,
 };
 use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
 pub use crate::schema::{proof_schema, KitSchema};
@@ -145,7 +145,7 @@ fn insert_observation_in_txn_with_id(
             .get_by_pk("balance_observation", &Value::from(target_id))
             .map_err(map_kit_err)?
             .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-        let target_account_id = target_row.values.get("account_id").and_then(Value::as_i64);
+        let target_account_id = row_i64(&target_row, "account_id");
         if target_account_id != Some(account_id) {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
@@ -171,11 +171,7 @@ fn insert_observation_in_txn_with_id(
     let inserted = tx
         .insert("balance_observation", row)
         .map_err(map_kit_err)?;
-    let id = inserted
-        .values
-        .get("id")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| BookError::Other("balance_observation.id missing".to_string()))?;
+    let id = row_req_i64(&inserted, "balance_observation", "id")?;
 
     Ok(Observation {
         id,
@@ -220,11 +216,7 @@ fn apply_balance_edit_in_txn_with_hints(
         .map_err(map_kit_err)?
         .ok_or_else(|| BookError::Other(format!("account {} not found", cmd.account_id)))?;
 
-    let current_version = acc_row
-        .values
-        .get("version")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| BookError::Other("account.version missing".to_string()))?;
+    let current_version = row_req_i64(&acc_row, "account", "version")?;
     if current_version != cmd.expected_version {
         return Ok(AppliedBalanceEdit {
             outcome: SaveOutcome::Conflict { current_version },
@@ -854,7 +846,7 @@ impl Book {
             .get_by_pk("book_settings", &Value::from(1))
             .map_err(map_kit_err)?;
         if let Some(settings) = existing_settings {
-            if let Some(tz) = settings.values.get("time_zone").and_then(Value::as_str) {
+            if let Some(tz) = row_str(&settings, "time_zone") {
                 self.time_zone = tz.to_string();
             }
         } else {
@@ -1242,11 +1234,8 @@ impl Book {
                         .get_by_pk("account", &Value::from(cmd.account_id))
                         .map_err(map_kit_err)?
                     {
-                        let current_version = acc_row
-                            .values
-                            .get("version")
-                            .and_then(Value::as_i64)
-                            .unwrap_or(cmd.expected_version);
+                        let current_version =
+                            row_i64(&acc_row, "version").unwrap_or(cmd.expected_version);
                         if current_version != cmd.expected_version {
                             return Ok((SaveOutcome::Conflict { current_version }, None));
                         }
@@ -1292,11 +1281,7 @@ impl Book {
             .map_err(map_kit_err)?
             .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
 
-        let current_version = acc_row
-            .values
-            .get("version")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("account.version missing".to_string()))?;
+        let current_version = row_req_i64(&acc_row, "account", "version")?;
 
         if current_version != expected_written_version {
             let ctx = load_row_context_with_obs(&tx, obs_before, scales, today)?;
@@ -1319,8 +1304,7 @@ impl Book {
                         .get_by_pk("balance_observation", &Value::from(obs_id))
                         .map_err(map_kit_err)?
                         .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
-                    let obs_account_id =
-                        obs_row.values.get("account_id").and_then(Value::as_i64);
+                    let obs_account_id = row_i64(&obs_row, "account_id");
                     if obs_account_id != Some(edit.account_id) {
                         return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                     }
@@ -1424,6 +1408,7 @@ impl Book {
         components: &[(Bucket, i64)],
         recorded_total: i64,
     ) -> Result<SnapshotDetail, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let mut tx = db.begin().map_err(map_kit_err)?;
         let detail =
@@ -1435,6 +1420,7 @@ impl Book {
     /// Explicitly recomputes and marks a snapshot on `as_of` as revised (`origin = computed`,
     /// `unallocated = 0`, buckets/gaps/quotes computed from accounts).
     pub fn revise_snapshot(&mut self, as_of: Date) -> Result<SnapshotDetail, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let today = self.today()?;
         let mut tx = db.begin().map_err(map_kit_err)?;
@@ -1660,6 +1646,7 @@ impl Book {
 
     /// Inserts a new person row and returns its non-secret summary.
     pub fn create_person(&mut self, req: NewPerson) -> Result<PersonRecord, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         if req.legal_name.trim().is_empty() || req.preferred_name.trim().is_empty() {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
@@ -1694,11 +1681,7 @@ impl Book {
         row.insert("archived".to_string(), Value::from(false));
 
         let inserted = tx.insert("person", row).map_err(map_kit_err)?;
-        let id = inserted
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("person.id missing".to_string()))?;
+        let id = row_req_i64(&inserted, "person", "id")?;
         if req.kind != "entity" {
             let today = self.today()?;
             let _ = crate::contributions::seed_starter_limits_for_person_in_txn(
@@ -1750,8 +1733,10 @@ impl Book {
 
     /// Creates a new account/card row with owners and optional login credentials/URL.
     pub fn create_account(&mut self, req: NewAccount) -> Result<AccountRow, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        if req.name.trim().is_empty() {
+        let trimmed_name = req.name.trim().to_string();
+        if trimmed_name.is_empty() {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
         let today = self.today()?;
@@ -1765,16 +1750,26 @@ impl Book {
             }
         }
 
-        // Verify all owners exist and check whether any owner is an entity.
+        // Verify all owners exist, check whether any owner is an entity, and capture owner display
+        // metadata from the PK fetch so we can construct the returned `AccountRow` in O(1) without
+        // scanning the whole book.
         let mut any_entity_owner = false;
-        for &pid in &owner_ids {
+        let mut owners = Vec::with_capacity(owner_ids.len());
+        for (pos, &pid) in owner_ids.iter().enumerate() {
             let person = tx
                 .get_by_pk("person", &Value::from(pid))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            if person.values.get("kind").and_then(Value::as_str) == Some("entity") {
+            if row_str(&person, "kind") == Some("entity") {
                 any_entity_owner = true;
             }
+            owners.push(OwnerSummary {
+                person_id: pid,
+                preferred_name: row_str_or_empty(&person, "preferred_name"),
+                color: row_opt_str(&person, "color"),
+                position: pos as i64,
+                share_weight: 1,
+            });
         }
 
         let business = req.business.unwrap_or(any_entity_owner);
@@ -1792,57 +1787,59 @@ impl Book {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
-        let login_username = req
+        let login_username_opt = req
             .login_username
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
 
-        let (institution_id, login_id) = if login_url.is_some() || login_username.is_some() {
-            let mut inst_row = Map::new();
-            inst_row.insert("name".to_string(), Value::from(req.name.trim().to_string()));
-            let inst = tx.insert("institution", inst_row).map_err(map_kit_err)?;
-            let inst_id = inst
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("institution.id missing".to_string()))?;
+        let (institution_id, login_id, created_login_username) =
+            if login_url.is_some() || login_username_opt.is_some() {
+                let mut inst_row = Map::new();
+                inst_row.insert("name".to_string(), Value::from(trimmed_name.as_str()));
+                let inst = tx.insert("institution", inst_row).map_err(map_kit_err)?;
+                let inst_id = row_req_i64(&inst, "institution", "id")?;
 
-            let mut login_row = Map::new();
-            login_row.insert("institution_id".to_string(), Value::from(inst_id));
-            login_row.insert("person_id".to_string(), Value::from(req.primary_owner_id));
-            login_row.insert(
-                "username".to_string(),
-                Value::from(login_username.unwrap_or_default()),
-            );
-            login_row.insert("password".to_string(), Value::Null);
-            login_row.insert(
-                "url".to_string(),
-                login_url.map_or(Value::Null, Value::from),
-            );
-            login_row.insert("last4".to_string(), Value::Null);
-            let login = tx.insert("login", login_row).map_err(map_kit_err)?;
-            let lid = login
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("login.id missing".to_string()))?;
-            (Some(inst_id), Some(lid))
-        } else {
-            (None, None)
-        };
+                let stored_username = login_username_opt.unwrap_or_default();
+                let mut login_row = Map::new();
+                login_row.insert("institution_id".to_string(), Value::from(inst_id));
+                login_row.insert("person_id".to_string(), Value::from(req.primary_owner_id));
+                login_row.insert("username".to_string(), Value::from(stored_username.as_str()));
+                login_row.insert("password".to_string(), Value::Null);
+                login_row.insert(
+                    "url".to_string(),
+                    login_url.as_deref().map_or(Value::Null, Value::from),
+                );
+                login_row.insert("last4".to_string(), Value::Null);
+                let login = tx.insert("login", login_row).map_err(map_kit_err)?;
+                let lid = row_req_i64(&login, "login", "id")?;
+                (Some(inst_id), Some(lid), Some(stored_username))
+            } else {
+                (None, None, None)
+            };
+
+        let subtype = req
+            .subtype
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let notes = req.notes.filter(|s| !s.is_empty());
+        let has_secret_note = req.secret_note.as_deref().is_some_and(|s| !s.is_empty());
+        let last4 = req
+            .last4
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
 
         let mut acc_row = Map::new();
-        acc_row.insert("name".to_string(), Value::from(req.name.trim().to_string()));
-        acc_row.insert("kind".to_string(), Value::from(req.kind.clone()));
+        acc_row.insert("name".to_string(), Value::from(trimmed_name.as_str()));
+        acc_row.insert("kind".to_string(), Value::from(req.kind.as_str()));
         acc_row.insert(
             "subtype".to_string(),
-            req.subtype
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map_or(Value::Null, Value::from),
+            subtype.as_deref().map_or(Value::Null, Value::from),
         );
         acc_row.insert(
             "institution_id".to_string(),
@@ -1852,7 +1849,7 @@ impl Book {
             "login_id".to_string(),
             login_id.map_or(Value::Null, Value::from),
         );
-        acc_row.insert("currency".to_string(), Value::from(req.currency.clone()));
+        acc_row.insert("currency".to_string(), Value::from(req.currency.as_str()));
         acc_row.insert("opened_on".to_string(), Value::from(today.to_string()));
         acc_row.insert("closed_on".to_string(), Value::Null);
         acc_row.insert("last_checked".to_string(), Value::Null);
@@ -1861,10 +1858,7 @@ impl Book {
         acc_row.insert("business".to_string(), Value::from(business));
         acc_row.insert(
             "notes".to_string(),
-            req.notes
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map_or(Value::Null, Value::from),
+            notes.as_deref().map_or(Value::Null, Value::from),
         );
         acc_row.insert(
             "secret_note".to_string(),
@@ -1876,11 +1870,7 @@ impl Book {
         acc_row.insert("version".to_string(), Value::from(1));
         acc_row.insert(
             "last4".to_string(),
-            req.last4
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map_or(Value::Null, Value::from),
+            last4.as_deref().map_or(Value::Null, Value::from),
         );
         acc_row.insert(
             "due_day".to_string(),
@@ -1903,13 +1893,9 @@ impl Book {
         acc_row.insert("pay_from_account_id".to_string(), Value::Null);
 
         let inserted = tx.insert("account", acc_row).map_err(map_kit_err)?;
-        let acc_id = inserted
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
+        let acc_id = row_req_i64(&inserted, "account", "id")?;
 
-        for (pos, pid) in owner_ids.into_iter().enumerate() {
+        for (pos, &pid) in owner_ids.iter().enumerate() {
             let mut owner_row = Map::new();
             owner_row.insert("account_id".to_string(), Value::from(acc_id));
             owner_row.insert("person_id".to_string(), Value::from(pid));
@@ -1918,12 +1904,44 @@ impl Book {
             tx.insert("account_owner", owner_row).map_err(map_kit_err)?;
         }
 
-        let obs = self.cached_observations_in_exclusive_tx(&tx)?;
         let scales = self.cached_currency_scales_in_txn(&tx)?;
-        let ctx = load_row_context_with_obs(&tx, obs, scales, today)?;
-        let row = build_account_row(&inserted, &ctx, today)?;
+        let currency_scale = scales.get(&req.currency).copied().unwrap_or(2);
         tx.commit().map_err(map_kit_err)?;
-        Ok(row)
+
+        let is_joint = owner_ids.len() > 1;
+        Ok(AccountRow {
+            id: acc_id,
+            name: trimmed_name,
+            kind: req.kind,
+            subtype,
+            currency: req.currency,
+            currency_scale,
+            bucket,
+            business,
+            counts_toward_net_worth: true,
+            opened_on: Some(today),
+            closed_on: None,
+            last_checked: None,
+            balance_minor: None,
+            converted_balance_minor: None,
+            staleness: crate::Staleness::Unknown,
+            version: 1,
+            last4,
+            credit_limit: req.credit_limit,
+            pending_amount: None,
+            annual_fee: req.annual_fee,
+            due_day: req.due_day,
+            statement_close_day: req.statement_close_day,
+            login_id,
+            login_username: created_login_username,
+            login_url,
+            notes,
+            has_secret_note,
+            has_login_password: false,
+            owner_ids,
+            owners,
+            is_joint,
+        })
     }
 
     /// Explicitly reveals a single secret field on demand (`SPEC.md` sections 3 and 17).
@@ -1966,11 +1984,7 @@ impl Book {
             .get_by_pk(table, &Value::from(id))
             .map_err(map_kit_err)?
             .ok_or_else(|| BookError::Other(format!("{table} {id} not found")))?;
-        Ok(row
-            .values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned))
+        Ok(row_opt_str(&row, col))
     }
 
     /// Searches non-secret text fields (names, institution names, ordinary notes, and `last4`).
@@ -1992,17 +2006,54 @@ impl Book {
             .get_by_pk("account", &Value::from(account_id))
             .map_err(map_kit_err)?
             .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-        let notes = row
-            .values
-            .get("notes")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        let secret_note = row
-            .values
-            .get("secret_note")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        Ok((notes, secret_note))
+        Ok((row_opt_str(&row, "notes"), row_opt_str(&row, "secret_note")))
+    }
+
+    fn edit_account_note_fields(
+        &mut self,
+        account_id: i64,
+        session: Option<&Session>,
+        build_patch: impl FnOnce(
+            &Row,
+        ) -> Option<(
+            Map<String, Value>,
+            Option<Option<String>>,
+            Option<Option<String>>,
+        )>,
+    ) -> Result<(), BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+
+        let Some((mut patch, previous_notes, previous_secret_note)) = build_patch(&row) else {
+            return Ok(());
+        };
+        let prev_version = row_i64(&row, "version").unwrap_or(1);
+        let prev_last_checked = parse_row_date(&row, "last_checked")?;
+        let next_version = next_version(prev_version)?;
+
+        patch.insert("version".to_string(), Value::from(next_version));
+        tx.update("account", &Value::from(account_id), patch)
+            .map_err(map_kit_err)?;
+        tx.commit().map_err(map_kit_err)?;
+
+        if let Some(s) = session {
+            s.note_edit(SessionEdit {
+                account_id,
+                previous_version: prev_version,
+                written_version: next_version,
+                previous_last_checked: prev_last_checked,
+                inserted_observation_id: None,
+                edit_as_of: None,
+                previous_notes,
+                previous_secret_note,
+            });
+        }
+        Ok(())
     }
 
     /// Moves `account.secret_note` into ordinary `account.notes`, clears `secret_note`, and bumps
@@ -2012,60 +2063,19 @@ impl Book {
         account_id: i64,
         session: Option<&Session>,
     ) -> Result<(), BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let mut tx = db.begin().map_err(map_kit_err)?;
-        let row = tx
-            .get_by_pk("account", &Value::from(account_id))
-            .map_err(map_kit_err)?
-            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-
-        let prev_secret = row
-            .values
-            .get("secret_note")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        let Some(secret_text) = prev_secret.clone() else {
-            return Ok(());
-        };
-        let prev_notes = row
-            .values
-            .get("notes")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        let prev_version = row
-            .values
-            .get("version")
-            .and_then(Value::as_i64)
-            .unwrap_or(1);
-        let prev_last_checked = parse_row_date(&row, "last_checked")?;
-        let next_version = next_version(prev_version)?;
-
-        let combined_notes = match prev_notes.as_deref() {
-            Some(existing) if !existing.is_empty() => format!("{existing}\n{secret_text}"),
-            _ => secret_text,
-        };
-
-        let mut patch = Map::new();
-        patch.insert("notes".to_string(), Value::from(combined_notes));
-        patch.insert("secret_note".to_string(), Value::Null);
-        patch.insert("version".to_string(), Value::from(next_version));
-        tx.update("account", &Value::from(account_id), patch)
-            .map_err(map_kit_err)?;
-        tx.commit().map_err(map_kit_err)?;
-
-        if let Some(s) = session {
-            s.note_edit(SessionEdit {
-                account_id,
-                previous_version: prev_version,
-                written_version: next_version,
-                previous_last_checked: prev_last_checked,
-                inserted_observation_id: None,
-                edit_as_of: None,
-                previous_notes: Some(prev_notes),
-                previous_secret_note: Some(prev_secret),
-            });
-        }
-        Ok(())
+        self.edit_account_note_fields(account_id, session, |row| {
+            let prev_secret = row_opt_str(row, "secret_note");
+            let secret_text = prev_secret.clone()?;
+            let prev_notes = row_opt_str(row, "notes");
+            let combined_notes = match prev_notes.as_deref() {
+                Some(existing) if !existing.is_empty() => format!("{existing}\n{secret_text}"),
+                _ => secret_text,
+            };
+            let mut patch = Map::new();
+            patch.insert("notes".to_string(), Value::from(combined_notes));
+            patch.insert("secret_note".to_string(), Value::Null);
+            Some((patch, Some(prev_notes), Some(prev_secret)))
+        })
     }
 
     /// Deletes `account.secret_note` and bumps `version`.
@@ -2074,46 +2084,12 @@ impl Book {
         account_id: i64,
         session: Option<&Session>,
     ) -> Result<(), BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let mut tx = db.begin().map_err(map_kit_err)?;
-        let row = tx
-            .get_by_pk("account", &Value::from(account_id))
-            .map_err(map_kit_err)?
-            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-
-        let prev_secret = row
-            .values
-            .get("secret_note")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        let prev_version = row
-            .values
-            .get("version")
-            .and_then(Value::as_i64)
-            .unwrap_or(1);
-        let prev_last_checked = parse_row_date(&row, "last_checked")?;
-        let next_version = next_version(prev_version)?;
-
-        let mut patch = Map::new();
-        patch.insert("secret_note".to_string(), Value::Null);
-        patch.insert("version".to_string(), Value::from(next_version));
-        tx.update("account", &Value::from(account_id), patch)
-            .map_err(map_kit_err)?;
-        tx.commit().map_err(map_kit_err)?;
-
-        if let Some(s) = session {
-            s.note_edit(SessionEdit {
-                account_id,
-                previous_version: prev_version,
-                written_version: next_version,
-                previous_last_checked: prev_last_checked,
-                inserted_observation_id: None,
-                edit_as_of: None,
-                previous_notes: None,
-                previous_secret_note: Some(prev_secret),
-            });
-        }
-        Ok(())
+        self.edit_account_note_fields(account_id, session, |row| {
+            let prev_secret = row_opt_str(row, "secret_note");
+            let mut patch = Map::new();
+            patch.insert("secret_note".to_string(), Value::Null);
+            Some((patch, None, Some(prev_secret)))
+        })
     }
 
     /// Updates or clears ordinary `account.notes` and bumps `version`.
@@ -2123,49 +2099,12 @@ impl Book {
         notes: Option<&str>,
         session: Option<&Session>,
     ) -> Result<(), BookError> {
-        let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        let mut tx = db.begin().map_err(map_kit_err)?;
-        let row = tx
-            .get_by_pk("account", &Value::from(account_id))
-            .map_err(map_kit_err)?
-            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-
-        let prev_notes = row
-            .values
-            .get("notes")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        let prev_version = row
-            .values
-            .get("version")
-            .and_then(Value::as_i64)
-            .unwrap_or(1);
-        let prev_last_checked = parse_row_date(&row, "last_checked")?;
-        let next_version = next_version(prev_version)?;
-
-        let mut patch = Map::new();
-        patch.insert(
-            "notes".to_string(),
-            notes.map_or(Value::Null, Value::from),
-        );
-        patch.insert("version".to_string(), Value::from(next_version));
-        tx.update("account", &Value::from(account_id), patch)
-            .map_err(map_kit_err)?;
-        tx.commit().map_err(map_kit_err)?;
-
-        if let Some(s) = session {
-            s.note_edit(SessionEdit {
-                account_id,
-                previous_version: prev_version,
-                written_version: next_version,
-                previous_last_checked: prev_last_checked,
-                inserted_observation_id: None,
-                edit_as_of: None,
-                previous_notes: Some(prev_notes),
-                previous_secret_note: None,
-            });
-        }
-        Ok(())
+        self.edit_account_note_fields(account_id, session, |row| {
+            let prev_notes = row_opt_str(row, "notes");
+            let mut patch = Map::new();
+            patch.insert("notes".to_string(), notes.map_or(Value::Null, Value::from));
+            Some((patch, Some(prev_notes), None))
+        })
     }
 
     /// Locks the book by checkpointing any dirty attachment WAL (best-effort), closing, and
@@ -2250,15 +2189,11 @@ impl Book {
     /// Reads the latest note row from the Task 2 proof table.
     pub fn proof_note(&self) -> Result<String, BookError> {
         let mut rows = self.read_txn(|tx| tx.all_rows(PROOF_TABLE))?;
-        rows.sort_by_key(|row| row.values.get("id").and_then(Value::as_i64).unwrap_or(0));
+        rows.sort_by_key(|row| row_i64(row, "id").unwrap_or(0));
         let latest = rows
             .pop()
             .ok_or_else(|| BookError::Other("no proof note found".to_string()))?;
-        latest
-            .values
-            .get("note")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
+        row_opt_str(&latest, "note")
             .ok_or_else(|| BookError::Other("proof note column missing".to_string()))
     }
 }
@@ -2452,26 +2387,12 @@ impl FooterAccumulator {
                         .checked_add(converted)
                         .ok_or(MoneyError::Overflow)?;
                     if let Some(pid) = self.person_id {
-                        let owners = ctx.owners_map.get(&row.id).expect("filtered owner exists");
-                        let share = if owners.len() == 1
-                            && owners[0].person_id == pid
-                            && owners[0].share_weight > 0
-                        {
-                            Some(converted)
-                        } else {
-                            let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
-                            let parts = split_joint(converted, &weights)?;
-                            owners
-                                .iter()
-                                .position(|o| o.person_id == pid)
-                                .map(|idx| parts[idx])
-                        };
-                        if let Some(share) = share {
-                            self.person_share_total = self
-                                .person_share_total
-                                .checked_add(share)
-                                .ok_or(MoneyError::Overflow)?;
-                        }
+                        let owners = ctx.owners_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
+                        let share = owner_share_for_person(converted, owners, Some(pid))?;
+                        self.person_share_total = self
+                            .person_share_total
+                            .checked_add(share)
+                            .ok_or(MoneyError::Overflow)?;
                     }
                 }
                 None => {
@@ -2825,8 +2746,5 @@ fn load_time_zone(db: &Database) -> Option<String> {
     }
     let tx = db.begin().ok()?;
     let row = tx.get_by_pk("book_settings", &Value::from(1)).ok()??;
-    row.values
-        .get("time_zone")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
+    row_opt_str(&row, "time_zone")
 }

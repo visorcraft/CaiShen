@@ -445,3 +445,58 @@ fn populated_book_with_only_person_or_only_policy_refuses_import() {
         );
     }
 }
+
+#[test]
+fn pinned_link_before_tax_payment_in_import_still_links_tax_year() {
+    use caishen_core::{
+        ImportPinnedLinkPayload, ImportPlan, ImportRow, ImportRowPayload, ImportTaxPaymentPayload,
+    };
+
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, mut book) = open_empty_migrated_book(today);
+    let plan = ImportPlan {
+        source_file_name: "tax-order.xlsx".to_string(),
+        rows: vec![
+            ImportRow {
+                row_index: 0,
+                sheet_name: "Tax".to_string(),
+                source_row: 2,
+                state: ImportRowState::Mapped,
+                payload: ImportRowPayload::PinnedLink(ImportPinnedLinkPayload {
+                    year: Some(2026),
+                    label: "1098-T Portal".to_string(),
+                    url: "https://portal.example.invalid".to_string(),
+                    notes: None,
+                }),
+            },
+            ImportRow {
+                row_index: 1,
+                sheet_name: "Tax".to_string(),
+                source_row: 3,
+                state: ImportRowState::Mapped,
+                payload: ImportRowPayload::TaxPayment(ImportTaxPaymentPayload {
+                    year: 2026,
+                    paid_on: Date::from_ymd(2026, 4, 15),
+                    amount_minor: 100_000,
+                    processor_fee_minor: 0,
+                    processor_name: Some("EFTPS".to_string()),
+                    confirmation_number: None,
+                    eft_number: None,
+                    site_url: None,
+                    notes: None,
+                }),
+            },
+        ],
+    };
+
+    let report = book.commit_import(plan).expect("commit tax-order plan");
+    assert_eq!(report.rows_imported, 2);
+
+    let tax_years = book.list_tax_years().unwrap();
+    assert_eq!(tax_years.len(), 1);
+    assert_eq!(tax_years[0].year, 2026);
+    assert_eq!(tax_years[0].payments.len(), 1);
+    assert_eq!(tax_years[0].pinned_links.len(), 1);
+    assert_eq!(tax_years[0].pinned_links[0].tax_year_id, Some(tax_years[0].id));
+    assert_eq!(tax_years[0].pinned_links[0].label, "1098-T Portal");
+}

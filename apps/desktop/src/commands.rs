@@ -1730,8 +1730,21 @@ impl ClipboardManager {
         }
     }
 
+    fn reset_worker(&self) {
+        let stale = {
+            let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take()
+        };
+        if let Some(mut w) = stale {
+            drop(w.tx);
+            if let Some(join) = w.join.take() {
+                let _ = join.join();
+            }
+        }
+    }
+
     fn ensure_worker(&self) -> Option<mpsc::Sender<ClipboardCmd>> {
-        let mut guard = self.worker.lock().expect("clipboard worker lock poisoned");
+        let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref w) = *guard {
             return Some(w.tx.clone());
         }
@@ -1744,7 +1757,7 @@ impl ClipboardManager {
             .spawn(move || {
                 clipboard_worker_loop(
                     Box::new(move || {
-                        let guard = factory.lock().expect("clipboard factory lock poisoned");
+                        let guard = factory.lock().unwrap_or_else(|e| e.into_inner());
                         (guard)()
                     }),
                     rx,
@@ -1788,20 +1801,29 @@ impl ClipboardManager {
             return None;
         }
         let (reply_tx, reply_rx) = mpsc::channel();
-        if tx
-            .send(ClipboardCmd::Copy {
-                secret,
-                clear_after: self.clear_after,
-                session_gen,
-                reply: reply_tx,
-            })
-            .is_err()
-        {
-            return Some(CopySecretDto {
-                copied: false,
-                auto_clear_supported: false,
-                clear_after_seconds,
-            });
+        let cmd = ClipboardCmd::Copy {
+            secret,
+            clear_after: self.clear_after,
+            session_gen,
+            reply: reply_tx,
+        };
+        if let Err(mpsc::SendError(cmd)) = tx.send(cmd) {
+            // Worker thread exited unexpectedly; drop stale handle, respawn once, and retry.
+            self.reset_worker();
+            let Some(fresh_tx) = self.ensure_worker() else {
+                return Some(CopySecretDto {
+                    copied: false,
+                    auto_clear_supported: false,
+                    clear_after_seconds,
+                });
+            };
+            if fresh_tx.send(cmd).is_err() {
+                return Some(CopySecretDto {
+                    copied: false,
+                    auto_clear_supported: false,
+                    clear_after_seconds,
+                });
+            }
         }
         reply_rx
             .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
@@ -2277,10 +2299,13 @@ impl DesktopService {
         };
 
         let args = build_args();
-        let res = gateway::dispatch(&client, &Session::new(), command, args);
+        let mut res = gateway::dispatch(&client, &Session::new(), command, args);
 
         let guard = self.state().read().expect("desktop state lock poisoned");
         if guard.session_gen != started_gen {
+            if let Ok(ref mut val) = res {
+                gateway::zeroize_secret_json_fields(val);
+            }
             return Some(Err(IpcError::new("locked")));
         }
         drop(guard);
@@ -2721,14 +2746,7 @@ impl DesktopService {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
         };
-        let effective_kinds: Vec<String> = match core_filter.kinds.take() {
-            None => INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect(),
-            Some(kinds) => kinds
-                .into_iter()
-                .filter(|k| is_investment_kind(k))
-                .collect(),
-        };
-        core_filter.kinds = Some(effective_kinds);
+        gateway::restrict_filter_kinds(&mut core_filter, INVESTMENT_KINDS, is_investment_kind);
 
         let (rows, footer, snapshot) =
             self.with_book_read(|book| book.investments_view_snapshot(core_filter))?;
@@ -2830,17 +2848,11 @@ impl DesktopService {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
         };
-        let effective_kinds: Vec<String> = match core_filter.kinds.take() {
-            None => RETIREMENT_EDUCATION_KINDS
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
-            Some(kinds) => kinds
-                .into_iter()
-                .filter(|k| is_retirement_or_education_kind(k))
-                .collect(),
-        };
-        core_filter.kinds = Some(effective_kinds);
+        gateway::restrict_filter_kinds(
+            &mut core_filter,
+            RETIREMENT_EDUCATION_KINDS,
+            is_retirement_or_education_kind,
+        );
 
         let (rows, footer, snapshot) =
             self.with_book_read(|book| book.retirement_and_education_view_snapshot(core_filter))?;
@@ -3655,5 +3667,51 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "locked");
         assert!(svc.state().read().unwrap().book.is_none());
+    }
+
+    #[test]
+    fn clipboard_manager_respawns_worker_after_unexpected_worker_exit() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct SimpleBackend(Arc<Mutex<String>>);
+        impl DesktopClipboardBackend for SimpleBackend {
+            fn set_text(&mut self, text: &str) -> Result<(), String> {
+                *self.0.lock().unwrap() = text.to_string();
+                Ok(())
+            }
+            fn get_text(&mut self) -> Result<String, String> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn clear(&mut self) -> Result<(), String> {
+                self.0.lock().unwrap().clear();
+                Ok(())
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let contents = Arc::new(Mutex::new(String::new()));
+        let calls_c = Arc::clone(&calls);
+        let contents_c = Arc::clone(&contents);
+        let mgr = ClipboardManager::with_factory(
+            Box::new(move || {
+                if calls_c.fetch_add(1, Ordering::SeqCst) == 0 {
+                    panic!("simulated clipboard thread crash");
+                }
+                Ok(Box::new(SimpleBackend(Arc::clone(&contents_c))))
+            }),
+            Duration::from_secs(30),
+        );
+
+        // First copy triggers the worker thread panic and returns copied=false cleanly.
+        let first = mgr.copy_secret(Zeroizing::new("secret-first".to_string()));
+        assert!(!first.copied);
+
+        // Next copy detects the dead worker channel, respawns, and succeeds!
+        let second = mgr.copy_secret(Zeroizing::new("secret-second".to_string()));
+        assert!(second.copied);
+        assert_eq!(contents.lock().unwrap().as_str(), "secret-second");
+
+        mgr.clear_immediately();
+        assert!(contents.lock().unwrap().is_empty());
     }
 }

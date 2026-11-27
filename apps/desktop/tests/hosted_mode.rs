@@ -213,6 +213,32 @@ async fn desktop_hosted_mode_connects_over_tls_runs_registers_enforces_schema_an
     assert!(svc.list_identity_documents(None).unwrap().is_empty());
     assert_eq!(svc.get_agenda(None, None).unwrap().as_of, "2026-04-20");
 
+    // Hosted desktop export_register_csv honors output_path with atomic 0o600 write.
+    let hosted_csv_path = desktop_cfg_dir.join("hosted-accounts.csv");
+    let hosted_csv = svc
+        .export_register_csv(caishen_desktop::commands_backup::ExportRegisterCsvReq {
+            register: "account".into(),
+            include_secrets: false,
+            typed_book_name: None,
+            plaintext_confirmed: false,
+            output_path: Some(hosted_csv_path.to_string_lossy().to_string()),
+        })
+        .expect("hosted export_register_csv with output_path");
+    assert_eq!(
+        hosted_csv.saved_path.as_deref(),
+        Some(hosted_csv_path.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        fs::read_to_string(&hosted_csv_path).unwrap(),
+        hosted_csv.csv
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&hosted_csv_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
     // Local backup_book(dest_path) MUST be refused in hosted mode; hosted_request_backup succeeds!
     assert_eq!(
         svc.backup_book("/tmp/qa-verify-forbidden".into())

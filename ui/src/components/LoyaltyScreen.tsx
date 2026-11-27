@@ -618,7 +618,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                     data-testid={`loy-prog-row-${prog.id}`}
                   >
                     <div className="inv-card-header">
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div className="row-wrap">
                         <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
                         <strong>{prog.name}</strong>
                         <span className="tag-badge">{localizeProgramKind(prog.kind)}</span>
@@ -631,7 +631,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                         </span>
                         <StalenessBadge staleness={prog.staleness} />
                       </div>
-                      <div style={{ display: "flex", gap: "6px" }}>
+                      <div className="btn-row">
                         {prog.login_url && (
                           <button
                             type="button"
@@ -929,11 +929,11 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                     className="nw-snapshot-row"
                     data-testid={`loy-activity-row-${a.id}`}
                   >
-                    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <div className="row-wrap">
                       <strong className="mono-num">{formatDate(a.activity_on)}</strong>
                       <strong>{a.program_name}</strong>
                       <span className="tag-badge">{localizeActivityKind(a.kind)}</span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {formatPoints(a.delta_points, locale)}
                       </span>
                       {a.counterparty_program_name && (

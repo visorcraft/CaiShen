@@ -440,11 +440,7 @@ impl DesktopService {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
         };
-        let effective_kinds: Vec<String> = match core_filter.kinds.take() {
-            None => CARD_KINDS.iter().map(|s| (*s).to_string()).collect(),
-            Some(kinds) => kinds.into_iter().filter(|k| is_card_kind(k)).collect(),
-        };
-        core_filter.kinds = Some(effective_kinds);
+        caishen_remote::gateway::restrict_filter_kinds(&mut core_filter, CARD_KINDS, is_card_kind);
 
         let (rows, footer, snapshot) =
             self.with_book_read(|book| book.cards_view_snapshot(core_filter))?;
@@ -573,11 +569,7 @@ impl DesktopService {
             Some(dto) => dto.to_core()?,
             None => RegisterFilter::default(),
         };
-        let effective_kinds: Vec<String> = match core_filter.kinds.take() {
-            None => CASH_KINDS.iter().map(|s| (*s).to_string()).collect(),
-            Some(kinds) => kinds.into_iter().filter(|k| is_cash_kind(k)).collect(),
-        };
-        core_filter.kinds = Some(effective_kinds);
+        caishen_remote::gateway::restrict_filter_kinds(&mut core_filter, CASH_KINDS, is_cash_kind);
 
         let (rows, footer, snapshot) =
             self.with_book_read(|book| book.cash_accounts_view_snapshot(core_filter))?;

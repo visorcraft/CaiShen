@@ -1449,7 +1449,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                   data-testid={`budget-line-row-${line.id}`}
                 >
                   <div className="inv-card-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <div className="row-wrap">
                       <strong>{line.name}</strong>
                       <span className="tag-badge">{line.category}</span>
                       <span className="tag-badge">{localizeCadence(line.cadence)}</span>
@@ -1480,7 +1480,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                         </span>
                       )}
                     </div>
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       <button
                         type="button"
                         className="btn-sm"
@@ -1827,7 +1827,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                     data-testid={`budget-emp-row-${emp.id}`}
                   >
                     <div className="inv-card-header">
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div className="row-wrap">
                         <strong>{emp.employer_name}</strong>
                         <span className="tag-badge">{emp.person_name}</span>
                         {emp.job_title && <span className="tag-badge">{emp.job_title}</span>}
@@ -1838,7 +1838,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                           </span>
                         )}
                       </div>
-                      <div style={{ display: "flex", gap: "6px" }}>
+                      <div className="btn-row">
                         <button type="button" className="btn-sm" onClick={() => startEditEmp(emp)}>
                           {t("lp-prop-edit-btn")}
                         </button>
@@ -1862,7 +1862,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                       </div>
                       <div>
                         <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                        <div className="mono-num" style={{ fontWeight: 700 }}>
+                        <div className="mono-num text-strong">
                           {formatMoney(
                             emp.effective_monthly_minor,
                             reportingCurrency,
@@ -1883,7 +1883,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                       <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                           <strong>{t("bgt-splits-title")}</strong>
-                          <div style={{ display: "flex", gap: "6px" }}>
+                          <div className="btn-row">
                             <button
                               type="button"
                               className="btn-sm"
@@ -2143,7 +2143,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                   data-testid={`budget-inc-row-${inc.id}`}
                 >
                   <div className="inv-card-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <div className="row-wrap">
                       <strong>{inc.name}</strong>
                       {inc.person_name && <span className="tag-badge">{inc.person_name}</span>}
                       <span className="tag-badge">{localizeCadence(inc.cadence)}</span>
@@ -2153,7 +2153,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                         </span>
                       )}
                     </div>
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       <button type="button" className="btn-sm" onClick={() => startEditInc(inc)}>
                         {t("lp-prop-edit-btn")}
                       </button>
@@ -2170,7 +2170,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                   <div className="inv-amounts-row">
                     <div>
                       <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                      <div className="mono-num" style={{ fontWeight: 700 }}>
+                      <div className="mono-num text-strong">
                         {formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale)}
                       </div>
                     </div>
@@ -2365,7 +2365,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                     data-testid={`budget-svc-row-${svc.id}`}
                   >
                     <div className="inv-card-header">
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div className="row-wrap">
                         <strong>{svc.name}</strong>
                         <span className="tag-badge">{svc.provider_name}</span>
                         {svc.last4 && <span className="tag-badge mono-num">•••• {svc.last4}</span>}
@@ -2381,7 +2381,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                           </span>
                         )}
                       </div>
-                      <div style={{ display: "flex", gap: "6px" }}>
+                      <div className="btn-row">
                         <button type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
                           {t("lp-prop-edit-btn")}
                         </button>

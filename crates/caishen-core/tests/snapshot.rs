@@ -741,3 +741,120 @@ fn snapshot_reconciliation_preserves_unchanged_gaps_and_quotes_and_updates_chang
     // 60_000 + 20_000 + 11_500 (EUR) + 12_500 (GBP) = 104_000.
     assert_eq!(snap.total_minor, 104_000);
 }
+
+#[test]
+fn unified_net_worth_matches_across_snapshot_and_live_for_household_and_joint_owners() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let alice = add_person(&mut book, "alice", "adult");
+    let bob = add_person(&mut book, "bob", "adult");
+
+    // Joint checking with odd amount (101_001 -> alice 50_501, bob 50_500).
+    let joint_cash = book
+        .create_account(NewAccount {
+            name: "Joint Checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: alice,
+            additional_owner_ids: vec![bob],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: joint_cash.id,
+        expected_version: joint_cash.version,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(101_001),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // Joint property valued at 300_001 -> alice 150_001, bob 150_000.
+    let prop = book
+        .create_property(NewProperty {
+            nickname: "Joint Home".to_string(),
+            kind: "primary_residence".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: alice,
+            additional_owner_ids: vec![bob],
+            acquired_on: None,
+            closed_on: None,
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    book.save_property_value(PropertyValueEdit {
+        property_id: prop.id,
+        expected_version: prop.version,
+        amount: Some(300_001),
+        as_of: today,
+    })
+    .unwrap();
+
+    // Bob-only vehicle counting toward net worth (40_000).
+    let veh = book
+        .create_vehicle(NewVehicle {
+            nickname: "Bob Car".to_string(),
+            year: Some(2024),
+            make: None,
+            model: None,
+            vin: None,
+            vin_last: None,
+            plate: None,
+            plate_region: None,
+            owner_person_id: bob,
+            bucket: Some(Bucket::OtherAsset),
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    book.save_vehicle_value(VehicleValueEdit {
+        vehicle_id: veh.id,
+        expected_version: veh.version,
+        amount: Some(40_000),
+        as_of: today,
+    })
+    .unwrap();
+
+    let snap = book.snapshot_now().unwrap();
+    let live_household = book.live_net_worth(None, true).unwrap();
+    assert_eq!(live_household.buckets, snap.buckets);
+    assert_eq!(live_household.total_minor, snap.total_minor);
+    assert_eq!(live_household.total_minor, 441_002);
+
+    let live_alice = book.live_net_worth(Some(alice), true).unwrap();
+    let live_bob = book.live_net_worth(Some(bob), true).unwrap();
+    assert_eq!(live_alice.total_minor, 50_501 + 150_001);
+    assert_eq!(live_bob.total_minor, 50_500 + 150_000 + 40_000);
+    assert_eq!(
+        live_alice.total_minor + live_bob.total_minor,
+        live_household.total_minor
+    );
+}

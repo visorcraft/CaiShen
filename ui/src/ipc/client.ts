@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { KNOWN_IPC_ERROR_CODE_LIST } from "./types";
 import type {
   AboutInfoDto,
   AccountRowDto,
@@ -158,35 +159,8 @@ import type {
   VehicleWarrantyDto,
 } from "./types";
 
-export const KNOWN_IPC_ERROR_CODES: ReadonlySet<KnownIpcErrorCode> = new Set<KnownIpcErrorCode>([
-  "empty",
-  "too_short",
-  "mismatch",
-  "loss_not_acknowledged",
-  "wrong_passphrase",
-  "locked",
-  "book_busy",
-  "conflict",
-  "person_in_use",
-  "secret_field_not_filterable",
-  "invalid_constraint",
-  "invalid_money",
-  "money_overflow",
-  "bad_ratio",
-  "invalid_url",
-  "not_found",
-  "migration",
-  "internal",
-  "secrets_export_confirmation_required",
-  "insecure_scheme",
-  "redirect_rejected",
-  "certificate_rejected",
-  "unauthorized",
-  "disconnected",
-  "schema_mismatch",
-  "keychain_unlock_required",
-  "hosted_mode_unsupported",
-]);
+export const KNOWN_IPC_ERROR_CODES: ReadonlySet<KnownIpcErrorCode> =
+  new Set<KnownIpcErrorCode>(KNOWN_IPC_ERROR_CODE_LIST);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

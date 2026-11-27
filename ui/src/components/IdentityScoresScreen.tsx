@@ -516,7 +516,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                     data-testid={`id-doc-row-${doc.id}`}
                   >
                     <div className="inv-card-header">
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div className="row-wrap">
                         <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
                         <strong>{localizeDocType(doc.doc_type)}</strong>
                         <span className="tag-badge">{doc.person_name}</span>
@@ -527,7 +527,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                           </span>
                         )}
                       </div>
-                      <div style={{ display: "flex", gap: "6px" }}>
+                      <div className="btn-row">
                         <button type="button" className="btn-sm" onClick={() => startEditDoc(doc)}>
                           {t("lp-prop-edit-btn")}
                         </button>
@@ -730,17 +730,17 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       data-testid={`id-score-row-${s.id}`}
                     >
                       <div className="inv-card-header">
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <div className="row-wrap">
                           <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
                           <strong>{s.person_name}</strong>
                           <span className="tag-badge">{s.bureau}</span>
-                          <span className="mono-num" style={{ fontWeight: 700 }}>
+                          <span className="mono-num text-strong">
                             {s.score}
                           </span>
                           <span className="field-hint mono-num">{formatDate(s.recorded_on)}</span>
                           {s.notes && <span className="field-hint">{s.notes}</span>}
                         </div>
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className="btn-row">
                           <button
                             type="button"
                             className="btn-sm"

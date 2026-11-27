@@ -178,12 +178,61 @@ error-unknown = Unknown { $code }
 """
         )
         codes, errs = cls.parse_ipc_known_error_codes_text(
-            'export const KNOWN_IPC_ERROR_CODES = new Set<KnownIpcErrorCode>(["locked", "extra_code"]);'
+            'export const KNOWN_IPC_ERROR_CODE_LIST = ["locked", "extra_code"] as const;'
         )
         self.assertEqual(errs, [])
         missing, extra = cls.compare_ipc_error_codes(en_entries, codes)
         self.assertEqual(missing, ["book_busy"])
         self.assertEqual(extra, ["extra_code"])
+
+        # Legacy Set syntax remains supported too.
+        legacy_codes, legacy_errs = cls.parse_ipc_known_error_codes_text(
+            'export const KNOWN_IPC_ERROR_CODES = new Set<KnownIpcErrorCode>(["locked"]);'
+        )
+        self.assertEqual(legacy_errs, [])
+        self.assertEqual(legacy_codes, {"locked"})
+
+    def test_plural_selector_variable_must_be_typed_number_in_keys_ts(self) -> None:
+        en_entries, errs = cls.parse_ftl_text(
+            """
+items = { $count ->
+    [one] { $count } item
+   *[other] { $count } items
+}
+mode = { $side ->
+    [client] Client
+   *[server] Server
+}
+"""
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(en_entries["items"].plural_vars, {"count"})
+        self.assertEqual(en_entries["mode"].plural_vars, set())
+
+        ok_types, ok_errs = cls.parse_ts_message_keys_with_types_text(
+            """
+export interface MessageVariableMap {
+  "items": { count: number };
+  "mode": { side: string };
+}
+"""
+        )
+        self.assertEqual(ok_errs, [])
+        self.assertEqual(cls.check_ts_plural_var_types(en_entries, ok_types), [])
+
+        bad_types, bad_errs = cls.parse_ts_message_keys_with_types_text(
+            """
+export interface MessageVariableMap {
+  "items": { count: string };
+  "mode": { side: string };
+}
+"""
+        )
+        self.assertEqual(bad_errs, [])
+        mismatches = cls.check_ts_plural_var_types(en_entries, bad_types)
+        self.assertEqual(len(mismatches), 1)
+        self.assertIn("items ($count", mismatches[0])
+        self.assertIn("got 'string'", mismatches[0])
 
     def test_find_unused_keys_respects_dynamic_prefixes_and_ignores_tests(self) -> None:
         en_entries, _ = cls.parse_ftl_text(
@@ -238,12 +287,57 @@ fn build() {
         self.assertEqual(len(dup_ts_errs), 1)
         self.assertEqual(len(dup_rs_errs), 1)
 
+    def test_check_locales_dir_catches_mobile_handler_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for loc in ("en", "th"):
+                d = root / "locales" / loc
+                d.mkdir(parents=True)
+                (d / "caishen.ftl").write_text("error-locked = Locked\n", encoding="utf-8")
+            keys_ts = root / "keys.ts"
+            keys_ts.write_text(
+                'export interface MessageVariableMap {\n  "error-locked": undefined;\n}\n',
+                encoding="utf-8",
+            )
+            types_ts = root / "types.ts"
+            types_ts.write_text(
+                'export const KNOWN_IPC_ERROR_CODE_LIST = ["locked"] as const;\n',
+                encoding="utf-8",
+            )
+            client_ts = root / "client.ts"
+            client_ts.write_text(
+                'export type IpcCommandName = "book_status" | "lock_book";\n',
+                encoding="utf-8",
+            )
+            desktop_rs = root / "desktop.rs"
+            desktop_rs.write_text(
+                "tauri::generate_handler![commands::book_status, commands::lock_book]\n",
+                encoding="utf-8",
+            )
+            mobile_rs = root / "mobile.rs"
+            mobile_rs.write_text(
+                "tauri::generate_handler![book_status]\n",
+                encoding="utf-8",
+            )
+
+            rc = cls.check_locales_dir(
+                root / "locales",
+                keys_ts_path=keys_ts,
+                ipc_types_path=types_ts,
+                ipc_client_path=client_ts,
+                desktop_lib_rs_path=desktop_rs,
+                mobile_lib_rs_path=mobile_rs,
+            )
+            self.assertEqual(rc, 1)
+
     def test_repo_locales_keys_ts_and_ipc_codes_pass_in_sync(self) -> None:
         rc = cls.check_locales_dir(
             cls.LOCALES_ROOT,
             keys_ts_path=cls.DEFAULT_KEYS_TS_PATH,
+            ipc_types_path=cls.DEFAULT_IPC_TYPES_PATH,
             ipc_client_path=cls.DEFAULT_IPC_CLIENT_PATH,
             desktop_lib_rs_path=cls.DEFAULT_DESKTOP_LIB_RS_PATH,
+            mobile_lib_rs_path=cls.DEFAULT_MOBILE_LIB_RS_PATH,
         )
         self.assertEqual(rc, 0)
 

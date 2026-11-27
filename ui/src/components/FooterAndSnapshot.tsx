@@ -41,6 +41,54 @@ function sumOpenCardConvertedBalancesMinor(rows: AccountRowDto[]): string | null
   return sawAny ? total.toString() : null;
 }
 
+export interface SnapshotSummaryBarProps {
+  snapshot?: SnapshotDto | null;
+  reportingCurrency: string;
+  reportingScale: number;
+}
+
+export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
+  snapshot,
+  reportingCurrency,
+  reportingScale,
+}: SnapshotSummaryBarProps) {
+  const { t, formatMoney, formatDate } = useI18n();
+
+  return (
+    <div className="snapshot-bar" data-testid="snapshot-summary">
+      {snapshot ? (
+        <>
+          <div className="snapshot-meta">
+            <strong>{t("snapshot-title")}</strong>
+            <span className="field-hint">
+              {t("snapshot-as-of", { date: formatDate(snapshot.as_of) })}
+            </span>
+            <span className="mono-num snapshot-total-value" data-testid="snapshot-total">
+              {t("snapshot-total")}:{" "}
+              {formatMoney(snapshot.total_minor, reportingCurrency, reportingScale)}
+            </span>
+            {snapshot.gaps.length > 0 && (
+              <span className="status-badge status-badge--unknown" data-testid="snapshot-gaps">
+                {t("snapshot-gaps", { count: snapshot.gaps.length })}
+              </span>
+            )}
+          </div>
+          <div className="snapshot-buckets">
+            {snapshot.buckets.map((b) => (
+              <span key={b.bucket} className="mono-num">
+                {localizeSnapshotBucket(b.bucket, t)}:{" "}
+                {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
+              </span>
+            ))}
+          </div>
+        </>
+      ) : (
+        <span className="field-hint">{t("snapshot-none")}</span>
+      )}
+    </div>
+  );
+});
+
 export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   footer,
   snapshot,
@@ -51,7 +99,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   activePersonName,
   showCardTotals = false,
 }: FooterAndSnapshotProps) {
-  const { t, formatMoney, formatDate, formatPercent } = useI18n();
+  const { t, formatMoney, formatPercent } = useI18n();
 
   const hasCardData = useMemo(
     () =>
@@ -146,37 +194,11 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
         )}
       </div>
 
-      <div className="snapshot-bar" data-testid="snapshot-summary">
-        {snapshot ? (
-          <>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-              <strong>{t("snapshot-title")}</strong>
-              <span className="field-hint">
-                {t("snapshot-as-of", { date: formatDate(snapshot.as_of) })}
-              </span>
-              <span className="mono-num" style={{ fontWeight: 700, fontSize: "15px" }} data-testid="snapshot-total">
-                {t("snapshot-total")}:{" "}
-                {formatMoney(snapshot.total_minor, reportingCurrency, reportingScale)}
-              </span>
-              {snapshot.gaps.length > 0 && (
-                <span className="status-badge status-badge--unknown" data-testid="snapshot-gaps">
-                  {t("snapshot-gaps", { count: snapshot.gaps.length })}
-                </span>
-              )}
-            </div>
-            <div className="snapshot-buckets">
-              {snapshot.buckets.map((b) => (
-                <span key={b.bucket} className="mono-num">
-                  {localizeSnapshotBucket(b.bucket, t)}:{" "}
-                  {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
-                </span>
-              ))}
-            </div>
-          </>
-        ) : (
-          <span className="field-hint">{t("snapshot-none")}</span>
-        )}
-      </div>
+      <SnapshotSummaryBar
+        snapshot={snapshot}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+      />
     </section>
   );
 });

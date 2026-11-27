@@ -5,6 +5,7 @@ use caishen_remote::settings::{write_file_atomic_0600, AtomicWriteError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::State;
+use zeroize::Zeroize;
 
 use crate::commands::{desktop_commands, map_book_error, DesktopService, IpcError};
 
@@ -128,8 +129,25 @@ impl DesktopService {
         &self,
         req: ExportRegisterCsvReq,
     ) -> Result<ExportRegisterCsvDto, IpcError> {
-        if let Some(res) = self.try_hosted_with("export_register_csv", || json!({ "req": &req })) {
-            return res;
+        let output_path = req
+            .output_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(res) = self.try_hosted_with::<ExportRegisterCsvDto, _>(
+            "export_register_csv",
+            || json!({ "req": &req }),
+        ) {
+            let mut dto = res?;
+            if let Some(raw_path) = output_path {
+                if let Err(err) = write_csv_atomic_0600(Path::new(&raw_path), dto.csv.as_bytes()) {
+                    dto.csv.zeroize();
+                    return Err(err);
+                }
+                dto.saved_path = Some(raw_path);
+            }
+            return Ok(dto);
         }
         let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -144,19 +162,17 @@ impl DesktopService {
             }
         }
 
-        let csv = book
+        let mut csv = book
             .export_csv(&req.register, req.include_secrets)
             .map_err(map_book_error)?;
 
-        let saved_path = match req
-            .output_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        let saved_path = match output_path {
             Some(raw_path) => {
-                write_csv_atomic_0600(Path::new(raw_path), csv.as_bytes())?;
-                Some(raw_path.to_string())
+                if let Err(err) = write_csv_atomic_0600(Path::new(&raw_path), csv.as_bytes()) {
+                    csv.zeroize();
+                    return Err(err);
+                }
+                Some(raw_path)
             }
             None => None,
         };

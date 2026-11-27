@@ -397,7 +397,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
             {overview.live.buckets.map((b) => (
               <div key={b.bucket} className="metric-item" data-testid={`nw-live-bucket-${b.bucket}`}>
                 <span className="metric-label">{localizeSnapshotBucket(b.bucket, t)}</span>
-                <span className="mono-num" style={{ fontWeight: 700 }}>
+                <span className="mono-num text-strong">
                   {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
                 </span>
               </div>

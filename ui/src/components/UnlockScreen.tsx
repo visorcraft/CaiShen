@@ -5,6 +5,7 @@ import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
 import type { BookStatusDto, DeviceSettingsDto, PassphraseValidationDto } from "@/ipc/types";
 import { FolderPathInput } from "./FolderPathInput";
+import { PasswordInput } from "./PasswordInput";
 import { QuickAppearanceBar } from "./SettingsModal";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar, type TabOption } from "./TabBar";
@@ -450,6 +451,8 @@ export const UnlockScreen = memo(function UnlockScreen({
                   type="url"
                   data-testid="hosted-url-input"
                   value={hostUrl}
+                  aria-invalid={hostSchemeInsecure || undefined}
+                  aria-describedby={hostSchemeInsecure ? "hosted-insecure-scheme-hint" : undefined}
                   onChange={(e) => {
                     setHostUrl(e.target.value);
                     if (errorCode === "insecure_scheme") {
@@ -461,8 +464,9 @@ export const UnlockScreen = memo(function UnlockScreen({
                 />
                 {hostSchemeInsecure && (
                   <div
-                    className="field-hint"
-                    style={{ color: "var(--status-stale-text)" }}
+                    id="hosted-insecure-scheme-hint"
+                    className="field-hint field-error"
+                    role="alert"
                     data-testid="hosted-insecure-scheme-hint"
                   >
                     {formatError("insecure_scheme")}
@@ -474,26 +478,16 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <label className="field-label" htmlFor="hosted-token">
                   {t("auth-hosted-token")}
                 </label>
-                <div className="password-input-wrap">
-                  <input
-                    id="hosted-token"
-                    className="password-input"
-                    type={showSecretInput ? "text" : "password"}
-                    data-testid="hosted-token-input"
-                    value={hostToken}
-                    onChange={(e) => setHostToken(e.target.value)}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle-btn"
-                    aria-pressed={showSecretInput}
-                    data-testid="hosted-token-toggle-btn"
-                    onClick={() => setShowSecretInput((prev) => !prev)}
-                  >
-                    {showSecretInput ? t("secret-hide") : t("secret-reveal")}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="hosted-token"
+                  value={hostToken}
+                  revealed={showSecretInput}
+                  onChange={setHostToken}
+                  onToggleReveal={() => setShowSecretInput((prev) => !prev)}
+                  autoComplete="off"
+                  inputTestId="hosted-token-input"
+                  toggleTestId="hosted-token-toggle-btn"
+                />
                 <div className="field-hint">{t("auth-hosted-token-hint")}</div>
               </div>
 
@@ -527,6 +521,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                 type="submit"
                 className="btn-primary"
                 disabled={!canConnectHosted}
+                aria-busy={submitting || undefined}
                 data-testid="hosted-connect-submit-btn"
               >
                 {submitting ? t("auth-hosted-connecting") : t("auth-hosted-connect-submit")}
@@ -546,7 +541,11 @@ export const UnlockScreen = memo(function UnlockScreen({
               )}
             </form>
           ) : tab === "unlock" ? (
-            <form className="form-grid" onSubmit={(e) => void handleUnlockSubmit(e)}>
+            <form
+              className="form-grid"
+              aria-busy={submitting || undefined}
+              onSubmit={(e) => void handleUnlockSubmit(e)}
+            >
               <div className="field-hint">{t("auth-unlock-notice")}</div>
               <div className="field">
                 <label className="field-label" htmlFor="unlock-path">
@@ -571,33 +570,32 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <label className="field-label" htmlFor="unlock-passphrase">
                   {t("auth-passphrase")}
                 </label>
-                <div className="password-input-wrap">
-                  <input
-                    id="unlock-passphrase"
-                    className="password-input"
-                    type={showSecretInput ? "text" : "password"}
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    autoComplete="current-password"
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle-btn"
-                    aria-pressed={showSecretInput}
-                    data-testid="unlock-passphrase-toggle-btn"
-                    onClick={() => setShowSecretInput((prev) => !prev)}
-                  >
-                    {showSecretInput ? t("secret-hide") : t("secret-reveal")}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="unlock-passphrase"
+                  value={passphrase}
+                  revealed={showSecretInput}
+                  onChange={setPassphrase}
+                  onToggleReveal={() => setShowSecretInput((prev) => !prev)}
+                  autoComplete="current-password"
+                  toggleTestId="unlock-passphrase-toggle-btn"
+                />
               </div>
 
-              <button type="submit" className="btn-primary" disabled={!canUnlock}>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={!canUnlock}
+                aria-busy={submitting || undefined}
+              >
                 {submitting ? t("auth-unlocking") : t("auth-unlock-submit")}
               </button>
             </form>
           ) : (
-            <form className="form-grid" onSubmit={(e) => void handleCreateSubmit(e)}>
+            <form
+              className="form-grid"
+              aria-busy={submitting || undefined}
+              onSubmit={(e) => void handleCreateSubmit(e)}
+            >
               <div className="banner banner--warning" role="note">
                 <span>{t("auth-loss-warning")}</span>
               </div>
@@ -626,25 +624,15 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <label className="field-label" htmlFor="create-passphrase">
                   {t("auth-passphrase")}
                 </label>
-                <div className="password-input-wrap">
-                  <input
-                    id="create-passphrase"
-                    className="password-input"
-                    type={showSecretInput ? "text" : "password"}
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    autoComplete="new-password"
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle-btn"
-                    aria-pressed={showSecretInput}
-                    data-testid="create-passphrase-toggle-btn"
-                    onClick={() => setShowSecretInput((prev) => !prev)}
-                  >
-                    {showSecretInput ? t("secret-hide") : t("secret-reveal")}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="create-passphrase"
+                  value={passphrase}
+                  revealed={showSecretInput}
+                  onChange={setPassphrase}
+                  onToggleReveal={() => setShowSecretInput((prev) => !prev)}
+                  autoComplete="new-password"
+                  toggleTestId="create-passphrase-toggle-btn"
+                />
                 <div className="field-hint">{t("auth-passphrase-hint")}</div>
               </div>
 
@@ -656,13 +644,30 @@ export const UnlockScreen = memo(function UnlockScreen({
                   id="create-passphrase-confirm"
                   type={showSecretInput ? "text" : "password"}
                   value={confirmed}
+                  aria-invalid={
+                    (!validation.ok &&
+                      Boolean(validation.error) &&
+                      (passphrase.length > 0 || confirmed.length > 0)) ||
+                    undefined
+                  }
+                  aria-describedby={
+                    !validation.ok &&
+                    validation.error &&
+                    (passphrase.length > 0 || confirmed.length > 0)
+                      ? "create-passphrase-error"
+                      : undefined
+                  }
                   onChange={(e) => setConfirmed(e.target.value)}
                   autoComplete="new-password"
                 />
                 {!validation.ok &&
                   validation.error &&
                   (passphrase.length > 0 || confirmed.length > 0) && (
-                    <div className="field-hint" style={{ color: "var(--status-stale-text)" }}>
+                    <div
+                      id="create-passphrase-error"
+                      className="field-hint field-error"
+                      role="alert"
+                    >
                       {formatError(validation.error)}
                     </div>
                   )}

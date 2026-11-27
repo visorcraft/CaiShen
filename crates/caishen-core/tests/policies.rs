@@ -437,3 +437,77 @@ fn policy_number_and_vin_are_secret_non_indexable_and_excluded_from_search_and_f
         Some(BookError::PersonInUse)
     );
 }
+
+#[test]
+fn vehicle_scoped_mutations_preserve_owner_odometer_and_warranty_remaining_miles() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "driver-one", "adult");
+
+    let veh = book
+        .create_vehicle(NewVehicle {
+            nickname: "Civic".to_string(),
+            year: Some(2024),
+            make: Some("Honda".to_string()),
+            model: Some("Civic".to_string()),
+            vin: Some("1HGCV1F34RA001234".to_string()),
+            vin_last: None,
+            plate: Some("ABC123".to_string()),
+            plate_region: Some("TX".to_string()),
+            owner_person_id: owner,
+            bucket: None,
+            counts_toward_net_worth: None,
+            business: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(veh.owner_name, "driver-one");
+    assert_eq!(veh.owner_color.as_deref(), Some("#2D7FF9"));
+    assert_eq!(veh.vin_last.as_deref(), Some("1234"));
+    assert!(veh.warranties.is_empty());
+
+    book.add_vehicle_odometer(VehicleOdometerInput {
+        vehicle_id: veh.id,
+        miles: 18_500,
+        as_of: today,
+    })
+    .unwrap();
+
+    let warranties = book
+        .set_vehicle_warranties(
+            veh.id,
+            vec![
+                VehicleWarrantyInput {
+                    name: "Powertrain".to_string(),
+                    end_date: Some(Date::from_ymd(2029, 6, 15)),
+                    mileage_cap: Some(60_000),
+                    notes: None,
+                },
+                VehicleWarrantyInput {
+                    name: "Bumper-to-Bumper".to_string(),
+                    end_date: Some(Date::from_ymd(2027, 6, 15)),
+                    mileage_cap: Some(36_000),
+                    notes: None,
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(warranties.len(), 2);
+    assert_eq!(warranties[0].name, "Bumper-to-Bumper");
+    assert_eq!(warranties[0].remaining_miles, Some(17_500));
+    assert_eq!(warranties[1].name, "Powertrain");
+    assert_eq!(warranties[1].remaining_miles, Some(41_500));
+
+    let valued = book
+        .save_vehicle_value(VehicleValueEdit {
+            vehicle_id: veh.id,
+            expected_version: veh.version,
+            amount: Some(2_400_000),
+            as_of: today,
+        })
+        .unwrap();
+    assert_eq!(valued.value_minor, Some(2_400_000));
+    assert_eq!(valued.current_odometer_miles, Some(18_500));
+    assert_eq!(valued.warranties, warranties);
+    assert_eq!(valued.owner_name, "driver-one");
+}

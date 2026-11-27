@@ -164,9 +164,19 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     fireEvent.keyDown(dot, { key: "Enter" });
     expect(screen.queryByTestId("nw-chart-readout")).not.toBeInTheDocument();
 
-    // SettingsModal closes when clicking its backdrop directly.
+    // SettingsModal theme swatch keyboard navigation + backdrop-click dismissal.
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: /Display & language settings/i });
+    const themeCards = Array.from(dialog.querySelectorAll<HTMLButtonElement>(".theme-card"));
+    expect(themeCards.length).toBeGreaterThanOrEqual(3);
+    themeCards[0]!.focus();
+    fireEvent.keyDown(themeCards[0]!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(themeCards[1]);
+    fireEvent.keyDown(themeCards[1]!, { key: "End" });
+    expect(document.activeElement).toBe(themeCards[themeCards.length - 1]);
+    fireEvent.keyDown(themeCards[themeCards.length - 1]!, { key: "Home" });
+    expect(document.activeElement).toBe(themeCards[0]);
+
     fireEvent.click(dialog);
     await waitFor(() => {
       expect(
@@ -224,5 +234,126 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
       Object.defineProperty(navigator, "languages", { configurable: true, value: origLanguages });
       Object.defineProperty(navigator, "language", { configurable: true, value: origLanguage });
     }
+  });
+
+  it("supports ColumnLayoutPanel Escape-to-close with focus restoration, column-qualified aria-labels, and RegisterGrid filter Escape-to-clear", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      accounts: [
+        makeQaRow({ id: 1, name: "Alpha Checking", kind: "checking", bucket: "cash" }),
+        makeQaRow({ id: 2, name: "Beta Savings", kind: "savings", bucket: "cash" }),
+      ],
+    });
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Register/i }));
+    await screen.findByTestId("balance-cell-1");
+
+    const columnsBtn = screen.getByRole("button", { name: "Columns" });
+    await user.click(columnsBtn);
+    expect(columnsBtn).toHaveAttribute("aria-expanded", "true");
+    const layoutPanel = await screen.findByTestId("column-layout-panel");
+
+    // Column-qualified accessible labels distinguish every column's controls.
+    const balanceWidthInput = within(layoutPanel).getByRole("spinbutton", {
+      name: "Balance Width (px)",
+    });
+    expect(
+      within(layoutPanel).getByRole("button", { name: "Balance Move left" }),
+    ).toBeInTheDocument();
+    expect(
+      within(layoutPanel).getByRole("button", { name: "Balance Move right" }),
+    ).toBeInTheDocument();
+
+    // Pressing Escape inside the panel closes it and restores focus to the Columns trigger.
+    balanceWidthInput.focus();
+    fireEvent.keyDown(balanceWidthInput, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("column-layout-panel")).not.toBeInTheDocument();
+    });
+    expect(document.activeElement).toBe(columnsBtn);
+
+    // Register filter input clears immediately on Escape.
+    const filterSelect = screen.getByRole("combobox", { name: "Filter column" });
+    fireEvent.change(filterSelect, { target: { value: "name" } });
+    const filterValueInput = screen.getByRole("textbox", { name: "Filter value" });
+    fireEvent.change(filterValueInput, { target: { value: "Alpha" } });
+    expect(filterValueInput).toHaveValue("Alpha");
+    fireEvent.keyDown(filterValueInput, { key: "Escape" });
+    expect(filterValueInput).toHaveValue("");
+  });
+
+  it("resets AddPersonDialog and AddAccountDialog draft fields on cancel/reopen and routes openLoginUrl locked errors to LockCurtain", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "Alpha Checking",
+          kind: "checking",
+          bucket: "cash",
+          login_url: "https://bank.example.com/login",
+        }),
+      ],
+    });
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "open_login_url") {
+          throw { code: "locked" };
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+
+    render(<App client={createClient(transport)} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // AddPersonDialog clears unsaved drafts when cancelled and reopened.
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    const personDialog = await screen.findByRole("dialog", { name: "Add person" });
+    fireEvent.change(within(personDialog).getByLabelText("Legal name"), {
+      target: { value: "Unsaved Legal" },
+    });
+    fireEvent.change(within(personDialog).getByLabelText("Preferred name"), {
+      target: { value: "Unsaved" },
+    });
+    await user.click(within(personDialog).getAllByRole("button", { name: "Cancel" })[0]!);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Add person" })).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    const reopenedPersonDialog = await screen.findByRole("dialog", { name: "Add person" });
+    expect(within(reopenedPersonDialog).getByLabelText("Legal name")).toHaveValue("");
+    expect(within(reopenedPersonDialog).getByLabelText("Preferred name")).toHaveValue("");
+    await user.click(within(reopenedPersonDialog).getAllByRole("button", { name: "Cancel" })[0]!);
+
+    // AddAccountDialog clears unsaved drafts when cancelled and reopened.
+    await user.click(screen.getByRole("button", { name: "Add account" }));
+    const accountDialog = await screen.findByRole("dialog", { name: "Add account or card" });
+    fireEvent.change(within(accountDialog).getByLabelText("Account name"), {
+      target: { value: "Unsaved Account" },
+    });
+    await user.click(within(accountDialog).getAllByRole("button", { name: "Cancel" })[0]!);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Add account or card" })).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Add account" }));
+    const reopenedAccountDialog = await screen.findByRole("dialog", { name: "Add account or card" });
+    expect(within(reopenedAccountDialog).getByLabelText("Account name")).toHaveValue("");
+    await user.click(within(reopenedAccountDialog).getAllByRole("button", { name: "Cancel" })[0]!);
+
+    // Opening RowDetailDrawer and clicking Open login when open_login_url rejects with "locked" mounts LockCurtain immediately.
+    await user.click(screen.getByRole("button", { name: /^Register/i }));
+    await screen.findByTestId("balance-cell-1");
+    fireEvent.doubleClick(screen.getByText("Alpha Checking"));
+    const openLoginBtn = await screen.findByRole("button", { name: "Open login" });
+    await user.click(openLoginBtn);
+    expect(await screen.findByTestId("lock-privacy-curtain")).toBeInTheDocument();
   });
 });

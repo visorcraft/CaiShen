@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
+import { SCREEN_NAV_LABEL_KEY, buildNavItems } from "@/hooks/appNav";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
-import type { ActiveScreen } from "@/hooks/appDefaults";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
-import type { StaticMessageId } from "@/i18n/keys";
+import { formatInteger } from "@/i18n/format";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
 import type { DeviceSettingsDto, RegisterLayoutDto } from "@/ipc/types";
 import { AboutModal } from "./components/AboutModal";
@@ -36,23 +36,39 @@ import { QuickAppearanceBar, SettingsModal } from "./components/SettingsModal";
 import { TaxScreen } from "./components/TaxScreen";
 import { UnlockScreen } from "./components/UnlockScreen";
 
-const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> = {
-  "needs-review": "nav-needs-review",
-  agenda: "nav-agenda",
-  register: "nav-register",
-  "net-worth": "nav-net-worth",
-  investments: "nav-investments",
-  retirement: "nav-retirement",
-  "loans-property": "nav-loans-property",
-  "insurance-vehicles": "nav-insurance-vehicles",
-  "cards-cash": "nav-cards-cash",
-  budget: "nav-budget",
-  contributions: "nav-contributions",
-  tax: "nav-tax",
-  loyalty: "nav-loyalty",
-  identity: "nav-identity",
-  "backup-export": "nav-backup-export",
-};
+interface DeviceModalsProps {
+  client: CaiShenClient;
+  settings: DeviceSettingsDto;
+  settingsOpen: boolean;
+  aboutOpen: boolean;
+  onUpdateSettings: (next: DeviceSettingsDto) => void;
+  onCloseSettings: () => void;
+  onCloseAbout: () => void;
+}
+
+function DeviceModals({
+  client,
+  settings,
+  settingsOpen,
+  aboutOpen,
+  onUpdateSettings,
+  onCloseSettings,
+  onCloseAbout,
+}: DeviceModalsProps) {
+  return (
+    <>
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onClose={onCloseSettings}
+        />
+      )}
+      {aboutOpen && <AboutModal open={aboutOpen} client={client} onClose={onCloseAbout} />}
+    </>
+  );
+}
 
 interface AppInnerProps {
   client: CaiShenClient;
@@ -69,10 +85,15 @@ function AppInner({
   onSaveRegisterLayout,
   onFlushSettingsSave,
 }: AppInnerProps) {
-  const { t, formatDate } = useI18n();
+  const { locale, t, formatDate } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const topbarRef = useRef<HTMLElement | null>(null);
+
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const openAbout = useCallback(() => setAboutOpen(true), []);
+  const closeAbout = useCallback(() => setAboutOpen(false), []);
 
   const session = useBookSession({ client, onFlushSettingsSave });
   const isInteractiveUnlocked =
@@ -114,6 +135,60 @@ function AppInner({
     }
   }, [session.bookStatus.disconnected, session.bookStatus.unlocked, session.lockCurtain, session.screen, t]);
 
+  const navItems = useMemo(
+    () =>
+      buildNavItems({
+        reviewCount: session.reviewData.rows.length,
+        agendaCount: session.agendaView.items.length,
+        registerCount: session.accountsView.rows.length,
+        netWorthCount: session.netWorthOverview.snapshots.length,
+        investmentsCount: session.investmentsView.rows.length,
+        retirementCount: session.retirementView.rows.length,
+        loansPropertyCount: session.loansView.rows.length + session.propertiesView.rows.length,
+        insuranceVehiclesCount: session.policies.length + session.vehicles.length,
+        cardsCashCount: session.cardsView.rows.length + session.cashView.rows.length,
+        budgetCount: session.budgetView.lines.length,
+        contributionsCount: session.contributionsOverview.entries.length,
+        taxCount: session.taxYears.length,
+        loyaltyCount: session.loyaltyPrograms.length,
+        identityCount: session.identityDocuments.length + session.latestCreditScores.length,
+      }),
+    [
+      session.reviewData.rows.length,
+      session.agendaView.items.length,
+      session.accountsView.rows.length,
+      session.netWorthOverview.snapshots.length,
+      session.investmentsView.rows.length,
+      session.retirementView.rows.length,
+      session.loansView.rows.length,
+      session.propertiesView.rows.length,
+      session.policies.length,
+      session.vehicles.length,
+      session.cardsView.rows.length,
+      session.cashView.rows.length,
+      session.budgetView.lines.length,
+      session.contributionsOverview.entries.length,
+      session.taxYears.length,
+      session.loyaltyPrograms.length,
+      session.identityDocuments.length,
+      session.latestCreditScores.length,
+    ],
+  );
+
+  const selectedRowAttachmentCount = useMemo(() => {
+    if (!session.selectedRow) {
+      return 0;
+    }
+    const targetId = session.selectedRow.id;
+    let count = 0;
+    for (const att of session.accountAttachmentsMeta) {
+      if (att.record_table === "account" && att.record_id === targetId) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [session.accountAttachmentsMeta, session.selectedRow]);
+
   if (session.lockCurtain) {
     return (
       <LockCurtain
@@ -125,6 +200,18 @@ function AppInner({
     );
   }
 
+  const deviceModals = (
+    <DeviceModals
+      client={client}
+      settings={settings}
+      settingsOpen={settingsOpen}
+      aboutOpen={aboutOpen}
+      onUpdateSettings={onUpdateSettings}
+      onCloseSettings={closeSettings}
+      onCloseAbout={closeAbout}
+    />
+  );
+
   if (session.bookStatus.disconnected) {
     return (
       <>
@@ -132,26 +219,12 @@ function AppInner({
           hostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenAbout={() => setAboutOpen(true)}
+          onOpenSettings={openSettings}
+          onOpenAbout={openAbout}
           onRetry={session.handleRetryDisconnected}
           onChangeHost={session.handleChangeHost}
         />
-        {settingsOpen && (
-          <SettingsModal
-            open={settingsOpen}
-            settings={settings}
-            onUpdateSettings={onUpdateSettings}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
-        {aboutOpen && (
-          <AboutModal
-            open={aboutOpen}
-            client={client}
-            onClose={() => setAboutOpen(false)}
-          />
-        )}
+        {deviceModals}
       </>
     );
   }
@@ -167,75 +240,15 @@ function AppInner({
           keychainHasToken={Boolean(session.bookStatus.keychain_has_token)}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenAbout={() => setAboutOpen(true)}
+          onOpenSettings={openSettings}
+          onOpenAbout={openAbout}
           onKeychainCleared={session.handleKeychainCleared}
           onUnlocked={session.handleBookUnlocked}
         />
-        {settingsOpen && (
-          <SettingsModal
-            open={settingsOpen}
-            settings={settings}
-            onUpdateSettings={onUpdateSettings}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
-        {aboutOpen && (
-          <AboutModal
-            open={aboutOpen}
-            client={client}
-            onClose={() => setAboutOpen(false)}
-          />
-        )}
+        {deviceModals}
       </>
     );
   }
-
-  const navItems: ReadonlyArray<{
-    id: ActiveScreen;
-    labelKey: StaticMessageId;
-    count?: number;
-  }> = [
-    { id: "needs-review", labelKey: "nav-needs-review", count: session.reviewData.rows.length },
-    { id: "agenda", labelKey: "nav-agenda", count: session.agendaView.items.length },
-    { id: "register", labelKey: "nav-register", count: session.accountsView.rows.length },
-    {
-      id: "net-worth",
-      labelKey: "nav-net-worth",
-      count: session.netWorthOverview.snapshots.length,
-    },
-    { id: "investments", labelKey: "nav-investments", count: session.investmentsView.rows.length },
-    { id: "retirement", labelKey: "nav-retirement", count: session.retirementView.rows.length },
-    {
-      id: "loans-property",
-      labelKey: "nav-loans-property",
-      count: session.loansView.rows.length + session.propertiesView.rows.length,
-    },
-    {
-      id: "insurance-vehicles",
-      labelKey: "nav-insurance-vehicles",
-      count: session.policies.length + session.vehicles.length,
-    },
-    {
-      id: "cards-cash",
-      labelKey: "nav-cards-cash",
-      count: session.cardsView.rows.length + session.cashView.rows.length,
-    },
-    { id: "budget", labelKey: "nav-budget", count: session.budgetView.lines.length },
-    {
-      id: "contributions",
-      labelKey: "nav-contributions",
-      count: session.contributionsOverview.entries.length,
-    },
-    { id: "tax", labelKey: "nav-tax", count: session.taxYears.length },
-    { id: "loyalty", labelKey: "nav-loyalty", count: session.loyaltyPrograms.length },
-    {
-      id: "identity",
-      labelKey: "nav-identity",
-      count: session.identityDocuments.length + session.latestCreditScores.length,
-    },
-    { id: "backup-export", labelKey: "nav-backup-export" },
-  ];
 
   const {
     bookStatus,
@@ -286,7 +299,9 @@ function AppInner({
               onClick={() => session.navigateToScreen(item.id)}
             >
               <span>{t(item.labelKey)}</span>
-              {item.count !== undefined && <span className="nav-count-pill">{item.count}</span>}
+              {item.count !== undefined && (
+                <span className="nav-count-pill">{formatInteger(locale, item.count)}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -338,7 +353,7 @@ function AppInner({
           <button
             type="button"
             data-testid="sidebar-about-btn"
-            onClick={() => setAboutOpen(true)}
+            onClick={openAbout}
           >
             {t("nav-about")}
           </button>
@@ -364,7 +379,7 @@ function AppInner({
             <QuickAppearanceBar
               settings={settings}
               onUpdateSettings={onUpdateSettings}
-              onOpenFullSettings={() => setSettingsOpen(true)}
+              onOpenFullSettings={openSettings}
               leadingAction={
                 <button
                   type="button"
@@ -659,11 +674,7 @@ function AppInner({
           client={client}
           row={selectedRow}
           lockEpoch={lockEpoch}
-          attachmentCount={
-            session.accountAttachmentsMeta.filter(
-              (att) => att.record_table === "account" && att.record_id === selectedRow.id,
-            ).length
-          }
+          attachmentCount={selectedRowAttachmentCount}
           onOpenAttachments={session.handleOpenRowAttachmentsFromDrawer}
           onClose={session.clearSelectedRow}
           onLockedError={session.handleLockedError}
@@ -693,22 +704,7 @@ function AppInner({
         />
       )}
 
-      {settingsOpen && (
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {aboutOpen && (
-        <AboutModal
-          open={aboutOpen}
-          client={client}
-          onClose={() => setAboutOpen(false)}
-        />
-      )}
+      {deviceModals}
 
       {session.addPersonOpen && (
         <AddPersonDialog

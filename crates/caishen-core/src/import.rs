@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -630,7 +631,79 @@ impl ImportPlan {
                 _ => {}
             }
         }
+        self.refresh_login_conflicts();
         Ok(())
+    }
+
+    /// Scans non-dropped unresolved `Card`/`Cash` rows for disagreeing passwords sharing the same
+    /// `(institution, username, owner)` conflict key and marks matching `Mapped` rows as
+    /// [`ImportRowState::Conflict`].
+    pub(crate) fn refresh_login_conflicts(&mut self) {
+        let mut passwords_by_key: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for row in &self.rows {
+            if row.state == ImportRowState::Dropped {
+                continue;
+            }
+            let triple = match &row.payload {
+                ImportRowPayload::Card(c) => (
+                    c.login_conflict_key.as_deref(),
+                    c.login_password.as_deref(),
+                    c.login_resolution.is_some(),
+                ),
+                ImportRowPayload::Cash(c) => (
+                    c.login_conflict_key.as_deref(),
+                    c.login_password.as_deref(),
+                    c.login_resolution.is_some(),
+                ),
+                _ => (None, None, false),
+            };
+            if triple.2 {
+                continue;
+            }
+            if let (Some(k), Some(pwd)) = (
+                triple.0,
+                triple.1.map(str::trim).filter(|s| !s.is_empty()),
+            ) {
+                passwords_by_key.entry(k).or_default().insert(pwd);
+            }
+        }
+        let conflicting_keys: HashSet<String> = passwords_by_key
+            .into_iter()
+            .filter(|(_, pwds)| pwds.len() > 1)
+            .map(|(k, _)| k.to_string())
+            .collect();
+        if conflicting_keys.is_empty() {
+            return;
+        }
+        for row in &mut self.rows {
+            if row.state != ImportRowState::Mapped {
+                continue;
+            }
+            let (maybe_key, resolved) = match &row.payload {
+                ImportRowPayload::Card(c) => (
+                    c.login_conflict_key.as_deref(),
+                    c.login_resolution.is_some(),
+                ),
+                ImportRowPayload::Cash(c) => (
+                    c.login_conflict_key.as_deref(),
+                    c.login_resolution.is_some(),
+                ),
+                _ => (None, false),
+            };
+            if resolved {
+                continue;
+            }
+            if let Some(k) = maybe_key {
+                if conflicting_keys.contains(k) {
+                    row.state = ImportRowState::Conflict {
+                        conflict_key: k.to_string(),
+                        detail: "Disagreeing passwords for shared (institution, username, owner) login"
+                            .to_string(),
+                        resolution: None,
+                    };
+                }
+            }
+        }
     }
 
     /// Explicitly assigns an account kind to an unclassified (`NeedsKind`) row and marks it
@@ -682,18 +755,27 @@ impl ImportPlan {
         Ok(())
     }
 
-    /// Resolves all login conflict rows sharing `conflict_key` according to the user's choice.
+    /// Resolves all non-dropped rows sharing `conflict_key` according to the user's choice,
+    /// including rows still awaiting a currency scale so resolution order does not matter.
     pub fn resolve_login_conflict(
         &mut self,
         conflict_key: &str,
         resolution: LoginConflictResolution,
     ) {
         for row in &mut self.rows {
-            let matches_key = matches!(
+            if row.state == ImportRowState::Dropped {
+                continue;
+            }
+            let matches_state = matches!(
                 &row.state,
                 ImportRowState::Conflict { conflict_key: k, .. } if k == conflict_key
             );
-            if matches_key {
+            let matches_payload_key = match &row.payload {
+                ImportRowPayload::Card(c) => c.login_conflict_key.as_deref() == Some(conflict_key),
+                ImportRowPayload::Cash(c) => c.login_conflict_key.as_deref() == Some(conflict_key),
+                _ => false,
+            };
+            if matches_state || matches_payload_key {
                 match &mut row.payload {
                     ImportRowPayload::Card(c) => {
                         c.login_resolution = Some(resolution.clone());
@@ -703,7 +785,9 @@ impl ImportPlan {
                     }
                     _ => {}
                 }
-                row.state = ImportRowState::Mapped;
+                if matches_state {
+                    row.state = ImportRowState::Mapped;
+                }
             }
         }
     }
@@ -834,9 +918,11 @@ mod engine_import {
 
     use crate::book::{insert_observation_in_txn, load_settings_in_txn, map_kit_err};
     use crate::money::{
-    is_valid_currency_code, iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE,
-};
-    use crate::row_util::{derive_last4, now_unix_secs};
+        is_valid_currency_code, iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE,
+    };
+    use crate::row_util::{
+        derive_last4, now_unix_secs, row_bool, row_i64, row_req_i64, row_str, row_str_or_empty,
+    };
     use crate::schema::INVESTMENT_KINDS;
     use crate::snapshot::{load_currency_scales, save_imported_snapshot_in_txn, Bucket};
     use crate::tax::starter_us_tax_installments;
@@ -1095,13 +1181,12 @@ mod engine_import {
         }
     }
 
-    fn login_key(inst: &Option<String>, user: &Option<String>, owner: &str) -> Option<String> {
-        let u = user.as_deref()?.trim();
+    fn login_key_parts(inst: Option<&str>, user: Option<&str>, owner: &str) -> Option<String> {
+        let u = user?.trim();
         if u.is_empty() {
             return None;
         }
         let i = inst
-            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Imported Institution");
@@ -1113,6 +1198,10 @@ mod engine_import {
         ))
     }
 
+    fn login_key(inst: &Option<String>, user: &Option<String>, owner: &str) -> Option<String> {
+        login_key_parts(inst.as_deref(), user.as_deref(), owner)
+    }
+
     fn book_has_existing_user_data_in_txn(tx: &Transaction<'_>) -> Result<bool, BookError> {
         for table in USER_DATA_TABLES {
             let rows = tx.all_rows(table).map_err(map_kit_err)?;
@@ -1122,12 +1211,7 @@ mod engine_import {
         }
         // Check user-added custom account subtypes (ignoring migration-seeded defaults).
         for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
-            let seeded = row
-                .values
-                .get("seeded")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if !seeded {
+            if !row_bool(&row, "seeded") {
                 return Ok(true);
             }
         }
@@ -1157,11 +1241,7 @@ mod engine_import {
         row.insert("color".to_string(), Value::from(color));
         row.insert("archived".to_string(), Value::from(false));
         let inserted = tx.insert("person", row).map_err(map_kit_err)?;
-        let id = inserted
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("person.id missing".into()))?;
+        let id = row_req_i64(&inserted, "person", "id")?;
         cache.insert(key, id);
         Ok(id)
     }
@@ -1179,11 +1259,7 @@ mod engine_import {
         let mut row = Map::new();
         row.insert("name".to_string(), Value::from(trimmed));
         let inserted = tx.insert("institution", row).map_err(map_kit_err)?;
-        let id = inserted
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("institution.id missing".into()))?;
+        let id = row_req_i64(&inserted, "institution", "id")?;
         cache.insert(key, id);
         Ok(id)
     }
@@ -1208,10 +1284,7 @@ mod engine_import {
             .get_by_pk("currency", &Value::from(eff.as_str()))
             .map_err(map_kit_err)?
         {
-            let existing_scale = existing
-                .values
-                .get("scale")
-                .and_then(Value::as_i64)
+            let existing_scale = row_i64(&existing, "scale")
                 .and_then(|s| u32::try_from(s).ok())
                 .ok_or_else(|| BookError::Other("currency.scale invalid".into()))?;
             if existing_scale != scale {
@@ -1224,6 +1297,53 @@ mod engine_import {
             tx.insert("currency", rec).map_err(map_kit_err)?;
         }
         Ok(eff)
+    }
+
+    fn insert_login_row_in_txn(
+        tx: &mut Transaction<'_>,
+        inst_id: i64,
+        owner_id: i64,
+        username: &str,
+        password: Option<&str>,
+        url: Option<&str>,
+    ) -> Result<i64, BookError> {
+        let mut row = Map::new();
+        row.insert("institution_id".to_string(), Value::from(inst_id));
+        row.insert("person_id".to_string(), Value::from(owner_id));
+        row.insert("username".to_string(), Value::from(username));
+        row.insert(
+            "password".to_string(),
+            password.map_or(Value::Null, Value::from),
+        );
+        row.insert("url".to_string(), url.map_or(Value::Null, Value::from));
+        let inserted = tx.insert("login", row).map_err(map_kit_err)?;
+        row_req_i64(&inserted, "login", "id")
+    }
+
+    fn ensure_tax_year_in_txn(
+        tx: &mut Transaction<'_>,
+        tax_year_cache: &mut HashMap<i32, i64>,
+        year: i32,
+    ) -> Result<i64, BookError> {
+        if let Some(&id) = tax_year_cache.get(&year) {
+            return Ok(id);
+        }
+        let mut ty = Map::new();
+        ty.insert("year".to_string(), Value::from(year));
+        ty.insert("version".to_string(), Value::from(1));
+        let ins_ty = tx.insert("tax_year", ty).map_err(map_kit_err)?;
+        let id = row_req_i64(&ins_ty, "tax_year", "id")?;
+        for (label, due) in starter_us_tax_installments(year) {
+            let mut inst = Map::new();
+            inst.insert("tax_year_id".to_string(), Value::from(id));
+            inst.insert("period_label".to_string(), Value::from(label));
+            inst.insert("due_date".to_string(), Value::from(due.to_string()));
+            inst.insert("amount_due".to_string(), Value::Null);
+            inst.insert("version".to_string(), Value::from(1));
+            tx.insert("tax_installment", inst).map_err(map_kit_err)?;
+        }
+        tax_year_cache.insert(year, id);
+        Ok(id)
     }
 
     struct LoginGroupDefaults {
@@ -1274,33 +1394,12 @@ mod engine_import {
         // URL-only or blank-username credentials are preserved as their own login row rather
         // than being silently dropped.
         let Some(u) = clean_user else {
-            let mut row = Map::new();
-            row.insert("institution_id".to_string(), Value::from(inst_id));
-            row.insert("person_id".to_string(), Value::from(owner_id));
-            row.insert("username".to_string(), Value::from(""));
-            row.insert(
-                "password".to_string(),
-                row_password.map_or(Value::Null, Value::from),
-            );
-            row.insert(
-                "url".to_string(),
-                clean_url.map_or(Value::Null, Value::from),
-            );
-            let inserted = tx.insert("login", row).map_err(map_kit_err)?;
-            let id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("login.id missing".into()))?;
+            let id = insert_login_row_in_txn(tx, inst_id, owner_id, "", row_password, clean_url)?;
             return Ok((Some(id), None));
         };
 
-        let merge_key = format!(
-            "{}|{}|{}",
-            inst_name.to_ascii_lowercase(),
-            u.to_ascii_lowercase(),
-            owner_name.trim().to_ascii_lowercase()
-        );
+        let merge_key = login_key_parts(Some(inst_name), Some(u), owner_name)
+            .expect("non-empty username yields login key");
 
         let keep_separate = matches!(resolution, Some(LoginConflictResolution::KeepSeparateLogins));
 
@@ -1312,24 +1411,7 @@ mod engine_import {
                     .map(ToOwned::to_owned);
                 return Ok((Some(*id), differing));
             }
-            let mut row = Map::new();
-            row.insert("institution_id".to_string(), Value::from(inst_id));
-            row.insert("person_id".to_string(), Value::from(owner_id));
-            row.insert("username".to_string(), Value::from(u));
-            row.insert(
-                "password".to_string(),
-                row_password.map_or(Value::Null, Value::from),
-            );
-            row.insert(
-                "url".to_string(),
-                clean_url.map_or(Value::Null, Value::from),
-            );
-            let inserted = tx.insert("login", row).map_err(map_kit_err)?;
-            let id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("login.id missing".into()))?;
+            let id = insert_login_row_in_txn(tx, inst_id, owner_id, u, row_password, clean_url)?;
             login_cache.insert(sep_key, (id, clean_url.map(ToOwned::to_owned)));
             return Ok((Some(id), None));
         }
@@ -1342,30 +1424,10 @@ mod engine_import {
         }
 
         let defaults = group_defaults.get(&merge_key);
-        let merged_password = row_password
-            .or_else(|| defaults.and_then(|d| d.password.as_deref()));
-        let merged_url = defaults
-            .and_then(|d| d.url.as_deref())
-            .or(clean_url);
+        let merged_password = row_password.or_else(|| defaults.and_then(|d| d.password.as_deref()));
+        let merged_url = defaults.and_then(|d| d.url.as_deref()).or(clean_url);
 
-        let mut row = Map::new();
-        row.insert("institution_id".to_string(), Value::from(inst_id));
-        row.insert("person_id".to_string(), Value::from(owner_id));
-        row.insert("username".to_string(), Value::from(u));
-        row.insert(
-            "password".to_string(),
-            merged_password.map_or(Value::Null, Value::from),
-        );
-        row.insert(
-            "url".to_string(),
-            merged_url.map_or(Value::Null, Value::from),
-        );
-        let inserted = tx.insert("login", row).map_err(map_kit_err)?;
-        let id = inserted
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("login.id missing".into()))?;
+        let id = insert_login_row_in_txn(tx, inst_id, owner_id, u, merged_password, merged_url)?;
         let stored_url_owned = merged_url.map(ToOwned::to_owned);
         let differing = clean_url
             .filter(|u_row| stored_url_owned.as_deref() != Some(*u_row))
@@ -2491,7 +2553,7 @@ mod engine_import {
                         SheetKind::TaxPayments => {
                             let year_opt = match parse_i64_opt(get_col(&str_row, &headers, &["year"])) {
                                 Ok(Some(y)) => match i32::try_from(y) {
-                                    Ok(v) if (1900..=9999).contains(&v) => Some(v),
+                                    Ok(v) if (1900..=2200).contains(&v) => Some(v),
                                     _ => {
                                         push_invalid_row(
                                             &mut rows,
@@ -2663,51 +2725,12 @@ mod engine_import {
             }
 
             // Detect disagreeing login passwords across rows sharing (institution, username, owner).
-            let mut passwords_by_key: HashMap<String, HashSet<String>> = HashMap::new();
-            for row in &rows {
-                let pair = match &row.payload {
-                    ImportRowPayload::Card(c) => {
-                        c.login_conflict_key.as_ref().zip(c.login_password.as_ref())
-                    }
-                    ImportRowPayload::Cash(c) => {
-                        c.login_conflict_key.as_ref().zip(c.login_password.as_ref())
-                    }
-                    _ => None,
-                };
-                if let Some((k, pwd)) = pair {
-                    passwords_by_key
-                        .entry(k.clone())
-                        .or_default()
-                        .insert(pwd.clone());
-                }
-            }
-            let conflicting_keys: HashSet<String> = passwords_by_key
-                .into_iter()
-                .filter(|(_, pwds)| pwds.len() > 1)
-                .map(|(k, _)| k)
-                .collect();
-
-            for row in &mut rows {
-                let maybe_key = match &row.payload {
-                    ImportRowPayload::Card(c) => c.login_conflict_key.clone(),
-                    ImportRowPayload::Cash(c) => c.login_conflict_key.clone(),
-                    _ => None,
-                };
-                if let Some(k) = maybe_key {
-                    if conflicting_keys.contains(&k) && row.state == ImportRowState::Mapped {
-                        row.state = ImportRowState::Conflict {
-                            conflict_key: k,
-                            detail: "Disagreeing passwords for shared (institution, username, owner) login".to_string(),
-                            resolution: None,
-                        };
-                    }
-                }
-            }
-
-            Ok(ImportPlan {
+            let mut plan = ImportPlan {
                 source_file_name,
                 rows,
-            })
+            };
+            plan.refresh_login_conflicts();
+            Ok(plan)
         }
 
         /// Commits a confirmed [`ImportPlan`] inside ONE Kit transaction without calling
@@ -2771,19 +2794,9 @@ mod engine_import {
                 let Some((inst, user, owner, pwd, url, res)) = info else {
                     continue;
                 };
-                let Some(u) = user.map(str::trim).filter(|s| !s.is_empty()) else {
+                let Some(key) = login_key_parts(inst, user, owner) else {
                     continue;
                 };
-                let inst_name = inst
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("Imported Institution");
-                let key = format!(
-                    "{}|{}|{}",
-                    inst_name.to_ascii_lowercase(),
-                    u.to_ascii_lowercase(),
-                    owner.trim().to_ascii_lowercase()
-                );
                 let clean_pwd = pwd.map(str::trim).filter(|s| !s.is_empty());
                 let clean_url = url.map(str::trim).filter(|s| !s.is_empty());
                 if res.is_none() {
@@ -2832,15 +2845,17 @@ mod engine_import {
             let mut inst_cache: HashMap<String, i64> = HashMap::new();
             let mut login_cache: HashMap<String, (i64, Option<String>)> = HashMap::new();
             let mut tax_year_cache: HashMap<i32, i64> = HashMap::new();
-            let mut subtype_by_kind_code: HashMap<(String, String), i64> = HashMap::new();
+            let mut subtype_by_kind_code: HashMap<String, HashMap<String, i64>> = HashMap::new();
             for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
                 if let (Some(id), Some(kind), Some(code)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("account_kind").and_then(Value::as_str),
-                    row.values.get("code").and_then(Value::as_str),
+                    row_i64(&row, "id"),
+                    row_str(&row, "account_kind"),
+                    row_str(&row, "code"),
                 ) {
                     subtype_by_kind_code
-                        .insert((kind.to_string(), code.to_string()), id);
+                        .entry(kind.to_string())
+                        .or_default()
+                        .insert(code.to_string(), id);
                 }
             }
 
@@ -2916,11 +2931,7 @@ mod engine_import {
                             card.autopay_kind.as_deref().map_or(Value::Null, Value::from),
                         );
                         let inserted_acc = tx.insert("account", acc).map_err(map_kit_err)?;
-                        let acc_id = inserted_acc
-                            .values
-                            .get("id")
-                            .and_then(Value::as_i64)
-                            .ok_or_else(|| BookError::Other("account.id missing".into()))?;
+                        let acc_id = row_req_i64(&inserted_acc, "account", "id")?;
 
                         let mut ao = Map::new();
                         ao.insert("account_id".to_string(), Value::from(acc_id));
@@ -2971,11 +2982,7 @@ mod engine_import {
                                 );
                                 prog.insert("version".to_string(), Value::from(1));
                                 let ins_prog = tx.insert("loyalty_program", prog).map_err(map_kit_err)?;
-                                let prog_id = ins_prog
-                                    .values
-                                    .get("id")
-                                    .and_then(Value::as_i64)
-                                    .ok_or_else(|| BookError::Other("loyalty_program.id missing".into()))?;
+                                let prog_id = row_req_i64(&ins_prog, "loyalty_program", "id")?;
 
                                 let mut po = Map::new();
                                 po.insert("program_id".to_string(), Value::from(prog_id));
@@ -3044,11 +3051,7 @@ mod engine_import {
                         acc.insert("version".to_string(), Value::from(1));
                         acc.insert("last4".to_string(), cash.last4.as_deref().map_or(Value::Null, Value::from));
                         let inserted_acc = tx.insert("account", acc).map_err(map_kit_err)?;
-                        let acc_id = inserted_acc
-                            .values
-                            .get("id")
-                            .and_then(Value::as_i64)
-                            .ok_or_else(|| BookError::Other("account.id missing".into()))?;
+                        let acc_id = row_req_i64(&inserted_acc, "account", "id")?;
 
                         let mut ao = Map::new();
                         ao.insert("account_id".to_string(), Value::from(acc_id));
@@ -3101,11 +3104,7 @@ mod engine_import {
                         acc.insert("notes".to_string(), inv.notes.as_deref().map_or(Value::Null, Value::from));
                         acc.insert("version".to_string(), Value::from(1));
                         let inserted_acc = tx.insert("account", acc).map_err(map_kit_err)?;
-                        let acc_id = inserted_acc
-                            .values
-                            .get("id")
-                            .and_then(Value::as_i64)
-                            .ok_or_else(|| BookError::Other("account.id missing".into()))?;
+                        let acc_id = row_req_i64(&inserted_acc, "account", "id")?;
 
                         let mut ao = Map::new();
                         ao.insert("account_id".to_string(), Value::from(acc_id));
@@ -3139,11 +3138,7 @@ mod engine_import {
                         acc.insert("notes".to_string(), ret.notes.as_deref().map_or(Value::Null, Value::from));
                         acc.insert("version".to_string(), Value::from(1));
                         let inserted_acc = tx.insert("account", acc).map_err(map_kit_err)?;
-                        let acc_id = inserted_acc
-                            .values
-                            .get("id")
-                            .and_then(Value::as_i64)
-                            .ok_or_else(|| BookError::Other("account.id missing".into()))?;
+                        let acc_id = row_req_i64(&inserted_acc, "account", "id")?;
 
                         let mut ao = Map::new();
                         ao.insert("account_id".to_string(), Value::from(acc_id));
@@ -3153,7 +3148,10 @@ mod engine_import {
                         tx.insert("account_owner", ao).map_err(map_kit_err)?;
 
                         if let Some(sub_code) = ret.subtype.as_deref() {
-                            if let Some(&sub_id) = subtype_by_kind_code.get(&(ret.kind.clone(), sub_code.to_string())) {
+                            if let Some(&sub_id) = subtype_by_kind_code
+                                .get(&ret.kind)
+                                .and_then(|codes| codes.get(sub_code))
+                            {
                                 let mut det = Map::new();
                                 det.insert("account_id".to_string(), Value::from(acc_id));
                                 det.insert("subtype_id".to_string(), Value::from(sub_id));
@@ -3194,11 +3192,7 @@ mod engine_import {
                         rec.insert("notes".to_string(), pol.notes.as_deref().map_or(Value::Null, Value::from));
                         rec.insert("version".to_string(), Value::from(1));
                         let inserted = tx.insert("policy", rec).map_err(map_kit_err)?;
-                        let pol_id = inserted
-                            .values
-                            .get("id")
-                            .and_then(Value::as_i64)
-                            .ok_or_else(|| BookError::Other("policy.id missing".into()))?;
+                        let pol_id = row_req_i64(&inserted, "policy", "id")?;
 
                         let mut po = Map::new();
                         po.insert("policy_id".to_string(), Value::from(pol_id));
@@ -3273,30 +3267,7 @@ mod engine_import {
                         rows_imported += 1;
                     }
                     ImportRowPayload::TaxPayment(tp) => {
-                        let ty_id = if let Some(&id) = tax_year_cache.get(&tp.year) {
-                            id
-                        } else {
-                            let mut ty = Map::new();
-                            ty.insert("year".to_string(), Value::from(tp.year));
-                            ty.insert("version".to_string(), Value::from(1));
-                            let ins_ty = tx.insert("tax_year", ty).map_err(map_kit_err)?;
-                            let id = ins_ty
-                                .values
-                                .get("id")
-                                .and_then(Value::as_i64)
-                                .ok_or_else(|| BookError::Other("tax_year.id missing".into()))?;
-                            for (label, due) in starter_us_tax_installments(tp.year) {
-                                let mut inst = Map::new();
-                                inst.insert("tax_year_id".to_string(), Value::from(id));
-                                inst.insert("period_label".to_string(), Value::from(label));
-                                inst.insert("due_date".to_string(), Value::from(due.to_string()));
-                                inst.insert("amount_due".to_string(), Value::Null);
-                                inst.insert("version".to_string(), Value::from(1));
-                                tx.insert("tax_installment", inst).map_err(map_kit_err)?;
-                            }
-                            tax_year_cache.insert(tp.year, id);
-                            id
-                        };
+                        let ty_id = ensure_tax_year_in_txn(&mut tx, &mut tax_year_cache, tp.year)?;
 
                         let mut pay = Map::new();
                         pay.insert("tax_year_id".to_string(), Value::from(ty_id));
@@ -3325,7 +3296,10 @@ mod engine_import {
                         rows_imported += 1;
                     }
                     ImportRowPayload::PinnedLink(pl) => {
-                        let ty_id = pl.year.and_then(|y| tax_year_cache.get(&y).copied());
+                        let ty_id = match pl.year {
+                            Some(y) => Some(ensure_tax_year_in_txn(&mut tx, &mut tax_year_cache, y)?),
+                            None => None,
+                        };
                         let mut rec = Map::new();
                         rec.insert("label".to_string(), Value::from(pl.label.as_str()));
                         rec.insert("url".to_string(), Value::from(pl.url.as_str()));
@@ -3355,11 +3329,7 @@ mod engine_import {
             rep_row.insert("unallocated_json".to_string(), Value::from(unallocated_json));
             rep_row.insert("version".to_string(), Value::from(1));
             let inserted_report = tx.insert("import_report", rep_row).map_err(map_kit_err)?;
-            let report_id = inserted_report
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("import_report.id missing".into()))?;
+            let report_id = row_req_i64(&inserted_report, "import_report", "id")?;
 
             // Injected test hook: abort the entire single transaction right after the final insert!
             if self.fail_last_import_insert {
@@ -3388,34 +3358,15 @@ mod engine_import {
             let tx = db.begin().map_err(map_kit_err)?;
             let mut out = Vec::new();
             for row in tx.all_rows("import_report").map_err(map_kit_err)? {
-                let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-                let source_file_name = row
-                    .values
-                    .get("source_file_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let imported_at = row
-                    .values
-                    .get("imported_at")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let rows_imported = row
-                    .values
-                    .get("rows_imported")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let rows_skipped = row
-                    .values
-                    .get("rows_skipped")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let unallocated_per_snapshot: Vec<SnapshotUnallocatedReport> = row
-                    .values
-                    .get("unallocated_json")
-                    .and_then(Value::as_str)
-                    .and_then(|s| serde_json::from_str(s).ok())
-                    .unwrap_or_default();
+                let id = row_i64(&row, "id").unwrap_or(0);
+                let source_file_name = row_str_or_empty(&row, "source_file_name");
+                let imported_at = row_i64(&row, "imported_at").unwrap_or(0);
+                let rows_imported = row_i64(&row, "rows_imported").unwrap_or(0);
+                let rows_skipped = row_i64(&row, "rows_skipped").unwrap_or(0);
+                let unallocated_per_snapshot: Vec<SnapshotUnallocatedReport> =
+                    row_str(&row, "unallocated_json")
+                        .and_then(|s| serde_json::from_str(s).ok())
+                        .unwrap_or_default();
                 out.push(ImportReport {
                     id,
                     source_file_name,
@@ -3516,6 +3467,134 @@ mod tests {
             parse_obvious_credit_score("FICO PIN 712 2026-04-01"),
             None
         );
+    }
+
+    #[test]
+    fn set_currency_scale_and_resolve_login_conflict_handle_both_orders() {
+        use super::{
+            ImportCardPayload, ImportCashPayload, ImportRow, ImportRowPayload, ImportRowState,
+            LoginConflictResolution,
+        };
+
+        let conflict_key = "acme|alice|alex".to_string();
+        let make_plan = || {
+            let mut plan = ImportPlan {
+                source_file_name: "mixed.xlsx".to_string(),
+                rows: vec![
+                    ImportRow {
+                        row_index: 0,
+                        sheet_name: "Cards".to_string(),
+                        source_row: 2,
+                        state: ImportRowState::Mapped,
+                        payload: ImportRowPayload::Card(ImportCardPayload {
+                            name: "Acme Card".to_string(),
+                            institution: Some("Acme".to_string()),
+                            primary_owner: "Alex".to_string(),
+                            due_day: None,
+                            credit_limit_minor: None,
+                            balance_minor: Some(10_000),
+                            last_checked: None,
+                            opened_on: None,
+                            pending_minor: None,
+                            annual_fee_minor: None,
+                            autopay_kind: None,
+                            full_number: None,
+                            last4: None,
+                            expiration: None,
+                            cvv: None,
+                            points_balance: None,
+                            score_secret_note: None,
+                            login_username: Some("alice".to_string()),
+                            login_password: Some("pass-one".to_string()),
+                            login_url: None,
+                            business: false,
+                            notes: None,
+                            login_conflict_key: Some(conflict_key.clone()),
+                            login_resolution: None,
+                        }),
+                    },
+                    ImportRow {
+                        row_index: 1,
+                        sheet_name: "Cash".to_string(),
+                        source_row: 2,
+                        state: ImportRowState::NeedsCurrencyScale {
+                            currency: "BTC".to_string(),
+                            reason: "confirm scale".to_string(),
+                        },
+                        payload: ImportRowPayload::Cash(ImportCashPayload {
+                            name: "Acme BTC".to_string(),
+                            kind: "checking".to_string(),
+                            institution: Some("Acme".to_string()),
+                            primary_owner: "Alex".to_string(),
+                            currency: "BTC".to_string(),
+                            currency_scale: 2,
+                            apy_bps: None,
+                            balance_minor: None,
+                            raw_balance: Some("1.5".to_string()),
+                            last_checked: None,
+                            account_number: None,
+                            last4: None,
+                            routing_number: None,
+                            member_number: None,
+                            min_balance_waive_fee: None,
+                            raw_min_balance: None,
+                            login_username: Some("alice".to_string()),
+                            login_password: Some("pass-two".to_string()),
+                            login_url: None,
+                            notes: None,
+                            login_conflict_key: Some(conflict_key.clone()),
+                            login_resolution: None,
+                        }),
+                    },
+                ],
+            };
+            plan.refresh_login_conflicts();
+            plan
+        };
+
+        // Order A: set_currency_scale BEFORE resolve_login_conflict must surface Conflict on row 1.
+        let mut plan_a = make_plan();
+        assert!(matches!(plan_a.rows[0].state, ImportRowState::Conflict { .. }));
+        assert!(matches!(
+            plan_a.rows[1].state,
+            ImportRowState::NeedsCurrencyScale { .. }
+        ));
+        plan_a.set_currency_scale("BTC", 8).unwrap();
+        assert!(matches!(
+            plan_a.rows[1].state,
+            ImportRowState::Conflict { ref conflict_key, .. } if conflict_key == "acme|alice|alex"
+        ));
+        plan_a.resolve_login_conflict(&conflict_key, LoginConflictResolution::KeepSeparateLogins);
+        assert_eq!(plan_a.rows[0].state, ImportRowState::Mapped);
+        assert_eq!(plan_a.rows[1].state, ImportRowState::Mapped);
+
+        // Order B: resolve_login_conflict BEFORE set_currency_scale must propagate resolution to row 1.
+        let mut plan_b = make_plan();
+        plan_b.resolve_login_conflict(
+            &conflict_key,
+            LoginConflictResolution::UsePassword {
+                password: "chosen-pass".to_string(),
+            },
+        );
+        assert_eq!(plan_b.rows[0].state, ImportRowState::Mapped);
+        assert!(matches!(
+            plan_b.rows[1].state,
+            ImportRowState::NeedsCurrencyScale { .. }
+        ));
+        plan_b.set_currency_scale("BTC", 8).unwrap();
+        assert_eq!(plan_b.rows[1].state, ImportRowState::Mapped);
+        match &plan_b.rows[1].payload {
+            ImportRowPayload::Cash(c) => {
+                assert_eq!(c.balance_minor, Some(150_000_000));
+                assert_eq!(
+                    c.login_resolution,
+                    Some(LoginConflictResolution::UsePassword {
+                        password: "chosen-pass".to_string(),
+                    })
+                );
+            }
+            other => panic!("expected Cash payload, got {other:?}"),
+        }
     }
 
     #[cfg(feature = "engine")]

@@ -104,13 +104,14 @@ pub struct CreditScoreRow {
 mod engine_identity {
     use std::collections::HashMap;
 
-    use mongreldb_kit::Row;
+    use mongreldb_kit::{Row, Transaction};
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
     use crate::row_util::{
         clean_opt, derive_last4, load_people_names, next_version, row_has_nonempty_str,
-        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str,
+        row_i64 as get_i64, row_opt_date as get_date, row_opt_str as get_str, row_str,
+        row_str_or_empty,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -120,9 +121,20 @@ mod engine_identity {
         UpdateCreditScore, UpdateIdentityDocument,
     };
 
-    fn build_doc_row(
+    fn lookup_person_name_by_pk(
+        tx: &Transaction<'_>,
+        person_id: i64,
+    ) -> Result<String, BookError> {
+        Ok(tx
+            .get_by_pk("person", &Value::from(person_id))
+            .map_err(map_kit_err)?
+            .map(|p| row_str_or_empty(&p, "preferred_name"))
+            .unwrap_or_default())
+    }
+
+    fn build_doc_row_with_name(
         row: &Row,
-        people: &HashMap<i64, String>,
+        person_name: String,
         today: Date,
     ) -> IdentityDocumentRow {
         let person_id = get_i64(row, "person_id").unwrap_or(0);
@@ -132,7 +144,7 @@ mod engine_identity {
         IdentityDocumentRow {
             id: get_i64(row, "id").unwrap_or(0),
             person_id,
-            person_name: people.get(&person_id).cloned().unwrap_or_default(),
+            person_name,
             doc_type: get_str(row, "doc_type").unwrap_or_default(),
             issuing_region: get_str(row, "issuing_region"),
             has_document_number,
@@ -149,12 +161,12 @@ mod engine_identity {
         }
     }
 
-    fn build_score_row(row: &Row, people: &HashMap<i64, String>) -> CreditScoreRow {
+    fn build_score_row_with_name(row: &Row, person_name: String) -> CreditScoreRow {
         let person_id = get_i64(row, "person_id").unwrap_or(0);
         CreditScoreRow {
             id: get_i64(row, "id").unwrap_or(0),
             person_id,
-            person_name: people.get(&person_id).cloned().unwrap_or_default(),
+            person_name,
             bureau: get_str(row, "bureau").unwrap_or_default(),
             score: get_i64(row, "score").unwrap_or(0),
             recorded_on: get_date(row, "recorded_on")
@@ -173,16 +185,22 @@ mod engine_identity {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
+            let (single_name, people) = match person_id {
+                Some(pid) => (Some(lookup_person_name_by_pk(&tx, pid)?), HashMap::new()),
+                None => (None, load_people_names(&tx)?),
+            };
             let mut out = Vec::new();
             for row in tx.all_rows("identity_document").map_err(map_kit_err)? {
-                let doc = build_doc_row(&row, &people, today);
+                let row_pid = get_i64(&row, "person_id").unwrap_or(0);
                 if let Some(pid) = person_id {
-                    if doc.person_id != pid {
+                    if row_pid != pid {
                         continue;
                     }
                 }
-                out.push(doc);
+                let pname = single_name
+                    .clone()
+                    .unwrap_or_else(|| people.get(&row_pid).cloned().unwrap_or_default());
+                out.push(build_doc_row_with_name(&row, pname, today));
             }
             out.sort_by(|a, b| {
                 (&a.person_name, &a.doc_type, a.expires_on, a.id).cmp(&(
@@ -206,13 +224,11 @@ mod engine_identity {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
-            if tx
+            let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let person_name = row_str_or_empty(&person, "preferred_name");
 
             let secret_num = clean_opt(input.document_number);
             let derived_last4 = clean_opt(input.last4)
@@ -268,8 +284,7 @@ mod engine_identity {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("identity_document", rec).map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-            let out = build_doc_row(&inserted, &people, today);
+            let out = build_doc_row_with_name(&inserted, person_name, today);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
@@ -295,13 +310,11 @@ mod engine_identity {
             if current_version != input.expected_version {
                 return Err(BookError::Conflict);
             }
-            if tx
+            let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let person_name = row_str_or_empty(&person, "preferred_name");
 
             let mut patch = Map::new();
             patch.insert("person_id".to_string(), Value::from(input.person_id));
@@ -360,8 +373,7 @@ mod engine_identity {
             let updated = tx
                 .update("identity_document", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-            let out = build_doc_row(&updated, &people, today);
+            let out = build_doc_row_with_name(&updated, person_name, today);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
@@ -383,16 +395,22 @@ mod engine_identity {
         ) -> Result<Vec<CreditScoreRow>, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
+            let (single_name, people) = match person_id {
+                Some(pid) => (Some(lookup_person_name_by_pk(&tx, pid)?), HashMap::new()),
+                None => (None, load_people_names(&tx)?),
+            };
             let mut out = Vec::new();
             for row in tx.all_rows("credit_score").map_err(map_kit_err)? {
-                let s = build_score_row(&row, &people);
+                let row_pid = get_i64(&row, "person_id").unwrap_or(0);
                 if let Some(pid) = person_id {
-                    if s.person_id != pid {
+                    if row_pid != pid {
                         continue;
                     }
                 }
-                out.push(s);
+                let pname = single_name
+                    .clone()
+                    .unwrap_or_else(|| people.get(&row_pid).cloned().unwrap_or_default());
+                out.push(build_score_row_with_name(&row, pname));
             }
             out.sort_by(|a, b| b.recorded_on.cmp(&a.recorded_on).then_with(|| b.id.cmp(&a.id)));
             Ok(out)
@@ -403,19 +421,49 @@ mod engine_identity {
             &self,
             person_id: Option<i64>,
         ) -> Result<Vec<CreditScoreRow>, BookError> {
-            let all = self.list_credit_scores(person_id)?;
-            let mut latest: HashMap<(i64, String), CreditScoreRow> = HashMap::new();
-            for s in all {
-                let key = (s.person_id, s.bureau.trim().to_lowercase());
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let mut latest: HashMap<(i64, String), (Date, i64, Row)> = HashMap::new();
+            for row in tx.all_rows("credit_score").map_err(map_kit_err)? {
+                let row_pid = get_i64(&row, "person_id").unwrap_or(0);
+                if let Some(pid) = person_id {
+                    if row_pid != pid {
+                        continue;
+                    }
+                }
+                let id = get_i64(&row, "id").unwrap_or(0);
+                let recorded_on = get_date(&row, "recorded_on")
+                    .unwrap_or_else(|| Date::from_ymd(1970, 1, 1));
+                let bureau_key = row_str(&row, "bureau")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase();
+                let key = (row_pid, bureau_key);
                 let replace = match latest.get(&key) {
                     None => true,
-                    Some(prev) => (s.recorded_on, s.id) > (prev.recorded_on, prev.id),
+                    Some((prev_date, prev_id, _)) => (recorded_on, id) > (*prev_date, *prev_id),
                 };
                 if replace {
-                    latest.insert(key, s);
+                    latest.insert(key, (recorded_on, id, row));
                 }
             }
-            let mut out: Vec<CreditScoreRow> = latest.into_values().collect();
+            if latest.is_empty() {
+                return Ok(Vec::new());
+            }
+            let (single_name, people) = match person_id {
+                Some(pid) => (Some(lookup_person_name_by_pk(&tx, pid)?), HashMap::new()),
+                None => (None, load_people_names(&tx)?),
+            };
+            let mut out: Vec<CreditScoreRow> = latest
+                .into_values()
+                .map(|(_, _, row)| {
+                    let row_pid = get_i64(&row, "person_id").unwrap_or(0);
+                    let pname = single_name
+                        .clone()
+                        .unwrap_or_else(|| people.get(&row_pid).cloned().unwrap_or_default());
+                    build_score_row_with_name(&row, pname)
+                })
+                .collect();
             out.sort_by(|a, b| {
                 (&a.person_name, &a.bureau, a.id).cmp(&(&b.person_name, &b.bureau, b.id))
             });
@@ -432,13 +480,11 @@ mod engine_identity {
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
-            if tx
+            let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let person_name = row_str_or_empty(&person, "preferred_name");
             let mut rec = Map::new();
             rec.insert("person_id".to_string(), Value::from(input.person_id));
             rec.insert("bureau".to_string(), Value::from(input.bureau.trim()));
@@ -454,8 +500,7 @@ mod engine_identity {
             rec.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("credit_score", rec).map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-            let out = build_score_row(&inserted, &people);
+            let out = build_score_row_with_name(&inserted, person_name);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
@@ -478,13 +523,11 @@ mod engine_identity {
             if current_version != input.expected_version {
                 return Err(BookError::Conflict);
             }
-            if tx
+            let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let person_name = row_str_or_empty(&person, "preferred_name");
 
             let mut patch = Map::new();
             patch.insert("person_id".to_string(), Value::from(input.person_id));
@@ -506,8 +549,7 @@ mod engine_identity {
             let updated = tx
                 .update("credit_score", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-            let out = build_score_row(&updated, &people);
+            let out = build_score_row_with_name(&updated, person_name);
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }

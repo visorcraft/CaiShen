@@ -405,6 +405,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
               type="button"
               className="btn-primary"
               disabled={backupBusy || readOnly}
+              aria-busy={backupBusy || undefined}
               data-testid="bk-hosted-backup-btn"
               onClick={() => void handleHostedRequestBackup()}
             >
@@ -416,6 +417,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
         <form
           className="panel"
           data-testid="bk-backup-form"
+          aria-busy={backupBusy || undefined}
           onSubmit={(e) => void handleRunBackup(e)}
         >
           <h3>{t("bk-backup-title")}</h3>
@@ -479,6 +481,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
       <form
         className="panel"
         data-testid="bk-csv-form"
+        aria-busy={csvBusy || undefined}
         onSubmit={(e) => void handleExportCsv(e)}
       >
         <h3>{t("bk-csv-title")}</h3>

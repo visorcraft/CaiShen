@@ -348,7 +348,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       )}
                     </div>
 
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       {acct.login_url && (
                         <button
                           type="button"
@@ -373,7 +373,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       <span className="metric-label">
                         {t("inv-col-native-balance")} ({acct.currency})
                       </span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {formatMoney(acct.balance_minor, acct.currency, scale)}
                       </span>
                     </div>
@@ -382,7 +382,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       <span className="metric-label">
                         {t("inv-col-converted-balance", { currency: reportingCurrency })}
                       </span>
-                      <span className="mono-num" style={{ fontWeight: 700 }}>
+                      <span className="mono-num text-strong">
                         {item.missing_quote
                           ? t("balance-unknown-dash")
                           : formatMoney(

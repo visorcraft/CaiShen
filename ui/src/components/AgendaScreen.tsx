@@ -13,6 +13,7 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import { bpsToEditablePercent } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
@@ -91,19 +92,6 @@ function parseNonNegativeInt(raw: string): number | null {
     return null;
   }
   return value;
-}
-
-function formatPercentBps(bps: number): string {
-  const negative = bps < 0;
-  const abs = Math.abs(bps);
-  const whole = Math.floor(abs / 100);
-  const rem = abs % 100;
-  const sign = negative ? "-" : "";
-  if (rem === 0) {
-    return `${sign}${whole}`;
-  }
-  const frac = String(rem).padStart(2, "0").replace(/0+$/, "");
-  return `${sign}${whole}.${frac}`;
 }
 
 export interface AgendaScreenProps {
@@ -351,7 +339,7 @@ export const AgendaScreen = memo(function AgendaScreen({
       }
     }
     if (item.percent_used_bps != null) {
-      parts.push(t("ag-percent-used", { percent: formatPercentBps(item.percent_used_bps) }));
+      parts.push(t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }));
     }
     if (item.amount_minor != null) {
       const currency = item.currency || reportingCurrency;

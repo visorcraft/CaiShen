@@ -423,6 +423,59 @@ pub(crate) fn build_owner_summaries(
     (owner_ids, owners, is_joint)
 }
 
+/// Computes a single person's exact joint-ownership share of `amount` using the same truncation
+/// and remainder-to-primary-owner rule as [`crate::money::split_joint`], without heap allocations.
+pub(crate) fn owner_share_for_person(
+    amount: i64,
+    owners: &[OwnerEntry],
+    person_id: Option<i64>,
+) -> Result<i64, BookError> {
+    let Some(pid) = person_id else {
+        return Ok(amount);
+    };
+    if owners.is_empty() {
+        return Err(BookError::Money(MoneyError::BadRatio));
+    }
+    if owners.len() == 1 && owners[0].person_id == pid && owners[0].share_weight > 0 {
+        return Ok(amount);
+    }
+    let mut total_weight: i128 = 0;
+    let mut target_idx: Option<usize> = None;
+    for (idx, owner) in owners.iter().enumerate() {
+        if owner.share_weight <= 0 {
+            return Err(BookError::Money(MoneyError::BadRatio));
+        }
+        total_weight += i128::from(owner.share_weight);
+        if target_idx.is_none() && owner.person_id == pid {
+            target_idx = Some(idx);
+        }
+    }
+    let Some(idx) = target_idx else {
+        return Ok(0);
+    };
+    let total = i128::from(amount);
+    if idx == 0 {
+        let mut sum: i128 = 0;
+        let mut primary_part: i128 = 0;
+        for (i, owner) in owners.iter().enumerate() {
+            let part = (total * i128::from(owner.share_weight)) / total_weight;
+            let _ = i64::try_from(part).map_err(|_| MoneyError::Overflow)?;
+            if i == 0 {
+                primary_part = part;
+            }
+            sum += part;
+        }
+        let leftover = total - sum;
+        let primary = primary_part
+            .checked_add(leftover)
+            .ok_or(MoneyError::Overflow)?;
+        Ok(i64::try_from(primary).map_err(|_| MoneyError::Overflow)?)
+    } else {
+        let part = (total * i128::from(owners[idx].share_weight)) / total_weight;
+        Ok(i64::try_from(part).map_err(|_| MoneyError::Overflow)?)
+    }
+}
+
 /// Returns current Unix timestamp in seconds, clamped to `i64::MAX`.
 pub(crate) fn now_unix_secs() -> i64 {
     SystemTime::now()
@@ -501,4 +554,58 @@ pub(crate) fn upsert_institution_by_name(
     rec.insert("name".to_string(), Value::from(trimmed));
     let inserted = tx.insert("institution", rec).map_err(map_kit_err)?;
     row_req_i64(&inserted, "institution", "id")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{owner_share_for_person, OwnerEntry};
+    use crate::money::{split_joint, MoneyError};
+    use crate::BookError;
+
+    #[test]
+    fn owner_share_for_person_matches_split_joint_exactly() {
+        let owners = [
+            OwnerEntry {
+                position: 0,
+                person_id: 10,
+                share_weight: 2,
+            },
+            OwnerEntry {
+                position: 1,
+                person_id: 20,
+                share_weight: 1,
+            },
+            OwnerEntry {
+                position: 2,
+                person_id: 30,
+                share_weight: 2,
+            },
+        ];
+        let weights = [2, 1, 2];
+        for amount in [0, 1, -1, 100, -100, 101, -101, 999_999, i64::MAX, i64::MIN] {
+            let expected = split_joint(amount, &weights).unwrap();
+            assert_eq!(owner_share_for_person(amount, &owners, None).unwrap(), amount);
+            for (idx, owner) in owners.iter().enumerate() {
+                assert_eq!(
+                    owner_share_for_person(amount, &owners, Some(owner.person_id)).unwrap(),
+                    expected[idx],
+                    "mismatch for amount={amount}, idx={idx}"
+                );
+            }
+            assert_eq!(
+                owner_share_for_person(amount, &owners, Some(999)).unwrap(),
+                0
+            );
+        }
+
+        let bad_owners = [OwnerEntry {
+            position: 0,
+            person_id: 10,
+            share_weight: 0,
+        }];
+        assert_eq!(
+            owner_share_for_person(100, &bad_owners, Some(10)).err(),
+            Some(BookError::Money(MoneyError::BadRatio))
+        );
+    }
 }

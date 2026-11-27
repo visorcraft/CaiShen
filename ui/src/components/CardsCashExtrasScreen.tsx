@@ -815,7 +815,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("col-balance")}</div>
-                        <div className="mono-num" style={{ fontWeight: 700 }}>
+                        <div className="mono-num text-strong">
                           {acc.balance_minor != null
                             ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
                             : t("balance-unknown-dash")}
@@ -1284,7 +1284,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                           <strong>{t("cc-prior-products-title")}</strong>
-                          <div style={{ display: "flex", gap: "6px" }}>
+                          <div className="btn-row">
                             <button
                               type="button"
                               className="btn-sm"
@@ -1411,7 +1411,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                           <strong>{t("cc-rewards-title")}</strong>
-                          <div style={{ display: "flex", gap: "6px" }}>
+                          <div className="btn-row">
                             <button
                               type="button"
                               className="btn-sm"
@@ -1607,7 +1607,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("col-balance")}</div>
-                        <div className="mono-num" style={{ fontWeight: 700 }}>
+                        <div className="mono-num text-strong">
                           {acc.balance_minor != null
                             ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
                             : t("balance-unknown-dash")}

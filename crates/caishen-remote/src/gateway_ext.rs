@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::gateway::{
     map_remote_error, opt_bool, opt_date_str, opt_i32, opt_i64, opt_minor_str, opt_str,
     opt_vec_i64, parse_opt_date, parse_opt_minor, parse_req_date, parse_req_minor, req_i32,
-    req_i64, req_str, req_u8, staleness_str, to_ipc_value, RemoteIpcError,
+    req_i64, req_str, req_u8, staleness_str, to_ipc_value, RemoteIpcError, ZeroizeJsonGuard,
 };
 use crate::Client;
 
@@ -456,9 +456,28 @@ fn agenda_item_dto(i: AgendaItem) -> Value {
 pub(crate) fn dispatch_ext(
     client: &Client,
     command: &str,
-    args: Value,
+    args: ZeroizeJsonGuard,
 ) -> Result<Value, RemoteIpcError> {
     match command {
+        "delete_budget_line"
+        | "delete_employment"
+        | "delete_income_line"
+        | "delete_service"
+        | "delete_contribution_limit"
+        | "delete_contribution_entry"
+        | "delete_tax_year"
+        | "delete_tax_installment"
+        | "delete_tax_payment"
+        | "delete_pinned_link"
+        | "delete_loyalty_program"
+        | "delete_identity_document"
+        | "delete_credit_score"
+        | "delete_custom_column_def" => {
+            let _: Value = client
+                .rpc(command, json!({ "id": req_i64(&args, "id")? }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Null)
+        }
         "get_budget_view" => {
             let view: BudgetView = client
                 .rpc(
@@ -544,12 +563,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(budget_line_dto(row))
         }
-        "delete_budget_line" => {
-            let _: Value = client
-                .rpc("delete_budget_line", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "copy_budget_line_from_source" => {
             let req = args.get("req").unwrap_or(&args);
             let row: BudgetLineRow = client
@@ -623,12 +636,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(employment_dto(row))
         }
-        "delete_employment" => {
-            let _: Value = client
-                .rpc("delete_employment", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "set_payroll_splits" => {
             let req = args.get("req").unwrap_or(&args);
             let employment_id = req_i64(req, "employment_id")?;
@@ -688,12 +695,6 @@ pub(crate) fn dispatch_ext(
                 .rpc_typed("update_income_line", &input)
                 .map_err(map_remote_error)?;
             Ok(income_line_dto(row))
-        }
-        "delete_income_line" => {
-            let _: Value = client
-                .rpc("delete_income_line", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
         }
         "list_services" => {
             let rows: Vec<ServiceRow> =
@@ -759,12 +760,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(service_dto(row))
         }
-        "delete_service" => {
-            let _: Value = client
-                .rpc("delete_service", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "get_contributions_overview" => {
             let tax_year = req_i32(&args, "tax_year")?;
             let ov: ContributionsOverview = client
@@ -812,12 +807,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(contrib_limit_dto(row))
         }
-        "delete_contribution_limit" => {
-            let _: Value = client
-                .rpc("delete_contribution_limit", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "add_contribution_entry" => {
             let req = args.get("req").unwrap_or(&args);
             let input = NewContributionEntry {
@@ -850,12 +839,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(contrib_entry_dto(row))
         }
-        "delete_contribution_entry" => {
-            let _: Value = client
-                .rpc("delete_contribution_entry", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "list_tax_years" => {
             let list: Vec<TaxYearRow> = client
                 .rpc("list_tax_years", Value::Null)
@@ -881,12 +864,6 @@ pub(crate) fn dispatch_ext(
                 .rpc_typed("create_tax_year", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_year_dto(row))
-        }
-        "delete_tax_year" => {
-            let _: Value = client
-                .rpc("delete_tax_year", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
         }
         "add_tax_installment" => {
             let req = args.get("req").unwrap_or(&args);
@@ -916,12 +893,6 @@ pub(crate) fn dispatch_ext(
                 .rpc_typed("update_tax_installment", &input)
                 .map_err(map_remote_error)?;
             Ok(tax_installment_dto(row))
-        }
-        "delete_tax_installment" => {
-            let _: Value = client
-                .rpc("delete_tax_installment", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
         }
         "add_tax_payment" => {
             let req = args.get("req").unwrap_or(&args);
@@ -967,12 +938,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(tax_payment_dto(row))
         }
-        "delete_tax_payment" => {
-            let _: Value = client
-                .rpc("delete_tax_payment", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "list_pinned_links" => {
             let res: Vec<PinnedLinkRow> = client
                 .rpc(
@@ -1011,12 +976,6 @@ pub(crate) fn dispatch_ext(
                 .rpc_typed("update_pinned_link", &input)
                 .map_err(map_remote_error)?;
             to_ipc_value(row)
-        }
-        "delete_pinned_link" => {
-            let _: Value = client
-                .rpc("delete_pinned_link", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
         }
         "list_loyalty_programs" => {
             let list: Vec<LoyaltyProgramRow> = client
@@ -1069,12 +1028,6 @@ pub(crate) fn dispatch_ext(
                 .rpc_typed("update_loyalty_program", &input)
                 .map_err(map_remote_error)?;
             Ok(loyalty_program_dto(row))
-        }
-        "delete_loyalty_program" => {
-            let _: Value = client
-                .rpc("delete_loyalty_program", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
         }
         "save_loyalty_balance" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1194,12 +1147,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             Ok(identity_doc_dto(row))
         }
-        "delete_identity_document" => {
-            let _: Value = client
-                .rpc("delete_identity_document", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "list_credit_scores" => {
             let list: Vec<CreditScoreRow> = client
                 .rpc(
@@ -1251,12 +1198,6 @@ pub(crate) fn dispatch_ext(
                 .rpc_typed("update_credit_score", &input)
                 .map_err(map_remote_error)?;
             Ok(credit_score_dto(row))
-        }
-        "delete_credit_score" => {
-            let _: Value = client
-                .rpc("delete_credit_score", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
         }
         "get_agenda" => {
             let view: AgendaView = client
@@ -1336,12 +1277,6 @@ pub(crate) fn dispatch_ext(
                 .map_err(map_remote_error)?;
             to_ipc_value(row)
         }
-        "delete_custom_column_def" => {
-            let _: Value = client
-                .rpc("delete_custom_column_def", json!({ "id": req_i64(&args, "id")? }))
-                .map_err(map_remote_error)?;
-            Ok(Value::Null)
-        }
         "list_custom_column_values" => {
             let list: Vec<CustomColumnValueRow> = client
                 .rpc(
@@ -1407,6 +1342,10 @@ pub(crate) fn dispatch_ext(
         }
         "add_attachment" => {
             let req = args.get("req").unwrap_or(&args);
+            if let Some(b64) = req.get("bytes_base64").and_then(Value::as_str) {
+                crate::validate_base64_decoded_limit(b64, crate::MAX_ATTACHMENT_DECODED_BYTES)
+                    .map_err(|_| RemoteIpcError::new("invalid_constraint"))?;
+            }
             let row: AttachmentMetaRow = client
                 .rpc_typed("add_attachment", req)
                 .map_err(map_remote_error)?;

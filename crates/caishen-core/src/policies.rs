@@ -337,9 +337,7 @@ mod engine_policies {
             let existing = tx
                 .get_by_pk("login", &Value::from(lid))
                 .map_err(map_kit_err)?;
-            let inst_id = existing
-                .as_ref()
-                .and_then(|r| r.values.get("institution_id").and_then(Value::as_i64));
+            let inst_id = existing.as_ref().and_then(|r| row_i64(r, "institution_id"));
             let mut patch = Map::new();
             patch.insert("person_id".to_string(), Value::from(person_id));
             patch.insert(
@@ -361,11 +359,7 @@ mod engine_policies {
         let mut inst_row = Map::new();
         inst_row.insert("name".to_string(), Value::from(carrier_name));
         let inst = tx.insert("institution", inst_row).map_err(map_kit_err)?;
-        let inst_id = inst
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("institution.id missing".to_string()))?;
+        let inst_id = row_req_i64(&inst, "institution", "id")?;
 
         let mut login_row = Map::new();
         login_row.insert("institution_id".to_string(), Value::from(inst_id));
@@ -381,11 +375,7 @@ mod engine_policies {
         );
         login_row.insert("last4".to_string(), Value::Null);
         let login = tx.insert("login", login_row).map_err(map_kit_err)?;
-        let lid = login
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("login.id missing".to_string()))?;
+        let lid = row_req_i64(&login, "login", "id")?;
         Ok((Some(inst_id), Some(lid)))
     }
 
@@ -441,45 +431,34 @@ mod engine_policies {
 
         let mut links_by_pol: HashMap<i64, Vec<i64>> = HashMap::new();
         for row in tx.all_rows("policy_vehicle_link").map_err(map_kit_err)? {
-            if let (Some(pol_id), Some(veh_id)) = (
-                row.values.get("policy_id").and_then(Value::as_i64),
-                row.values.get("vehicle_id").and_then(Value::as_i64),
-            ) {
+            if let (Some(pol_id), Some(veh_id)) =
+                (row_i64(&row, "policy_id"), row_i64(&row, "vehicle_id"))
+            {
                 links_by_pol.entry(pol_id).or_default().push(veh_id);
             }
         }
         for v in links_by_pol.values_mut() {
-            v.sort();
+            v.sort_unstable();
             v.dedup();
         }
 
         let mut coverages_by_pol: HashMap<i64, Vec<PolicyCoverageRecord>> = HashMap::new();
         for row in tx.all_rows("policy_coverage").map_err(map_kit_err)? {
-            let (Some(id), Some(pol_id)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("policy_id").and_then(Value::as_i64),
-            ) else {
+            let (Some(id), Some(pol_id)) = (row_i64(&row, "id"), row_i64(&row, "policy_id"))
+            else {
                 continue;
             };
-            let vehicle_id = row.values.get("vehicle_id").and_then(Value::as_i64);
+            let vehicle_id = row_i64(&row, "vehicle_id");
             coverages_by_pol
                 .entry(pol_id)
                 .or_default()
                 .push(PolicyCoverageRecord {
                     id,
                     policy_id: pol_id,
-                    name: row
-                        .values
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    limit_amount: row.values.get("limit_amount").and_then(Value::as_i64),
-                    deductible_amount: row.values.get("deductible_amount").and_then(Value::as_i64),
-                    premium_allocation: row
-                        .values
-                        .get("premium_allocation")
-                        .and_then(Value::as_i64),
+                    name: row_str_or_empty(&row, "name"),
+                    limit_amount: row_i64(&row, "limit_amount"),
+                    deductible_amount: row_i64(&row, "deductible_amount"),
+                    premium_allocation: row_i64(&row, "premium_allocation"),
                     vehicle_nickname: vehicle_id.and_then(|vid| vehicles.get(&vid).cloned()),
                     vehicle_id,
                 });
@@ -491,9 +470,9 @@ mod engine_policies {
         let mut beneficiaries_by_pol: HashMap<i64, Vec<PolicyBeneficiaryRecord>> = HashMap::new();
         for row in tx.all_rows("policy_beneficiary").map_err(map_kit_err)? {
             let (Some(id), Some(pol_id), Some(pid)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("policy_id").and_then(Value::as_i64),
-                row.values.get("person_id").and_then(Value::as_i64),
+                row_i64(&row, "id"),
+                row_i64(&row, "policy_id"),
+                row_i64(&row, "person_id"),
             ) else {
                 continue;
             };
@@ -505,7 +484,7 @@ mod engine_policies {
                     policy_id: pol_id,
                     person_id: pid,
                     person_name: people.get(&pid).map(|(n, _)| n.clone()).unwrap_or_default(),
-                    percent_bps: row.values.get("percent_bps").and_then(Value::as_i64),
+                    percent_bps: row_i64(&row, "percent_bps"),
                 });
         }
         for list in beneficiaries_by_pol.values_mut() {
@@ -531,27 +510,19 @@ mod engine_policies {
         ctx: &PolicyLoadContext,
         as_of: Date,
     ) -> Result<PolicyRow, BookError> {
-        let id = row
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("policy.id missing".to_string()))?;
-        let bucket_str = row
-            .values
-            .get("cash_value_bucket")
-            .and_then(Value::as_str)
-            .unwrap_or("retirement");
+        let id = row_req_i64(row, "policy", "id")?;
+        let bucket_str = row_str(row, "cash_value_bucket").unwrap_or("retirement");
         let cash_value_bucket = Bucket::from_str_name(bucket_str)
             .ok_or_else(|| BookError::Other(format!("invalid cash_value_bucket: {bucket_str}")))?;
         let (cash_value_minor, cash_value_as_of) =
             latest_dated_amount_as_of(&ctx.cash_obs, id, as_of);
 
-        let pay_from_account_id = row.values.get("pay_from_account_id").and_then(Value::as_i64);
-        let login_id = row.values.get("login_id").and_then(Value::as_i64);
+        let pay_from_account_id = row_i64(row, "pay_from_account_id");
+        let login_id = row_i64(row, "login_id");
         let (login_username, login_url) = login_id
             .and_then(|lid| ctx.logins.get(&lid).cloned())
             .unwrap_or((None, None));
-        let linked_property_id = row.values.get("linked_property_id").and_then(Value::as_i64);
+        let linked_property_id = row_i64(row, "linked_property_id");
 
         let owner_entries = ctx
             .owners_by_pol
@@ -562,12 +533,7 @@ mod engine_policies {
 
         Ok(PolicyRow {
             id,
-            policy_type: row
-                .values
-                .get("policy_type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            policy_type: row_str_or_empty(row, "policy_type"),
             carrier_name: row_str_or_empty(row, "carrier_name"),
             has_policy_number: row_has_nonempty_str(row, "policy_number"),
             last4: row_opt_str(row, "last4"),
@@ -712,20 +678,158 @@ mod engine_policies {
             value_minor,
             value_as_of,
             bucket,
-            counts_toward_net_worth: row
-                .values
-                .get("counts_toward_net_worth")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            business: row
-                .values
-                .get("business")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            notes: row.values.get("notes").and_then(Value::as_str).map(ToOwned::to_owned),
-            version: row.values.get("version").and_then(Value::as_i64).unwrap_or(1),
+            counts_toward_net_worth: row_bool(row, "counts_toward_net_worth"),
+            business: row_bool(row, "business"),
+            notes: row_opt_str(row, "notes"),
+            version: row_i64(row, "version").unwrap_or(1),
             linked_policy_ids: ctx.links_by_veh.get(&id).cloned().unwrap_or_default(),
             warranties: ctx.warranties_by_veh.get(&id).cloned().unwrap_or_default(),
+        })
+    }
+
+    fn load_latest_vehicle_odometer_for(
+        tx: &Transaction<'_>,
+        vehicle_id: i64,
+        as_of: Date,
+    ) -> Result<Option<(i64, Date)>, BookError> {
+        let mut best: Option<(Date, i64, i64, i64)> = None;
+        for row in tx.all_rows("vehicle_odometer").map_err(map_kit_err)? {
+            if row_i64(&row, "vehicle_id") != Some(vehicle_id) {
+                continue;
+            }
+            let (Some(id), Some(miles)) = (row_i64(&row, "id"), row_i64(&row, "miles")) else {
+                continue;
+            };
+            let Some(obs_date) = parse_row_date(&row, "as_of")? else {
+                continue;
+            };
+            if obs_date > as_of {
+                continue;
+            }
+            let rec = row_i64(&row, "recorded_at").unwrap_or(0);
+            let replace = match best {
+                None => true,
+                Some((d, r, oid, _)) => (obs_date, rec, id) > (d, r, oid),
+            };
+            if replace {
+                best = Some((obs_date, rec, id, miles));
+            }
+        }
+        Ok(best.map(|(d, _, _, m)| (m, d)))
+    }
+
+    /// Materializes a single [`VehicleRow`] using a PK lookup for its owner and scoped child
+    /// filters (skipping all 4 child tables completely for brand-new vehicles).
+    fn build_single_vehicle_row_in_txn(
+        tx: &Transaction<'_>,
+        row: &Row,
+        owner_display: (String, Option<String>),
+        is_new: bool,
+        as_of: Date,
+    ) -> Result<VehicleRow, BookError> {
+        let id = row_req_i64(row, "vehicle", "id")?;
+        let owner_person_id = row_i64(row, "owner_person_id").unwrap_or(0);
+        let bucket_str = row_str(row, "bucket").unwrap_or("other_asset");
+        let bucket = Bucket::from_str_name(bucket_str)
+            .ok_or_else(|| BookError::Other(format!("invalid vehicle.bucket: {bucket_str}")))?;
+
+        let (current_odometer_miles, current_odometer_as_of, value_minor, value_as_of, linked_policy_ids, warranties) =
+            if is_new {
+                (None, None, None, None, Vec::new(), Vec::new())
+            } else {
+                let (odo_miles, odo_as_of) = load_latest_vehicle_odometer_for(tx, id, as_of)?
+                    .map_or((None, None), |(m, d)| (Some(m), Some(d)));
+
+                let mut best_val: Option<(Date, i64, i64, Option<i64>)> = None;
+                for obs in tx
+                    .all_rows("vehicle_value_observation")
+                    .map_err(map_kit_err)?
+                {
+                    if row_i64(&obs, "vehicle_id") != Some(id) {
+                        continue;
+                    }
+                    let Some(oid) = row_i64(&obs, "id") else {
+                        continue;
+                    };
+                    let Some(obs_date) = parse_row_date(&obs, "as_of")? else {
+                        continue;
+                    };
+                    if obs_date > as_of {
+                        continue;
+                    }
+                    let rec = row_i64(&obs, "recorded_at").unwrap_or(0);
+                    let replace = match best_val {
+                        None => true,
+                        Some((d, r, prev_id, _)) => (obs_date, rec, oid) > (d, r, prev_id),
+                    };
+                    if replace {
+                        best_val = Some((obs_date, rec, oid, row_i64(&obs, "amount")));
+                    }
+                }
+                let (val_minor, val_as_of) = match best_val {
+                    Some((d, _, _, amt)) => (amt, Some(d)),
+                    None => (None, None),
+                };
+
+                let mut links = Vec::new();
+                for link in tx.all_rows("policy_vehicle_link").map_err(map_kit_err)? {
+                    if row_i64(&link, "vehicle_id") == Some(id) {
+                        if let Some(pol_id) = row_i64(&link, "policy_id") {
+                            links.push(pol_id);
+                        }
+                    }
+                }
+                links.sort_unstable();
+                links.dedup();
+
+                let mut wlist = Vec::new();
+                for w in tx.all_rows("vehicle_warranty").map_err(map_kit_err)? {
+                    if row_i64(&w, "vehicle_id") != Some(id) {
+                        continue;
+                    }
+                    let Some(wid) = row_i64(&w, "id") else {
+                        continue;
+                    };
+                    let cap = row_i64(&w, "mileage_cap");
+                    wlist.push(VehicleWarrantyRecord {
+                        id: wid,
+                        vehicle_id: id,
+                        name: row_str_or_empty(&w, "name"),
+                        end_date: parse_row_date(&w, "end_date")?,
+                        mileage_cap: cap,
+                        remaining_miles: warranty_remaining_miles(cap, odo_miles),
+                        notes: row_opt_str(&w, "notes"),
+                    });
+                }
+                wlist.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id));
+
+                (odo_miles, odo_as_of, val_minor, val_as_of, links, wlist)
+            };
+
+        Ok(VehicleRow {
+            id,
+            nickname: row_str_or_empty(row, "nickname"),
+            year: row_i64(row, "year"),
+            make: row_opt_str(row, "make"),
+            model: row_opt_str(row, "model"),
+            has_vin: row_has_nonempty_str(row, "vin"),
+            vin_last: row_opt_str(row, "vin_last"),
+            plate: row_opt_str(row, "plate"),
+            plate_region: row_opt_str(row, "plate_region"),
+            owner_person_id,
+            owner_name: owner_display.0,
+            owner_color: owner_display.1,
+            current_odometer_miles,
+            current_odometer_as_of,
+            value_minor,
+            value_as_of,
+            bucket,
+            counts_toward_net_worth: row_bool(row, "counts_toward_net_worth"),
+            business: row_bool(row, "business"),
+            notes: row_opt_str(row, "notes"),
+            version: row_i64(row, "version").unwrap_or(1),
+            linked_policy_ids,
+            warranties,
         })
     }
 
@@ -757,7 +861,7 @@ mod engine_policies {
                     .get_by_pk("person", &Value::from(pid))
                     .map_err(map_kit_err)?
                     .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                if p.values.get("kind").and_then(Value::as_str) == Some("entity") {
+                if row_str(&p, "kind") == Some("entity") {
                     any_entity_owner = true;
                 }
             }
@@ -892,11 +996,7 @@ mod engine_policies {
             row.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("policy", row).map_err(map_kit_err)?;
-            let pol_id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("policy.id missing".to_string()))?;
+            let pol_id = row_req_i64(&inserted, "policy", "id")?;
 
             for (pos, pid) in owner_ids.into_iter().enumerate() {
                 let mut o = Map::new();
@@ -975,7 +1075,7 @@ mod engine_policies {
                 }
             }
 
-            let existing_login = existing.values.get("login_id").and_then(Value::as_i64);
+            let existing_login = row_i64(&existing, "login_id");
             let (institution_id, login_id) = upsert_policy_login(
                 &mut tx,
                 existing_login,
@@ -1093,7 +1193,7 @@ mod engine_policies {
                 .all_rows("policy_owner")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("policy_id").and_then(Value::as_i64) == Some(req.id))
+                .filter(|r| row_i64(r, "policy_id") == Some(req.id))
             {
                 let (Some(oid), Some(pid)) = (row_i64(&r, "id"), row_i64(&r, "person_id")) else {
                     continue;
@@ -1125,12 +1225,9 @@ mod engine_policies {
                 .all_rows("policy_vehicle_link")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("policy_id").and_then(Value::as_i64) == Some(req.id))
+                .filter(|r| row_i64(r, "policy_id") == Some(req.id))
             {
-                let (Some(lid), Some(vid)) = (
-                    r.values.get("id").and_then(Value::as_i64),
-                    r.values.get("vehicle_id").and_then(Value::as_i64),
-                ) else {
+                let (Some(lid), Some(vid)) = (row_i64(&r, "id"), row_i64(&r, "vehicle_id")) else {
                     continue;
                 };
                 if !desired_vehs.remove(&vid) {
@@ -1179,8 +1276,8 @@ mod engine_policies {
                     .all_rows(child)
                     .map_err(map_kit_err)?
                     .into_iter()
-                    .filter(|r| r.values.get("policy_id").and_then(Value::as_i64) == Some(policy_id))
-                    .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                    .filter(|r| row_i64(r, "policy_id") == Some(policy_id))
+                    .filter_map(|r| row_i64(&r, "id"))
                     .collect();
                 for cid in ids {
                     tx.delete(child, &Value::from(cid)).map_err(map_kit_err)?;
@@ -1218,10 +1315,7 @@ mod engine_policies {
             }
             let mut veh_names = HashMap::new();
             for v in tx.all_rows("vehicle").map_err(map_kit_err)? {
-                if let (Some(id), Some(nick)) = (
-                    v.values.get("id").and_then(Value::as_i64),
-                    v.values.get("nickname").and_then(Value::as_str),
-                ) {
+                if let (Some(id), Some(nick)) = (row_i64(&v, "id"), row_str(&v, "nickname")) {
                     veh_names.insert(id, nick.to_string());
                 }
             }
@@ -1237,8 +1331,8 @@ mod engine_policies {
                 .all_rows("policy_coverage")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("policy_id").and_then(Value::as_i64) == Some(policy_id))
-                .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                .filter(|r| row_i64(r, "policy_id") == Some(policy_id))
+                .filter_map(|r| row_i64(&r, "id"))
                 .collect();
             for oid in old_ids {
                 tx.delete("policy_coverage", &Value::from(oid))
@@ -1268,11 +1362,7 @@ mod engine_policies {
                     c.vehicle_id.map_or(Value::Null, Value::from),
                 );
                 let ins = tx.insert("policy_coverage", row).map_err(map_kit_err)?;
-                let id = ins
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("policy_coverage.id missing".to_string()))?;
+                let id = row_req_i64(&ins, "policy_coverage", "id")?;
                 out.push(PolicyCoverageRecord {
                     id,
                     policy_id,
@@ -1371,11 +1461,7 @@ mod engine_policies {
                 row.insert("person_id".to_string(), Value::from(pid));
                 row.insert("percent_bps".to_string(), pct.map_or(Value::Null, Value::from));
                 let ins = tx.insert("policy_beneficiary", row).map_err(map_kit_err)?;
-                let id = ins
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("policy_beneficiary.id missing".to_string()))?;
+                let id = row_req_i64(&ins, "policy_beneficiary", "id")?;
                 out.push(PolicyBeneficiaryRecord {
                     id,
                     policy_id,
@@ -1513,7 +1599,11 @@ mod engine_policies {
                 .get_by_pk("person", &Value::from(req.owner_person_id))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            let owner_is_entity = owner.values.get("kind").and_then(Value::as_str) == Some("entity");
+            let owner_is_entity = row_str(&owner, "kind") == Some("entity");
+            let owner_display = (
+                row_str_or_empty(&owner, "preferred_name"),
+                row_opt_str(&owner, "color"),
+            );
 
             let secret_vin = clean_opt(req.vin.as_deref());
             let vin_last = clean_opt(req.vin_last.as_deref())
@@ -1563,8 +1653,8 @@ mod engine_policies {
             row.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("vehicle", row).map_err(map_kit_err)?;
-            let ctx = load_vehicle_context(&tx, today)?;
-            let built = build_vehicle_row(&inserted, &ctx, today)?;
+            let built =
+                build_single_vehicle_row_in_txn(&tx, &inserted, owner_display, true, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(built)
         }
@@ -1594,13 +1684,14 @@ mod engine_policies {
             }
             let next_version = next_version(current_version)?;
 
-            if tx
+            let owner = tx
                 .get_by_pk("person", &Value::from(req.owner_person_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let owner_display = (
+                row_str_or_empty(&owner, "preferred_name"),
+                row_opt_str(&owner, "color"),
+            );
 
             let new_vin = clean_opt(req.vin.as_deref());
             let mut patch = Map::new();
@@ -1655,8 +1746,8 @@ mod engine_policies {
                 .get_by_pk("vehicle", &Value::from(req.id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("vehicle {} missing", req.id)))?;
-            let ctx = load_vehicle_context(&tx, today)?;
-            let built = build_vehicle_row(&updated_row, &ctx, today)?;
+            let built =
+                build_single_vehicle_row_in_txn(&tx, &updated_row, owner_display, false, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(built)
         }
@@ -1675,8 +1766,8 @@ mod engine_policies {
             }
             // Clear optional vehicle_id on policy_coverage rows before deleting vehicle.
             for cov in tx.all_rows("policy_coverage").map_err(map_kit_err)? {
-                if cov.values.get("vehicle_id").and_then(Value::as_i64) == Some(vehicle_id) {
-                    if let Some(cid) = cov.values.get("id").and_then(Value::as_i64) {
+                if row_i64(&cov, "vehicle_id") == Some(vehicle_id) {
+                    if let Some(cid) = row_i64(&cov, "id") {
                         let mut p = Map::new();
                         p.insert("vehicle_id".to_string(), Value::Null);
                         tx.update("policy_coverage", &Value::from(cid), p)
@@ -1694,8 +1785,8 @@ mod engine_policies {
                     .all_rows(child)
                     .map_err(map_kit_err)?
                     .into_iter()
-                    .filter(|r| r.values.get("vehicle_id").and_then(Value::as_i64) == Some(vehicle_id))
-                    .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                    .filter(|r| row_i64(r, "vehicle_id") == Some(vehicle_id))
+                    .filter_map(|r| row_i64(&r, "id"))
                     .collect();
                 for cid in ids {
                     tx.delete(child, &Value::from(cid)).map_err(map_kit_err)?;
@@ -1732,11 +1823,7 @@ mod engine_policies {
             row.insert("as_of".to_string(), Value::from(req.as_of.to_string()));
             row.insert("recorded_at".to_string(), Value::from(rec_at));
             let ins = tx.insert("vehicle_odometer", row).map_err(map_kit_err)?;
-            let id = ins
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("vehicle_odometer.id missing".to_string()))?;
+            let id = row_req_i64(&ins, "vehicle_odometer", "id")?;
             tx.commit().map_err(map_kit_err)?;
             Ok(VehicleOdometerRecord {
                 id,
@@ -1767,11 +1854,7 @@ mod engine_policies {
                 return Err(BookError::Conflict);
             }
             let next_version = next_version(current_version)?;
-            let counts = existing
-                .values
-                .get("counts_toward_net_worth")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let counts = row_bool(&existing, "counts_toward_net_worth");
 
             let rec_at = next_recorded_at_for(&tx, "vehicle_value_observation")?;
             let mut obs = Map::new();
@@ -1810,8 +1893,14 @@ mod engine_policies {
                 .get_by_pk("vehicle", &Value::from(req.vehicle_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("vehicle {} missing", req.vehicle_id)))?;
-            let ctx = load_vehicle_context(&tx, today)?;
-            let built = build_vehicle_row(&updated, &ctx, today)?;
+            let owner_person_id = row_i64(&updated, "owner_person_id").unwrap_or(0);
+            let owner_display = tx
+                .get_by_pk("person", &Value::from(owner_person_id))
+                .map_err(map_kit_err)?
+                .map(|p| (row_str_or_empty(&p, "preferred_name"), row_opt_str(&p, "color")))
+                .unwrap_or_else(|| (String::new(), None));
+            let built =
+                build_single_vehicle_row_in_txn(&tx, &updated, owner_display, false, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(built)
         }
@@ -1843,18 +1932,23 @@ mod engine_policies {
                 .all_rows("vehicle_warranty")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("vehicle_id").and_then(Value::as_i64) == Some(vehicle_id))
-                .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                .filter(|r| row_i64(r, "vehicle_id") == Some(vehicle_id))
+                .filter_map(|r| row_i64(&r, "id"))
                 .collect();
             for oid in old_ids {
                 tx.delete("vehicle_warranty", &Value::from(oid))
                     .map_err(map_kit_err)?;
             }
 
+            let cur_miles = load_latest_vehicle_odometer_for(&tx, vehicle_id, today)?
+                .map(|(m, _)| m);
+            let mut out = Vec::with_capacity(warranties.len());
             for w in warranties {
+                let name = w.name.trim().to_string();
+                let notes = clean_opt(w.notes.as_deref());
                 let mut row = Map::new();
                 row.insert("vehicle_id".to_string(), Value::from(vehicle_id));
-                row.insert("name".to_string(), Value::from(w.name.trim()));
+                row.insert("name".to_string(), Value::from(name.as_str()));
                 row.insert(
                     "end_date".to_string(),
                     w.end_date.map_or(Value::Null, |d| Value::from(d.to_string())),
@@ -1865,17 +1959,21 @@ mod engine_policies {
                 );
                 row.insert(
                     "notes".to_string(),
-                    clean_opt(w.notes.as_deref()).map_or(Value::Null, Value::from),
+                    notes.as_deref().map_or(Value::Null, Value::from),
                 );
-                tx.insert("vehicle_warranty", row).map_err(map_kit_err)?;
+                let ins = tx.insert("vehicle_warranty", row).map_err(map_kit_err)?;
+                let id = row_req_i64(&ins, "vehicle_warranty", "id")?;
+                out.push(VehicleWarrantyRecord {
+                    id,
+                    vehicle_id,
+                    name,
+                    end_date: w.end_date,
+                    mileage_cap: w.mileage_cap,
+                    remaining_miles: warranty_remaining_miles(w.mileage_cap, cur_miles),
+                    notes,
+                });
             }
-
-            let ctx = load_vehicle_context(&tx, today)?;
-            let out = ctx
-                .warranties_by_veh
-                .get(&vehicle_id)
-                .cloned()
-                .unwrap_or_default();
+            out.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id));
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }

@@ -261,7 +261,11 @@ export const AddAccountDialog = memo(function AddAccountDialog({
         {activePeople.length === 0 ? (
           <div className="banner banner--warning">{t("dialog-account-need-person")}</div>
         ) : (
-          <form className="form-grid" onSubmit={(e) => void handleSubmit(e)}>
+          <form
+            className="form-grid"
+            aria-busy={submitting || undefined}
+            onSubmit={(e) => void handleSubmit(e)}
+          >
             <div className="field">
               <label className="field-label" htmlFor="acct-name">
                 {t("dialog-account-name")}
@@ -392,7 +396,7 @@ export const AddAccountDialog = memo(function AddAccountDialog({
                   {activePeople
                     .filter((p) => p.id !== primaryOwnerId)
                     .map((p) => (
-                      <label key={p.id} className="checkbox-field" style={{ alignItems: "center" }}>
+                      <label key={p.id} className="checkbox-field checkbox-field--center">
                         <input
                           type="checkbox"
                           checked={additionalOwnerIds.includes(p.id)}

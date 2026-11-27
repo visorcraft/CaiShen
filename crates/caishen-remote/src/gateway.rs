@@ -21,8 +21,71 @@ use caishen_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zeroize::Zeroize;
 
 use crate::{Client, RemoteError};
+
+/// Recursively zeroizes known secret string fields inside a JSON value in place so transient
+/// IPC arguments and discarded hosted responses never leave plaintext credentials in freed heap
+/// memory.
+pub fn zeroize_secret_json_fields(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if matches!(
+                    k.as_str(),
+                    "secret_note"
+                        | "policy_number"
+                        | "vin"
+                        | "full_number"
+                        | "expiration"
+                        | "cvv"
+                        | "pin"
+                        | "account_number"
+                        | "member_number"
+                        | "confirmation_number"
+                        | "eft_number"
+                        | "document_number"
+                        | "passphrase"
+                        | "confirmed"
+                        | "token"
+                        | "value"
+                        | "csv"
+                ) {
+                    if let Value::String(s) = v {
+                        s.zeroize();
+                        continue;
+                    }
+                }
+                zeroize_secret_json_fields(v);
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                zeroize_secret_json_fields(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// RAII wrapper that guarantees [`zeroize_secret_json_fields`] runs on a JSON argument tree when
+/// `gateway::dispatch` exits normally, via `?`, or on unwind.
+pub(crate) struct ZeroizeJsonGuard(pub(crate) Value);
+
+impl std::ops::Deref for ZeroizeJsonGuard {
+    type Target = Value;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for ZeroizeJsonGuard {
+    fn drop(&mut self) {
+        zeroize_secret_json_fields(&mut self.0);
+    }
+}
 
 /// Structured IPC error payload identical to the desktop & mobile frontend contract (`#144`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,7 +326,9 @@ where
     }
 }
 
-fn restrict_filter_kinds<F>(filter: &mut RegisterFilter, defaults: &[&str], pred: F)
+/// Restricts a register filter's `kinds` list to either `defaults` (when unset) or the subset
+/// matching `pred`, keeping desktop embedded and hosted register views in exact parity.
+pub fn restrict_filter_kinds<F>(filter: &mut RegisterFilter, defaults: &[&str], pred: F)
 where
     F: Fn(&str) -> bool,
 {
@@ -1045,6 +1110,7 @@ pub fn dispatch(
     command: &str,
     args: Value,
 ) -> Result<Value, RemoteIpcError> {
+    let args = ZeroizeJsonGuard(args);
     match command {
         "get_about_info" => to_ipc_value(about_info()),
         "hosted_request_backup" => {

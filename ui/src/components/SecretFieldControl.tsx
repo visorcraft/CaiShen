@@ -91,6 +91,7 @@ export const SecretFieldControl = memo(function SecretFieldControl({
             type="button"
             className="btn-sm"
             aria-expanded={isRevealed}
+            aria-busy={revealBusy || undefined}
             disabled={revealBusy}
             data-testid={revealTestId}
             onClick={onToggleReveal}
@@ -100,6 +101,7 @@ export const SecretFieldControl = memo(function SecretFieldControl({
           <button
             type="button"
             className="btn-sm"
+            aria-busy={copyBusy || undefined}
             disabled={copyBusy}
             data-testid={copyTestId}
             onClick={onCopy}

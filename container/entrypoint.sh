@@ -9,11 +9,16 @@ check_secret() (
     env_val="${!env_var:-}"
 
     if [ -n "$file_path" ]; then
-        if [ ! -r "$file_path" ]; then
-            echo "caishen entrypoint error: unreadable $file_var ($label)" >&2
+        if [ ! -f "$file_path" ] || [ ! -r "$file_path" ]; then
+            echo "caishen entrypoint error: unreadable or non-regular $file_var ($label)" >&2
             exit 1
         fi
-        cleaned="$(tr -d '\r\n[:space:]' < "$file_path")"
+        byte_len="$(head -c 65537 "$file_path" | wc -c)"
+        if [ "$byte_len" -gt 65536 ]; then
+            echo "caishen entrypoint error: $file_var ($label) exceeds maximum secret file size of 65536 bytes" >&2
+            exit 1
+        fi
+        cleaned="$(head -c 65536 "$file_path" | tr -d '\r\n[:space:]')"
         if [ -z "$cleaned" ]; then
             echo "caishen entrypoint error: empty $file_var ($label)" >&2
             exit 1
@@ -47,8 +52,8 @@ probe_host_health() {
 check_secret CAISHEN_PASSPHRASE_FILE CAISHEN_PASSPHRASE passphrase
 check_secret CAISHEN_TOKEN_FILE CAISHEN_TOKEN token
 
-if [ ! -r /run/certs/server.crt ] || [ ! -r /run/certs/server.key ]; then
-    echo "caishen entrypoint error: missing TLS certificate/key at /run/certs/server.crt and /run/certs/server.key" >&2
+if [ ! -f /run/certs/server.crt ] || [ ! -r /run/certs/server.crt ] || [ ! -f /run/certs/server.key ] || [ ! -r /run/certs/server.key ]; then
+    echo "caishen entrypoint error: missing or non-regular TLS certificate/key at /run/certs/server.crt and /run/certs/server.key" >&2
     exit 1
 fi
 

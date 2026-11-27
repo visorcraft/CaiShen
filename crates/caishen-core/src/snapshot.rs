@@ -234,11 +234,11 @@ mod engine_snapshot {
     use serde_json::{Map, Value};
 
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
-    use crate::money::{convert_minor, minor_ratio, split_joint, MoneyError};
+    use crate::money::{convert_minor, minor_ratio, MoneyError};
     use crate::row_util::{
-        latest_dated_amount_as_of, load_dated_observations, load_owner_entries, row_bool,
-        row_bool_or, row_i64, row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str,
-        OwnerEntry,
+        latest_dated_amount_as_of, load_dated_observations, load_owner_entries,
+        owner_share_for_person, row_bool, row_bool_or, row_i64, row_opt_bool,
+        row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
     };
     use crate::time::Date;
     use crate::BookError;
@@ -569,6 +569,325 @@ mod engine_snapshot {
         tx.select(&query).map_err(map_kit_err)
     }
 
+    fn parse_snapshot_gap_row(row: &Row) -> SnapshotGapRow {
+        SnapshotGapRow {
+            account_id: row_i64(row, "account_id"),
+            property_id: row_i64(row, "property_id"),
+            reason: row_str_or_empty(row, "reason"),
+        }
+    }
+
+    fn parse_snapshot_quote_row(row: &Row) -> Result<SnapshotQuoteRow, BookError> {
+        let quote_as_of = parse_row_date(row, "quote_as_of")?
+            .ok_or_else(|| BookError::Other("snapshot_quote.quote_as_of missing".to_string()))?;
+        Ok(SnapshotQuoteRow {
+            base_code: row_str_or_empty(row, "base_code"),
+            quote_currency: row_str_or_empty(row, "quote_currency"),
+            numerator: row_i64(row, "numerator").unwrap_or(0),
+            denominator: row_i64(row, "denominator").unwrap_or(1),
+            quote_as_of,
+        })
+    }
+
+    enum AccountBalancesRef<'a> {
+        Precomputed(&'a HashMap<i64, Option<i64>>),
+        Cache(&'a ObservationCache),
+    }
+
+    impl AccountBalancesRef<'_> {
+        fn balance_for(&self, account_id: i64, as_of: Date) -> Option<i64> {
+            match self {
+                AccountBalancesRef::Precomputed(map) => map.get(&account_id).copied().flatten(),
+                AccountBalancesRef::Cache(cache) => cache.latest_balance_as_of(account_id, as_of),
+            }
+        }
+    }
+
+    struct NetWorthAccumulation {
+        bucket_totals: BTreeMap<&'static str, i64>,
+        gaps: Vec<SnapshotGapRow>,
+        quotes: Vec<SnapshotQuoteRow>,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_net_worth_in_txn(
+        tx: &Transaction<'_>,
+        as_of: Date,
+        person_id: Option<i64>,
+        include_entities: bool,
+        reporting_currency: &str,
+        scales: &HashMap<String, u32>,
+        balances: AccountBalancesRef<'_>,
+        collect_quotes: bool,
+    ) -> Result<NetWorthAccumulation, BookError> {
+        let quotes = QuoteIndex::load_for_reporting(tx, reporting_currency, scales, as_of)?;
+        let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
+        // Only load owner join tables when filtering by a specific person.
+        let acc_owners = if person_id.is_some() {
+            Some(load_owner_entries(tx, "account_owner", "account_id")?)
+        } else {
+            None
+        };
+
+        let mut bucket_totals: BTreeMap<&'static str, i64> = BTreeMap::new();
+        let mut gaps: Vec<SnapshotGapRow> = Vec::new();
+        let mut used_quotes: BTreeMap<(&str, &str), &QuoteRecord> = BTreeMap::new();
+
+        for acc in tx.all_rows("account").map_err(map_kit_err)? {
+            let acc_id = row_req_i64(&acc, "account", "id")?;
+            let owners = acc_owners
+                .as_ref()
+                .and_then(|m| m.get(&acc_id))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if let Some(pid) = person_id {
+                if !owners.iter().any(|o| o.person_id == pid) {
+                    continue;
+                }
+            }
+
+            let kind = row_req_str(&acc, "account", "kind")?;
+            let currency = row_str(&acc, "currency").unwrap_or("USD");
+            let bucket_str = row_str(&acc, "bucket").unwrap_or("cash");
+            let debt = is_debt_kind(kind);
+            let bucket = if debt {
+                Bucket::Liability
+            } else {
+                Bucket::from_str_name(bucket_str)
+                    .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?
+            };
+            let opened_on = parse_row_date(&acc, "opened_on")?;
+            let closed_on = parse_row_date(&acc, "closed_on")?;
+            let raw_counts = row_bool_or(&acc, "counts_toward_net_worth", true);
+            let counts_toward_net_worth =
+                raw_counts && !(kind == "expected_inflow" && received_inflows.contains(&acc_id));
+            let business = row_bool(&acc, "business");
+            let balance_minor = balances.balance_for(acc_id, as_of);
+
+            let status = contributor_status(
+                ContributorInput {
+                    opened_on,
+                    closed_on,
+                    is_debt: debt,
+                    counts_toward_net_worth,
+                    business,
+                    balance_minor,
+                },
+                as_of,
+                include_entities,
+            );
+            match status {
+                ContributorStatus::Excluded => continue,
+                ContributorStatus::GapUnknownBalance => {
+                    gaps.push(SnapshotGapRow {
+                        account_id: Some(acc_id),
+                        property_id: None,
+                        reason: "unknown_balance".to_string(),
+                    });
+                }
+                ContributorStatus::Included => {
+                    let native_minor = balance_minor.expect("included contributor has balance");
+                    match convert_to_reporting_indexed(
+                        native_minor,
+                        currency,
+                        reporting_currency,
+                        scales,
+                        &quotes,
+                    )? {
+                        None => {
+                            gaps.push(SnapshotGapRow {
+                                account_id: Some(acc_id),
+                                property_id: None,
+                                reason: "missing_quote".to_string(),
+                            });
+                        }
+                        Some((converted, used_quote)) => {
+                            if collect_quotes {
+                                if let Some(q) = used_quote {
+                                    used_quotes
+                                        .entry((q.base_code.as_str(), q.quote_currency.as_str()))
+                                        .or_insert(q);
+                                }
+                            }
+                            let share = owner_share_for_person(converted, owners, person_id)?;
+                            let signed = signed_bucket_contribution(bucket, share)?;
+                            let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
+                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Properties contribute using the exact same acquired_on/closed_on/counts/business/unknown
+        // rules as accounts (`SPEC.md` sections 9 and 10). Equity is NEVER a stored bucket.
+        if let Ok(properties) = tx.all_rows("property") {
+            if !properties.is_empty() {
+                let prop_owners = if person_id.is_some() {
+                    Some(load_owner_entries(tx, "property_owner", "property_id")?)
+                } else {
+                    None
+                };
+                let prop_obs =
+                    load_dated_observations(tx, "property_value_observation", "property_id")?;
+                for prop in properties {
+                    let prop_id = row_req_i64(&prop, "property", "id")?;
+                    let owners = prop_owners
+                        .as_ref()
+                        .and_then(|m| m.get(&prop_id))
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    if let Some(pid) = person_id {
+                        if !owners.iter().any(|o| o.person_id == pid) {
+                            continue;
+                        }
+                    }
+
+                    let acquired_on = parse_row_date(&prop, "acquired_on")?;
+                    let closed_on = parse_row_date(&prop, "closed_on")?;
+                    let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
+                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                        BookError::Other(format!("invalid property bucket: {bucket_str}"))
+                    })?;
+                    let counts_toward_net_worth =
+                        row_bool_or(&prop, "counts_toward_net_worth", true);
+                    let business = row_bool(&prop, "business");
+                    let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
+
+                    let status = contributor_status(
+                        ContributorInput {
+                            opened_on: acquired_on,
+                            closed_on,
+                            is_debt: false,
+                            counts_toward_net_worth,
+                            business,
+                            balance_minor: value_minor,
+                        },
+                        as_of,
+                        include_entities,
+                    );
+                    match status {
+                        ContributorStatus::Excluded => continue,
+                        ContributorStatus::GapUnknownBalance => {
+                            gaps.push(SnapshotGapRow {
+                                account_id: None,
+                                property_id: Some(prop_id),
+                                reason: "unknown_balance".to_string(),
+                            });
+                        }
+                        ContributorStatus::Included => {
+                            let val = value_minor.expect("included property has value");
+                            let share = owner_share_for_person(val, owners, person_id)?;
+                            let signed = signed_bucket_contribution(bucket, share)?;
+                            let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
+                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Insurance policy cash values count ONLY when enabled and a value observation exists;
+        // death benefit NEVER counts (`SPEC.md` section 11).
+        if let Ok(policies) = tx.all_rows("policy") {
+            if !policies.is_empty() {
+                let pol_owners = if person_id.is_some() {
+                    Some(load_owner_entries(tx, "policy_owner", "policy_id")?)
+                } else {
+                    None
+                };
+                let cash_obs =
+                    load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
+                for pol in policies {
+                    let pol_id = row_req_i64(&pol, "policy", "id")?;
+                    let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
+                    let business = row_bool(&pol, "business");
+                    if !counts || (business && !include_entities) {
+                        continue;
+                    }
+                    let owners = pol_owners
+                        .as_ref()
+                        .and_then(|m| m.get(&pol_id))
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    if let Some(pid) = person_id {
+                        if !owners.iter().any(|o| o.person_id == pid) {
+                            continue;
+                        }
+                    }
+                    let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
+                    if let Some(val) = val_opt {
+                        let share = owner_share_for_person(val, owners, person_id)?;
+                        let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
+                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                            BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
+                        })?;
+                        let signed = signed_bucket_contribution(bucket, share)?;
+                        let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
+                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                    }
+                }
+            }
+        }
+
+        // Vehicle values count ONLY when explicitly enabled (`SPEC.md` section 12).
+        if let Ok(vehicles) = tx.all_rows("vehicle") {
+            if !vehicles.is_empty() {
+                let veh_obs =
+                    load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
+                for veh in vehicles {
+                    let veh_id = row_req_i64(&veh, "vehicle", "id")?;
+                    let counts = row_bool(&veh, "counts_toward_net_worth");
+                    let business = row_bool(&veh, "business");
+                    if !counts || (business && !include_entities) {
+                        continue;
+                    }
+                    if let Some(pid) = person_id {
+                        if row_i64(&veh, "owner_person_id") != Some(pid) {
+                            continue;
+                        }
+                    }
+                    let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
+                    if let Some(val) = val_opt {
+                        let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
+                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                            BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
+                        })?;
+                        let signed = signed_bucket_contribution(bucket, val)?;
+                        let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
+                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                    }
+                }
+            }
+        }
+
+        gaps.sort_by(|a, b| {
+            (a.account_id, a.property_id, &a.reason)
+                .cmp(&(b.account_id, b.property_id, &b.reason))
+        });
+
+        let quote_list = if collect_quotes {
+            used_quotes
+                .into_values()
+                .map(|q| SnapshotQuoteRow {
+                    base_code: q.base_code.clone(),
+                    quote_currency: q.quote_currency.clone(),
+                    numerator: q.numerator,
+                    denominator: q.denominator,
+                    quote_as_of: q.as_of,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok(NetWorthAccumulation {
+            bucket_totals,
+            gaps,
+            quotes: quote_list,
+        })
+    }
+
     /// Reads the stored snapshot and its buckets, gaps, and copied quotes for `as_of`.
     pub fn load_snapshot_in_txn(
         tx: &Transaction<'_>,
@@ -579,45 +898,21 @@ mod engine_snapshot {
             return Ok(None);
         };
 
-        let id = snap_row
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
-        let origin_str = snap_row
-            .values
-            .get("origin")
-            .and_then(Value::as_str)
-            .ok_or_else(|| BookError::Other("snapshot.origin missing".to_string()))?;
+        let id = row_req_i64(&snap_row, "snapshot", "id")?;
+        let origin_str = row_req_str(&snap_row, "snapshot", "origin")?;
         let origin = SnapshotOrigin::from_str_name(origin_str)
             .ok_or_else(|| BookError::Other(format!("invalid snapshot.origin: {origin_str}")))?;
-        let revised = snap_row
-            .values
-            .get("revised")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let include_entities = snap_row
-            .values
-            .get("include_entities")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let unallocated = snap_row
-            .values
-            .get("unallocated")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let revised = row_bool(&snap_row, "revised");
+        let include_entities = row_bool_or(&snap_row, "include_entities", true);
+        let unallocated = row_i64(&snap_row, "unallocated").unwrap_or(0);
 
         let mut buckets: Vec<(String, i64)> = select_by_snapshot_id(tx, "snapshot_bucket", id)?
             .into_iter()
             .map(|row| {
-                let name = row
-                    .values
-                    .get("bucket")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let amount = row.values.get("amount").and_then(Value::as_i64).unwrap_or(0);
-                (name, amount)
+                (
+                    row_str_or_empty(&row, "bucket"),
+                    row_i64(&row, "amount").unwrap_or(0),
+                )
             })
             .collect();
         buckets.sort_by(|a, b| a.0.cmp(&b.0));
@@ -630,16 +925,7 @@ mod engine_snapshot {
 
         let mut gaps: Vec<SnapshotGapRow> = select_by_snapshot_id(tx, "snapshot_gap", id)?
             .into_iter()
-            .map(|row| SnapshotGapRow {
-                account_id: row.values.get("account_id").and_then(Value::as_i64),
-                property_id: row.values.get("property_id").and_then(Value::as_i64),
-                reason: row
-                    .values
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-            })
+            .map(|row| parse_snapshot_gap_row(&row))
             .collect();
         gaps.sort_by(|a, b| {
             (a.account_id, a.property_id, &a.reason).cmp(&(b.account_id, b.property_id, &b.reason))
@@ -647,36 +933,11 @@ mod engine_snapshot {
 
         let mut quotes: Vec<SnapshotQuoteRow> = Vec::new();
         for row in select_by_snapshot_id(tx, "snapshot_quote", id)? {
-            let quote_as_of = parse_row_date(&row, "quote_as_of")?.ok_or_else(|| {
-                BookError::Other("snapshot_quote.quote_as_of missing".to_string())
-            })?;
-            quotes.push(SnapshotQuoteRow {
-                base_code: row
-                    .values
-                    .get("base_code")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                quote_currency: row
-                    .values
-                    .get("quote_currency")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                numerator: row
-                    .values
-                    .get("numerator")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0),
-                denominator: row
-                    .values
-                    .get("denominator")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(1),
-                quote_as_of,
-            });
+            quotes.push(parse_snapshot_quote_row(&row)?);
         }
-        quotes.sort_by(|a, b| (&a.base_code, &a.quote_currency).cmp(&(&b.base_code, &b.quote_currency)));
+        quotes.sort_by(|a, b| {
+            (&a.base_code, &a.quote_currency).cmp(&(&b.base_code, &b.quote_currency))
+        });
 
         Ok(Some(SnapshotDetail {
             id,
@@ -736,12 +997,11 @@ mod engine_snapshot {
 
         let existing_origin = existing_snap
             .as_ref()
-            .and_then(|row| row.values.get("origin").and_then(Value::as_str))
+            .and_then(|row| row_str(row, "origin"))
             .and_then(SnapshotOrigin::from_str_name);
         let existing_revised = existing_snap
             .as_ref()
-            .and_then(|row| row.values.get("revised").and_then(Value::as_bool))
-            .unwrap_or(false);
+            .is_some_and(|row| row_bool(row, "revised"));
 
         let revised = match snapshot_write_action(
             existing_origin,
@@ -754,17 +1014,7 @@ mod engine_snapshot {
             SnapshotWriteAction::ReplaceComputed { revised } => revised || existing_revised,
         };
 
-        let settings = tx
-            .get_by_pk("book_settings", &Value::from(1))
-            .map_err(map_kit_err)?
-            .ok_or_else(|| BookError::Other("book_settings row missing".to_string()))?;
-        let reporting_currency = settings
-            .values
-            .get("reporting_currency")
-            .and_then(Value::as_str)
-            .unwrap_or("USD")
-            .to_string();
-
+        let settings = load_settings_in_txn(tx)?;
         let owned_scales = match precomputed_scales {
             Some(_) => None,
             None => Some(load_currency_scales(tx)?),
@@ -776,227 +1026,45 @@ mod engine_snapshot {
             Some(_) => None,
             None => Some(ObservationCache::from_observations(load_observations(tx)?)),
         };
-        let quotes = QuoteIndex::load_for_reporting(tx, &reporting_currency, scales, as_of)?;
-        let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
-        let accounts = tx.all_rows("account").map_err(map_kit_err)?;
-
-        let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
-        let mut gaps: Vec<SnapshotGapRow> = Vec::new();
-        let mut used_quotes: BTreeMap<(&str, &str), &QuoteRecord> = BTreeMap::new();
-
-        for acc in accounts {
-            let acc_id = row_req_i64(&acc, "account", "id")?;
-            let kind = row_req_str(&acc, "account", "kind")?;
-            let currency = row_str(&acc, "currency").unwrap_or("USD");
-            let bucket_str = row_req_str(&acc, "account", "bucket")?;
-            let debt = is_debt_kind(kind);
-            let bucket = if debt {
-                Bucket::Liability
-            } else {
-                Bucket::from_str_name(bucket_str)
-                    .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?
-            };
-            let opened_on = parse_row_date(&acc, "opened_on")?;
-            let closed_on = parse_row_date(&acc, "closed_on")?;
-            let raw_counts_toward_net_worth = row_bool_or(&acc, "counts_toward_net_worth", true);
-            let counts_toward_net_worth = raw_counts_toward_net_worth
-                && !(kind == "expected_inflow" && received_inflows.contains(&acc_id));
-            let business = row_bool(&acc, "business");
-
-            let balance_minor = match precomputed_balances {
-                Some(map) => map.get(&acc_id).copied().flatten(),
-                None => owned_obs_cache
+        let balances = match precomputed_balances {
+            Some(map) => AccountBalancesRef::Precomputed(map),
+            None => AccountBalancesRef::Cache(
+                owned_obs_cache
                     .as_ref()
-                    .expect("obs cache loaded when precomputed_balances is None")
-                    .latest_balance_as_of(acc_id, as_of),
-            };
-            let status = contributor_status(
-                ContributorInput {
-                    opened_on,
-                    closed_on,
-                    is_debt: debt,
-                    counts_toward_net_worth,
-                    business,
-                    balance_minor,
-                },
-                as_of,
-                include_entities,
-            );
+                    .expect("obs cache loaded when precomputed_balances is None"),
+            ),
+        };
 
-            match status {
-                ContributorStatus::Excluded => continue,
-                ContributorStatus::GapUnknownBalance => {
-                    gaps.push(SnapshotGapRow {
-                        account_id: Some(acc_id),
-                        property_id: None,
-                        reason: "unknown_balance".to_string(),
-                    });
-                }
-                ContributorStatus::Included => {
-                    let native_minor = balance_minor.expect("included contributor has balance");
-                    match convert_to_reporting_indexed(
-                        native_minor,
-                        currency,
-                        &reporting_currency,
-                        scales,
-                        &quotes,
-                    )? {
-                        None => {
-                            gaps.push(SnapshotGapRow {
-                                account_id: Some(acc_id),
-                                property_id: None,
-                                reason: "missing_quote".to_string(),
-                            });
-                        }
-                        Some((converted, used_quote)) => {
-                            if let Some(q) = used_quote {
-                                used_quotes
-                                    .entry((q.base_code.as_str(), q.quote_currency.as_str()))
-                                    .or_insert(q);
-                            }
-                            let signed = signed_bucket_contribution(bucket, converted)?;
-                            let entry = bucket_totals
-                                .entry(bucket.as_str().to_string())
-                                .or_insert(0);
-                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Properties contribute using the exact same acquired_on/closed_on/counts/business/unknown
-        // rules as accounts (`SPEC.md` sections 9 and 10). Equity is NEVER a stored bucket.
-        if let Ok(properties) = tx.all_rows("property") {
-            if !properties.is_empty() {
-                let prop_obs =
-                    load_dated_observations(tx, "property_value_observation", "property_id")?;
-                for prop in properties {
-                    let prop_id = row_req_i64(&prop, "property", "id")?;
-                    let acquired_on = parse_row_date(&prop, "acquired_on")?;
-                    let closed_on = parse_row_date(&prop, "closed_on")?;
-                    let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
-                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                        BookError::Other(format!("invalid property bucket: {bucket_str}"))
-                    })?;
-                    let counts_toward_net_worth = row_bool_or(&prop, "counts_toward_net_worth", true);
-                    let business = row_bool(&prop, "business");
-                    let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
-
-                    let status = contributor_status(
-                        ContributorInput {
-                            opened_on: acquired_on,
-                            closed_on,
-                            is_debt: false,
-                            counts_toward_net_worth,
-                            business,
-                            balance_minor: value_minor,
-                        },
-                        as_of,
-                        include_entities,
-                    );
-                    match status {
-                        ContributorStatus::Excluded => continue,
-                        ContributorStatus::GapUnknownBalance => {
-                            gaps.push(SnapshotGapRow {
-                                account_id: None,
-                                property_id: Some(prop_id),
-                                reason: "unknown_balance".to_string(),
-                            });
-                        }
-                        ContributorStatus::Included => {
-                            let val = value_minor.expect("included property has value");
-                            let signed = signed_bucket_contribution(bucket, val)?;
-                            let entry = bucket_totals
-                                .entry(bucket.as_str().to_string())
-                                .or_insert(0);
-                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Insurance policy cash values count ONLY when enabled and a value observation exists;
-        // death benefit NEVER counts (`SPEC.md` section 11).
-        if let Ok(policies) = tx.all_rows("policy") {
-            if !policies.is_empty() {
-                let cash_obs =
-                    load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
-                for pol in policies {
-                    let pol_id = row_req_i64(&pol, "policy", "id")?;
-                    let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
-                    let business = row_bool(&pol, "business");
-                    if !counts || (business && !include_entities) {
-                        continue;
-                    }
-                    let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
-                    if let Some(val) = val_opt {
-                        let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
-                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                            BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
-                        })?;
-                        let signed = signed_bucket_contribution(bucket, val)?;
-                        let entry = bucket_totals
-                            .entry(bucket.as_str().to_string())
-                            .or_insert(0);
-                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                    }
-                }
-            }
-        }
-
-        // Vehicle values count ONLY when explicitly enabled (`SPEC.md` section 12).
-        if let Ok(vehicles) = tx.all_rows("vehicle") {
-            if !vehicles.is_empty() {
-                let veh_obs =
-                    load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
-                for veh in vehicles {
-                    let veh_id = row_req_i64(&veh, "vehicle", "id")?;
-                    let counts = row_bool(&veh, "counts_toward_net_worth");
-                    let business = row_bool(&veh, "business");
-                    if !counts || (business && !include_entities) {
-                        continue;
-                    }
-                    let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
-                    if let Some(val) = val_opt {
-                        let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
-                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                            BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
-                        })?;
-                        let signed = signed_bucket_contribution(bucket, val)?;
-                        let entry = bucket_totals
-                            .entry(bucket.as_str().to_string())
-                            .or_insert(0);
-                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                    }
-                }
-            }
-        }
+        let NetWorthAccumulation {
+            bucket_totals,
+            gaps,
+            quotes: quote_list,
+        } = accumulate_net_worth_in_txn(
+            tx,
+            as_of,
+            None,
+            include_entities,
+            &settings.reporting_currency,
+            scales,
+            balances,
+            true,
+        )?;
 
         // Upsert snapshot header without self-colliding on `uq_snapshot_as_of`.
         let is_new_snapshot = existing_snap.is_none();
         let snapshot_id = if let Some(existing) = existing_snap {
-            let id = existing
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
-            let header_unchanged = existing
-                .values
-                .get("origin")
-                .and_then(Value::as_str)
-                == Some(SnapshotOrigin::Computed.as_str())
-                && existing.values.get("revised").and_then(Value::as_bool) == Some(revised)
-                && existing
-                    .values
-                    .get("include_entities")
-                    .and_then(Value::as_bool)
-                    == Some(include_entities)
-                && existing.values.get("unallocated").and_then(Value::as_i64) == Some(0);
+            let id = row_req_i64(&existing, "snapshot", "id")?;
+            let header_unchanged =
+                row_str(&existing, "origin") == Some(SnapshotOrigin::Computed.as_str())
+                    && row_opt_bool(&existing, "revised") == Some(revised)
+                    && row_opt_bool(&existing, "include_entities") == Some(include_entities)
+                    && row_i64(&existing, "unallocated") == Some(0);
             if !header_unchanged {
                 let mut patch = Map::new();
-                patch.insert("origin".to_string(), Value::from(SnapshotOrigin::Computed.as_str()));
+                patch.insert(
+                    "origin".to_string(),
+                    Value::from(SnapshotOrigin::Computed.as_str()),
+                );
                 patch.insert("revised".to_string(), Value::from(revised));
                 patch.insert("include_entities".to_string(), Value::from(include_entities));
                 patch.insert("unallocated".to_string(), Value::from(0));
@@ -1007,16 +1075,15 @@ mod engine_snapshot {
         } else {
             let mut row = Map::new();
             row.insert("as_of".to_string(), Value::from(target_str));
-            row.insert("origin".to_string(), Value::from(SnapshotOrigin::Computed.as_str()));
+            row.insert(
+                "origin".to_string(),
+                Value::from(SnapshotOrigin::Computed.as_str()),
+            );
             row.insert("revised".to_string(), Value::from(revised));
             row.insert("include_entities".to_string(), Value::from(include_entities));
             row.insert("unallocated".to_string(), Value::from(0));
             let inserted = tx.insert("snapshot", row).map_err(map_kit_err)?;
-            inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("snapshot.id missing after insert".to_string()))?
+            row_req_i64(&inserted, "snapshot", "id")?
         };
 
         // Reconcile snapshot_bucket rows cleanly (update only changed rows, delete stale, insert new).
@@ -1027,17 +1094,9 @@ mod engine_snapshot {
         };
         let mut remaining_new = bucket_totals.clone();
         for row in existing_buckets {
-            let row_id = row
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("snapshot_bucket.id missing".to_string()))?;
-            let bucket_name = row
-                .values
-                .get("bucket")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let old_amount = row.values.get("amount").and_then(Value::as_i64);
+            let row_id = row_req_i64(&row, "snapshot_bucket", "id")?;
+            let bucket_name = row_str(&row, "bucket").unwrap_or_default();
+            let old_amount = row_i64(&row, "amount");
             if let Some(new_amount) = remaining_new.remove(bucket_name) {
                 if old_amount != Some(new_amount) {
                     let mut patch = Map::new();
@@ -1078,9 +1137,6 @@ mod engine_snapshot {
         }
 
         // Reconcile snapshot_gap rows cleanly (keep unchanged, delete stale, batch-insert new).
-        gaps.sort_by(|a, b| {
-            (a.account_id, a.property_id, &a.reason).cmp(&(b.account_id, b.property_id, &b.reason))
-        });
         let existing_gaps: Vec<Row> = if is_new_snapshot {
             Vec::new()
         } else {
@@ -1144,16 +1200,6 @@ mod engine_snapshot {
         }
 
         // Reconcile snapshot_quote rows cleanly (update only changed rows, delete stale, batch-insert new).
-        let quote_list: Vec<SnapshotQuoteRow> = used_quotes
-            .into_values()
-            .map(|q| SnapshotQuoteRow {
-                base_code: q.base_code.clone(),
-                quote_currency: q.quote_currency.clone(),
-                numerator: q.numerator,
-                denominator: q.denominator,
-                quote_as_of: q.as_of,
-            })
-            .collect();
         let existing_quotes: Vec<Row> = if is_new_snapshot {
             Vec::new()
         } else {
@@ -1236,7 +1282,10 @@ mod engine_snapshot {
             }
         }
 
-        let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
+        let buckets: Vec<(String, i64)> = bucket_totals
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
         let mut total_acc: i128 = 0;
         for (_, amt) in &buckets {
             total_acc += i128::from(*amt);
@@ -1268,13 +1317,13 @@ mod engine_snapshot {
         components: &[(Bucket, i64)],
         recorded_total: i64,
     ) -> Result<SnapshotDetail, BookError> {
-        let mut bucket_acc: BTreeMap<String, i128> = BTreeMap::new();
+        let mut bucket_acc: BTreeMap<&'static str, i128> = BTreeMap::new();
         let mut components_sum: i128 = 0;
         for &(bucket, amount) in components {
-            *bucket_acc.entry(bucket.as_str().to_string()).or_insert(0) += i128::from(amount);
+            *bucket_acc.entry(bucket.as_str()).or_insert(0) += i128::from(amount);
             components_sum += i128::from(amount);
         }
-        let mut bucket_map: BTreeMap<String, i64> = BTreeMap::new();
+        let mut bucket_map: BTreeMap<&'static str, i64> = BTreeMap::new();
         for (name, sum) in bucket_acc {
             bucket_map.insert(name, i64::try_from(sum).map_err(|_| MoneyError::Overflow)?);
         }
@@ -1291,21 +1340,20 @@ mod engine_snapshot {
         snap_row.insert("include_entities".to_string(), Value::from(include_entities));
         snap_row.insert("unallocated".to_string(), Value::from(unallocated));
         let inserted = tx.insert("snapshot", snap_row).map_err(map_kit_err)?;
-        let snapshot_id = inserted
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("snapshot.id missing after insert".to_string()))?;
+        let snapshot_id = row_req_i64(&inserted, "snapshot", "id")?;
 
-        for (bucket_name, amount) in &bucket_map {
+        for (&bucket_name, &amount) in &bucket_map {
             let mut b_row = Map::new();
             b_row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
-            b_row.insert("bucket".to_string(), Value::from(bucket_name.as_str()));
-            b_row.insert("amount".to_string(), Value::from(*amount));
+            b_row.insert("bucket".to_string(), Value::from(bucket_name));
+            b_row.insert("amount".to_string(), Value::from(amount));
             tx.insert("snapshot_bucket", b_row).map_err(map_kit_err)?;
         }
 
-        let buckets: Vec<(String, i64)> = bucket_map.into_iter().collect();
+        let buckets: Vec<(String, i64)> = bucket_map
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
         Ok(SnapshotDetail {
             id: snapshot_id,
             as_of,
@@ -1318,26 +1366,6 @@ mod engine_snapshot {
             gaps: Vec::new(),
             quotes: Vec::new(),
         })
-    }
-
-    fn owner_share_for_person(
-        amount: i64,
-        owners: &[OwnerEntry],
-        person_id: Option<i64>,
-    ) -> Result<i64, BookError> {
-        let Some(pid) = person_id else {
-            return Ok(amount);
-        };
-        if owners.len() == 1 && owners[0].person_id == pid && owners[0].share_weight > 0 {
-            return Ok(amount);
-        }
-        let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
-        let parts = split_joint(amount, &weights)?;
-        let idx = owners
-            .iter()
-            .position(|o| o.person_id == pid)
-            .expect("filtered owner present");
-        Ok(parts[idx])
     }
 
     type GapLabelMaps = (HashMap<i64, String>, HashMap<i64, String>);
@@ -1380,103 +1408,46 @@ mod engine_snapshot {
     fn list_snapshots_in_txn(tx: &Transaction<'_>) -> Result<Vec<SnapshotDetail>, BookError> {
         let mut buckets_by_snap: HashMap<i64, Vec<(String, i64)>> = HashMap::new();
         for row in tx.all_rows("snapshot_bucket").map_err(map_kit_err)? {
-            if let Some(sid) = row.values.get("snapshot_id").and_then(Value::as_i64) {
-                let name = row
-                    .values
-                    .get("bucket")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let amount = row.values.get("amount").and_then(Value::as_i64).unwrap_or(0);
-                buckets_by_snap.entry(sid).or_default().push((name, amount));
+            if let Some(sid) = row_i64(&row, "snapshot_id") {
+                buckets_by_snap.entry(sid).or_default().push((
+                    row_str_or_empty(&row, "bucket"),
+                    row_i64(&row, "amount").unwrap_or(0),
+                ));
             }
         }
 
         let mut gaps_by_snap: HashMap<i64, Vec<SnapshotGapRow>> = HashMap::new();
         for row in tx.all_rows("snapshot_gap").map_err(map_kit_err)? {
-            if let Some(sid) = row.values.get("snapshot_id").and_then(Value::as_i64) {
-                gaps_by_snap.entry(sid).or_default().push(SnapshotGapRow {
-                    account_id: row.values.get("account_id").and_then(Value::as_i64),
-                    property_id: row.values.get("property_id").and_then(Value::as_i64),
-                    reason: row
-                        .values
-                        .get("reason")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                });
+            if let Some(sid) = row_i64(&row, "snapshot_id") {
+                gaps_by_snap
+                    .entry(sid)
+                    .or_default()
+                    .push(parse_snapshot_gap_row(&row));
             }
         }
 
         let mut quotes_by_snap: HashMap<i64, Vec<SnapshotQuoteRow>> = HashMap::new();
         for row in tx.all_rows("snapshot_quote").map_err(map_kit_err)? {
-            let Some(sid) = row.values.get("snapshot_id").and_then(Value::as_i64) else {
+            let Some(sid) = row_i64(&row, "snapshot_id") else {
                 continue;
             };
-            let quote_as_of = parse_row_date(&row, "quote_as_of")?.ok_or_else(|| {
-                BookError::Other("snapshot_quote.quote_as_of missing".to_string())
-            })?;
             quotes_by_snap
                 .entry(sid)
                 .or_default()
-                .push(SnapshotQuoteRow {
-                    base_code: row
-                        .values
-                        .get("base_code")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    quote_currency: row
-                        .values
-                        .get("quote_currency")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    numerator: row
-                        .values
-                        .get("numerator")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0),
-                    denominator: row
-                        .values
-                        .get("denominator")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(1),
-                    quote_as_of,
-                });
+                .push(parse_snapshot_quote_row(&row)?);
         }
 
         let mut out = Vec::new();
         for row in tx.all_rows("snapshot").map_err(map_kit_err)? {
-            let id = row
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("snapshot.id missing".to_string()))?;
+            let id = row_req_i64(&row, "snapshot", "id")?;
             let as_of = parse_row_date(&row, "as_of")?
                 .ok_or_else(|| BookError::Other("snapshot.as_of missing".to_string()))?;
-            let origin_str = row
-                .values
-                .get("origin")
-                .and_then(Value::as_str)
-                .unwrap_or("computed");
+            let origin_str = row_str(&row, "origin").unwrap_or("computed");
             let origin = SnapshotOrigin::from_str_name(origin_str)
                 .ok_or_else(|| BookError::Other(format!("invalid snapshot.origin: {origin_str}")))?;
-            let revised = row
-                .values
-                .get("revised")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let include_entities = row
-                .values
-                .get("include_entities")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            let unallocated = row
-                .values
-                .get("unallocated")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let revised = row_bool(&row, "revised");
+            let include_entities = row_bool_or(&row, "include_entities", true);
+            let unallocated = row_i64(&row, "unallocated").unwrap_or(0);
 
             let mut buckets = buckets_by_snap.remove(&id).unwrap_or_default();
             buckets.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1526,246 +1497,24 @@ mod engine_snapshot {
         scales: &HashMap<String, u32>,
         observations: &ObservationCache,
     ) -> Result<LiveNetWorth, BookError> {
-        let quotes = QuoteIndex::load_for_reporting(tx, reporting_currency, scales, as_of)?;
-        let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
-        let acc_owners = load_owner_entries(tx, "account_owner", "account_id")?;
-
-        let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
-        let mut gaps: Vec<SnapshotGapRow> = Vec::new();
-
-        for acc in tx.all_rows("account").map_err(map_kit_err)? {
-            let acc_id = acc
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
-            let owners = acc_owners.get(&acc_id).map(Vec::as_slice).unwrap_or(&[]);
-            if let Some(pid) = person_id {
-                if !owners.iter().any(|o| o.person_id == pid) {
-                    continue;
-                }
-            }
-
-            let kind = acc
-                .values
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let currency = acc
-                .values
-                .get("currency")
-                .and_then(Value::as_str)
-                .unwrap_or("USD");
-            let bucket_str = acc
-                .values
-                .get("bucket")
-                .and_then(Value::as_str)
-                .unwrap_or("cash");
-            let debt = is_debt_kind(kind);
-            let bucket = if debt {
-                Bucket::Liability
-            } else {
-                Bucket::from_str_name(bucket_str)
-                    .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?
-            };
-            let opened_on = parse_row_date(&acc, "opened_on")?;
-            let closed_on = parse_row_date(&acc, "closed_on")?;
-            let raw_counts = acc
-                .values
-                .get("counts_toward_net_worth")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            let counts_toward_net_worth =
-                raw_counts && !(kind == "expected_inflow" && received_inflows.contains(&acc_id));
-            let business = acc
-                .values
-                .get("business")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let balance_minor = observations.latest_balance_as_of(acc_id, as_of);
-
-            let status = contributor_status(
-                ContributorInput {
-                    opened_on,
-                    closed_on,
-                    is_debt: debt,
-                    counts_toward_net_worth,
-                    business,
-                    balance_minor,
-                },
-                as_of,
-                include_entities,
-            );
-            match status {
-                ContributorStatus::Excluded => continue,
-                ContributorStatus::GapUnknownBalance => {
-                    gaps.push(SnapshotGapRow {
-                        account_id: Some(acc_id),
-                        property_id: None,
-                        reason: "unknown_balance".to_string(),
-                    });
-                }
-                ContributorStatus::Included => {
-                    let native_minor = balance_minor.expect("included contributor has balance");
-                    match convert_to_reporting_indexed(
-                        native_minor,
-                        currency,
-                        reporting_currency,
-                        scales,
-                        &quotes,
-                    )? {
-                        None => {
-                            gaps.push(SnapshotGapRow {
-                                account_id: Some(acc_id),
-                                property_id: None,
-                                reason: "missing_quote".to_string(),
-                            });
-                        }
-                        Some((converted, _)) => {
-                            let share = owner_share_for_person(converted, owners, person_id)?;
-                            let signed = signed_bucket_contribution(bucket, share)?;
-                            let entry = bucket_totals
-                                .entry(bucket.as_str().to_string())
-                                .or_insert(0);
-                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Ok(properties) = tx.all_rows("property") {
-            if !properties.is_empty() {
-                let prop_owners = load_owner_entries(tx, "property_owner", "property_id")?;
-                let prop_obs =
-                    load_dated_observations(tx, "property_value_observation", "property_id")?;
-                for prop in properties {
-                    let prop_id = row_req_i64(&prop, "property", "id")?;
-                    let owners = prop_owners.get(&prop_id).map(Vec::as_slice).unwrap_or(&[]);
-                    if let Some(pid) = person_id {
-                        if !owners.iter().any(|o| o.person_id == pid) {
-                            continue;
-                        }
-                    }
-
-                    let acquired_on = parse_row_date(&prop, "acquired_on")?;
-                    let closed_on = parse_row_date(&prop, "closed_on")?;
-                    let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
-                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                        BookError::Other(format!("invalid property bucket: {bucket_str}"))
-                    })?;
-                    let counts_toward_net_worth = row_bool_or(&prop, "counts_toward_net_worth", true);
-                    let business = row_bool(&prop, "business");
-                    let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
-
-                    let status = contributor_status(
-                        ContributorInput {
-                            opened_on: acquired_on,
-                            closed_on,
-                            is_debt: false,
-                            counts_toward_net_worth,
-                            business,
-                            balance_minor: value_minor,
-                        },
-                        as_of,
-                        include_entities,
-                    );
-                    match status {
-                        ContributorStatus::Excluded => continue,
-                        ContributorStatus::GapUnknownBalance => {
-                            gaps.push(SnapshotGapRow {
-                                account_id: None,
-                                property_id: Some(prop_id),
-                                reason: "unknown_balance".to_string(),
-                            });
-                        }
-                        ContributorStatus::Included => {
-                            let val = value_minor.expect("included property has value");
-                            let share = owner_share_for_person(val, owners, person_id)?;
-                            let signed = signed_bucket_contribution(bucket, share)?;
-                            let entry = bucket_totals
-                                .entry(bucket.as_str().to_string())
-                                .or_insert(0);
-                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Ok(policies) = tx.all_rows("policy") {
-            if !policies.is_empty() {
-                let pol_owners = load_owner_entries(tx, "policy_owner", "policy_id")?;
-                let cash_obs =
-                    load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
-                for pol in policies {
-                    let pol_id = row_req_i64(&pol, "policy", "id")?;
-                    let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
-                    let business = row_bool(&pol, "business");
-                    if !counts || (business && !include_entities) {
-                        continue;
-                    }
-                    let owners = pol_owners.get(&pol_id).map(Vec::as_slice).unwrap_or(&[]);
-                    if let Some(pid) = person_id {
-                        if !owners.iter().any(|o| o.person_id == pid) {
-                            continue;
-                        }
-                    }
-                    let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
-                    if let Some(val) = val_opt {
-                        let share = owner_share_for_person(val, owners, person_id)?;
-                        let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
-                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                            BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
-                        })?;
-                        let signed = signed_bucket_contribution(bucket, share)?;
-                        let entry = bucket_totals
-                            .entry(bucket.as_str().to_string())
-                            .or_insert(0);
-                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                    }
-                }
-            }
-        }
-
-        if let Ok(vehicles) = tx.all_rows("vehicle") {
-            if !vehicles.is_empty() {
-                let veh_obs =
-                    load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
-                for veh in vehicles {
-                    let veh_id = row_req_i64(&veh, "vehicle", "id")?;
-                    let counts = row_bool(&veh, "counts_toward_net_worth");
-                    let business = row_bool(&veh, "business");
-                    if !counts || (business && !include_entities) {
-                        continue;
-                    }
-                    let owner_pid = row_i64(&veh, "owner_person_id");
-                    if let Some(pid) = person_id {
-                        if owner_pid != Some(pid) {
-                            continue;
-                        }
-                    }
-                    let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
-                    if let Some(val) = val_opt {
-                        let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
-                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                            BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
-                        })?;
-                        let signed = signed_bucket_contribution(bucket, val)?;
-                        let entry = bucket_totals
-                            .entry(bucket.as_str().to_string())
-                            .or_insert(0);
-                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                    }
-                }
-            }
-        }
-
-        gaps.sort_by(|a, b| {
-            (a.account_id, a.property_id, &a.reason)
-                .cmp(&(b.account_id, b.property_id, &b.reason))
-        });
-        let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
+        let NetWorthAccumulation {
+            bucket_totals,
+            gaps,
+            ..
+        } = accumulate_net_worth_in_txn(
+            tx,
+            as_of,
+            person_id,
+            include_entities,
+            reporting_currency,
+            scales,
+            AccountBalancesRef::Cache(observations),
+            false,
+        )?;
+        let buckets: Vec<(String, i64)> = bucket_totals
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
         let mut total_acc: i128 = 0;
         for (_, amt) in &buckets {
             total_acc += i128::from(*amt);
@@ -1818,6 +1567,7 @@ mod engine_snapshot {
         /// (`origin = computed`, `revised = true`, `unallocated = 0`, buckets computed from
         /// accounts and properties). Stored snapshots are always household snapshots.
         pub fn snapshot_now(&mut self) -> Result<SnapshotDetail, BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -1828,7 +1578,7 @@ mod engine_snapshot {
 
             let today_str = today.to_string();
             let existing_is_imported = select_snapshot_by_as_of(&tx, &today_str)?
-                .and_then(|row| row.values.get("origin").and_then(Value::as_str).map(str::to_owned))
+                .and_then(|row| row_str(&row, "origin").map(str::to_owned))
                 .as_deref()
                 == Some(SnapshotOrigin::Imported.as_str());
 
@@ -1851,6 +1601,7 @@ mod engine_snapshot {
 
         /// Deletes a stored snapshot and its child bucket, gap, and quote rows atomically.
         pub fn delete_snapshot(&mut self, snapshot_id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
@@ -1864,7 +1615,7 @@ mod engine_snapshot {
             for child_table in ["snapshot_bucket", "snapshot_gap", "snapshot_quote"] {
                 let ids: Vec<i64> = select_by_snapshot_id(&tx, child_table, snapshot_id)?
                     .into_iter()
-                    .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                    .filter_map(|r| row_i64(&r, "id"))
                     .collect();
                 for cid in ids {
                     tx.delete(child_table, &Value::from(cid))

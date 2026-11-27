@@ -297,3 +297,79 @@ fn credit_score_latest_per_person_and_bureau_changes_zero_totals_and_person_in_u
         Some(BookError::PersonInUse)
     );
 }
+
+#[test]
+fn identity_mutations_and_latest_scores_filter_and_dedup_case_insensitively() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book, p1, _checking_id) = open_identity_book(today);
+    let p2 = book
+        .create_person(NewPerson {
+            legal_name: "Second Person".to_string(),
+            preferred_name: "Sam".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap()
+        .id;
+
+    let doc_p2 = book
+        .create_identity_document(NewIdentityDocument {
+            person_id: p2,
+            doc_type: "passport".to_string(),
+            issuing_region: Some("CA".to_string()),
+            document_number: None,
+            last4: Some("4321".to_string()),
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: None,
+            expires_on: Some(Date::from_ymd(2027, 6, 15)),
+            name_on_document: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(doc_p2.person_name, "Sam");
+    assert_eq!(book.list_identity_documents(Some(p1)).unwrap().len(), 0);
+    assert_eq!(book.list_identity_documents(Some(p2)).unwrap().len(), 1);
+
+    // Same date, mixed-case bureau names -> higher id wins; distinct person stays isolated.
+    let s1 = book
+        .add_credit_score(NewCreditScore {
+            person_id: p1,
+            bureau: "experian".to_string(),
+            score: 740,
+            recorded_on: today,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(s1.person_name, "qa-verify-id");
+    let s2 = book
+        .add_credit_score(NewCreditScore {
+            person_id: p1,
+            bureau: "Experian".to_string(),
+            score: 785,
+            recorded_on: today,
+            notes: None,
+        })
+        .unwrap();
+    let s_p2 = book
+        .add_credit_score(NewCreditScore {
+            person_id: p2,
+            bureau: "EXPERIAN".to_string(),
+            score: 810,
+            recorded_on: today,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(s_p2.person_name, "Sam");
+
+    let latest_p1 = book.list_latest_credit_scores(Some(p1)).unwrap();
+    assert_eq!(latest_p1.len(), 1);
+    assert_eq!(latest_p1[0].id, s2.id);
+    assert_eq!(latest_p1[0].score, 785);
+    assert_eq!(latest_p1[0].person_name, "qa-verify-id");
+
+    let latest_all = book.list_latest_credit_scores(None).unwrap();
+    assert_eq!(latest_all.len(), 2);
+}

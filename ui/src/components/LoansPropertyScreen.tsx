@@ -20,9 +20,9 @@ import type {
   PropertyRowDto,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
-import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
 import { ScreenHeader } from "./ScreenHeader";
-import { StalenessBadge, localizeBucket, localizeSnapshotBucket } from "./StalenessBadge";
+import { StalenessBadge, localizeBucket } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import {
@@ -604,7 +604,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                     <div className="inv-amounts-row">
                       <div className="metric-item">
                         <span className="metric-label">{t("col-balance")}</span>
-                        <span className="mono-num" style={{ fontWeight: 700 }}>
+                        <span className="mono-num text-strong">
                           {formatMoney(acct.balance_minor, acct.currency, scale)}
                         </span>
                       </div>
@@ -901,7 +901,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       <div className="inv-amounts-row">
                         <div className="metric-item" data-testid={`property-value-${prop.id}`}>
                           <span className="metric-label">{t("lp-prop-value-label")}</span>
-                          <span className="mono-num" style={{ fontWeight: 700 }}>
+                          <span className="mono-num text-strong">
                             {formatMoney(prop.value_minor, reportingCurrency, reportingScale)}
                           </span>
                           {prop.value_as_of && (
@@ -914,7 +914,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                             {t("lp-prop-linked-loan-balance")}
                             {prop.linked_loan_name ? ` (${prop.linked_loan_name})` : ""}
                           </span>
-                          <span className="mono-num" style={{ fontWeight: 700 }}>
+                          <span className="mono-num text-strong">
                             {formatMoney(
                               prop.linked_loan_balance_minor,
                               reportingCurrency,
@@ -925,7 +925,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 
                         <div className="metric-item" data-testid={`property-equity-${prop.id}`}>
                           <span className="metric-label">{t("lp-prop-equity-label")}</span>
-                          <span className="mono-num" style={{ fontWeight: 700 }}>
+                          <span className="mono-num text-strong">
                             {formatMoney(prop.equity_minor, reportingCurrency, reportingScale)}
                           </span>
                         </div>
@@ -1234,7 +1234,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       </label>
                     </div>
 
-                    <label className="checkbox-field" style={{ alignItems: "center" }}>
+                    <label className="checkbox-field checkbox-field--center">
                       <input
                         type="checkbox"
                         checked={countsTowardNw}
@@ -1243,7 +1243,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       <span>{t("lp-prop-counts-nw")}</span>
                     </label>
 
-                    <label className="checkbox-field" style={{ alignItems: "center" }}>
+                    <label className="checkbox-field checkbox-field--center">
                       <input
                         type="checkbox"
                         checked={business}
@@ -1265,7 +1265,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       />
                     </label>
 
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="btn-row">
                       <button
                         type="submit"
                         className="btn-primary btn-sm"
@@ -1330,37 +1330,11 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
               </div>
             </div>
 
-            <div className="snapshot-bar" data-testid="snapshot-summary">
-              {propSnapshot ? (
-                <>
-                  <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-                    <strong>{t("snapshot-title")}</strong>
-                    <span className="field-hint">
-                      {t("snapshot-as-of", { date: formatDate(propSnapshot.as_of) })}
-                    </span>
-                    <span className="mono-num" style={{ fontWeight: 700, fontSize: "15px" }} data-testid="snapshot-total">
-                      {t("snapshot-total")}:{" "}
-                      {formatMoney(propSnapshot.total_minor, reportingCurrency, reportingScale)}
-                    </span>
-                    {propSnapshot.gaps.length > 0 && (
-                      <span className="status-badge status-badge--unknown">
-                        {t("snapshot-gaps", { count: propSnapshot.gaps.length })}
-                      </span>
-                    )}
-                  </div>
-                  <div className="snapshot-buckets">
-                    {propSnapshot.buckets.map((b) => (
-                      <span key={b.bucket} className="mono-num">
-                        {localizeSnapshotBucket(b.bucket, t)}:{" "}
-                        {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
-                      </span>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <span className="field-hint">{t("snapshot-none")}</span>
-              )}
-            </div>
+            <SnapshotSummaryBar
+              snapshot={propSnapshot}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+            />
           </section>
         </>
       )}

@@ -50,7 +50,12 @@ import {
   normalizeIpcError,
   type IpcTransport,
 } from "@/ipc/client";
-import type { DeviceSettingsDto, SearchHitDto } from "@/ipc/types";
+import {
+  KNOWN_IPC_ERROR_CODE_LIST,
+  type DeviceSettingsDto,
+  type RegisterFilterDto,
+  type SearchHitDto,
+} from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 function deferred<T>() {
@@ -644,6 +649,129 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     }
     for (const field of KNOWN_FIELD_LABEL_KEYS) {
       expect(localizeFieldName(field, tTh, "register").length).toBeGreaterThan(0);
+    }
+  });
+
+  it("Wave 4 (I-16): skips redundant list_accounts on empty undo and avoids stale-filter double-fetch on account search hit", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "Alpha Checking",
+          kind: "checking",
+          bucket: "cash",
+          balance_minor: "50000",
+          converted_balance_minor: "50000",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 2,
+          name: "Beta Card",
+          kind: "credit_card",
+          bucket: "liability",
+          balance_minor: "15000",
+          converted_balance_minor: "15000",
+          staleness: "fresh",
+        }),
+      ],
+    });
+    const listAccountsFilters: RegisterFilterDto[] = [];
+    const searchHits: SearchHitDto[] = [
+      { table: "account", record_id: 1, field: "name", label: "Alpha Checking" },
+    ];
+    const wrappedTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "list_accounts") {
+          listAccountsFilters.push((args?.filter ?? {}) as RegisterFilterDto);
+        }
+        if (command === "search_book") {
+          return searchHits as T;
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+
+    render(<App client={createClient(wrappedTransport)} />);
+    await user.click(await screen.findByRole("button", { name: /^Register/i }));
+    await screen.findByTestId("balance-cell-1");
+
+    // Clicking Undo on an empty undo stack MUST NOT trigger a redundant list_accounts IPC.
+    listAccountsFilters.length = 0;
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Nothing to undo in this session.")).toBeInTheDocument();
+    expect(listAccountsFilters).toHaveLength(0);
+
+    // Filter Register to Credit cards tab, then click an account search hit for Alpha Checking.
+    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("balance-cell-2")).toBeInTheDocument();
+      expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();
+    });
+
+    listAccountsFilters.length = 0;
+    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    fireEvent.change(searchInput, { target: { value: "alpha" } });
+    const hitOption = await screen.findByRole("option", { name: /Alpha Checking/i });
+    await user.click(hitOption);
+
+    await screen.findByTestId("balance-cell-1");
+    // Must perform exactly 1 unfiltered list_accounts fetch (zero stale credit_card pre-fetch).
+    expect(listAccountsFilters).toHaveLength(1);
+    expect(listAccountsFilters[0]?.kinds ?? null).toBeNull();
+  });
+
+  it("Wave 4 (I-18 & I-19): handles bank trailing-minus & Swiss apostrophe money grouping and localizes all 33 IPC error codes", () => {
+    // Bank/mainframe trailing sign support + double-sign rejections.
+    expect(trySanitizeMoneyInput("1,234.56-", "en-US")).toEqual({ ok: true, value: "-1234.56" });
+    expect(trySanitizeMoneyInput("$1,234.56-", "en-US")).toEqual({ ok: true, value: "-1234.56" });
+    expect(trySanitizeMoneyInput("1,234.56- USD", "en-US")).toEqual({
+      ok: true,
+      value: "-1234.56",
+    });
+    expect(trySanitizeMoneyInput("1,234.56 -", "en-US")).toEqual({ ok: true, value: "-1234.56" });
+    expect(trySanitizeMoneyInput("1,234.56+", "en-US")).toEqual({ ok: true, value: "1234.56" });
+    expect(trySanitizeMoneyInput("-1,234.56-", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput("(1,234.56-)", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput("1,234.56--", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput("+100-", "en-US").ok).toBe(false);
+
+    // Swiss apostrophe thousands grouping (ASCII ' and Unicode U+2019) + malformed rejections.
+    expect(trySanitizeMoneyInput("CHF 1'234.56", "en-US")).toEqual({ ok: true, value: "1234.56" });
+    expect(trySanitizeMoneyInput("1'234'567.89", "en-US")).toEqual({
+      ok: true,
+      value: "1234567.89",
+    });
+    expect(trySanitizeMoneyInput("1\u2019234.56", "en-US")).toEqual({ ok: true, value: "1234.56" });
+    expect(trySanitizeMoneyInput("1'234,56", "de-DE")).toEqual({ ok: true, value: "1234.56" });
+    expect(trySanitizeMoneyInput("1'234", "en-US")).toEqual({ ok: true, value: "1234" });
+    expect(trySanitizeMoneyInput("-CHF 1'234.50", "en-US")).toEqual({
+      ok: true,
+      value: "-1234.50",
+    });
+    expect(trySanitizeMoneyInput("1'23.56", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput("1'23", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput("1'234 567.89", "en-US").ok).toBe(false);
+    expect(trySanitizeMoneyInput("1'234,567.89", "en-US").ok).toBe(false);
+
+    // Unified KNOWN_IPC_ERROR_CODE_LIST <-> KNOWN_IPC_ERROR_CODES & full en/th localization.
+    expect(KNOWN_IPC_ERROR_CODES.size).toBe(KNOWN_IPC_ERROR_CODE_LIST.length);
+    expect(KNOWN_IPC_ERROR_CODE_LIST.length).toBe(33);
+    for (const code of [
+      "keychain_unavailable",
+      "invalid_date",
+      "import_blocked_unclassified",
+      "import_blocked_conflict",
+      "import_already_populated",
+      "import_parse",
+    ] as const) {
+      expect(normalizeIpcError(code).code).toBe(code);
+      const msgId = errorCodeToMessageId(code);
+      expect(msgId).not.toBeNull();
+      expect(translateMessage("en", msgId!)).not.toBe(msgId);
+      expect(translateMessage("th", msgId!)).not.toBe(msgId);
     }
   });
 });

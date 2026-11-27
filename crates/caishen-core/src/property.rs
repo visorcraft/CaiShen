@@ -182,7 +182,8 @@ mod engine_property {
     use serde_json::{Map, Value};
 
     use crate::book::{
-        collect_accounts_and_footer_in_txn, load_settings_in_txn, map_kit_err, Book,
+        build_account_row, collect_accounts_and_footer_in_txn, load_row_context_with_obs,
+        load_settings_in_txn, map_kit_err, Book,
     };
     use crate::money::MoneyError;
     use crate::row_util::{
@@ -191,6 +192,7 @@ mod engine_property {
         next_version, row_bool, row_bool_or, row_i64, row_opt_str,
         row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
         validate_opt_cadence, validate_opt_nonneg, DatedObservationMap, OwnerEntriesByParent,
+        OwnerEntry,
     };
     use crate::schema::PROPERTY_KINDS;
     use crate::snapshot::{
@@ -333,6 +335,161 @@ mod engine_property {
         })
     }
 
+    /// Materializes a single [`PropertyRow`] using scoped PK lookups (0-1 loan lookup, lazy quotes
+    /// only for foreign-currency linked loans, scoped owners, and optional single-property value
+    /// scan) instead of full-book scans.
+    fn build_single_property_row_in_txn(
+        tx: &Transaction<'_>,
+        row: &Row,
+        obs_cache: &ObservationCache,
+        scales: &HashMap<String, u32>,
+        has_observations: bool,
+        as_of: Date,
+    ) -> Result<PropertyRow, BookError> {
+        let id = row_req_i64(row, "property", "id")?;
+        let bucket_str = row_str(row, "bucket").unwrap_or("real_estate");
+        let bucket = Bucket::from_str_name(bucket_str)
+            .ok_or_else(|| BookError::Other(format!("invalid property.bucket: {bucket_str}")))?;
+
+        let (value_minor, value_as_of) = if has_observations {
+            let mut best: Option<(Date, i64, i64, Option<i64>)> = None;
+            for obs in tx
+                .all_rows("property_value_observation")
+                .map_err(map_kit_err)?
+            {
+                if row_i64(&obs, "property_id") != Some(id) {
+                    continue;
+                }
+                let Some(oid) = row_i64(&obs, "id") else {
+                    continue;
+                };
+                let Some(obs_date) = parse_row_date(&obs, "as_of")? else {
+                    continue;
+                };
+                if obs_date > as_of {
+                    continue;
+                }
+                let rec = row_i64(&obs, "recorded_at").unwrap_or(0);
+                let replace = match best {
+                    None => true,
+                    Some((d, r, prev_id, _)) => (obs_date, rec, oid) > (d, r, prev_id),
+                };
+                if replace {
+                    best = Some((obs_date, rec, oid, row_i64(&obs, "amount")));
+                }
+            }
+            match best {
+                Some((d, _, _, amt)) => (amt, Some(d)),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+
+        let linked_loan_id = row_i64(row, "linked_loan_id");
+        let (linked_loan_name, linked_loan_balance_minor) = match linked_loan_id {
+            None => (None, None),
+            Some(lid) => match tx
+                .get_by_pk("account", &Value::from(lid))
+                .map_err(map_kit_err)?
+            {
+                Some(acc) if row_str(&acc, "kind") == Some("loan") => {
+                    let name = row_str_or_empty(&acc, "name");
+                    let currency = row_str(&acc, "currency").unwrap_or("USD");
+                    let native = obs_cache.latest_balance_as_of(lid, as_of);
+                    let converted = match native {
+                        None => None,
+                        Some(v) => {
+                            let settings = load_settings_in_txn(tx)?;
+                            if currency == settings.reporting_currency {
+                                Some(v)
+                            } else {
+                                let quotes = QuoteIndex::load_for_reporting(
+                                    tx,
+                                    &settings.reporting_currency,
+                                    scales,
+                                    as_of,
+                                )?;
+                                convert_to_reporting_indexed(
+                                    v,
+                                    currency,
+                                    &settings.reporting_currency,
+                                    scales,
+                                    &quotes,
+                                )?
+                                .map(|(c, _)| c)
+                            }
+                        }
+                    };
+                    (Some(name), converted)
+                }
+                _ => (None, None),
+            },
+        };
+        let equity_minor =
+            compute_equity(value_minor, linked_loan_id.is_some(), linked_loan_balance_minor)?;
+
+        let mut owner_entries = Vec::new();
+        for o in tx.all_rows("property_owner").map_err(map_kit_err)? {
+            if row_i64(&o, "property_id") != Some(id) {
+                continue;
+            }
+            if let Some(pid) = row_i64(&o, "person_id") {
+                owner_entries.push(OwnerEntry {
+                    position: row_i64(&o, "position").unwrap_or(0),
+                    person_id: pid,
+                    share_weight: row_i64(&o, "share_weight").unwrap_or(1),
+                });
+            }
+        }
+        owner_entries.sort_by_key(|o| (o.position, o.person_id));
+        let mut people = HashMap::with_capacity(owner_entries.len());
+        for entry in &owner_entries {
+            if let std::collections::hash_map::Entry::Vacant(e) = people.entry(entry.person_id) {
+                if let Some(p) = tx
+                    .get_by_pk("person", &Value::from(entry.person_id))
+                    .map_err(map_kit_err)?
+                {
+                    e.insert((row_str_or_empty(&p, "preferred_name"), row_opt_str(&p, "color")));
+                }
+            }
+        }
+        let (owner_ids, owners, is_joint) = build_owner_summaries(&owner_entries, &people);
+
+        Ok(PropertyRow {
+            id,
+            nickname: row_str_or_empty(row, "nickname"),
+            kind: row_str(row, "kind").unwrap_or("other").to_string(),
+            street: row_opt_str(row, "street"),
+            locality: row_opt_str(row, "locality"),
+            region: row_opt_str(row, "region"),
+            postal_code: row_opt_str(row, "postal_code"),
+            country: row_opt_str(row, "country"),
+            acquired_on: parse_row_date(row, "acquired_on")?,
+            closed_on: parse_row_date(row, "closed_on")?,
+            value_minor,
+            value_as_of,
+            value_basis: row_opt_str(row, "value_basis"),
+            hoa_amount: row_i64(row, "hoa_amount"),
+            hoa_cadence: row_opt_str(row, "hoa_cadence"),
+            property_tax_amount: row_i64(row, "property_tax_amount"),
+            property_tax_cadence: row_opt_str(row, "property_tax_cadence"),
+            linked_loan_id,
+            linked_loan_name,
+            linked_loan_balance_minor,
+            linked_policy_id: row_i64(row, "linked_policy_id"),
+            equity_minor,
+            bucket,
+            counts_toward_net_worth: row_bool_or(row, "counts_toward_net_worth", true),
+            business: row_bool(row, "business"),
+            notes: row_opt_str(row, "notes"),
+            version: row_i64(row, "version").unwrap_or(1),
+            owner_ids,
+            owners,
+            is_joint,
+        })
+    }
+
     impl Book {
         /// Sets or updates loan-specific metadata and payoff plan fields on a `loan` account.
         pub fn set_loan_detail(&mut self, req: LoanDetailInput) -> Result<LoanRow, BookError> {
@@ -351,7 +508,7 @@ mod engine_property {
                 .get_by_pk("account", &Value::from(req.account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {} not found", req.account_id)))?;
-            if acc.values.get("kind").and_then(Value::as_str) != Some("loan") {
+            if row_str(&acc, "kind") != Some("loan") {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
@@ -360,10 +517,7 @@ mod engine_property {
                     .get_by_pk("property", &Value::from(pid))
                     .map_err(map_kit_err)?
                     .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                prop.values
-                    .get("nickname")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned)
+                row_opt_str(&prop, "nickname")
             } else {
                 None
             };
@@ -423,8 +577,11 @@ mod engine_property {
                 tx.insert("loan_detail", fields).map_err(map_kit_err)?;
             }
 
+            let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+            let scales = self.cached_currency_scales_in_txn(&tx)?;
+            let ctx = load_row_context_with_obs(&tx, obs, scales, today)?;
+            let account = build_account_row(&acc, &ctx, today)?;
             tx.commit().map_err(map_kit_err)?;
-            let account = self.get_account_row(req.account_id, today)?;
             Ok(LoanRow {
                 account,
                 interest_rate_bps: req.interest_rate_bps,
@@ -498,7 +655,7 @@ mod engine_property {
                     .get_by_pk("person", &Value::from(pid))
                     .map_err(map_kit_err)?
                     .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                if p.values.get("kind").and_then(Value::as_str) == Some("entity") {
+                if row_str(&p, "kind") == Some("entity") {
                     any_entity_owner = true;
                 }
             }
@@ -508,7 +665,7 @@ mod engine_property {
                     .get_by_pk("account", &Value::from(lid))
                     .map_err(map_kit_err)?
                     .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                if loan.values.get("kind").and_then(Value::as_str) != Some("loan") {
+                if row_str(&loan, "kind") != Some("loan") {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
@@ -588,11 +745,7 @@ mod engine_property {
             prop_row.insert("version".to_string(), Value::from(1));
 
             let inserted = tx.insert("property", prop_row).map_err(map_kit_err)?;
-            let prop_id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("property.id missing".to_string()))?;
+            let prop_id = row_req_i64(&inserted, "property", "id")?;
 
             for (pos, pid) in owner_ids.into_iter().enumerate() {
                 let mut o = Map::new();
@@ -605,8 +758,7 @@ mod engine_property {
 
             let obs = self.cached_observations_in_exclusive_tx(&tx)?;
             let scales = self.cached_currency_scales_in_txn(&tx)?;
-            let ctx = load_property_context(&tx, &obs, &scales, today)?;
-            let built = build_property_row(&inserted, &ctx, today)?;
+            let built = build_single_property_row_in_txn(&tx, &inserted, &obs, &scales, false, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(built)
         }
@@ -657,7 +809,7 @@ mod engine_property {
                     .get_by_pk("account", &Value::from(lid))
                     .map_err(map_kit_err)?
                     .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                if loan.values.get("kind").and_then(Value::as_str) != Some("loan") {
+                if row_str(&loan, "kind") != Some("loan") {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
@@ -786,8 +938,8 @@ mod engine_property {
                 .get_by_pk("property", &Value::from(req.id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("property {} missing after update", req.id)))?;
-            let ctx = load_property_context(&tx, &obs, &scales, today)?;
-            let built = build_property_row(&updated_row, &ctx, today)?;
+            let built =
+                build_single_property_row_in_txn(&tx, &updated_row, &obs, &scales, true, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(built)
         }
@@ -856,8 +1008,8 @@ mod engine_property {
                 .ok_or_else(|| {
                     BookError::Other(format!("property {} missing after value save", req.property_id))
                 })?;
-            let ctx = load_property_context(&tx, &obs, &scales, today)?;
-            let built = build_property_row(&updated_row, &ctx, today)?;
+            let built =
+                build_single_property_row_in_txn(&tx, &updated_row, &obs, &scales, true, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(built)
         }
@@ -915,17 +1067,14 @@ mod engine_property {
     ) -> Result<Vec<LoanRow>, BookError> {
         let mut prop_names: HashMap<i64, String> = HashMap::new();
         for row in tx.all_rows("property").map_err(map_kit_err)? {
-            if let (Some(id), Some(name)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("nickname").and_then(Value::as_str),
-            ) {
+            if let (Some(id), Some(name)) = (row_i64(&row, "id"), row_str(&row, "nickname")) {
                 prop_names.insert(id, name.to_string());
             }
         }
 
         let mut details: HashMap<i64, Row> = HashMap::new();
         for row in tx.all_rows("loan_detail").map_err(map_kit_err)? {
-            if let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) {
+            if let Some(acc_id) = row_i64(&row, "account_id") {
                 details.insert(acc_id, row);
             }
         }
@@ -933,38 +1082,20 @@ mod engine_property {
         let mut out = Vec::with_capacity(accounts.len());
         for account in accounts {
             if let Some(d) = details.get(&account.id) {
-                let linked_property_id =
-                    d.values.get("linked_property_id").and_then(Value::as_i64);
+                let linked_property_id = row_i64(d, "linked_property_id");
                 out.push(LoanRow {
-                    interest_rate_bps: d
-                        .values
-                        .get("interest_rate_bps")
-                        .and_then(Value::as_i64),
-                    payment_amount: d.values.get("payment_amount").and_then(Value::as_i64),
-                    payment_cadence: d
-                        .values
-                        .get("payment_cadence")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    interest_rate_bps: row_i64(d, "interest_rate_bps"),
+                    payment_amount: row_i64(d, "payment_amount"),
+                    payment_cadence: row_opt_str(d, "payment_cadence"),
                     next_due_on: parse_row_date(d, "next_due_on")?,
-                    original_amount: d.values.get("original_amount").and_then(Value::as_i64),
-                    payoff_payment_amount: d
-                        .values
-                        .get("payoff_payment_amount")
-                        .and_then(Value::as_i64),
-                    payoff_cadence: d
-                        .values
-                        .get("payoff_cadence")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    original_amount: row_i64(d, "original_amount"),
+                    payoff_payment_amount: row_i64(d, "payoff_payment_amount"),
+                    payoff_cadence: row_opt_str(d, "payoff_cadence"),
                     payoff_target_date: parse_row_date(d, "payoff_target_date")?,
                     linked_property_nickname: linked_property_id
                         .and_then(|pid| prop_names.get(&pid).cloned()),
                     linked_property_id,
-                    linked_vehicle_id: d
-                        .values
-                        .get("linked_vehicle_id")
-                        .and_then(Value::as_i64),
+                    linked_vehicle_id: row_i64(d, "linked_vehicle_id"),
                     account,
                 });
             } else {
@@ -1018,13 +1149,31 @@ mod engine_property {
             if is_closed && !include_closed {
                 continue;
             }
-            let business = raw
-                .values
-                .get("business")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if business && !eff_entities {
+            if row_bool(&raw, "business") && !eff_entities {
                 continue;
+            }
+
+            // Skip full PropertyRow construction for properties filtered out by `person_id` while
+            // still counting their value toward the unfiltered household total/exclusions.
+            if let Some(pid) = person_id {
+                let id = row_req_i64(&raw, "property", "id")?;
+                let matches_person = ctx
+                    .owners_by_prop
+                    .get(&id)
+                    .is_some_and(|os| os.iter().any(|o| o.person_id == pid));
+                if !matches_person {
+                    match latest_dated_amount_as_of(&ctx.observations, id, today).0 {
+                        Some(v) => {
+                            household_value_total_minor = household_value_total_minor
+                                .checked_add(v)
+                                .ok_or(MoneyError::Overflow)?;
+                        }
+                        None => {
+                            household_excluded_count += 1;
+                        }
+                    }
+                    continue;
+                }
             }
 
             let row = build_property_row(&raw, &ctx, today)?;
@@ -1034,25 +1183,12 @@ mod engine_property {
                     household_value_total_minor = household_value_total_minor
                         .checked_add(v)
                         .ok_or(MoneyError::Overflow)?;
-                }
-                None => {
-                    household_excluded_count += 1;
-                }
-            }
-
-            if let Some(pid) = person_id {
-                if !row.owner_ids.contains(&pid) {
-                    continue;
-                }
-            }
-
-            match row.value_minor {
-                Some(v) => {
                     visible_value_total_minor = visible_value_total_minor
                         .checked_add(v)
                         .ok_or(MoneyError::Overflow)?;
                 }
                 None => {
+                    household_excluded_count += 1;
                     visible_excluded_count += 1;
                 }
             }

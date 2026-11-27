@@ -702,7 +702,7 @@ export const TaxScreen = memo(function TaxScreen({
                       data-testid={`tax-inst-row-${inst.id}`}
                     >
                       <div className="inv-card-header">
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <div className="row-wrap">
                           <strong>{inst.period_label}</strong>
                           <span className="tag-badge mono-num">{formatDate(inst.due_date)}</span>
                           <span
@@ -731,7 +731,7 @@ export const TaxScreen = memo(function TaxScreen({
                             </span>
                           </span>
                         </div>
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className="btn-row">
                           <button
                             type="button"
                             className="btn-sm"
@@ -968,7 +968,7 @@ export const TaxScreen = memo(function TaxScreen({
                         data-testid={`tax-pay-row-${p.id}`}
                       >
                         <div className="inv-card-header">
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <div className="row-wrap">
                             <strong className="mono-num">{formatDate(p.paid_on)}</strong>
                             <span className="tag-badge">
                               {p.installment_label ?? t("tax-pay-installment-unlinked")}
@@ -980,7 +980,7 @@ export const TaxScreen = memo(function TaxScreen({
                               <span className="tag-badge">{p.processor_name}</span>
                             )}
                           </div>
-                          <div style={{ display: "flex", gap: "6px" }}>
+                          <div className="btn-row">
                             {p.site_url && (
                               <button
                                 type="button"
@@ -1156,12 +1156,12 @@ export const TaxScreen = memo(function TaxScreen({
                       data-testid={`tax-pinned-link-${lk.id}`}
                     >
                       <div className="inv-card-header">
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <div className="row-wrap">
                           <strong>{lk.label}</strong>
                           <span className="field-hint mono-num">{lk.url}</span>
                           {lk.person_name && <span className="tag-badge">{lk.person_name}</span>}
                         </div>
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className="btn-row">
                           <button
                             type="button"
                             className="btn-sm"

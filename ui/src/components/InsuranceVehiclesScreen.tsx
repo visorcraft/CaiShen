@@ -12,6 +12,7 @@ import type {
   PropertyRowDto,
   VehicleRowDto,
 } from "@/ipc/types";
+import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -21,7 +22,6 @@ import { TabBar } from "./TabBar";
 import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
-  formatBpsPercent,
   ownerAccentColor,
   parseOptionalMoneyMinor,
   parsePercentToBps,
@@ -38,11 +38,6 @@ interface CoverageDraft {
   deductible: string;
   alloc: string;
   vehicle_id: string;
-}
-
-interface BeneficiaryDraft {
-  person_id: number;
-  percent: string;
 }
 
 interface WarrantyDraft {
@@ -105,9 +100,9 @@ function buildPolicyCoverageDrafts(
 
 function buildPolicyBeneficiaryDrafts(
   policies: readonly PolicyRowDto[],
-  prev?: Record<number, BeneficiaryDraft[]>,
-): Record<number, BeneficiaryDraft[]> {
-  const next: Record<number, BeneficiaryDraft[]> = {};
+  prev?: Record<number, BeneficiaryDraftRow[]>,
+): Record<number, BeneficiaryDraftRow[]> {
+  const next: Record<number, BeneficiaryDraftRow[]> = {};
   for (const p of policies) {
     next[p.id] =
       prev && p.id in prev
@@ -203,9 +198,9 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const [coverageDrafts, setCoverageDrafts] = useState<Record<number, CoverageDraft[]>>(() =>
     buildPolicyCoverageDrafts(policies, reportingScale),
   );
-  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraft[]>>(
-    () => buildPolicyBeneficiaryDrafts(policies),
-  );
+  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<
+    Record<number, BeneficiaryDraftRow[]>
+  >(() => buildPolicyBeneficiaryDrafts(policies));
   const [busyPolicyId, setBusyPolicyId] = useState<number | null>(null);
 
   // Inline drafts for vehicles (odometer, value, warranties)
@@ -829,7 +824,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                           </span>
                         )}
                       </div>
-                      <div style={{ display: "flex", gap: "6px" }}>
+                      <div className="btn-row">
                         {p.login_url && (
                           <button
                             type="button"
@@ -855,7 +850,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <div className="inv-amounts-row">
                       <div className="metric-item">
                         <span className="metric-label">{t("iv-policy-premium")}</span>
-                        <span className="mono-num" style={{ fontWeight: 700 }}>
+                        <span className="mono-num text-strong">
                           {formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}
                         </span>
                       </div>
@@ -879,7 +874,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         <span className="metric-label">
                           {t("iv-policy-cash-value")} ({localizeBucket(p.cash_value_bucket, t)})
                         </span>
-                        <span className="mono-num" style={{ fontWeight: 700 }}>
+                        <span className="mono-num text-strong">
                           {formatMoney(p.cash_value_minor, reportingCurrency, reportingScale)}
                         </span>
                       </div>
@@ -926,10 +921,10 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     </div>
 
                     {/* Coverages Editor */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", paddingTop: "6px", borderTop: "1px solid var(--separator)" }}>
+                    <div className="card-subsection">
                       <div className="secret-row">
                         <strong>{t("iv-policy-coverages-title")}</strong>
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className="btn-row">
                           <button
                             type="button"
                             className="btn-sm"
@@ -979,6 +974,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                               className="mono-num"
                               style={{ width: "100px" }}
                               placeholder={t("iv-policy-coverage-limit")}
+                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-limit")} ${idx + 1}`}
                               value={c.limit}
                               onChange={(e) =>
                                 setCoverageDrafts((prev) => {
@@ -993,6 +989,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                               className="mono-num"
                               style={{ width: "100px" }}
                               placeholder={t("iv-policy-coverage-deductible")}
+                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-deductible")} ${idx + 1}`}
                               value={c.deductible}
                               onChange={(e) =>
                                 setCoverageDrafts((prev) => {
@@ -1040,93 +1037,47 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     </div>
 
                     {/* Policy Beneficiaries */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", paddingTop: "6px", borderTop: "1px solid var(--separator)" }}>
-                      <div className="secret-row">
-                        <strong>{t("ret-beneficiaries-title")}</strong>
-                        <div style={{ display: "flex", gap: "6px" }}>
-                          {activePeople.length > 0 && (
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              onClick={() =>
-                                setBeneficiaryDrafts((prev) => ({
-                                  ...prev,
-                                  [p.id]: [
-                                    ...(prev[p.id] ?? []),
-                                    { person_id: activePeople[0]!.id, percent: "" },
-                                  ],
-                                }))
-                              }
-                            >
-                              {t("ret-beneficiary-add")}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            onClick={() => void handleSavePolicyBeneficiaries(p)}
-                          >
-                            {t("ret-beneficiaries-save")}
-                          </button>
-                        </div>
-                      </div>
-                      {p.beneficiaries.length > 0 && (
-                        <div className="chip-group">
-                          {p.beneficiaries.map((b) => (
-                            <span key={b.id} className="tag-badge">
-                              {b.person_name}
-                              {b.percent_bps != null ? ` (${formatBpsPercent(b.percent_bps)})` : ""}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {benDrafts.map((bd, idx) => (
-                        <div key={idx} className="quotes-form-inline">
-                          <select
-                            value={bd.person_id}
-                            onChange={(e) =>
-                              setBeneficiaryDrafts((prev) => {
-                                const list = [...(prev[p.id] ?? [])];
-                                list[idx] = { ...bd, person_id: Number(e.target.value) };
-                                return { ...prev, [p.id]: list };
-                              })
-                            }
-                          >
-                            {activePeople.map((per) => (
-                              <option key={per.id} value={per.id}>
-                                {per.preferred_name}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            style={{ width: "80px" }}
-                            placeholder="50"
-                            value={bd.percent}
-                            onChange={(e) =>
-                              setBeneficiaryDrafts((prev) => {
-                                const list = [...(prev[p.id] ?? [])];
-                                list[idx] = { ...bd, percent: e.target.value };
-                                return { ...prev, [p.id]: list };
-                              })
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="btn-sm btn-danger"
-                            onClick={() =>
-                              setBeneficiaryDrafts((prev) => ({
-                                ...prev,
-                                [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
-                              }))
-                            }
-                          >
-                            {t("ret-beneficiary-remove")}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                    <BeneficiariesEditor
+                      recordLabel={p.carrier_name}
+                      savedBeneficiaries={p.beneficiaries}
+                      drafts={benDrafts}
+                      people={activePeople}
+                      busy={isBusy}
+                      onAdd={() =>
+                        setBeneficiaryDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: [
+                            ...(prev[p.id] ?? []),
+                            { person_id: activePeople[0]!.id, percent: "" },
+                          ],
+                        }))
+                      }
+                      onChangePerson={(idx, personId) =>
+                        setBeneficiaryDrafts((prev) => {
+                          const list = [...(prev[p.id] ?? [])];
+                          const existing = list[idx];
+                          if (!existing) return prev;
+                          list[idx] = { ...existing, person_id: personId };
+                          return { ...prev, [p.id]: list };
+                        })
+                      }
+                      onChangePercent={(idx, percent) =>
+                        setBeneficiaryDrafts((prev) => {
+                          const list = [...(prev[p.id] ?? [])];
+                          const existing = list[idx];
+                          if (!existing) return prev;
+                          list[idx] = { ...existing, percent };
+                          return { ...prev, [p.id]: list };
+                        })
+                      }
+                      onRemove={(idx) =>
+                        setBeneficiaryDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
+                        }))
+                      }
+                      onSave={() => void handleSavePolicyBeneficiaries(p)}
+                    />
                   </article>
                 );
               })
@@ -1310,7 +1261,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     </label>
                   )}
 
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
+                  <label className="checkbox-field checkbox-field--center">
                     <input
                       type="checkbox"
                       checked={polAutopay}
@@ -1319,7 +1270,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <span>{t("iv-policy-autopay")}</span>
                   </label>
 
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
+                  <label className="checkbox-field checkbox-field--center">
                     <input
                       type="checkbox"
                       checked={polNoAutopayWarn}
@@ -1328,7 +1279,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <span>{t("iv-policy-no-autopay-warning")}</span>
                   </label>
 
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
+                  <label className="checkbox-field checkbox-field--center">
                     <input
                       type="checkbox"
                       checked={polCashCountsNw}
@@ -1337,7 +1288,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <span>{t("iv-policy-cash-value-counts")}</span>
                   </label>
 
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
+                  <label className="checkbox-field checkbox-field--center">
                     <input
                       type="checkbox"
                       checked={polBusiness}
@@ -1349,7 +1300,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <span>{t("dialog-account-business")}</span>
                   </label>
 
-                  <div style={{ display: "flex", gap: "6px" }}>
+                  <div className="btn-row">
                     <button
                       type="submit"
                       className="btn-primary btn-sm"
@@ -1420,7 +1371,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         </span>
                       </div>
 
-                      <div style={{ display: "flex", gap: "6px" }}>
+                      <div className="btn-row">
                         <button
                           type="button"
                           className="btn-sm"
@@ -1445,7 +1396,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <div className="inv-amounts-row">
                       <div className="metric-item" data-testid={`vehicle-odometer-${v.id}`}>
                         <span className="metric-label">{t("iv-vehicle-odometer-title")}</span>
-                        <span className="mono-num" style={{ fontWeight: 700 }}>
+                        <span className="mono-num text-strong">
                           {v.current_odometer_miles != null
                             ? formatMiles(v.current_odometer_miles)
                             : t("balance-unknown-dash")}
@@ -1457,7 +1408,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 
                       <div className="metric-item" data-testid={`vehicle-value-${v.id}`}>
                         <span className="metric-label">{t("iv-vehicle-value-label")}</span>
-                        <span className="mono-num" style={{ fontWeight: 700 }}>
+                        <span className="mono-num text-strong">
                           {formatMoney(v.value_minor, reportingCurrency, reportingScale)}
                         </span>
                       </div>
@@ -1543,10 +1494,10 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     </div>
 
                     {/* Warranties Section */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", paddingTop: "6px", borderTop: "1px solid var(--separator)" }}>
+                    <div className="card-subsection">
                       <div className="secret-row">
                         <strong>{t("iv-vehicle-warranties-title")}</strong>
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className="btn-row">
                           <button
                             type="button"
                             className="btn-sm"
@@ -1770,7 +1721,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     </label>
                   </div>
 
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
+                  <label className="checkbox-field checkbox-field--center">
                     <input
                       type="checkbox"
                       checked={vehCountsNw}
@@ -1779,7 +1730,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <span>{t("iv-vehicle-counts-nw")}</span>
                   </label>
 
-                  <label className="checkbox-field" style={{ alignItems: "center" }}>
+                  <label className="checkbox-field checkbox-field--center">
                     <input
                       type="checkbox"
                       checked={vehBusiness}
@@ -1791,7 +1742,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <span>{t("dialog-account-business")}</span>
                   </label>
 
-                  <div style={{ display: "flex", gap: "6px" }}>
+                  <div className="btn-row">
                     <button
                       type="submit"
                       className="btn-primary btn-sm"

@@ -352,7 +352,10 @@ fn parse_undo_token_header(headers: &reqwest::header::HeaderMap) -> Option<Uuid>
         .and_then(|s| Uuid::parse_str(s.trim()).ok())
 }
 
-async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
+async fn read_bounded_body(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Zeroizing<Vec<u8>>> {
     let initial_cap = if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
             return Err(RemoteError::Transport(format!(
@@ -363,7 +366,7 @@ async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Res
     } else {
         0
     };
-    let mut buf = Vec::with_capacity(initial_cap);
+    let mut buf = Zeroizing::new(Vec::with_capacity(initial_cap));
     while let Some(chunk) = resp.chunk().await.map_err(|e| classify_reqwest_error(&e))? {
         let new_len = buf.len().saturating_add(chunk.len());
         if new_len > max_bytes {
@@ -377,11 +380,12 @@ async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Res
 }
 
 /// Inspects status BEFORE reading the body (immediately rejecting 3xx/401/403 with zero reads),
-/// and applies strict byte caps on both error and success responses.
+/// and applies strict byte caps on both error and success responses while wrapping response bytes
+/// in `Zeroizing<Vec<u8>>` so revealed secrets and opt-in CSV exports are wiped after decoding.
 async fn read_checked_response(
     resp: reqwest::Response,
     max_ok_bytes: usize,
-) -> Result<(Vec<u8>, Option<Uuid>)> {
+) -> Result<(Zeroizing<Vec<u8>>, Option<Uuid>)> {
     let status = resp.status();
     let code_u16 = status.as_u16();
     if (300..400).contains(&code_u16) {
@@ -486,6 +490,17 @@ fn parse_error_response(status: reqwest::StatusCode, body: &[u8]) -> RemoteError
             "passphrase_empty" => Some(BookError::Passphrase(PassphraseReject::Empty)),
             "passphrase_too_short" => Some(BookError::Passphrase(PassphraseReject::TooShort)),
             "passphrase_mismatch" => Some(BookError::Passphrase(PassphraseReject::Mismatch)),
+            "passphrase_invalid" => {
+                let d = detail.as_deref().unwrap_or("").to_ascii_lowercase();
+                let reject = if d.contains("empty") {
+                    PassphraseReject::Empty
+                } else if d.contains("match") {
+                    PassphraseReject::Mismatch
+                } else {
+                    PassphraseReject::TooShort
+                };
+                Some(BookError::Passphrase(reject))
+            }
             "loss_not_acknowledged" => Some(BookError::LossNotAcknowledged),
             "wrong_passphrase" => Some(BookError::WrongPassphrase),
             "locked" => Some(BookError::Locked),
@@ -493,7 +508,16 @@ fn parse_error_response(status: reqwest::StatusCode, body: &[u8]) -> RemoteError
             "conflict" => Some(BookError::Conflict),
             "person_in_use" => Some(BookError::PersonInUse),
             "secret_field_not_filterable" => Some(BookError::SecretFieldNotFilterable),
-            "invalid_constraint" => Some(BookError::InvalidConstraint(ConstraintKind::Validation)),
+            "invalid_constraint" => {
+                let kind = match detail.as_deref() {
+                    Some("Duplicate") => ConstraintKind::Duplicate,
+                    Some("ForeignKey") => ConstraintKind::ForeignKey,
+                    Some("Restrict") => ConstraintKind::Restrict,
+                    _ => ConstraintKind::Validation,
+                };
+                Some(BookError::InvalidConstraint(kind))
+            }
+            "attachment_too_large" => Some(BookError::InvalidConstraint(ConstraintKind::Validation)),
             "migration" => Some(BookError::Migration(detail.clone().unwrap_or_default())),
             "money_overflow" => Some(BookError::Money(MoneyError::Overflow)),
             "bad_ratio" => Some(BookError::Money(MoneyError::BadRatio)),
@@ -786,26 +810,51 @@ impl Client {
         Ok(())
     }
 
-    /// Sends a [`SaveBalance`] command to `caishen host`, returning both the [`SaveOutcome`] and
-    /// any server-issued opaque `undo_token` (also recorded in this client session).
-    pub fn save_balance_with_undo(&self, cmd: SaveBalance) -> Result<(SaveOutcome, Option<Uuid>)> {
-        self.require_matching_schema()?;
-        let endpoint = join_endpoint(&self.base_dir, "api/v1/commands/save_balance")?;
+    fn post_authenticated_raw(
+        &self,
+        rel_path: &str,
+        body: Option<Zeroizing<Vec<u8>>>,
+        max_response_bytes: usize,
+    ) -> Result<(Zeroizing<Vec<u8>>, Option<Uuid>)> {
+        let endpoint = join_endpoint(&self.base_dir, rel_path)?;
         let http = self.http.clone();
         let auth = build_auth_header(&self.token)?;
         let schema_ver = self.client_schema_version.to_string();
 
-        let (bytes, undo_token) = run_io(async move {
-            let resp = http
+        run_io(async move {
+            let mut req = http
                 .post(endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth)
-                .header(HEADER_SCHEMA_VERSION, schema_ver)
-                .json(&cmd)
+                .header(HEADER_SCHEMA_VERSION, schema_ver);
+            if let Some(mut payload) = body {
+                let raw = std::mem::take(&mut *payload);
+                req = req
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        reqwest::header::HeaderValue::from_static("application/json"),
+                    )
+                    .body(raw);
+            }
+            let resp = req
                 .send()
                 .await
                 .map_err(|e| classify_reqwest_error(&e))?;
-            read_checked_response(resp, MAX_STATUS_RESPONSE_BYTES).await
-        })?;
+            read_checked_response(resp, max_response_bytes).await
+        })
+    }
+
+    /// Sends a [`SaveBalance`] command to `caishen host`, returning both the [`SaveOutcome`] and
+    /// any server-issued opaque `undo_token` (also recorded in this client session).
+    pub fn save_balance_with_undo(&self, cmd: SaveBalance) -> Result<(SaveOutcome, Option<Uuid>)> {
+        self.require_matching_schema()?;
+        let encoded = Zeroizing::new(serde_json::to_vec(&cmd).map_err(|e| {
+            RemoteError::Transport(format!("failed to serialize save_balance command: {e}"))
+        })?);
+        let (bytes, undo_token) = self.post_authenticated_raw(
+            "api/v1/commands/save_balance",
+            Some(encoded),
+            MAX_STATUS_RESPONSE_BYTES,
+        )?;
 
         let outcome: SaveOutcome = serde_json::from_slice(&bytes)
             .map_err(|e| RemoteError::Transport(format!("invalid save_balance response: {e}")))?;
@@ -826,22 +875,12 @@ impl Client {
     /// Takes no path parameter.
     pub fn request_backup(&self) -> Result<()> {
         self.require_matching_schema()?;
-        let endpoint = join_endpoint(&self.base_dir, "api/v1/commands/backup")?;
-        let http = self.http.clone();
-        let auth = build_auth_header(&self.token)?;
-        let schema_ver = self.client_schema_version.to_string();
-
-        run_io(async move {
-            let resp = http
-                .post(endpoint)
-                .header(reqwest::header::AUTHORIZATION, auth)
-                .header(HEADER_SCHEMA_VERSION, schema_ver)
-                .send()
-                .await
-                .map_err(|e| classify_reqwest_error(&e))?;
-            let _ = read_checked_response(resp, MAX_STATUS_RESPONSE_BYTES).await?;
-            Ok(())
-        })
+        let _ = self.post_authenticated_raw(
+            "api/v1/commands/backup",
+            None,
+            MAX_STATUS_RESPONSE_BYTES,
+        )?;
+        Ok(())
     }
 
     fn rpc_raw_with_undo<T: DeserializeOwned>(
@@ -861,31 +900,8 @@ impl Client {
         if is_mutating_rpc(method) {
             self.require_matching_schema()?;
         }
-        let endpoint = join_endpoint(&self.base_dir, &format!("api/v1/rpc/{method}"))?;
-        let http = self.http.clone();
-        let auth = build_auth_header(&self.token)?;
-        let schema_ver = self.client_schema_version.to_string();
-
-        let (bytes, undo_token) = run_io(async move {
-            let mut req = http
-                .post(endpoint)
-                .header(reqwest::header::AUTHORIZATION, auth)
-                .header(HEADER_SCHEMA_VERSION, schema_ver);
-            if let Some(mut payload) = body {
-                let raw = std::mem::take(&mut *payload);
-                req = req
-                    .header(
-                        reqwest::header::CONTENT_TYPE,
-                        reqwest::header::HeaderValue::from_static("application/json"),
-                    )
-                    .body(raw);
-            }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| classify_reqwest_error(&e))?;
-            read_checked_response(resp, MAX_RESPONSE_BYTES).await
-        })?;
+        let (bytes, undo_token) =
+            self.post_authenticated_raw(&format!("api/v1/rpc/{method}"), body, MAX_RESPONSE_BYTES)?;
 
         if let Some(tok) = undo_token {
             self.record_undo_token(tok);
@@ -1367,5 +1383,92 @@ mod tests {
             vec!["b".to_string(), "c".to_string()]
         );
         assert_eq!(second.dispatched_count, 2);
+    }
+
+    #[test]
+    fn parse_error_response_preserves_constraint_kind_passphrase_and_attachment_limit() {
+        use reqwest::StatusCode;
+
+        assert_eq!(
+            parse_error_response(StatusCode::FOUND, b""),
+            RemoteError::RedirectRefused
+        );
+        assert_eq!(
+            parse_error_response(StatusCode::UNAUTHORIZED, b""),
+            RemoteError::Unauthorized
+        );
+        assert_eq!(
+            parse_error_response(StatusCode::FORBIDDEN, b""),
+            RemoteError::Unauthorized
+        );
+
+        for (detail, expected) in [
+            ("Duplicate", ConstraintKind::Duplicate),
+            ("ForeignKey", ConstraintKind::ForeignKey),
+            ("Restrict", ConstraintKind::Restrict),
+            ("Validation", ConstraintKind::Validation),
+            ("Other", ConstraintKind::Validation),
+        ] {
+            let body = serde_json::json!({ "code": "invalid_constraint", "detail": detail })
+                .to_string();
+            assert_eq!(
+                parse_error_response(StatusCode::BAD_REQUEST, body.as_bytes()),
+                RemoteError::Book(BookError::InvalidConstraint(expected))
+            );
+        }
+
+        let too_large = serde_json::json!({ "code": "attachment_too_large" }).to_string();
+        assert_eq!(
+            parse_error_response(StatusCode::BAD_REQUEST, too_large.as_bytes()),
+            RemoteError::Book(BookError::InvalidConstraint(ConstraintKind::Validation))
+        );
+
+        for (detail, expected) in [
+            ("passphrase must not be empty", PassphraseReject::Empty),
+            (
+                "passphrase entries do not match",
+                PassphraseReject::Mismatch,
+            ),
+            (
+                "passphrase must be at least 8 characters",
+                PassphraseReject::TooShort,
+            ),
+        ] {
+            let body = serde_json::json!({ "code": "passphrase_invalid", "detail": detail })
+                .to_string();
+            assert_eq!(
+                parse_error_response(StatusCode::BAD_REQUEST, body.as_bytes()),
+                RemoteError::Book(BookError::Passphrase(expected))
+            );
+        }
+    }
+
+    #[test]
+    fn zeroize_secret_json_fields_scrubs_nested_secrets_and_preserves_metadata() {
+        let mut payload = serde_json::json!({
+            "req": {
+                "name": "Travel Card",
+                "last4": "4242",
+                "full_number": "4111222233334242",
+                "cvv": "999",
+                "pin": "1234",
+                "secret_note": "keep-quiet",
+                "nested": [{ "document_number": "P123456", "label": "Passport" }]
+            },
+            "value": "revealed-secret",
+            "csv": "col1,col2\nsecret,data\n"
+        });
+        gateway::zeroize_secret_json_fields(&mut payload);
+
+        assert_eq!(payload["req"]["name"].as_str(), Some("Travel Card"));
+        assert_eq!(payload["req"]["last4"].as_str(), Some("4242"));
+        assert_eq!(payload["req"]["full_number"].as_str(), Some(""));
+        assert_eq!(payload["req"]["cvv"].as_str(), Some(""));
+        assert_eq!(payload["req"]["pin"].as_str(), Some(""));
+        assert_eq!(payload["req"]["secret_note"].as_str(), Some(""));
+        assert_eq!(payload["req"]["nested"][0]["document_number"].as_str(), Some(""));
+        assert_eq!(payload["req"]["nested"][0]["label"].as_str(), Some("Passport"));
+        assert_eq!(payload["value"].as_str(), Some(""));
+        assert_eq!(payload["csv"].as_str(), Some(""));
     }
 }

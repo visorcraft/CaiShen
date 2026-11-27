@@ -400,3 +400,96 @@ fn confirmation_and_eft_are_secret_non_indexable_revealable_and_person_in_use() 
     let del_person = book.run_txn(|tx| tx.delete("person", &json!(p_tax)));
     assert_eq!(del_person.err(), Some(BookError::PersonInUse));
 }
+
+#[test]
+fn tax_single_record_mutations_resolve_names_and_labels_accurately() {
+    let today = Date::from_ymd(2026, 5, 1);
+    let (_dir, mut book, person_id, checking_id) = open_tax_book(today);
+
+    let ty = book
+        .create_tax_year(NewTaxYear {
+            year: 2026,
+            person_id: Some(person_id),
+            label: Some("2026 Personal".to_string()),
+            seed_us_quarterly: true,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(ty.person_name.as_deref(), Some("qa-verify-tax-adult"));
+    assert_eq!(ty.installments.len(), 4);
+
+    let pay = book
+        .add_tax_payment(NewTaxPayment {
+            tax_year_id: ty.id,
+            installment_id: Some(ty.installments[0].id),
+            paid_on: Date::from_ymd(2026, 4, 15),
+            amount: 50_000,
+            processor_fee: 1_000,
+            method_account_id: Some(checking_id),
+            processor_name: Some("EFTPS".to_string()),
+            site_url: None,
+            confirmation_number: Some("C-1".to_string()),
+            eft_number: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(pay.installment_label.as_deref(), Some("Q1"));
+    assert_eq!(
+        pay.method_account_name.as_deref(),
+        Some("qa-verify-tax-checking")
+    );
+    assert_eq!(pay.net_minor, 49_000);
+    assert!(pay.has_confirmation_number);
+
+    let updated_pay = book
+        .update_tax_payment(UpdateTaxPayment {
+            id: pay.id,
+            expected_version: pay.version,
+            installment_id: Some(ty.installments[1].id),
+            paid_on: Date::from_ymd(2026, 6, 15),
+            amount: 60_000,
+            processor_fee: 2_000,
+            method_account_id: Some(checking_id),
+            processor_name: Some("EFTPS".to_string()),
+            site_url: None,
+            confirmation_number: None,
+            clear_confirmation_number: true,
+            eft_number: Some("E-2".to_string()),
+            clear_eft_number: false,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(updated_pay.installment_label.as_deref(), Some("Q2"));
+    assert_eq!(
+        updated_pay.method_account_name.as_deref(),
+        Some("qa-verify-tax-checking")
+    );
+    assert_eq!(updated_pay.net_minor, 58_000);
+    assert!(!updated_pay.has_confirmation_number);
+    assert!(updated_pay.has_eft_number);
+
+    let link = book
+        .create_pinned_link(NewPinnedLink {
+            label: "IRS Portal".to_string(),
+            url: "https://irs.example.invalid".to_string(),
+            tax_year_id: Some(ty.id),
+            person_id: Some(person_id),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(link.person_name.as_deref(), Some("qa-verify-tax-adult"));
+
+    let updated_link = book
+        .update_pinned_link(UpdatePinnedLink {
+            id: link.id,
+            expected_version: link.version,
+            label: "IRS Direct".to_string(),
+            url: "https://irs-direct.example.invalid".to_string(),
+            tax_year_id: Some(ty.id),
+            person_id: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(updated_link.person_name, None);
+    assert_eq!(book.get_tax_year(ty.id).unwrap().pinned_links.len(), 1);
+}
