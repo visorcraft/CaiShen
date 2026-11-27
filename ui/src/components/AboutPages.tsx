@@ -862,7 +862,6 @@ export const AboutPages = memo(function AboutPages({
           <div className="btn-row">
             <button
               type="button"
-              className="btn-primary"
               data-testid="about-open-licenses-btn"
               onClick={() => onChangeSubView("licenses")}
             >
@@ -874,14 +873,6 @@ export const AboutPages = memo(function AboutPages({
               onClick={() => onChangeSubView("credits")}
             >
               {t("about-btn-credits")}
-            </button>
-            <button
-              type="button"
-              className="btn-subtle"
-              data-testid="about-view-gpl-btn"
-              onClick={openGplDialog}
-            >
-              {t("about-btn-view-gpl")}
             </button>
           </div>
         </section>

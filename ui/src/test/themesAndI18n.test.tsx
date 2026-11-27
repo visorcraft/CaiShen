@@ -557,22 +557,39 @@ describe("Day-one Fluent i18n, live en/th switching, and exact BigInt formatting
     expect(document.documentElement.lang).toBe("en");
     expect(document.documentElement.dir).toBe("ltr");
 
-    const langSelect = screen.getByLabelText("Language");
+    // Language selector is removed from the top-right utility bar and lives in Settings -> Language
+    expect(screen.queryByLabelText("Language")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-language"));
+    const langSelect = within(await screen.findByTestId("settings-panel-language")).getByLabelText(
+      "Language",
+    );
     await user.selectOptions(langSelect, "th");
 
     await waitFor(() => {
       expect(document.documentElement.lang).toBe("th");
     });
     expect(document.documentElement.dir).toBe("ltr");
-    expect(screen.getByText("ไฉ่ซิงเอี๊ย (CaiShen)")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByText("ไฉ่ซิงเอี๊ย (CaiShen)")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "สร้างสมุดบัญชีใหม่" })).toBeInTheDocument();
 
-    // Switch back to English live
-    await user.selectOptions(screen.getByLabelText("ภาษา"), "en");
+    // Switch back to English live via Settings -> Language
+    const settingsBtnTh = screen.getByTestId("topbar-settings-btn");
+    expect(settingsBtnTh).toHaveAccessibleName("ตั้งค่า");
+    await user.click(settingsBtnTh);
+    await user.click(await screen.findByTestId("settings-blade-language"));
+    await user.selectOptions(
+      within(await screen.findByTestId("settings-panel-language")).getByLabelText("ภาษา"),
+      "en",
+    );
     await waitFor(() => {
       expect(document.documentElement.lang).toBe("en");
     });
-    expect(screen.getByRole("tab", { name: "Create new book" })).toBeInTheDocument();
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByRole("tab", { name: "Create new book" })).toBeInTheDocument();
   });
 
   it("formats exact BigInt minor units above MAX_SAFE_INTEGER without float rounding", () => {

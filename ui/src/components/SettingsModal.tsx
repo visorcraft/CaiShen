@@ -43,24 +43,18 @@ export const QuickAppearanceBar = memo(function QuickAppearanceBar({
   settings,
   onUpdateSettings,
   onOpenFullSettings,
+  onOpenAbout,
   leadingAction,
 }: SettingsUpdateHandlers & {
   onOpenFullSettings?: () => void;
+  onOpenAbout?: () => void;
   leadingAction?: ReactNode;
 }) {
-  const { t, locale, supportedLocales, setLocale } = useI18n();
+  const { t } = useI18n();
 
   const handleThemeChange = (theme: ThemeId) => {
     onUpdateSettings({ ...settings, theme });
   };
-
-  const handleLanguageChange = (nextLang: string) => {
-    setLocale(resolveLocale(nextLang));
-    onUpdateSettings({ ...settings, language: nextLang });
-  };
-
-  const selectedLanguageValue =
-    settings.language === "system" ? "system" : locale;
 
   const activeThemeDef = getThemeById(settings.theme);
 
@@ -116,55 +110,21 @@ export const QuickAppearanceBar = memo(function QuickAppearanceBar({
           <UtilityChevron />
         </div>
 
-        <span className="utility-divider" aria-hidden="true" />
-
-        <div className="utility-segment" title={t("settings-language")}>
-          <svg
-            className="utility-icon"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="9.5" />
-            <path d="M2.5 12h19" />
-            <path d="M12 2.5a14.5 14.5 0 0 1 0 19" />
-            <path d="M12 2.5a14.5 14.5 0 0 0 0 19" />
-          </svg>
-          <select
-            className="utility-select utility-select--lang"
-            aria-label={t("settings-language")}
-            value={selectedLanguageValue}
-            onChange={(e) => handleLanguageChange(e.target.value)}
-          >
-            <option value="system">{t("settings-language-system")}</option>
-            {supportedLocales.map((code) => (
-              <option key={code} value={code}>
-                {getLocaleDisplayName(code, locale)}
-              </option>
-            ))}
-          </select>
-          <UtilityChevron />
-        </div>
-
         {onOpenFullSettings && (
           <>
             <span className="utility-divider" aria-hidden="true" />
             <button
               type="button"
-              className="utility-btn"
+              className="utility-icon-btn"
+              aria-label={t("nav-settings")}
               title={t("nav-settings")}
+              data-testid="topbar-settings-btn"
               onClick={onOpenFullSettings}
             >
               <svg
                 className="utility-icon"
-                width="14"
-                height="14"
+                width="15"
+                height="15"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -176,7 +136,37 @@ export const QuickAppearanceBar = memo(function QuickAppearanceBar({
                 <circle cx="12" cy="12" r="3.2" />
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
               </svg>
-              <span>{t("nav-settings")}</span>
+            </button>
+          </>
+        )}
+
+        {onOpenAbout && (
+          <>
+            <span className="utility-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="utility-icon-btn"
+              aria-label={t("nav-about")}
+              title={t("nav-about")}
+              data-testid="topbar-about-btn"
+              onClick={onOpenAbout}
+            >
+              <svg
+                className="utility-icon"
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9.5" />
+                <line x1="12" y1="11.5" x2="12" y2="16.5" />
+                <circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" />
+              </svg>
             </button>
           </>
         )}

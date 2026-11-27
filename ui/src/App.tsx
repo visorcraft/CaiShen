@@ -347,6 +347,7 @@ function AppInner({
               settings={settings}
               onUpdateSettings={onUpdateSettings}
               onOpenFullSettings={openSettings}
+              onOpenAbout={openAbout}
             />
             <button
               type="button"
@@ -438,13 +439,6 @@ function AppInner({
         <div className="sidebar-footer">
           <button
             type="button"
-            data-testid="sidebar-about-btn"
-            onClick={openAbout}
-          >
-            {t("nav-about")}
-          </button>
-          <button
-            type="button"
             className="btn-danger"
             onClick={triggerManualLock}
           >
@@ -466,6 +460,7 @@ function AppInner({
               settings={settings}
               onUpdateSettings={onUpdateSettings}
               onOpenFullSettings={openSettings}
+              onOpenAbout={openAbout}
               leadingAction={
                 <button
                   type="button"

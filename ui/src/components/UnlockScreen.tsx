@@ -459,6 +459,7 @@ export const UnlockScreen = memo(function UnlockScreen({
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           onOpenFullSettings={onOpenSettings}
+          onOpenAbout={onOpenAbout}
         />
       </header>
 
@@ -854,17 +855,6 @@ export const UnlockScreen = memo(function UnlockScreen({
 
       <footer className="auth-origin">
         <span>{t("app-about-origin")}</span>
-        {onOpenAbout && (
-          <button
-            type="button"
-            className="btn-sm btn-subtle"
-            style={{ marginLeft: "10px" }}
-            data-testid="unlock-about-btn"
-            onClick={onOpenAbout}
-          >
-            {t("nav-about")}
-          </button>
-        )}
       </footer>
     </div>
   );

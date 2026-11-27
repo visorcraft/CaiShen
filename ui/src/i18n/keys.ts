@@ -58,7 +58,6 @@ export interface MessageVariableMap {
   "lock-curtain-title": undefined;
   "lock-curtain-subtitle": undefined;
   "lock-curtain-idle-reason": { minutes: number };
-  "lock-curtain-manual-reason": undefined;
   "lock-curtain-unlock-action": undefined;
 
   "theme-system": undefined;
@@ -1425,7 +1424,6 @@ export interface MessageVariableMap {
   "about-legal-subtitle": undefined;
   "about-btn-licenses": undefined;
   "about-btn-credits": undefined;
-  "about-btn-view-gpl": undefined;
   "about-footer-built-by": undefined;
   "about-footer-powered-by": undefined;
 

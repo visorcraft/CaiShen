@@ -59,7 +59,6 @@ auth-unlocking = กำลังปลดล็อก…
 lock-curtain-title = ล็อกสมุดบัญชีแล้ว
 lock-curtain-subtitle = สมุดบัญชีถูกล็อกแล้ว
 lock-curtain-idle-reason = ล็อกอัตโนมัติหลังจากไม่มีการใช้งาน { $minutes } นาที
-lock-curtain-manual-reason = ล็อกโดยผู้ใช้
 lock-curtain-unlock-action = กรอกวลีรหัสผ่านเพื่อปลดล็อก
 
 ## Themes (all 13 Grexa themes in selector order)
@@ -1470,7 +1469,6 @@ about-legal-title = สัญญาอนุญาตและเครดิต
 about-legal-subtitle = รวมข้อความสัญญาอนุญาต GPL-3.0-only ฉบับเต็ม สัญญาอนุญาตแพ็กเกจ Rust และ npm ไลบรารีรันไทม์ และกิตติกรรมประกาศแบบออฟไลน์
 about-btn-licenses = สัญญาอนุญาต
 about-btn-credits = เครดิต
-about-btn-view-gpl = ดู GPL-3.0-only
 about-footer-built-by = พัฒนาโดย
 about-footer-powered-by = ขับเคลื่อนด้วย Rust, Tauri 2, React และ MongrelDB-Kit
 

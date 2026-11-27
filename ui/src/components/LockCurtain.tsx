@@ -29,7 +29,7 @@ export const LockCurtain = memo(function LockCurtain({
       ? t("lock-curtain-idle-reason", { minutes: idleMinutes })
       : reason === "background"
         ? t("lock-curtain-background-reason")
-        : t("lock-curtain-manual-reason");
+        : null;
 
   return (
     <div
@@ -60,7 +60,7 @@ export const LockCurtain = memo(function LockCurtain({
           {t("lock-curtain-title")}
         </h1>
         <p className="curtain-subtitle">{t("lock-curtain-subtitle")}</p>
-        <p className="curtain-detail">{reasonText}</p>
+        {reasonText && <p className="curtain-detail">{reasonText}</p>}
         <button type="button" className="btn-primary" onClick={onProceedToUnlock}>
           {isMobile ? t("lock-curtain-mobile-unlock-action") : t("lock-curtain-unlock-action")}
         </button>

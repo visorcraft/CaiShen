@@ -278,8 +278,21 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
     const banner = await screen.findByTestId("auth-error-banner");
     expect(banner).toHaveTextContent(enMsg);
 
-    // Switch live to Thai -> error banner and create-path hint re-render in Thai
-    await user.selectOptions(screen.getByLabelText("Language"), "th");
+    // Switch live to Thai via Settings -> Language, return, and verify Thai error banner on failure
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-language"));
+    await user.selectOptions(
+      within(await screen.findByTestId("settings-panel-language")).getByLabelText("Language"),
+      "th",
+    );
+    await user.click(screen.getByTestId("settings-back-btn"));
+
+    await user.click(await screen.findByRole("tab", { name: "สร้างสมุดบัญชีใหม่" }));
+    await user.type(screen.getByTestId("create-path-input"), "/tmp/qa-verify-occupied");
+    await user.type(screen.getByLabelText("วลีรหัสผ่าน"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("ยืนยันวลีรหัสผ่าน"), "qa-verify-passphrase");
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "สร้างสมุดบัญชีแบบเข้ารหัส" }));
     await waitFor(() => {
       expect(screen.getByTestId("auth-error-banner")).toHaveTextContent(thMsg);
     });

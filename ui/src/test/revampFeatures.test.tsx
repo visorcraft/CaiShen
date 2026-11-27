@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
+import { LockCurtain } from "@/components/LockCurtain";
+import { I18nProvider } from "@/i18n/I18nProvider";
 import { createMockBackend } from "./mockTransport";
 
 describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Order, Dedicated Settings, About/Licenses/Credits, and MCP Blade", () => {
@@ -23,8 +25,15 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       screen.queryByText(/There is no plaintext mode and no recovery path/i),
     ).not.toBeInTheDocument();
 
-    // Switch live to Thai and verify localized #1 and #12
-    await user.selectOptions(screen.getByLabelText("Language"), "th");
+    // Switch live to Thai via Settings -> Language and verify localized #1 and #12
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-language"));
+    await user.selectOptions(
+      within(await screen.findByTestId("settings-panel-language")).getByLabelText("Language"),
+      "th",
+    );
+    await user.click(screen.getByTestId("settings-back-btn"));
+    await user.click(await screen.findByRole("tab", { name: "สร้างสมุดบัญชีใหม่" }));
     await waitFor(() => {
       expect(screen.getByText("สมุดบัญชีเข้ารหัสของคุณ")).toBeInTheDocument();
       expect(
@@ -33,7 +42,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     });
     unmount();
 
-    // #14 Lock curtain subtitle when locked (English and Thai)
+    // #14 Lock curtain subtitle when locked (English and Thai) without manual "Locked on demand." detail
     const unlockedEn = createMockBackend({ unlocked: true, today: "2026-11-26" });
     const { unmount: unmountEn } = render(<App client={unlockedEn.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
@@ -41,6 +50,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     const curtainEn = await screen.findByTestId("lock-privacy-curtain");
     expect(within(curtainEn).getByText("The ledger is now locked.")).toBeInTheDocument();
+    expect(within(curtainEn).queryByText(/Locked on demand/i)).not.toBeInTheDocument();
+    expect(curtainEn.querySelector(".curtain-detail")).toBeNull();
     expect(
       within(curtainEn).queryByText(/Revealed secrets were cleared from memory/i),
     ).not.toBeInTheDocument();
@@ -56,6 +67,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     await user.click(screen.getByRole("button", { name: "ล็อกสมุดบัญชี" }));
     const curtainTh = await screen.findByTestId("lock-privacy-curtain");
     expect(within(curtainTh).getByText("สมุดบัญชีถูกล็อกแล้ว")).toBeInTheDocument();
+    expect(within(curtainTh).queryByText(/ล็อกโดยผู้ใช้/)).not.toBeInTheDocument();
+    expect(curtainTh.querySelector(".curtain-detail")).toBeNull();
   });
 
   it("#2, #5, #6, #10, #11: enforces exact left sidebar nav order and moves status metadata & Backup/export into Settings", async () => {
@@ -447,5 +460,152 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     expect(stdioJson).toHaveTextContent("CAISHEN_CERT_FILE");
     expect(stdioJson).not.toHaveTextContent("CAISHEN_PASSPHRASE_FILE");
     expect(stdioJson).not.toHaveTextContent('"--book"');
+  });
+
+  it("polish pass: removes topbar language dropdown, renders icon-only Settings & About buttons across all topbars, removes sidebar About & About GPL main button, styles Licenses like Credits, and omits manual lock reason", async () => {
+    const user = userEvent.setup();
+
+    const assertCompactTopbarIcons = (cluster: HTMLElement) => {
+      // No language dropdown in topbar utility cluster
+      expect(within(cluster).queryByLabelText(/Language/i)).not.toBeInTheDocument();
+      expect(cluster.querySelector(".utility-select--lang")).toBeNull();
+      expect(within(cluster).getByLabelText("Theme")).toBeInTheDocument();
+
+      // Icon-only Settings button (gear SVG, accessible name + title, zero visible text)
+      const settingsBtn = within(cluster).getByTestId("topbar-settings-btn");
+      expect(settingsBtn).toHaveClass("utility-icon-btn");
+      expect(settingsBtn).toHaveAttribute("aria-label", "Settings");
+      expect(settingsBtn).toHaveAttribute("title", "Settings");
+      expect(settingsBtn.textContent?.trim()).toBe("");
+      expect(settingsBtn.querySelector("svg")).not.toBeNull();
+
+      // Icon-only About button to the right of Settings (circled "i" SVG, zero visible text)
+      const aboutBtn = within(cluster).getByTestId("topbar-about-btn");
+      expect(aboutBtn).toHaveClass("utility-icon-btn");
+      expect(aboutBtn).toHaveAttribute("aria-label", "About");
+      expect(aboutBtn).toHaveAttribute("title", "About");
+      expect(aboutBtn.textContent?.trim()).toBe("");
+      expect(aboutBtn.querySelector('svg circle[r="9.5"]')).not.toBeNull();
+      expect(
+        settingsBtn.compareDocumentPosition(aboutBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).not.toBe(0);
+    };
+
+    // 1. UnlockScreen topbar + clean footer
+    const lockedBackend = createMockBackend({ unlocked: false, today: "2026-11-26" });
+    const { unmount: unmountLocked } = render(<App client={lockedBackend.client} />);
+    await screen.findByTestId("unlock-screen");
+    assertCompactTopbarIcons(screen.getByTestId("header-utility-cluster"));
+    expect(screen.queryByTestId("unlock-about-btn")).not.toBeInTheDocument();
+    expect(document.querySelector(".auth-origin button")).toBeNull();
+
+    await user.click(screen.getByTestId("topbar-about-btn"));
+    await screen.findByTestId("about-page");
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByTestId("unlock-screen")).toBeInTheDocument();
+
+    // 2. SetupWizard topbar -> About -> Back returns to SetupWizard
+    await user.click(screen.getByRole("tab", { name: "Create new book" }));
+    await user.type(screen.getByLabelText("Book location"), "/tmp/wizard-about-check.caishen");
+    await user.type(screen.getByLabelText("Passphrase"), "strongpass123");
+    await user.type(screen.getByLabelText("Confirm passphrase"), "strongpass123");
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
+    await screen.findByTestId("setup-wizard");
+    assertCompactTopbarIcons(screen.getByTestId("header-utility-cluster"));
+
+    await user.click(screen.getByTestId("topbar-about-btn"));
+    await screen.findByTestId("about-page");
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByTestId("setup-wizard")).toBeInTheDocument();
+    unmountLocked();
+
+    // 3. DisconnectedScreen topbar + clean footer -> About -> Back returns to DisconnectedScreen
+    const discBackend = createMockBackend({
+      unlocked: false,
+      mode: "hosted",
+      hostUrl: "https://offline.example.com:8443",
+      disconnected: true,
+    });
+    const { unmount: unmountDisc } = render(<App client={discBackend.client} />);
+    await screen.findByTestId("disconnected-screen");
+    assertCompactTopbarIcons(screen.getByTestId("header-utility-cluster"));
+    expect(document.querySelector(".auth-origin button")).toBeNull();
+
+    await user.click(screen.getByTestId("topbar-about-btn"));
+    await screen.findByTestId("about-page");
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByTestId("disconnected-screen")).toBeInTheDocument();
+    unmountDisc();
+
+    // 4. Unlocked main shell: no sidebar About button, About legal buttons polish, Back restores exact screen
+    const unlockedBackend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+    const { unmount: unmountUnlocked } = render(<App client={unlockedBackend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    assertCompactTopbarIcons(screen.getByTestId("header-utility-cluster"));
+
+    const sidebar = screen.getByTestId("main-sidebar");
+    expect(within(sidebar).queryByTestId("sidebar-about-btn")).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: "About" })).not.toBeInTheDocument();
+    const sidebarFooter = sidebar.querySelector(".sidebar-footer") as HTMLElement;
+    expect(within(sidebarFooter).getAllByRole("button")).toHaveLength(1);
+    expect(within(sidebarFooter).getByRole("button", { name: "Lock book" })).toBeInTheDocument();
+
+    // Navigate to Register, open About from topbar icon, inspect legal card & hero pill, then Back
+    await user.click(within(sidebar).getByRole("button", { name: /^Register/i }));
+    await screen.findByTestId("register-grid");
+    await user.click(screen.getByTestId("topbar-about-btn"));
+
+    const aboutPage = await screen.findByTestId("about-page");
+    const legalCard = within(aboutPage).getByTestId("about-legal-card");
+    expect(within(legalCard).queryByTestId("about-view-gpl-btn")).not.toBeInTheDocument();
+    expect(within(legalCard).queryByRole("button", { name: /View GPL/i })).not.toBeInTheDocument();
+
+    const licensesBtn = within(legalCard).getByTestId("about-open-licenses-btn");
+    const creditsBtn = within(legalCard).getByTestId("about-open-credits-btn");
+    expect(licensesBtn).not.toHaveClass("btn-primary");
+    expect(licensesBtn.className).toBe(creditsBtn.className);
+
+    // Clickable hero GPL-3.0-only pill still opens the license text dialog
+    await user.click(within(aboutPage).getByTestId("about-license"));
+    const gplDialog = await screen.findByTestId("license-text-dialog");
+    expect(within(gplDialog).getByTestId("license-dialog-body")).toHaveTextContent(
+      /GNU GENERAL PUBLIC LICENSE/i,
+    );
+    await user.click(within(gplDialog).getByTestId("license-dialog-close-btn"));
+
+    await user.click(screen.getByTestId("settings-back-btn"));
+    expect(await screen.findByTestId("register-grid")).toBeInTheDocument();
+    unmountUnlocked();
+
+    // 5. LockCurtain: manual omits detail line; idle & background retain automatic explanations
+    const onProceed = vi.fn();
+    const { rerender } = render(
+      <I18nProvider initialLocale="en">
+        <LockCurtain reason="manual" idleMinutes={5} onProceedToUnlock={onProceed} />
+      </I18nProvider>,
+    );
+    let curtain = screen.getByTestId("lock-privacy-curtain");
+    expect(within(curtain).getByText("The ledger is now locked.")).toBeInTheDocument();
+    expect(within(curtain).queryByText(/Locked on demand/i)).not.toBeInTheDocument();
+    expect(curtain.querySelector(".curtain-detail")).toBeNull();
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <LockCurtain reason="idle" idleMinutes={5} onProceedToUnlock={onProceed} />
+      </I18nProvider>,
+    );
+    curtain = screen.getByTestId("lock-privacy-curtain");
+    expect(curtain.querySelector(".curtain-detail")).toHaveTextContent(
+      "Locked automatically after 5 minutes of inactivity.",
+    );
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <LockCurtain reason="background" idleMinutes={5} onProceedToUnlock={onProceed} />
+      </I18nProvider>,
+    );
+    curtain = screen.getByTestId("lock-privacy-curtain");
+    expect(curtain.querySelector(".curtain-detail")).toHaveTextContent(/left the foreground/i);
   });
 });

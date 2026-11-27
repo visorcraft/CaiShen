@@ -56,6 +56,7 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           onOpenFullSettings={onOpenSettings}
+          onOpenAbout={onOpenAbout}
         />
       </header>
 
@@ -111,13 +112,6 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
 
       <footer className="auth-origin">
         <span>{t("app-about-origin")}</span>
-        <button
-          type="button"
-          className="btn-sm btn-subtle auth-origin-btn"
-          onClick={onOpenAbout}
-        >
-          {t("nav-about")}
-        </button>
       </footer>
     </div>
   );

@@ -60,7 +60,6 @@ auth-unlocking = Unlocking…
 lock-curtain-title = Book locked
 lock-curtain-subtitle = The ledger is now locked.
 lock-curtain-idle-reason = Locked automatically after { $minutes } minutes of inactivity.
-lock-curtain-manual-reason = Locked on demand.
 lock-curtain-unlock-action = Enter passphrase to unlock
 
 ## Themes (all 13 Grexa themes in selector order)
@@ -1476,7 +1475,6 @@ about-legal-title = Licenses & Credits
 about-legal-subtitle = Full GPL-3.0-only license text, third-party Rust and npm dependency licenses, runtime components, and acknowledgments bundled offline.
 about-btn-licenses = Licenses
 about-btn-credits = Credits
-about-btn-view-gpl = View GPL-3.0-only
 about-footer-built-by = Built by
 about-footer-powered-by = Powered by Rust, Tauri 2, React, and MongrelDB-Kit
 
