@@ -1511,3 +1511,14 @@ credits-col-package = Package
 credits-col-type = Type
 credits-col-version = Version
 credits-col-license = License expression
+
+search-table-signup-bonus = Sign-up bonus
+search-table-education-profile = School profile
+search-table-education-course = Course
+field-title = Title
+field-reward-text = Reward
+field-school-name = School
+field-student-id = Student ID
+field-course-name = Course
+field-subject = Subject
+field-grade-or-term = Grade / Term

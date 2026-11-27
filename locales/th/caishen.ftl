@@ -1505,3 +1505,14 @@ credits-col-package = แพ็กเกจ
 credits-col-type = ประเภท
 credits-col-version = เวอร์ชัน
 credits-col-license = สัญญาอนุญาต
+
+search-table-signup-bonus = โบนัสสมัครใหม่
+search-table-education-profile = ข้อมูลโรงเรียน
+search-table-education-course = รายวิชา
+field-title = ชื่อรายการ
+field-reward-text = รางวัล
+field-school-name = โรงเรียน
+field-student-id = รหัสนักเรียน
+field-course-name = รายวิชา
+field-subject = วิชา
+field-grade-or-term = ระดับชั้น / ภาคเรียน

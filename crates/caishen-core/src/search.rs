@@ -153,6 +153,17 @@ mod engine_search {
             ),
             ("pinned_link", "label", &["label", "url", "notes"]),
             ("tax_year", "label", &["label", "notes"]),
+            ("signup_bonus", "title", &["title", "reward_text", "notes"]),
+            (
+                "education_profile",
+                "school_name",
+                &["school_name", "student_id", "notes"],
+            ),
+            (
+                "education_course",
+                "course_name",
+                &["course_name", "subject", "grade_or_term", "notes"],
+            ),
         ];
 
         for &(table, label_col, fields) in optional_tables {

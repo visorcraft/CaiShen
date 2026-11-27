@@ -375,4 +375,7 @@ export const SEARCH_TABLE_TO_SCREEN: Readonly<Record<string, ActiveScreen>> = {
   tax_year: "tax",
   loyalty_program: "loyalty",
   identity_document: "identity",
+  signup_bonus: "cards-cash",
+  education_profile: "retirement",
+  education_course: "retirement",
 };

@@ -160,6 +160,7 @@ mod engine_agenda {
         row_i64 as get_i64, row_opt_bool as get_bool, row_opt_str as get_str,
         row_parse_date as parse_row_date, row_str,
     };
+    use crate::signup_bonuses::collect_active_signup_bonus_deadlines_in_txn;
     use crate::tax::compute_agenda_tax_installments_in_txn;
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -588,18 +589,30 @@ mod engine_agenda {
             }
 
             // 4, 5, 8 (shared): scan `account_owner` and `account` ONCE across cards, cash,
-            // and retirement/education contribution rooms.
+            // unified sign-up bonuses, and retirement/education contribution rooms.
             let owners_by_acc = load_owner_entries(&tx, "account_owner", "account_id")?;
 
             let mut open_cards: Vec<AgendaCardAccount> = Vec::new();
             let mut open_cash: Vec<AgendaCashAccount> = Vec::new();
             let mut ret_edu_accounts: Vec<AgendaRetEduAccount> = Vec::new();
+            let mut open_account_meta: HashMap<i64, (String, String)> = HashMap::new();
 
             for row in tx.all_rows("account").map_err(map_kit_err)? {
                 let Some(id) = get_i64(&row, "id") else {
                     continue;
                 };
                 let kind = row_str(&row, "kind").unwrap_or_default();
+                let closed_on = parse_row_date(&row, "closed_on")?;
+                let is_open_on_today = account_open_on(closed_on, today);
+                if is_open_on_today {
+                    open_account_meta.insert(
+                        id,
+                        (
+                            get_str(&row, "name").unwrap_or_default(),
+                            get_str(&row, "currency").unwrap_or_else(|| "USD".to_string()),
+                        ),
+                    );
+                }
 
                 if is_retirement_or_education_kind(kind) {
                     let primary_owner_id = owners_by_acc
@@ -625,8 +638,7 @@ mod engine_agenda {
                 if opened_on.is_some_and(|o| o > today) {
                     continue;
                 }
-                let closed_on = parse_row_date(&row, "closed_on")?;
-                if !account_open_on(closed_on, today) {
+                if !is_open_on_today {
                     continue;
                 }
 
@@ -916,6 +928,53 @@ mod engine_agenda {
                 item.percent_used_bps = room.percent_used_bps;
                 item.amount_minor = Some(room.remaining_room_minor);
                 item.currency = Some(reporting_currency.clone());
+                items.push(item);
+            }
+
+            // 9. Unified multi-requirement sign-up bonus & requirement deadlines (any account kind).
+            for entry in collect_active_signup_bonus_deadlines_in_txn(
+                &tx,
+                today,
+                &open_account_meta,
+                &owners_by_acc,
+            )? {
+                if entry.days_remaining > settings.signup_bonus_days {
+                    continue;
+                }
+                let primary_owner_id = entry.owner_ids.first().copied();
+                let primary_owner_name =
+                    primary_owner_id.and_then(|pid| people.get(&pid).cloned());
+                let title = format!("{}: {}", entry.account_name, entry.bonus_title);
+                let (item_key, source_table, source_id, subtitle) = match entry.requirement_id {
+                    Some(req_id) => (
+                        format!("signup_bonus_requirement:{req_id}"),
+                        "signup_bonus_requirement",
+                        req_id,
+                        entry.requirement_label.or(entry.reward_summary),
+                    ),
+                    None => (
+                        format!("signup_bonus:{}", entry.bonus_id),
+                        "signup_bonus",
+                        entry.bonus_id,
+                        entry.reward_summary,
+                    ),
+                };
+                let mut item = base_agenda_item(
+                    item_key,
+                    AgendaKind::SignupBonusDeadline,
+                    title,
+                    subtitle,
+                    source_table,
+                    source_id,
+                    primary_owner_id,
+                    primary_owner_name,
+                    entry.owner_ids,
+                    entry.days_remaining < 0,
+                );
+                item.due_on = Some(entry.due_on);
+                item.days_remaining = Some(entry.days_remaining);
+                item.amount_minor = entry.amount_minor;
+                item.currency = entry.currency;
                 items.push(item);
             }
 

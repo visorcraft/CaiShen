@@ -113,6 +113,34 @@ impl Date {
     pub fn days_since(self, earlier: Self) -> i64 {
         self.days_since_unix_epoch() - earlier.days_since_unix_epoch()
     }
+
+    /// Reconstructs a civil calendar date from signed whole days since `1970-01-01`
+    /// (Howard Hinnant's exact Gregorian civil-from-days algorithm).
+    ///
+    /// Returns `None` if the resulting year falls outside valid 4-digit ISO years (`0..=9999`).
+    pub fn from_days_since_unix_epoch(days: i64) -> Option<Self> {
+        let z = days.checked_add(719_468)?;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097) as u64; // [0, 146096]
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+        let y = (yoe as i64).checked_add(era.checked_mul(400)?)?;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+        let mp = (5 * doy + 2) / 153; // [0, 11]
+        let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+        let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+        let year = y.checked_add(if m <= 2 { 1 } else { 0 })?;
+        if !(0..=9999).contains(&year) {
+            return None;
+        }
+        Self::try_from_ymd(year as i32, m as u8, d as u8)
+    }
+
+    /// Adds signed whole calendar `days` to `self`, returning `None` on overflow or out-of-range year.
+    pub fn add_days(self, days: i64) -> Option<Self> {
+        self.days_since_unix_epoch()
+            .checked_add(days)
+            .and_then(Self::from_days_since_unix_epoch)
+    }
 }
 
 impl fmt::Display for Date {

@@ -643,7 +643,7 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     // All known search tables & field labels localize into both English and Thai.
     const tEn = (id: Parameters<typeof translateMessage>[1]) => translateMessage("en", id);
     const tTh = (id: Parameters<typeof translateMessage>[1]) => translateMessage("th", id);
-    expect(KNOWN_SEARCH_TABLE_KEYS).toHaveLength(16);
+    expect(KNOWN_SEARCH_TABLE_KEYS).toHaveLength(19);
     for (const table of KNOWN_SEARCH_TABLE_KEYS) {
       expect(localizeSearchTableName(table, tEn)).not.toBe(table.replace(/_/g, " "));
       expect(localizeSearchTableName(table, tTh)).not.toBe(table.replace(/_/g, " "));

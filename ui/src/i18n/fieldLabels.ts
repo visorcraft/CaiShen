@@ -57,6 +57,13 @@ const FIELD_LABEL_MAP: Record<string, StaticMessageId> = {
   employer_name: "bgt-emp-employer",
   job_title: "bgt-emp-job-title",
   label: "tax-link-label",
+  title: "field-title",
+  reward_text: "field-reward-text",
+  school_name: "field-school-name",
+  student_id: "field-student-id",
+  course_name: "field-course-name",
+  subject: "field-subject",
+  grade_or_term: "field-grade-or-term",
 };
 
 const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
@@ -76,6 +83,9 @@ const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
   tax_year: "ccol-reg-tax-year",
   loyalty_program: "ccol-reg-loyalty-program",
   identity_document: "ccol-reg-identity-document",
+  signup_bonus: "search-table-signup-bonus",
+  education_profile: "search-table-education-profile",
+  education_course: "search-table-education-course",
 };
 
 export const KNOWN_FIELD_LABEL_KEYS: readonly string[] = Object.keys(FIELD_LABEL_MAP);

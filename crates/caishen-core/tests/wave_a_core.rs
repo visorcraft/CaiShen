@@ -72,10 +72,10 @@ fn audit_v17_record_filter_bounds_and_migration_upgrade() {
 
     let mut book = Book::open(&dir, "audit-pass-1234").unwrap();
     book.migrate().unwrap();
-    assert_eq!(SCHEMA_VERSION, 17);
+    assert_eq!(SCHEMA_VERSION, 18);
     assert_eq!(
         book.applied_migration_versions().unwrap(),
-        (1..=17).collect::<Vec<_>>()
+        (1..=SCHEMA_VERSION).collect::<Vec<_>>()
     );
     assert!(!book.register_names().unwrap().iter().any(|r| r == "audit_log"));
 

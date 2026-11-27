@@ -2043,6 +2043,9 @@ impl Book {
             ("benefits_record", "person_id"),
             ("card_authorized_user", "person_id"),
             ("credit_score", "person_id"),
+            ("education_course", "person_id"),
+            ("education_funding", "person_id"),
+            ("education_profile", "person_id"),
             ("employment", "person_id"),
             ("identity_document", "person_id"),
             ("income_line", "person_id"),
@@ -2730,6 +2733,7 @@ impl Book {
         for (table, col) in [
             ("budget_line", "linked_account_id"),
             ("budget_line", "pay_from_account_id"),
+            ("education_funding", "from_account_id"),
             ("employment", "retirement_account_id"),
             ("payroll_split", "account_id"),
             ("policy", "pay_from_account_id"),
@@ -2808,6 +2812,33 @@ impl Book {
                     crate::custom::delete_record_sidecars_in_txn(&mut tx, seq_child, cid)?;
                 }
                 tx.delete(seq_child, &Value::from(cid))
+                    .map_err(map_kit_err)?;
+            }
+        }
+
+        // Cascade-delete unified sign-up bonuses and their child requirements for this account.
+        let bonus_ids: HashSet<i64> = tx
+            .all_rows("signup_bonus")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|r| row_i64(r, "account_id") == Some(id))
+            .filter_map(|r| row_i64(&r, "id"))
+            .collect();
+        if !bonus_ids.is_empty() {
+            let req_ids: Vec<i64> = tx
+                .all_rows("signup_bonus_requirement")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter(|r| row_i64(r, "bonus_id").is_some_and(|bid| bonus_ids.contains(&bid)))
+                .filter_map(|r| row_i64(&r, "id"))
+                .collect();
+            for rid in req_ids {
+                tx.delete("signup_bonus_requirement", &Value::from(rid))
+                    .map_err(map_kit_err)?;
+            }
+            for bid in bonus_ids {
+                crate::custom::delete_record_sidecars_in_txn(&mut tx, "signup_bonus", bid)?;
+                tx.delete("signup_bonus", &Value::from(bid))
                     .map_err(map_kit_err)?;
             }
         }
@@ -2900,6 +2931,7 @@ impl Book {
             ("tax_payment", "confirmation_number") => ("tax_payment", "confirmation_number"),
             ("tax_payment", "eft_number") => ("tax_payment", "eft_number"),
             ("identity_document", "document_number") => ("identity_document", "document_number"),
+            ("education_profile", "portal_password") => ("education_profile", "portal_password"),
             _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
         };
 

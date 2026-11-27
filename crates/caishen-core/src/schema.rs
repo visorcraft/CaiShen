@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -227,6 +227,42 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "settings",
     "batch",
     "undo",
+];
+
+/// Unified multi-requirement sign-up bonus status values (`v18`).
+pub const SIGNUP_BONUS_OFFER_STATUSES: &[&str] = &[
+    "active",
+    "met",
+    "posted",
+    "expired",
+    "cancelled",
+];
+
+/// Unified sign-up bonus reward kinds (`v18`).
+pub const SIGNUP_BONUS_REWARD_KINDS: &[&str] = &["cash", "points", "other"];
+
+/// Unified sign-up bonus requirement kinds (`v18`).
+pub const SIGNUP_BONUS_REQUIREMENT_KINDS: &[&str] = &[
+    "spend",
+    "debit_transactions",
+    "direct_deposit",
+    "deposit_amount",
+    "hold_balance",
+    "bill_pay",
+    "trades",
+    "custom",
+];
+
+/// Education course completion status values (`v18`).
+pub const EDUCATION_COURSE_STATUSES: &[&str] = &["planned", "in_progress", "completed", "dropped"];
+
+/// Education funding entry kinds (`v18`).
+pub const EDUCATION_FUNDING_KINDS: &[&str] = &[
+    "scholarship",
+    "grant",
+    "withdrawal_529",
+    "out_of_pocket",
+    "tuition",
 ];
 
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
@@ -688,6 +724,83 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "action",
             "summary",
         ],
+        "signup_bonus" => &[
+            "id",
+            "account_id",
+            "title",
+            "status",
+            "started_on",
+            "window_days",
+            "deadline_on",
+            "reward_kind",
+            "reward_cash_minor",
+            "reward_currency",
+            "reward_points",
+            "reward_unit",
+            "reward_text",
+            "received_on",
+            "notes",
+            "version",
+        ],
+        "signup_bonus_requirement" => &[
+            "id",
+            "bonus_id",
+            "sort_order",
+            "kind",
+            "label",
+            "target_amount_minor",
+            "current_amount_minor",
+            "currency_code",
+            "target_count",
+            "current_count",
+            "unit_label",
+            "window_days",
+            "deadline_on",
+            "completed",
+            "notes",
+        ],
+        "education_profile" => &[
+            "id",
+            "person_id",
+            "school_name",
+            "student_id",
+            "current_grade",
+            "portal_url",
+            "portal_username",
+            "grade_schedule_notes",
+            "notes",
+            "version",
+        ],
+        "education_course" => &[
+            "id",
+            "person_id",
+            "profile_id",
+            "grade_or_term",
+            "subject",
+            "course_name",
+            "status",
+            "estimated_completion_on",
+            "completed_on",
+            "credits_bps",
+            "grade_mark",
+            "notes",
+            "version",
+        ],
+        "education_funding" => &[
+            "id",
+            "person_id",
+            "recorded_on",
+            "academic_term",
+            "kind",
+            "title",
+            "source_or_institution",
+            "from_account_id",
+            "amount_minor",
+            "currency_code",
+            "confirmation_number",
+            "notes",
+            "version",
+        ],
         _ => &[],
     }
 }
@@ -715,6 +828,7 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("tax_payment", "confirmation_number")
             | ("tax_payment", "eft_number")
             | ("identity_document", "document_number")
+            | ("education_profile", "portal_password")
     )
 }
 
@@ -729,9 +843,11 @@ mod engine_schema {
     use super::{
         ACCOUNT_KINDS, AUDIT_ACTIONS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS,
         BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS,
-        CADENCE_NAMES, CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES,
-        LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS,
-        PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        CADENCE_NAMES, CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EDUCATION_COURSE_STATUSES,
+        EDUCATION_FUNDING_KINDS, EXPECTED_INFLOW_STATUSES, LOYALTY_ACTIVITY_KINDS,
+        LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
+        PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        SIGNUP_BONUS_OFFER_STATUSES, SIGNUP_BONUS_REQUIREMENT_KINDS, SIGNUP_BONUS_REWARD_KINDS,
         SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
         TAX_ID_KINDS,
     };
@@ -3139,6 +3255,243 @@ mod engine_schema {
         }
     }
 
+    fn signup_bonus_table() -> Table {
+        Table {
+            id: 71,
+            name: "signup_bonus".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "signup_bonus_id"),
+                col(2, "account_id", ColumnType::Int64),
+                col(3, "title", ColumnType::Text),
+                with_default(
+                    with_enum(
+                        col(4, "status", ColumnType::Text),
+                        SIGNUP_BONUS_OFFER_STATUSES,
+                    ),
+                    Value::from("active"),
+                ),
+                col(5, "started_on", ColumnType::Date),
+                nullable_col(6, "window_days", ColumnType::Int64),
+                nullable_col(7, "deadline_on", ColumnType::Date),
+                with_enum(
+                    col(8, "reward_kind", ColumnType::Text),
+                    SIGNUP_BONUS_REWARD_KINDS,
+                ),
+                nullable_col(9, "reward_cash_minor", ColumnType::Int64),
+                nullable_col(10, "reward_currency", ColumnType::Text),
+                nullable_col(11, "reward_points", ColumnType::Int64),
+                nullable_col(12, "reward_unit", ColumnType::Text),
+                nullable_col(13, "reward_text", ColumnType::Text),
+                nullable_col(14, "received_on", ColumnType::Date),
+                nullable_col(15, "notes", ColumnType::Text),
+                with_default(col(16, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_signup_bonus_account", "account_id", "account", "id"),
+                fk_restrict(
+                    "fk_signup_bonus_reward_currency",
+                    "reward_currency",
+                    "currency",
+                    "code",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("signup_bonus_title_nonempty", "title != ''"),
+                check("signup_bonus_window_days_pos", "window_days > 0"),
+                check("signup_bonus_reward_cash_nonneg", "reward_cash_minor >= 0"),
+                check("signup_bonus_reward_points_nonneg", "reward_points >= 0"),
+                check("signup_bonus_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn signup_bonus_requirement_table() -> Table {
+        Table {
+            id: 72,
+            name: "signup_bonus_requirement".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "signup_bonus_requirement_id"),
+                col(2, "bonus_id", ColumnType::Int64),
+                with_default(col(3, "sort_order", ColumnType::Int64), Value::from(0)),
+                with_enum(
+                    col(4, "kind", ColumnType::Text),
+                    SIGNUP_BONUS_REQUIREMENT_KINDS,
+                ),
+                nullable_col(5, "label", ColumnType::Text),
+                nullable_col(6, "target_amount_minor", ColumnType::Int64),
+                with_default(
+                    col(7, "current_amount_minor", ColumnType::Int64),
+                    Value::from(0),
+                ),
+                nullable_col(8, "currency_code", ColumnType::Text),
+                nullable_col(9, "target_count", ColumnType::Int64),
+                with_default(col(10, "current_count", ColumnType::Int64), Value::from(0)),
+                nullable_col(11, "unit_label", ColumnType::Text),
+                nullable_col(12, "window_days", ColumnType::Int64),
+                nullable_col(13, "deadline_on", ColumnType::Date),
+                with_default(col(14, "completed", ColumnType::Bool), Value::from(false)),
+                nullable_col(15, "notes", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict(
+                    "fk_signup_bonus_req_bonus",
+                    "bonus_id",
+                    "signup_bonus",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_signup_bonus_req_currency",
+                    "currency_code",
+                    "currency",
+                    "code",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("signup_bonus_req_sort_nonneg", "sort_order >= 0"),
+                check(
+                    "signup_bonus_req_target_amt_nonneg",
+                    "target_amount_minor >= 0",
+                ),
+                check(
+                    "signup_bonus_req_cur_amt_nonneg",
+                    "current_amount_minor >= 0",
+                ),
+                check("signup_bonus_req_target_cnt_nonneg", "target_count >= 0"),
+                check("signup_bonus_req_cur_cnt_nonneg", "current_count >= 0"),
+                check("signup_bonus_req_window_pos", "window_days > 0"),
+            ],
+        }
+    }
+
+    fn education_profile_table() -> Table {
+        Table {
+            id: 73,
+            name: "education_profile".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "education_profile_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "school_name", ColumnType::Text),
+                nullable_col(4, "student_id", ColumnType::Text),
+                nullable_col(5, "current_grade", ColumnType::Text),
+                nullable_col(6, "portal_url", ColumnType::Text),
+                nullable_col(7, "portal_username", ColumnType::Text),
+                secret_col(8, "portal_password", ColumnType::Text, true),
+                nullable_col(9, "grade_schedule_notes", ColumnType::Text),
+                nullable_col(10, "notes", ColumnType::Text),
+                with_default(col(11, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_edu_profile_person",
+                "person_id",
+                "person",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("edu_profile_school_nonempty", "school_name != ''"),
+                check("edu_profile_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn education_course_table() -> Table {
+        Table {
+            id: 74,
+            name: "education_course".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "education_course_id"),
+                col(2, "person_id", ColumnType::Int64),
+                nullable_col(3, "profile_id", ColumnType::Int64),
+                nullable_col(4, "grade_or_term", ColumnType::Text),
+                nullable_col(5, "subject", ColumnType::Text),
+                col(6, "course_name", ColumnType::Text),
+                with_default(
+                    with_enum(
+                        col(7, "status", ColumnType::Text),
+                        EDUCATION_COURSE_STATUSES,
+                    ),
+                    Value::from("planned"),
+                ),
+                nullable_col(8, "estimated_completion_on", ColumnType::Date),
+                nullable_col(9, "completed_on", ColumnType::Date),
+                nullable_col(10, "credits_bps", ColumnType::Int64),
+                nullable_col(11, "grade_mark", ColumnType::Text),
+                nullable_col(12, "notes", ColumnType::Text),
+                with_default(col(13, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_edu_course_person", "person_id", "person", "id"),
+                fk_restrict(
+                    "fk_edu_course_profile",
+                    "profile_id",
+                    "education_profile",
+                    "id",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("edu_course_name_nonempty", "course_name != ''"),
+                check("edu_course_credits_nonneg", "credits_bps >= 0"),
+                check("edu_course_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
+    fn education_funding_table() -> Table {
+        Table {
+            id: 75,
+            name: "education_funding".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "education_funding_id"),
+                col(2, "person_id", ColumnType::Int64),
+                col(3, "recorded_on", ColumnType::Date),
+                nullable_col(4, "academic_term", ColumnType::Text),
+                with_enum(col(5, "kind", ColumnType::Text), EDUCATION_FUNDING_KINDS),
+                col(6, "title", ColumnType::Text),
+                nullable_col(7, "source_or_institution", ColumnType::Text),
+                nullable_col(8, "from_account_id", ColumnType::Int64),
+                col(9, "amount_minor", ColumnType::Int64),
+                col(10, "currency_code", ColumnType::Text),
+                nullable_col(11, "confirmation_number", ColumnType::Text),
+                nullable_col(12, "notes", ColumnType::Text),
+                with_default(col(13, "version", ColumnType::Int64), Value::from(1)),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![
+                fk_restrict("fk_edu_funding_person", "person_id", "person", "id"),
+                fk_restrict(
+                    "fk_edu_funding_account",
+                    "from_account_id",
+                    "account",
+                    "id",
+                ),
+                fk_restrict(
+                    "fk_edu_funding_currency",
+                    "currency_code",
+                    "currency",
+                    "code",
+                ),
+            ],
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("edu_funding_title_nonempty", "title != ''"),
+                check("edu_funding_amount_nonneg", "amount_minor >= 0"),
+                check("edu_funding_version_pos", "version >= 1"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -3212,6 +3565,11 @@ mod engine_schema {
             import_report_table(),
             attachment_chunk_table(),
             audit_log_table(),
+            signup_bonus_table(),
+            signup_bonus_requirement_table(),
+            education_profile_table(),
+            education_course_table(),
+            education_funding_table(),
         ])
         .expect("valid book schema")
     }
@@ -3241,6 +3599,9 @@ mod engine_schema {
     /// - Version 15: Task 10 workbook import report table.
     /// - Version 16: Task 13 chunked attachment storage table (`attachment_chunk`) for >64 MiB attachment sets.
     /// - Version 17: Encrypted audit log table (`audit_log`) for MCP and administrative operations.
+    /// - Version 18: Unified multi-requirement sign-up bonuses (`signup_bonus`,
+    ///   `signup_bonus_requirement`) and school/courses/funding tracking (`education_profile`,
+    ///   `education_course`, `education_funding`).
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3401,6 +3762,17 @@ mod engine_schema {
                 version: 17,
                 name: "audit_log".to_string(),
                 ops: vec![create_op("audit_log")],
+            },
+            Migration {
+                version: 18,
+                name: "signup_bonuses_and_education".to_string(),
+                ops: vec![
+                    create_op("signup_bonus"),
+                    create_op("signup_bonus_requirement"),
+                    create_op("education_profile"),
+                    create_op("education_course"),
+                    create_op("education_funding"),
+                ],
             },
         ]
     }

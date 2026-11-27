@@ -1460,6 +1460,17 @@ export interface MessageVariableMap {
   "credits-col-type": undefined;
   "credits-col-version": undefined;
   "credits-col-license": undefined;
+
+  "search-table-signup-bonus": undefined;
+  "search-table-education-profile": undefined;
+  "search-table-education-course": undefined;
+  "field-title": undefined;
+  "field-reward-text": undefined;
+  "field-school-name": undefined;
+  "field-student-id": undefined;
+  "field-course-name": undefined;
+  "field-subject": undefined;
+  "field-grade-or-term": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

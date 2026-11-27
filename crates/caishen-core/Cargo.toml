@@ -106,3 +106,7 @@ required-features = ["engine"]
 [[test]]
 name = "wave_a_core"
 required-features = ["engine"]
+
+[[test]]
+name = "signup_bonuses_and_education"
+required-features = ["engine"]

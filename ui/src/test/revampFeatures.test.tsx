@@ -343,7 +343,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     const aboutPage = await screen.findByTestId("about-page");
     expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v0.1.0");
     expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
-    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v17");
+    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v18");
     expect(within(aboutPage).getByText("Encrypted household vault")).toBeInTheDocument();
     expect(within(aboutPage).getByText("Local & remote MCP")).toBeInTheDocument();
 

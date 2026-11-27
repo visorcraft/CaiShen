@@ -8,6 +8,7 @@ use crate::loyalty::LoyaltyProgramRow;
 use crate::policies::VehicleRow;
 use crate::property::PropertyRow;
 use crate::quotes::CurrencyRecord;
+use crate::signup_bonuses::SignupBonusView;
 use crate::snapshot::{Bucket, LiveNetWorth, SnapshotDetail};
 use crate::staleness::Staleness;
 use crate::time::Date;
@@ -74,6 +75,8 @@ pub struct HouseholdBriefing {
     pub contribution_tax_year: i32,
     pub contribution_rooms_summary: Vec<ContributionRoomBrief>,
     pub contribution_alerts_80pct: Vec<ContributionRoomBrief>,
+    #[serde(default)]
+    pub active_signup_bonuses: Vec<SignupBonusView>,
 }
 
 /// One balance update or unchanged confirmation inside [`Book::batch_update_balances`](crate::Book::batch_update_balances).
@@ -422,11 +425,15 @@ mod engine_composite {
         is_valid_currency_code, iso4217_currency_scale, round_half_away, MAX_CURRENCY_SCALE,
     };
     use crate::row_util::{
-        clean_opt, next_recorded_at_for, row_i64, row_parse_date as parse_row_date, row_req_i64,
-        row_req_str, row_str, row_str_or_empty, validate_opt_cadence, validate_opt_nonneg,
+        clean_opt, load_owner_entries, next_recorded_at_for, row_i64,
+        row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
+        validate_opt_cadence, validate_opt_nonneg,
     };
     use crate::schema::{
         ACCOUNT_KINDS, LOYALTY_PROGRAM_KINDS, PERSON_KINDS, PROPERTY_KINDS, TAX_ID_KINDS,
+    };
+    use crate::signup_bonuses::{
+        build_open_account_meta_map, collect_active_signup_bonus_deadlines_in_txn,
     };
     use crate::snapshot::{is_debt_kind, replace_snapshot_in_txn, Bucket};
     use crate::staleness::Staleness;
@@ -586,6 +593,9 @@ mod engine_composite {
                 contribution_rooms_summary.push(brief);
             }
 
+            let active_signup_bonuses =
+                self.list_signup_bonuses_as_of(eval_date, None, Some("active"))?;
+
             Ok(HouseholdBriefing {
                 as_of: eval_date,
                 reporting_currency: settings.reporting_currency,
@@ -610,6 +620,7 @@ mod engine_composite {
                 contribution_tax_year: contrib.tax_year,
                 contribution_rooms_summary,
                 contribution_alerts_80pct,
+                active_signup_bonuses,
             })
         }
 
@@ -1733,6 +1744,41 @@ mod engine_composite {
                     );
                     maybe_push_expiring("policy_renewal", "policy", id, title, date);
                 }
+            }
+
+            let open_account_meta = build_open_account_meta_map(&tx, &open_account_ids)?;
+            let owners_by_acc = load_owner_entries(&tx, "account_owner", "account_id")?;
+            for entry in collect_active_signup_bonus_deadlines_in_txn(
+                &tx,
+                today,
+                &open_account_meta,
+                &owners_by_acc,
+            )? {
+                let (source_table, source_id, title) = match entry.requirement_id {
+                    Some(req_id) => {
+                        let req_part = entry
+                            .requirement_label
+                            .as_deref()
+                            .unwrap_or("requirement");
+                        (
+                            "signup_bonus_requirement",
+                            req_id,
+                            format!("{}: {} ({req_part})", entry.account_name, entry.bonus_title),
+                        )
+                    }
+                    None => (
+                        "signup_bonus",
+                        entry.bonus_id,
+                        format!("{}: {}", entry.account_name, entry.bonus_title),
+                    ),
+                };
+                maybe_push_expiring(
+                    "signup_bonus_deadline",
+                    source_table,
+                    source_id,
+                    title,
+                    entry.due_on,
+                );
             }
 
             expiring_items_60d.sort_by(|a, b| {

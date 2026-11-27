@@ -16,6 +16,7 @@ pub mod budget;
 pub mod composite;
 pub mod contributions;
 pub mod custom;
+pub mod education;
 pub mod identity;
 pub mod import;
 pub mod logins;
@@ -29,6 +30,7 @@ pub mod quotes;
 pub(crate) mod row_util;
 pub mod schema;
 pub mod search;
+pub mod signup_bonuses;
 pub mod snapshot;
 pub mod staleness;
 pub mod tax;
@@ -93,6 +95,11 @@ pub use custom::{
     CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
     SetCustomColumnValueChecked, UpdateCustomColumnDef,
 };
+pub use education::{
+    EducationCourseRow, EducationFundingCurrencyTotals, EducationFundingRow, EducationOverview,
+    EducationPersonSummary, EducationProfileRow, NewEducationCourse, NewEducationFunding,
+    NewEducationProfile, UpdateEducationCourse, UpdateEducationFunding, UpdateEducationProfile,
+};
 pub use identity::{
     CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument, UpdateCreditScore,
     UpdateIdentityDocument,
@@ -140,17 +147,25 @@ pub use schema::{
     filterable_columns, is_secret_column, ACCOUNT_KINDS, AUDIT_ACTIONS, AUTOPAY_KINDS,
     BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS,
     BUDGET_LINE_CATEGORIES, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES, CARD_KINDS,
-    CASH_KINDS, CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES,
-    INVESTMENT_KINDS, LOAN_SUBTYPES, LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS,
-    OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE,
-    PROPERTY_KINDS, REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION,
-    SEEDED_CREDIT_BUREAUS, SEEDED_DOCUMENT_TYPES, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES,
-    SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES,
-    SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
+    CASH_KINDS, CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EDUCATION_COURSE_STATUSES,
+    EDUCATION_FUNDING_KINDS, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS, LOAN_SUBTYPES,
+    LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS,
+    PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, REGISTER_NAMES,
+    RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_CREDIT_BUREAUS, SEEDED_DOCUMENT_TYPES,
+    SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES, SEEDED_RETIREMENT_SUBTYPES,
+    SIGNUP_BONUS_OFFER_STATUSES, SIGNUP_BONUS_REQUIREMENT_KINDS, SIGNUP_BONUS_REWARD_KINDS,
+    SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
+    TAX_ID_KINDS,
 };
 #[cfg(feature = "engine")]
 pub use search::search_in_txn;
 pub use search::SearchHit;
+pub use signup_bonuses::{
+    effective_bonus_deadline, effective_requirement_deadline, is_requirement_satisfied,
+    requirement_progress_bps, NewSignupBonus, NewSignupBonusRequirement,
+    RequirementProgressMetrics, SignupBonusRequirementProgress, SignupBonusRequirementView,
+    SignupBonusView, UpdateSignupBonus, UpsertSignupBonusRequirement,
+};
 #[cfg(feature = "engine")]
 pub use snapshot::{
     load_snapshot_in_txn, replace_snapshot_in_txn, save_imported_snapshot_in_txn,
