@@ -97,3 +97,7 @@ required-features = ["engine"]
 [[test]]
 name = "hardening"
 required-features = ["engine"]
+
+[[test]]
+name = "perf_regressions"
+required-features = ["engine"]

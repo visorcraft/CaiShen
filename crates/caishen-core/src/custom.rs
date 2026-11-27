@@ -277,6 +277,10 @@ mod engine_custom {
     const CHUNK_CELL_RAW_BYTES: usize = 512;
     /// Total raw payload bytes per `attachment_chunk` row (16 KiB).
     const CHUNK_ROW_RAW_BYTES: usize = CHUNK_COLS * CHUNK_CELL_RAW_BYTES;
+    /// Cumulative uncheckpointed attachment payload threshold (128 KiB) before running an
+    /// immediate WAL checkpoint in `add_attachment` (keeps WAL < 256 KiB for large attachments
+    /// while skipping synchronous checkpoints on small attachments until `lock`/`close`/`backup`).
+    const ATTACHMENT_WAL_CHECKPOINT_THRESHOLD_BYTES: usize = 128 * 1024;
 
     fn clean_opt(value: Option<String>) -> Option<String> {
         value.and_then(|s| {
@@ -367,18 +371,37 @@ mod engine_custom {
         decode_base64(text)
     }
 
-    fn chunk_rows_for_attachment_query(attachment_id: i64) -> Query {
+    fn select_filtered_query(table: &str, filter: Option<Expr>, limit: Option<usize>) -> Query {
         Query::Select(Select {
-            table: "attachment_chunk".to_string(),
+            table: table.to_string(),
             columns: Vec::new(),
-            filter: Some(Expr::Eq(
-                Box::new(Expr::Column("attachment_id".to_string())),
-                Box::new(Expr::Literal(Literal::Int(attachment_id))),
-            )),
+            filter,
             order_by: Vec::new(),
-            limit: None,
+            limit,
             offset: None,
         })
+    }
+
+    fn eq_text(col: &str, val: &str) -> Expr {
+        Expr::Eq(
+            Box::new(Expr::Column(col.to_string())),
+            Box::new(Expr::Literal(Literal::Text(val.to_string()))),
+        )
+    }
+
+    fn eq_int(col: &str, val: i64) -> Expr {
+        Expr::Eq(
+            Box::new(Expr::Column(col.to_string())),
+            Box::new(Expr::Literal(Literal::Int(val))),
+        )
+    }
+
+    fn chunk_rows_for_attachment_query(attachment_id: i64) -> Query {
+        select_filtered_query(
+            "attachment_chunk",
+            Some(eq_int("attachment_id", attachment_id)),
+            None,
+        )
     }
 
     /// Deletes all attachment rows (`attachment_meta`, `attachment_blob`, `attachment_chunk`) and
@@ -389,14 +412,18 @@ mod engine_custom {
         record_table: &str,
         record_id: i64,
     ) -> Result<bool, BookError> {
+        let att_filter = Expr::And(vec![
+            eq_text("record_table", record_table),
+            eq_int("record_id", record_id),
+        ]);
         let att_ids: Vec<i64> = tx
-            .all_rows("attachment_meta")
+            .select(&select_filtered_query(
+                "attachment_meta",
+                Some(att_filter),
+                None,
+            ))
             .map_err(map_kit_err)?
             .into_iter()
-            .filter(|r| {
-                get_str(r, "record_table").as_deref() == Some(record_table)
-                    && get_i64(r, "record_id") == Some(record_id)
-            })
             .filter_map(|r| get_i64(&r, "id"))
             .collect();
 
@@ -425,21 +452,25 @@ mod engine_custom {
         }
 
         let def_ids: HashSet<i64> = tx
-            .all_rows("custom_column_def")
+            .select(&select_filtered_query(
+                "custom_column_def",
+                Some(eq_text("register", record_table)),
+                None,
+            ))
             .map_err(map_kit_err)?
             .into_iter()
-            .filter(|r| get_str(r, "register").as_deref() == Some(record_table))
             .filter_map(|r| get_i64(&r, "id"))
             .collect();
         if !def_ids.is_empty() {
             let val_ids: Vec<i64> = tx
-                .all_rows("custom_column_value")
+                .select(&select_filtered_query(
+                    "custom_column_value",
+                    Some(eq_int("record_id", record_id)),
+                    None,
+                ))
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| {
-                    get_i64(r, "record_id") == Some(record_id)
-                        && get_i64(r, "column_def_id").is_some_and(|did| def_ids.contains(&did))
-                })
+                .filter(|r| get_i64(r, "column_def_id").is_some_and(|did| def_ids.contains(&did)))
                 .filter_map(|r| get_i64(&r, "id"))
                 .collect();
             for vid in val_ids {
@@ -459,14 +490,19 @@ mod engine_custom {
         record_id: i64,
         previous_value: Option<&str>,
     ) -> Result<(), BookError> {
+        let cell_filter = Expr::And(vec![
+            eq_int("column_def_id", column_def_id),
+            eq_int("record_id", record_id),
+        ]);
         let existing = tx
-            .all_rows("custom_column_value")
+            .select(&select_filtered_query(
+                "custom_column_value",
+                Some(cell_filter),
+                Some(1),
+            ))
             .map_err(map_kit_err)?
             .into_iter()
-            .find(|r| {
-                get_i64(r, "column_def_id") == Some(column_def_id)
-                    && get_i64(r, "record_id") == Some(record_id)
-            });
+            .next();
 
         match previous_value {
             None => {
@@ -512,16 +548,17 @@ mod engine_custom {
             };
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let mut out = Vec::new();
-            for row in tx.all_rows("custom_column_def").map_err(map_kit_err)? {
-                let def = build_def_row(&row);
-                if let Some(ref reg) = filter_reg {
-                    if &def.register != reg {
-                        continue;
-                    }
-                }
-                out.push(def);
-            }
+            let rows = match filter_reg {
+                Some(ref reg) => tx
+                    .select(&select_filtered_query(
+                        "custom_column_def",
+                        Some(eq_text("register", reg)),
+                        None,
+                    ))
+                    .map_err(map_kit_err)?,
+                None => tx.all_rows("custom_column_def").map_err(map_kit_err)?,
+            };
+            let mut out: Vec<CustomColumnDefRow> = rows.iter().map(build_def_row).collect();
             out.sort_by(|a, b| {
                 (&a.register, a.sort_order, &a.name, a.id).cmp(&(
                     &b.register,
@@ -600,10 +637,13 @@ mod engine_custom {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let value_ids: Vec<i64> = tx
-                .all_rows("custom_column_value")
+                .select(&select_filtered_query(
+                    "custom_column_value",
+                    Some(eq_int("column_def_id", id)),
+                    None,
+                ))
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| get_i64(r, "column_def_id") == Some(id))
                 .filter_map(|r| get_i64(&r, "id"))
                 .collect();
             for vid in value_ids {
@@ -625,23 +665,34 @@ mod engine_custom {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
             let def_ids: HashSet<i64> = tx
-                .all_rows("custom_column_def")
+                .select(&select_filtered_query(
+                    "custom_column_def",
+                    Some(eq_text("register", &reg)),
+                    None,
+                ))
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| get_str(r, "register").as_deref() == Some(reg.as_str()))
                 .filter_map(|r| get_i64(&r, "id"))
                 .collect();
+            if def_ids.is_empty() {
+                return Ok(Vec::new());
+            }
 
+            let val_rows = match record_id {
+                Some(rid) => tx
+                    .select(&select_filtered_query(
+                        "custom_column_value",
+                        Some(eq_int("record_id", rid)),
+                        None,
+                    ))
+                    .map_err(map_kit_err)?,
+                None => tx.all_rows("custom_column_value").map_err(map_kit_err)?,
+            };
             let mut out = Vec::new();
-            for row in tx.all_rows("custom_column_value").map_err(map_kit_err)? {
+            for row in val_rows {
                 let val = build_val_row(&row);
                 if !def_ids.contains(&val.column_def_id) {
                     continue;
-                }
-                if let Some(rid) = record_id {
-                    if val.record_id != rid {
-                        continue;
-                    }
                 }
                 out.push(val);
             }
@@ -703,14 +754,19 @@ mod engine_custom {
                 }
             }
 
+            let cell_filter = Expr::And(vec![
+                eq_int("column_def_id", input.column_def_id),
+                eq_int("record_id", input.record_id),
+            ]);
             let existing = tx
-                .all_rows("custom_column_value")
+                .select(&select_filtered_query(
+                    "custom_column_value",
+                    Some(cell_filter),
+                    Some(1),
+                ))
                 .map_err(map_kit_err)?
                 .into_iter()
-                .find(|r| {
-                    get_i64(r, "column_def_id") == Some(input.column_def_id)
-                        && get_i64(r, "record_id") == Some(input.record_id)
-                });
+                .next();
             let existing_cell_version = existing.as_ref().and_then(|r| get_i64(r, "version"));
             if let Some(expected_cell) = input.expected_cell_version {
                 if existing_cell_version != expected_cell {
@@ -796,30 +852,54 @@ mod engine_custom {
             };
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let mut out = Vec::new();
-            for row in tx.all_rows("attachment_meta").map_err(map_kit_err)? {
-                let meta = build_att_meta_row(&row);
-                if let Some(ref t) = filter_table {
-                    if &meta.record_table != t {
-                        continue;
-                    }
-                }
-                if let Some(rid) = record_id {
-                    if meta.record_id != rid {
-                        continue;
-                    }
-                }
-                out.push(meta);
-            }
+            let rows = match (filter_table.as_deref(), record_id) {
+                (Some(t), Some(rid)) => tx
+                    .select(&select_filtered_query(
+                        "attachment_meta",
+                        Some(Expr::And(vec![
+                            eq_text("record_table", t),
+                            eq_int("record_id", rid),
+                        ])),
+                        None,
+                    ))
+                    .map_err(map_kit_err)?,
+                (Some(t), None) => tx
+                    .select(&select_filtered_query(
+                        "attachment_meta",
+                        Some(eq_text("record_table", t)),
+                        None,
+                    ))
+                    .map_err(map_kit_err)?,
+                (None, Some(rid)) => tx
+                    .select(&select_filtered_query(
+                        "attachment_meta",
+                        Some(eq_int("record_id", rid)),
+                        None,
+                    ))
+                    .map_err(map_kit_err)?,
+                (None, None) => tx.all_rows("attachment_meta").map_err(map_kit_err)?,
+            };
+            let mut out: Vec<AttachmentMetaRow> = rows.iter().map(build_att_meta_row).collect();
             out.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
             Ok(out)
         }
 
         /// Stores attachment metadata and binary payload atomically across `attachment_meta` and
-        /// `attachment_chunk`, verifying the parent record exists and checkpointing the WAL so
-        /// attachment chunks do not replay on subsequent clean reopens.
+        /// `attachment_chunk`, verifying the parent record exists. Defers WAL checkpointing for
+        /// small attachments until clean `lock`/`close`/`checkpoint_for_backup`, and checkpoints
+        /// immediately once cumulative uncheckpointed attachment bytes reach 128 KiB.
         pub fn add_attachment(
             &mut self,
+            input: NewAttachment,
+        ) -> Result<AttachmentMetaRow, BookError> {
+            self.add_attachment_shared(input)
+        }
+
+        /// Concurrent `&self` variant of [`Book::add_attachment`] coordinated through
+        /// [`BackupGate`] so callers (desktop/host) do not need an exclusive write lock across
+        /// attachment writes or WAL checkpoints.
+        pub fn add_attachment_shared(
+            &self,
             input: NewAttachment,
         ) -> Result<AttachmentMetaRow, BookError> {
             let record_table = validate_register_name(&input.record_table)?;
@@ -828,10 +908,11 @@ mod engine_custom {
             if input.record_id <= 0 || filename.is_empty() || mime_type.is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
-            let byte_len = i64::try_from(input.bytes.len())
+            let payload_len = input.bytes.len();
+            let byte_len = i64::try_from(payload_len)
                 .map_err(|_| BookError::InvalidConstraint(ConstraintKind::Validation))?;
 
-            let meta = {
+            let (meta, should_checkpoint) = {
                 let _write_guard = self.backup_gate.enter_write();
                 let db = self.db.as_ref().ok_or(BookError::Locked)?;
                 let mut tx = db.begin().map_err(map_kit_err)?;
@@ -877,15 +958,25 @@ mod engine_custom {
 
                 tx.commit().map_err(map_kit_err)?;
                 self.attachments_dirty_wal.store(true, Ordering::Release);
-                meta
+                let dirty_bytes = self
+                    .attachments_dirty_wal_bytes
+                    .fetch_add(payload_len, Ordering::AcqRel)
+                    .saturating_add(payload_len);
+                (
+                    meta,
+                    dirty_bytes >= ATTACHMENT_WAL_CHECKPOINT_THRESHOLD_BYTES,
+                )
             };
 
-            // Flush attachment chunks out of the shared WAL into SSTables so clean lock/close +
-            // reopen never replays large attachment chunks from the WAL.
-            let _backup_guard = self.backup_gate.enter_backup();
-            if let Some(db) = self.db.as_ref() {
-                db.checkpoint().map_err(map_kit_err)?;
-                self.attachments_dirty_wal.store(false, Ordering::Release);
+            if should_checkpoint {
+                // Flush large attachment payloads out of the shared WAL into SSTables so the WAL
+                // stays bounded (< 256 KiB) and clean reopens never replay large attachment chunks.
+                let _backup_guard = self.backup_gate.enter_backup();
+                if let Some(db) = self.db.as_ref() {
+                    db.checkpoint().map_err(map_kit_err)?;
+                    self.attachments_dirty_wal.store(false, Ordering::Release);
+                    self.attachments_dirty_wal_bytes.store(0, Ordering::Release);
+                }
             }
             Ok(meta)
         }

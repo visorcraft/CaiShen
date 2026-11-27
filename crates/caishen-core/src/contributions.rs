@@ -241,10 +241,10 @@ mod engine_contributions {
     use crate::{Book, BookError, ConstraintKind};
 
     use super::{
-        contribution_source_from_str, employee_room, starter_us_retirement_limit_minor,
-        Contribution, ContributionAccountSummary, ContributionEntryRow, ContributionLimitRow,
-        ContributionRoomRow, ContributionsOverview, NewContributionEntry, PersonId, Source,
-        SubtypeId, UpdateContributionEntry, UpsertContributionLimit,
+        contribution_source_from_str, starter_us_retirement_limit_minor, ContributionAccountSummary,
+        ContributionEntryRow, ContributionLimitRow, ContributionRoomRow, ContributionsOverview,
+        NewContributionEntry, PersonId, Source, SubtypeId, UpdateContributionEntry,
+        UpsertContributionLimit,
     };
 
     const STARTER_LIMIT_NOTE: &str = "Starter US tax-year reference — check current IRS limit";
@@ -348,7 +348,42 @@ mod engine_contributions {
         accounts: HashMap<i64, AccountMeta>,
         limits_by_key: HashMap<(i64, i64, i32), LimitRecord>,
         entries: Vec<RawEntry>,
-        posted_contributions: Vec<Contribution>,
+        employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128>,
+    }
+
+    pub(crate) struct KnownAccountForContrib<'a> {
+        pub id: i64,
+        pub kind: &'a str,
+        pub subtype_code: Option<&'a str>,
+        pub primary_owner_id: Option<i64>,
+    }
+
+    pub(crate) struct AgendaContributionRoom {
+        pub person_id: i64,
+        pub person_name: String,
+        pub subtype_id: i64,
+        pub subtype_label: String,
+        pub tax_year: i32,
+        pub limit_id: i64,
+        pub remaining_room_minor: i64,
+        pub percent_used_bps: Option<i64>,
+        pub at_100_percent: bool,
+        pub over_limit: bool,
+    }
+
+    fn remaining_room_from_map(
+        limit: i64,
+        employee_used_by_key: &HashMap<(PersonId, SubtypeId, i32), i128>,
+        owner: PersonId,
+        subtype: SubtypeId,
+        tax_year: i32,
+    ) -> i64 {
+        let used = employee_used_by_key
+            .get(&(owner, subtype, tax_year))
+            .copied()
+            .unwrap_or(0);
+        let remaining = (limit as i128) - used;
+        remaining.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
 
     fn load_contrib_context(tx: &Transaction<'_>) -> Result<ContribContext, BookError> {
@@ -455,7 +490,7 @@ mod engine_contributions {
         }
 
         let mut entries = Vec::new();
-        let mut posted_contributions = Vec::new();
+        let mut employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128> = HashMap::new();
         if let Ok(rows) = tx.all_rows("contribution_entry") {
             for row in rows {
                 let (Some(id), Some(account_id), Some(contributed_on), Some(ty), Some(amount), Some(source_str)) = (
@@ -472,16 +507,15 @@ mod engine_contributions {
                     continue;
                 };
                 let tax_year = ty as i32;
-                if let Some(acc) = accounts.get(&account_id) {
-                    if let (Some(owner), Some(subtype_id)) = (acc.primary_owner_id, acc.subtype_id)
-                    {
-                        posted_contributions.push(Contribution {
-                            primary_owner: PersonId(owner),
-                            subtype: SubtypeId(subtype_id),
-                            tax_year,
-                            source,
-                            amount,
-                        });
+                if source == Source::Employee {
+                    if let Some(acc) = accounts.get(&account_id) {
+                        if let (Some(owner), Some(subtype_id)) =
+                            (acc.primary_owner_id, acc.subtype_id)
+                        {
+                            *employee_used_by_key
+                                .entry((PersonId(owner), SubtypeId(subtype_id), tax_year))
+                                .or_default() += amount as i128;
+                        }
                     }
                 }
                 entries.push(RawEntry {
@@ -504,7 +538,7 @@ mod engine_contributions {
             accounts,
             limits_by_key,
             entries,
-            posted_contributions,
+            employee_used_by_key,
         })
     }
 
@@ -597,36 +631,91 @@ mod engine_contributions {
     }
 
     /// Computes live per-account YTD employee contributions and shared owner remaining room for
-    /// `tax_year`, used by both Retirement/Education register and Budget fact panel.
-    pub(crate) fn compute_account_contribution_stats_in_txn(
+    /// `tax_year`, reusing pre-loaded retirement/education account metadata so callers like
+    /// `budget_view` never re-scan `person`, `account`, or `account_owner`.
+    pub(crate) fn compute_account_contribution_stats_with_known_in_txn<'a>(
         tx: &Transaction<'_>,
         tax_year: i32,
+        known_accounts: impl IntoIterator<Item = KnownAccountForContrib<'a>>,
     ) -> Result<HashMap<i64, AccountContributionStats>, BookError> {
-        let ctx = load_contrib_context(tx)?;
-
-        let mut ytd_by_account: HashMap<i64, i128> = HashMap::new();
-        for entry in &ctx.entries {
-            if entry.tax_year == tax_year && entry.source == Source::Employee {
-                *ytd_by_account.entry(entry.account_id).or_default() += entry.amount as i128;
+        let mut subtype_id_by_pair: HashMap<(String, String), i64> = HashMap::new();
+        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+            if let (Some(id), Some(account_kind), Some(code)) = (
+                get_i64(&row, "id"),
+                get_str(&row, "account_kind"),
+                get_str(&row, "code"),
+            ) {
+                subtype_id_by_pair.insert((account_kind, code), id);
             }
         }
 
-        let mut out = HashMap::with_capacity(ctx.accounts.len());
-        for (&acc_id, acc) in &ctx.accounts {
+        let mut acc_owner_subtype: HashMap<i64, (Option<i64>, Option<i64>)> = HashMap::new();
+        for acc in known_accounts {
+            if !is_retirement_or_education_kind(acc.kind) {
+                continue;
+            }
+            let subtype_id = acc
+                .subtype_code
+                .and_then(|code| subtype_id_by_pair.get(&(acc.kind.to_string(), code.to_string())).copied());
+            acc_owner_subtype.insert(acc.id, (acc.primary_owner_id, subtype_id));
+        }
+
+        let mut limits_by_key: HashMap<(i64, i64), i64> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("contribution_limit") {
+            for row in rows {
+                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                    continue;
+                }
+                if let (Some(person_id), Some(subtype_id), Some(limit_amount)) = (
+                    get_i64(&row, "person_id"),
+                    get_i64(&row, "subtype_id"),
+                    get_i64(&row, "limit_amount"),
+                ) {
+                    limits_by_key.insert((person_id, subtype_id), limit_amount);
+                }
+            }
+        }
+
+        let mut ytd_by_account: HashMap<i64, i128> = HashMap::new();
+        let mut employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("contribution_entry") {
+            for row in rows {
+                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                    continue;
+                }
+                if row.values.get("source").and_then(Value::as_str) != Some("employee") {
+                    continue;
+                }
+                let (Some(account_id), Some(amount)) =
+                    (get_i64(&row, "account_id"), get_i64(&row, "amount"))
+                else {
+                    continue;
+                };
+                *ytd_by_account.entry(account_id).or_default() += amount as i128;
+                if let Some(&(Some(owner), Some(subtype_id))) = acc_owner_subtype.get(&account_id) {
+                    *employee_used_by_key
+                        .entry((PersonId(owner), SubtypeId(subtype_id), tax_year))
+                        .or_default() += amount as i128;
+                }
+            }
+        }
+
+        let mut out = HashMap::with_capacity(acc_owner_subtype.len());
+        for (&acc_id, &(primary_owner_id, subtype_id)) in &acc_owner_subtype {
             let account_ytd_employee_minor =
                 checked_i64(ytd_by_account.get(&acc_id).copied().unwrap_or(0))?;
             let (annual_limit_minor, shared_remaining_room_minor, over_limit) =
-                match (acc.primary_owner_id, acc.subtype_id) {
-                    (Some(owner), Some(subtype_id)) => {
-                        if let Some(lim) = ctx.limits_by_key.get(&(owner, subtype_id, tax_year)) {
-                            let rem = employee_room(
-                                lim.limit_amount,
-                                &ctx.posted_contributions,
+                match (primary_owner_id, subtype_id) {
+                    (Some(owner), Some(sid)) => {
+                        if let Some(&limit_amount) = limits_by_key.get(&(owner, sid)) {
+                            let rem = remaining_room_from_map(
+                                limit_amount,
+                                &employee_used_by_key,
                                 PersonId(owner),
-                                SubtypeId(subtype_id),
+                                SubtypeId(sid),
                                 tax_year,
                             );
-                            (Some(lim.limit_amount), Some(rem), rem < 0)
+                            (Some(limit_amount), Some(rem), rem < 0)
                         } else {
                             (None, None, false)
                         }
@@ -642,6 +731,122 @@ mod engine_contributions {
                     over_limit,
                 },
             );
+        }
+        Ok(out)
+    }
+
+    /// Computes contribution rooms at >= 90% or >= 100% of a positive limit for `tax_year` in one
+    /// pass without re-scanning `person`, `account`, or `account_owner` (used by `agenda_view`).
+    pub(crate) fn compute_agenda_contribution_rooms_in_txn<'a>(
+        tx: &Transaction<'_>,
+        tax_year: i32,
+        people: &HashMap<i64, String>,
+        known_accounts: impl IntoIterator<Item = KnownAccountForContrib<'a>>,
+    ) -> Result<Vec<AgendaContributionRoom>, BookError> {
+        let mut subtypes_by_id: HashMap<i64, String> = HashMap::new();
+        let mut subtype_id_by_pair: HashMap<(String, String), i64> = HashMap::new();
+        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+            if let (Some(id), Some(account_kind), Some(code), Some(label)) = (
+                get_i64(&row, "id"),
+                get_str(&row, "account_kind"),
+                get_str(&row, "code"),
+                get_str(&row, "label"),
+            ) {
+                subtype_id_by_pair.insert((account_kind, code), id);
+                subtypes_by_id.insert(id, label);
+            }
+        }
+
+        let mut acc_owner_subtype: HashMap<i64, (i64, i64)> = HashMap::new();
+        for acc in known_accounts {
+            if !is_retirement_or_education_kind(acc.kind) {
+                continue;
+            }
+            if let (Some(owner), Some(code)) = (acc.primary_owner_id, acc.subtype_code) {
+                if let Some(&sid) = subtype_id_by_pair.get(&(acc.kind.to_string(), code.to_string())) {
+                    acc_owner_subtype.insert(acc.id, (owner, sid));
+                }
+            }
+        }
+
+        let mut limits: Vec<(i64, i64, i64, i64)> = Vec::new();
+        if let Ok(rows) = tx.all_rows("contribution_limit") {
+            for row in rows {
+                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                    continue;
+                }
+                if let (Some(id), Some(person_id), Some(subtype_id), Some(limit_amount)) = (
+                    get_i64(&row, "id"),
+                    get_i64(&row, "person_id"),
+                    get_i64(&row, "subtype_id"),
+                    get_i64(&row, "limit_amount"),
+                ) {
+                    if limit_amount > 0 {
+                        limits.push((id, person_id, subtype_id, limit_amount));
+                    }
+                }
+            }
+        }
+        if limits.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("contribution_entry") {
+            for row in rows {
+                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                    continue;
+                }
+                if row.values.get("source").and_then(Value::as_str) != Some("employee") {
+                    continue;
+                }
+                let (Some(account_id), Some(amount)) =
+                    (get_i64(&row, "account_id"), get_i64(&row, "amount"))
+                else {
+                    continue;
+                };
+                if let Some(&(owner, sid)) = acc_owner_subtype.get(&account_id) {
+                    *employee_used_by_key
+                        .entry((PersonId(owner), SubtypeId(sid), tax_year))
+                        .or_default() += amount as i128;
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for (limit_id, person_id, subtype_id, limit_amount) in limits {
+            let used_i128 = employee_used_by_key
+                .get(&(PersonId(person_id), SubtypeId(subtype_id), tax_year))
+                .copied()
+                .unwrap_or(0);
+            let employee_used_minor = checked_i64(used_i128)?;
+            let (percent_used_bps, at_90_percent, at_100_percent, over_limit) =
+                room_thresholds(limit_amount, employee_used_minor);
+            if !at_90_percent && !at_100_percent {
+                continue;
+            }
+            let remaining_room_minor = remaining_room_from_map(
+                limit_amount,
+                &employee_used_by_key,
+                PersonId(person_id),
+                SubtypeId(subtype_id),
+                tax_year,
+            );
+            out.push(AgendaContributionRoom {
+                person_id,
+                person_name: people.get(&person_id).cloned().unwrap_or_default(),
+                subtype_id,
+                subtype_label: subtypes_by_id
+                    .get(&subtype_id)
+                    .cloned()
+                    .unwrap_or_default(),
+                tax_year,
+                limit_id,
+                remaining_room_minor,
+                percent_used_bps,
+                at_100_percent,
+                over_limit,
+            });
         }
         Ok(out)
     }
@@ -690,9 +895,9 @@ mod engine_contributions {
                 .limits_by_key
                 .get(&(owner, sid, entry.tax_year))
                 .map(|lim| {
-                    employee_room(
+                    remaining_room_from_map(
                         lim.limit_amount,
-                        &ctx.posted_contributions,
+                        &ctx.employee_used_by_key,
                         PersonId(owner),
                         SubtypeId(sid),
                         entry.tax_year,
@@ -1036,16 +1241,19 @@ mod engine_contributions {
                 }
             }
 
-            // Collect every `(person_id, subtype_id)` key that has either a limit or an account.
+            // Collect every `(person_id, subtype_id)` key that has either a limit or an account,
+            // and pre-group accounts by `(primary_owner_id, subtype_id)` for O(A+R+E) assembly.
             let mut keys: BTreeSet<(i64, i64)> = BTreeSet::new();
             for &(pid, sid, ty) in ctx.limits_by_key.keys() {
                 if ty == tax_year {
                     keys.insert((pid, sid));
                 }
             }
+            let mut accounts_by_key: HashMap<(i64, i64), Vec<&AccountMeta>> = HashMap::new();
             for acc in ctx.accounts.values() {
                 if let (Some(pid), Some(sid)) = (acc.primary_owner_id, acc.subtype_id) {
                     keys.insert((pid, sid));
+                    accounts_by_key.entry((pid, sid)).or_default().push(acc);
                 }
             }
 
@@ -1058,12 +1266,11 @@ mod engine_contributions {
                     .map(|s| (s.account_kind.clone(), s.code.clone(), s.label.clone()))
                     .unwrap_or_default();
 
-                let mut group_accounts: Vec<ContributionAccountSummary> = ctx
-                    .accounts
-                    .values()
-                    .filter(|a| {
-                        a.primary_owner_id == Some(person_id) && a.subtype_id == Some(subtype_id)
-                    })
+                let mut group_accounts: Vec<ContributionAccountSummary> = accounts_by_key
+                    .get(&(person_id, subtype_id))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
                     .map(|a| {
                         let (emp, emr, rol) = acc_totals.get(&a.id).copied().unwrap_or((0, 0, 0));
                         Ok(ContributionAccountSummary {
@@ -1107,9 +1314,9 @@ mod engine_contributions {
                     at_100_percent,
                     over_limit,
                 ) = if let Some(lim) = limit_rec {
-                    let rem = employee_room(
+                    let rem = remaining_room_from_map(
                         lim.limit_amount,
-                        &ctx.posted_contributions,
+                        &ctx.employee_used_by_key,
                         PersonId(person_id),
                         SubtypeId(subtype_id),
                         tax_year,
@@ -1211,5 +1418,6 @@ mod engine_contributions {
 
 #[cfg(feature = "engine")]
 pub(crate) use engine_contributions::{
-    compute_account_contribution_stats_in_txn, seed_starter_limits_for_person_in_txn,
+    compute_account_contribution_stats_with_known_in_txn, compute_agenda_contribution_rooms_in_txn,
+    seed_starter_limits_for_person_in_txn, KnownAccountForContrib,
 };

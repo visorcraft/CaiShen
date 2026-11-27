@@ -1008,6 +1008,7 @@ mod engine_budget {
         linked_policy_ids: &[i64],
         linked_tax_year: Option<i32>,
         ctx: &BudgetContext,
+        tax_ctx: &mut Option<crate::tax::TaxBudgetContext>,
     ) -> Result<ResolvedSource, BookError> {
         let mut out = ResolvedSource::empty();
         let Some(kind) = link_kind else {
@@ -1128,8 +1129,15 @@ mod engine_budget {
             "tax_year" => {
                 if let Some(ty) = linked_tax_year {
                     out.label = Some(format!("Tax year {ty}"));
-                    if let Some(summary) = crate::tax::tax_year_budget_summary_in_txn(
-                        tx,
+                    let loaded_tax = match tax_ctx.as_ref() {
+                        Some(existing) => existing,
+                        None => {
+                            let loaded = crate::tax::load_tax_budget_context_in_txn(tx)?;
+                            tax_ctx.insert(loaded)
+                        }
+                    };
+                    if let Some(summary) = crate::tax::tax_year_budget_summary_from_ctx(
+                        loaded_tax,
                         ty,
                         month_end.year(),
                         month_end.month(),
@@ -1161,6 +1169,7 @@ mod engine_budget {
         tx: &Transaction<'_>,
         row: &Row,
         ctx: &BudgetContext,
+        tax_ctx: &mut Option<crate::tax::TaxBudgetContext>,
         month_end: Date,
     ) -> Result<BudgetLineRow, BookError> {
         let id = get_i64(row, "id").unwrap_or(0);
@@ -1188,6 +1197,7 @@ mod engine_budget {
             &linked_policy_ids,
             linked_tax_year,
             ctx,
+            tax_ctx,
         )?;
 
         let effective_prepaid_through = later_date(line_prepaid, src.service_prepaid_through);
@@ -1585,7 +1595,18 @@ mod engine_budget {
         lines: &[BudgetLineRow],
     ) -> Result<Vec<BudgetContributionFactRow>, BookError> {
         let contrib_stats =
-            crate::contributions::compute_account_contribution_stats_in_txn(tx, year)?;
+            crate::contributions::compute_account_contribution_stats_with_known_in_txn(
+                tx,
+                year,
+                ctx.accounts.iter().map(|(&id, a)| {
+                    crate::contributions::KnownAccountForContrib {
+                        id,
+                        kind: a.kind.as_str(),
+                        subtype_code: a.subtype.as_deref(),
+                        primary_owner_id: ctx.primary_owner_by_account.get(&id).copied(),
+                    }
+                }),
+            )?;
         let mut planned_by_account: HashMap<i64, i128> = HashMap::new();
         for line in lines {
             if line.link_kind.as_deref() == Some("retirement_education") {
@@ -1773,8 +1794,9 @@ mod engine_budget {
             let mut lines = Vec::new();
             let mut bills_sum: i128 = 0;
             let mut spending_sum: i128 = 0;
+            let mut tax_ctx: Option<crate::tax::TaxBudgetContext> = None;
             for row in tx.all_rows("budget_line").map_err(map_kit_err)? {
-                let line = build_budget_line_row(&tx, &row, &ctx, month_end)?;
+                let line = build_budget_line_row(&tx, &row, &ctx, &mut tax_ctx, month_end)?;
                 bills_sum += line.effective_monthly_minor as i128;
                 let excluded_from_spending = matches!(
                     line.tag.as_deref(),
@@ -2007,7 +2029,8 @@ mod engine_budget {
             }
 
             let ctx = load_budget_context(&tx)?;
-            let row = build_budget_line_row(&tx, &inserted, &ctx, month_end)?;
+            let mut tax_ctx = None;
+            let row = build_budget_line_row(&tx, &inserted, &ctx, &mut tax_ctx, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2136,7 +2159,8 @@ mod engine_budget {
             )?;
 
             let ctx = load_budget_context(&tx)?;
-            let row = build_budget_line_row(&tx, &updated, &ctx, month_end)?;
+            let mut tax_ctx = None;
+            let row = build_budget_line_row(&tx, &updated, &ctx, &mut tax_ctx, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(row)
         }
@@ -2177,7 +2201,9 @@ mod engine_budget {
             }
 
             let ctx = load_budget_context(&tx)?;
-            let current_row = build_budget_line_row(&tx, &existing, &ctx, month_end)?;
+            let mut tax_ctx = None;
+            let current_row =
+                build_budget_line_row(&tx, &existing, &ctx, &mut tax_ctx, month_end)?;
             let (new_amount, new_cadence) =
                 match (current_row.source_amount_minor, current_row.source_cadence) {
                     (Some(amt), Some(cad)) => (amt, cad),
@@ -2198,7 +2224,7 @@ mod engine_budget {
             let updated = tx
                 .update("budget_line", &Value::from(id), patch)
                 .map_err(map_kit_err)?;
-            let refreshed = build_budget_line_row(&tx, &updated, &ctx, month_end)?;
+            let refreshed = build_budget_line_row(&tx, &updated, &ctx, &mut tax_ctx, month_end)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(refreshed)
         }

@@ -579,45 +579,253 @@ mod engine_tax {
         })
     }
 
-    /// Computes live tax-year summary for a budget line linked to `year` (`SPEC.md` section 15).
-    /// Prefers the household joint `tax_year` (`person_id == None`) when multiple exist for `year`.
-    pub(crate) fn tax_year_budget_summary_in_txn(
+    /// Pre-loaded tax data for budget-line summary evaluation (scans `tax_year`, `tax_installment`,
+    /// `tax_payment` ONCE per `budget_view` instead of N+1 6-table scans).
+    pub(crate) struct TaxBudgetContext {
+        primary_tax_year_by_year: HashMap<i32, Row>,
+        installments_by_year: HashMap<i64, Vec<Row>>,
+        payments_by_year: HashMap<i64, Vec<Row>>,
+    }
+
+    pub(crate) fn load_tax_budget_context_in_txn(
         tx: &Transaction<'_>,
+    ) -> Result<TaxBudgetContext, BookError> {
+        let mut primary_tax_year_by_year: HashMap<i32, Row> = HashMap::new();
+        if let Ok(ty_rows) = tx.all_rows("tax_year") {
+            for row in ty_rows {
+                let Some(year) = get_i64(&row, "year").map(|v| v as i32) else {
+                    continue;
+                };
+                let key = (
+                    if get_i64(&row, "person_id").is_none() {
+                        0u8
+                    } else {
+                        1u8
+                    },
+                    get_i64(&row, "id").unwrap_or(0),
+                );
+                let replace = match primary_tax_year_by_year.get(&year) {
+                    None => true,
+                    Some(prev) => {
+                        let prev_key = (
+                            if get_i64(prev, "person_id").is_none() {
+                                0u8
+                            } else {
+                                1u8
+                            },
+                            get_i64(prev, "id").unwrap_or(0),
+                        );
+                        key < prev_key
+                    }
+                };
+                if replace {
+                    primary_tax_year_by_year.insert(year, row);
+                }
+            }
+        }
+
+        let mut installments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("tax_installment") {
+            for row in rows {
+                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
+                    installments_by_year.entry(ty_id).or_default().push(row);
+                }
+            }
+        }
+
+        let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("tax_payment") {
+            for row in rows {
+                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
+                    payments_by_year.entry(ty_id).or_default().push(row);
+                }
+            }
+        }
+
+        Ok(TaxBudgetContext {
+            primary_tax_year_by_year,
+            installments_by_year,
+            payments_by_year,
+        })
+    }
+
+    pub(crate) fn tax_year_budget_summary_from_ctx(
+        ctx: &TaxBudgetContext,
         year: i32,
         as_of_year: i32,
         as_of_month: u8,
     ) -> Result<Option<TaxYearBudgetSummary>, BookError> {
-        let Ok(ty_rows) = tx.all_rows("tax_year") else {
+        let Some(ty_row) = ctx.primary_tax_year_by_year.get(&year) else {
             return Ok(None);
         };
-        let mut matching: Vec<Row> = ty_rows
-            .into_iter()
-            .filter(|r| get_i64(r, "year") == Some(i64::from(year)))
-            .collect();
-        if matching.is_empty() {
-            return Ok(None);
+        let id = get_i64(ty_row, "id").unwrap_or(0);
+        let label = get_str(ty_row, "label").unwrap_or_else(|| format!("Tax year {year}"));
+
+        let mut known_due_sum: i128 = 0;
+        let mut has_unknown_installments = false;
+        let mut latest_due: Option<Date> = None;
+        if let Some(insts) = ctx.installments_by_year.get(&id) {
+            for r in insts {
+                let due = get_date(r, "due_date")
+                    .ok_or_else(|| BookError::Other("tax_installment.due_date missing".into()))?;
+                latest_due = Some(match latest_due {
+                    Some(prev) if prev >= due => prev,
+                    _ => due,
+                });
+                match get_i64(r, "amount_due") {
+                    Some(d) => known_due_sum += d as i128,
+                    None => has_unknown_installments = true,
+                }
+            }
         }
-        matching.sort_by_key(|r| {
-            (
-                if get_i64(r, "person_id").is_none() {
-                    0
-                } else {
-                    1
-                },
-                get_i64(r, "id").unwrap_or(0),
-            )
-        });
-        let ctx = load_tax_context(tx)?;
-        let built = build_tax_year_row(&matching[0], &ctx, as_of_year, as_of_month)?;
-        let label = built
-            .label
-            .clone()
-            .unwrap_or_else(|| format!("Tax year {}", built.year));
+
+        let mut total_net: i128 = 0;
+        if let Some(payments) = ctx.payments_by_year.get(&id) {
+            for prow in payments {
+                let amount = get_i64(prow, "amount").unwrap_or(0);
+                let fee = get_i64(prow, "processor_fee").unwrap_or(0);
+                let net = checked_i64((amount as i128) - (fee as i128))?;
+                total_net += net as i128;
+            }
+        }
+
+        let known_due_minor = checked_i64(known_due_sum)?;
+        let total_net_paid_minor = checked_i64(total_net)?;
+        let remaining_due_minor = if has_unknown_installments {
+            None
+        } else {
+            let rem = ((known_due_minor as i128) - (total_net_paid_minor as i128)).max(0);
+            Some(checked_i64(rem)?)
+        };
+        let months_left = tax_months_left(as_of_year, as_of_month, latest_due);
+
         Ok(Some(TaxYearBudgetSummary {
             label,
-            remaining_due_minor: built.remaining_due_minor,
-            months_left: built.months_left,
+            remaining_due_minor,
+            months_left,
         }))
+    }
+
+    /// Lightweight tax-installment deadline summary for `agenda_view` (scans only `tax_year`,
+    /// `tax_installment`, `tax_payment` once and reuses pre-loaded `people`).
+    pub(crate) struct AgendaTaxInstallment {
+        pub id: i64,
+        pub year: i32,
+        pub label: Option<String>,
+        pub person_id: Option<i64>,
+        pub person_name: Option<String>,
+        pub period_label: String,
+        pub due_date: Date,
+        pub remainder_minor: Option<i64>,
+        pub settled: bool,
+    }
+
+    pub(crate) fn compute_agenda_tax_installments_in_txn(
+        tx: &Transaction<'_>,
+        people: &HashMap<i64, String>,
+    ) -> Result<Vec<AgendaTaxInstallment>, BookError> {
+        let Ok(ty_rows) = tx.all_rows("tax_year") else {
+            return Ok(Vec::new());
+        };
+        if ty_rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut installments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("tax_installment") {
+            for row in rows {
+                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
+                    installments_by_year.entry(ty_id).or_default().push(row);
+                }
+            }
+        }
+
+        let mut payments_by_year: HashMap<i64, Vec<Row>> = HashMap::new();
+        if let Ok(rows) = tx.all_rows("tax_payment") {
+            for row in rows {
+                if let Some(ty_id) = get_i64(&row, "tax_year_id") {
+                    payments_by_year.entry(ty_id).or_default().push(row);
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for ty_row in ty_rows {
+            let id = get_i64(&ty_row, "id").unwrap_or(0);
+            let Some(mut raw_insts) = installments_by_year.remove(&id) else {
+                continue;
+            };
+            if raw_insts.is_empty() {
+                continue;
+            }
+            let year = get_i64(&ty_row, "year").unwrap_or(0) as i32;
+            let person_id = get_i64(&ty_row, "person_id");
+            let person_name = person_id.and_then(|pid| people.get(&pid).cloned());
+            let label = get_str(&ty_row, "label");
+
+            raw_insts.sort_by(|a, b| {
+                let da = get_date(a, "due_date");
+                let db = get_date(b, "due_date");
+                let ia = get_i64(a, "id").unwrap_or(0);
+                let ib = get_i64(b, "id").unwrap_or(0);
+                (da, ia).cmp(&(db, ib))
+            });
+
+            let mut linked_net_by_inst: HashMap<i64, i128> = HashMap::new();
+            let mut unlinked_net_total: i128 = 0;
+            if let Some(raw_payments) = payments_by_year.get(&id) {
+                for prow in raw_payments {
+                    let amount = get_i64(prow, "amount").unwrap_or(0);
+                    let fee = get_i64(prow, "processor_fee").unwrap_or(0);
+                    let net = checked_i64((amount as i128) - (fee as i128))?;
+                    if let Some(iid) = get_i64(prow, "installment_id") {
+                        *linked_net_by_inst.entry(iid).or_default() += net as i128;
+                    } else {
+                        unlinked_net_total += net as i128;
+                    }
+                }
+            }
+
+            let mut calc: Vec<Installment> = Vec::with_capacity(raw_insts.len());
+            for r in &raw_insts {
+                let iid = get_i64(r, "id").unwrap_or(0);
+                let due = get_date(r, "due_date")
+                    .ok_or_else(|| BookError::Other("tax_installment.due_date missing".into()))?;
+                let amount_due = get_i64(r, "amount_due");
+                let direct_net = checked_i64(linked_net_by_inst.get(&iid).copied().unwrap_or(0))?;
+                calc.push(Installment {
+                    due,
+                    amount_due,
+                    linked_net: direct_net,
+                });
+            }
+            let unlinked_i64 = checked_i64(unlinked_net_total)?;
+            allocate_unlinked(&mut calc, unlinked_i64);
+
+            for (idx, r) in raw_insts.iter().enumerate() {
+                let iid = get_i64(r, "id").unwrap_or(0);
+                let allocated = calc[idx].linked_net;
+                let (remainder_minor, settled) = match calc[idx].amount_due {
+                    None => (None, false),
+                    Some(due) => {
+                        let rem = ((due as i128) - (allocated as i128)).max(0);
+                        (Some(checked_i64(rem)?), allocated >= due)
+                    }
+                };
+                out.push(AgendaTaxInstallment {
+                    id: iid,
+                    year,
+                    label: label.clone(),
+                    person_id,
+                    person_name: person_name.clone(),
+                    period_label: get_str(r, "period_label").unwrap_or_default(),
+                    due_date: calc[idx].due,
+                    remainder_minor,
+                    settled,
+                });
+            }
+        }
+        Ok(out)
     }
 
     fn validate_payment_method_account(
@@ -1228,4 +1436,7 @@ mod engine_tax {
 }
 
 #[cfg(feature = "engine")]
-pub(crate) use engine_tax::tax_year_budget_summary_in_txn;
+pub(crate) use engine_tax::{
+    compute_agenda_tax_installments_in_txn, load_tax_budget_context_in_txn,
+    tax_year_budget_summary_from_ctx, TaxBudgetContext,
+};

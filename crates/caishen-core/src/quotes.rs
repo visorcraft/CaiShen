@@ -106,12 +106,17 @@ mod engine_quotes {
     use mongreldb_kit::Transaction;
     use serde_json::{Map, Value};
 
-    use crate::book::{load_settings_in_txn, map_kit_err, Book};
+    use crate::book::{
+        collect_accounts_and_footer_in_txn, load_settings_in_txn, map_kit_err, Book,
+    };
     use crate::money::{iso4217_currency_scale, MoneyError, MAX_CURRENCY_SCALE};
     use crate::schema::INVESTMENT_KINDS;
-    use crate::snapshot::{load_quotes, parse_row_date, replace_snapshot_in_txn};
+    use crate::snapshot::{
+        load_quotes, load_snapshot_in_txn, parse_row_date, replace_snapshot_in_txn_with_balances,
+        select_snapshot_by_as_of, SnapshotDetail,
+    };
     use crate::time::Date;
-    use crate::{BookError, ConstraintKind, RegisterFilter};
+    use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
     use super::{
         is_investment_kind, CurrencyRecord, ExpectedInflowDetail, ExpectedInflowStatus,
@@ -152,24 +157,14 @@ mod engine_quotes {
     impl Book {
         /// Lists all registered currencies and units sorted alphabetically by code.
         pub fn list_currencies(&self) -> Result<Vec<CurrencyRecord>, BookError> {
-            let db = self.db_ref()?;
-            let tx = db.begin().map_err(map_kit_err)?;
-            let mut out = Vec::new();
-            for row in tx.all_rows("currency").map_err(map_kit_err)? {
-                let Some(code) = row.values.get("code").and_then(Value::as_str) else {
-                    continue;
-                };
-                let scale = row
-                    .values
-                    .get("scale")
-                    .and_then(Value::as_i64)
-                    .and_then(|s| u32::try_from(s).ok())
-                    .unwrap_or(2);
-                out.push(CurrencyRecord {
-                    code: code.to_string(),
+            let scales = self.cached_currency_scales()?;
+            let mut out: Vec<CurrencyRecord> = scales
+                .iter()
+                .map(|(code, &scale)| CurrencyRecord {
+                    code: code.clone(),
                     scale,
-                });
-            }
+                })
+                .collect();
             out.sort_by(|a, b| a.code.cmp(&b.code));
             Ok(out)
         }
@@ -220,6 +215,7 @@ mod engine_quotes {
             row.insert("scale".to_string(), Value::from(i64::from(scale)));
             tx.insert("currency", row).map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)?;
+            self.invalidate_currency_scales_cache();
             Ok(CurrencyRecord {
                 code: normalized,
                 scale,
@@ -443,20 +439,22 @@ mod engine_quotes {
             // Refresh today's computed snapshot in the same transaction when one already exists
             // (imported snapshots remain frozen via `snapshot_write_action`).
             let today_str = today.to_string();
-            let has_today_snap = tx
-                .all_rows("snapshot")
-                .map_err(map_kit_err)?
-                .into_iter()
-                .any(|row| row.values.get("as_of").and_then(Value::as_str) == Some(today_str.as_str()));
+            let has_today_snap = select_snapshot_by_as_of(&tx, &today_str)?.is_some();
             if has_today_snap {
                 let settings = load_settings_in_txn(&tx)?;
-                let _ = replace_snapshot_in_txn(
+                let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+                let scales = self.cached_currency_scales_in_txn(&tx)?;
+                let precomputed = obs.balances_as_of(today);
+                let _ = replace_snapshot_in_txn_with_balances(
                     &mut tx,
+                    Some(db),
                     today,
                     settings.include_entities,
                     false,
                     today,
                     today,
+                    Some(&precomputed),
+                    Some(scales.as_ref()),
                 )?;
             }
 
@@ -476,80 +474,110 @@ mod engine_quotes {
             &self,
             mut filter: RegisterFilter,
         ) -> Result<Vec<InvestmentRow>, BookError> {
-            let requested = filter.kinds.take();
-            let effective_kinds: Vec<String> = match requested {
-                None => INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect(),
-                Some(kinds) => kinds
-                    .into_iter()
-                    .filter(|k| is_investment_kind(k))
-                    .collect(),
-            };
-            filter.kinds = Some(effective_kinds);
-            let accounts = self.list_accounts(filter)?;
-
-            let db = self.db_ref()?;
-            let tx = db.begin().map_err(map_kit_err)?;
-
-            let mut receivables: HashMap<i64, String> = HashMap::new();
-            for row in tx.all_rows("receivable_detail").map_err(map_kit_err)? {
-                if let (Some(acc_id), Some(cp)) = (
-                    row.values.get("account_id").and_then(Value::as_i64),
-                    row.values.get("counterparty_name").and_then(Value::as_str),
-                ) {
-                    receivables.insert(acc_id, cp.to_string());
-                }
-            }
-
-            let mut inflows: HashMap<i64, ExpectedInflowDetail> = HashMap::new();
-            for row in tx.all_rows("expected_inflow_detail").map_err(map_kit_err)? {
-                let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
-                    continue;
-                };
-                let status = row
-                    .values
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .and_then(ExpectedInflowStatus::from_str_name)
-                    .unwrap_or(ExpectedInflowStatus::Open);
-                inflows.insert(
-                    acc_id,
-                    ExpectedInflowDetail {
-                        account_id: acc_id,
-                        reason: row
-                            .values
-                            .get("reason")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        tax_year: row.values.get("tax_year").and_then(Value::as_i64),
-                        status,
-                        received_on: parse_row_date(&row, "received_on")?,
-                    },
-                );
-            }
-
-            let mut out = Vec::with_capacity(accounts.len());
-            for account in accounts {
-                let missing_quote =
-                    account.balance_minor.is_some() && account.converted_balance_minor.is_none();
-                let counterparty_name = receivables.get(&account.id).cloned();
-                let inflow = inflows.get(&account.id);
-                let inflow_status = if account.kind == "expected_inflow" {
-                    Some(inflow.map_or(ExpectedInflowStatus::Open, |d| d.status))
-                } else {
-                    None
-                };
-                out.push(InvestmentRow {
-                    counterparty_name,
-                    inflow_reason: inflow.and_then(|d| d.reason.clone()),
-                    inflow_tax_year: inflow.and_then(|d| d.tax_year),
-                    inflow_status,
-                    inflow_received_on: inflow.and_then(|d| d.received_on),
-                    missing_quote,
-                    account,
-                });
-            }
-            Ok(out)
+            normalize_investment_kinds(&mut filter);
+            filter.validate("account")?;
+            let today = self.today()?;
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let (accounts, _) =
+                collect_accounts_and_footer_in_txn(&tx, &ctx, &filter, as_of, true, false, |_| {})?;
+            enrich_investments_in_txn(&tx, accounts)
         }
+
+        /// Lists investment accounts, register footer, and today's stored snapshot in ONE Kit
+        /// read transaction.
+        pub fn investments_view_snapshot(
+            &self,
+            mut filter: RegisterFilter,
+        ) -> Result<(Vec<InvestmentRow>, Footer, Option<SnapshotDetail>), BookError> {
+            normalize_investment_kinds(&mut filter);
+            filter.validate("account")?;
+            let today = self.today()?;
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let (accounts, footer) =
+                collect_accounts_and_footer_in_txn(&tx, &ctx, &filter, as_of, true, true, |_| {})?;
+            let rows = enrich_investments_in_txn(&tx, accounts)?;
+            let snapshot = load_snapshot_in_txn(&tx, today)?;
+            Ok((rows, footer, snapshot))
+        }
+    }
+
+    fn normalize_investment_kinds(filter: &mut RegisterFilter) {
+        let requested = filter.kinds.take();
+        let effective_kinds: Vec<String> = match requested {
+            None => INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect(),
+            Some(kinds) => kinds
+                .into_iter()
+                .filter(|k| is_investment_kind(k))
+                .collect(),
+        };
+        filter.kinds = Some(effective_kinds);
+    }
+
+    fn enrich_investments_in_txn(
+        tx: &Transaction<'_>,
+        accounts: Vec<crate::AccountRow>,
+    ) -> Result<Vec<InvestmentRow>, BookError> {
+        let mut receivables: HashMap<i64, String> = HashMap::new();
+        for row in tx.all_rows("receivable_detail").map_err(map_kit_err)? {
+            if let (Some(acc_id), Some(cp)) = (
+                row.values.get("account_id").and_then(Value::as_i64),
+                row.values.get("counterparty_name").and_then(Value::as_str),
+            ) {
+                receivables.insert(acc_id, cp.to_string());
+            }
+        }
+
+        let mut inflows: HashMap<i64, ExpectedInflowDetail> = HashMap::new();
+        for row in tx.all_rows("expected_inflow_detail").map_err(map_kit_err)? {
+            let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let status = row
+                .values
+                .get("status")
+                .and_then(Value::as_str)
+                .and_then(ExpectedInflowStatus::from_str_name)
+                .unwrap_or(ExpectedInflowStatus::Open);
+            inflows.insert(
+                acc_id,
+                ExpectedInflowDetail {
+                    account_id: acc_id,
+                    reason: row
+                        .values
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    tax_year: row.values.get("tax_year").and_then(Value::as_i64),
+                    status,
+                    received_on: parse_row_date(&row, "received_on")?,
+                },
+            );
+        }
+
+        let mut out = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let missing_quote =
+                account.balance_minor.is_some() && account.converted_balance_minor.is_none();
+            let counterparty_name = receivables.get(&account.id).cloned();
+            let inflow = inflows.get(&account.id);
+            let inflow_status = if account.kind == "expected_inflow" {
+                Some(inflow.map_or(ExpectedInflowStatus::Open, |d| d.status))
+            } else {
+                None
+            };
+            out.push(InvestmentRow {
+                counterparty_name,
+                inflow_reason: inflow.and_then(|d| d.reason.clone()),
+                inflow_tax_year: inflow.and_then(|d| d.tax_year),
+                inflow_status,
+                inflow_received_on: inflow.and_then(|d| d.received_on),
+                missing_quote,
+                account,
+            });
+        }
+        Ok(out)
     }
 }
 

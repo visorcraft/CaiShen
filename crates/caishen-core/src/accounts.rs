@@ -333,14 +333,16 @@ mod engine_accounts {
     use mongreldb_kit::{Row, Transaction};
     use serde_json::{Map, Value};
 
-    use crate::book::{map_kit_err, Book};
+    use crate::book::{
+        collect_accounts_and_footer_in_txn, map_kit_err, AccountRowContext, Book,
+    };
     use crate::money::MoneyError;
     use crate::schema::{
         AUTOPAY_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS, RETIREMENT_EDUCATION_KINDS,
         SEEDED_EDUCATION_SUBTYPES, SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES,
     };
-    use crate::snapshot::parse_row_date;
-    use crate::{BookError, ConstraintKind, RegisterFilter};
+    use crate::snapshot::{load_snapshot_in_txn, parse_row_date, SnapshotDetail};
+    use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
     use super::{
         is_card_kind, is_cash_kind, is_retirement_or_education_kind, signup_bonus_highlight,
@@ -529,12 +531,8 @@ mod engine_accounts {
                     seeded,
                 });
             }
-            out.sort_by(|a, b| {
-                a.account_kind
-                    .cmp(&b.account_kind)
-                    .then_with(|| b.seeded.cmp(&a.seeded))
-                    .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
-                    .then_with(|| a.id.cmp(&b.id))
+            out.sort_by_cached_key(|a| {
+                (a.account_kind.clone(), !a.seeded, a.label.to_lowercase(), a.id)
             });
             Ok(out)
         }
@@ -826,12 +824,7 @@ mod engine_accounts {
             }
 
             tx.commit().map_err(map_kit_err)?;
-            out.sort_by(|a, b| {
-                a.person_name
-                    .to_lowercase()
-                    .cmp(&b.person_name.to_lowercase())
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            out.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
             Ok(out)
         }
 
@@ -841,124 +834,49 @@ mod engine_accounts {
             &self,
             mut filter: RegisterFilter,
         ) -> Result<Vec<RetirementEducationRow>, BookError> {
-            let requested = filter.kinds.take();
-            let effective_kinds: Vec<String> = match requested {
-                None => RETIREMENT_EDUCATION_KINDS
-                    .iter()
-                    .map(|s| (*s).to_string())
-                    .collect(),
-                Some(kinds) => kinds
-                    .into_iter()
-                    .filter(|k| is_retirement_or_education_kind(k))
-                    .collect(),
-            };
-            filter.kinds = Some(effective_kinds);
-            let accounts = self.list_accounts(filter)?;
-
-            let db = self.db_ref()?;
-            let tx = db.begin().map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-
-            let mut subtypes: HashMap<(String, String), (i64, String)> = HashMap::new();
-            for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
-                if let (Some(id), Some(kind), Some(code), Some(label)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("account_kind").and_then(Value::as_str),
-                    row.values.get("code").and_then(Value::as_str),
-                    row.values.get("label").and_then(Value::as_str),
-                ) {
-                    subtypes.insert((kind.to_string(), code.to_string()), (id, label.to_string()));
-                }
-            }
-
-            let mut details: HashMap<i64, (bool, Option<i64>, bool)> = HashMap::new();
-            for row in tx
-                .all_rows("retirement_education_detail")
-                .map_err(map_kit_err)?
-            {
-                let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
-                    continue;
-                };
-                let has_num = row
-                    .values
-                    .get("account_number")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty());
-                let custodian = row
-                    .values
-                    .get("custodian_person_id")
-                    .and_then(Value::as_i64);
-                let accepts_emp = row
-                    .values
-                    .get("accepts_employer_contributions")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                details.insert(acc_id, (has_num, custodian, accepts_emp));
-            }
-
-            let mut beneficiaries_by_acc: HashMap<i64, Vec<BeneficiaryRecord>> = HashMap::new();
-            for row in tx.all_rows("account_beneficiary").map_err(map_kit_err)? {
-                let (Some(id), Some(acc_id), Some(pid)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("account_id").and_then(Value::as_i64),
-                    row.values.get("person_id").and_then(Value::as_i64),
-                ) else {
-                    continue;
-                };
-                beneficiaries_by_acc
-                    .entry(acc_id)
-                    .or_default()
-                    .push(BeneficiaryRecord {
-                        id,
-                        account_id: acc_id,
-                        person_id: pid,
-                        person_name: people.get(&pid).cloned().unwrap_or_default(),
-                        percent_bps: row.values.get("percent_bps").and_then(Value::as_i64),
-                    });
-            }
-            for list in beneficiaries_by_acc.values_mut() {
-                list.sort_by(|a, b| {
-                    a.person_name
-                        .to_lowercase()
-                        .cmp(&b.person_name.to_lowercase())
-                        .then_with(|| a.id.cmp(&b.id))
-                });
-            }
-
+            normalize_retirement_education_kinds(&mut filter);
+            filter.validate("account")?;
             let today = self.today()?;
-            let contrib_stats = crate::contributions::compute_account_contribution_stats_in_txn(
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let mut all_ret_edu: Vec<(i64, String, Option<String>, Option<i64>)> = Vec::new();
+            let (accounts, _) = collect_accounts_and_footer_in_txn(
                 &tx,
-                today.year(),
+                &ctx,
+                &filter,
+                as_of,
+                true,
+                false,
+                |row| capture_ret_edu_account_meta(row, &ctx, &mut all_ret_edu),
             )?;
+            enrich_retirement_education_in_txn(&tx, &ctx, today, accounts, &all_ret_edu)
+        }
 
-            let mut out = Vec::with_capacity(accounts.len());
-            for account in accounts {
-                let subtype_meta = account
-                    .subtype
-                    .as_ref()
-                    .and_then(|code| subtypes.get(&(account.kind.clone(), code.clone())));
-                let (has_account_number, custodian_person_id, accepts_employer_contributions) =
-                    details.get(&account.id).copied().unwrap_or((false, None, false));
-                let custodian_name = custodian_person_id.and_then(|cid| people.get(&cid).cloned());
-                let beneficiaries = beneficiaries_by_acc
-                    .remove(&account.id)
-                    .unwrap_or_default();
-                let stats = contrib_stats.get(&account.id);
-                out.push(RetirementEducationRow {
-                    subtype_id: subtype_meta.map(|(id, _)| *id),
-                    subtype_label: subtype_meta.map(|(_, label)| label.clone()),
-                    has_account_number,
-                    custodian_person_id,
-                    custodian_name,
-                    accepts_employer_contributions,
-                    beneficiaries,
-                    ytd_employee_contributions_minor: stats
-                        .map_or(0, |s| s.account_ytd_employee_minor),
-                    shared_owner_room_minor: stats.and_then(|s| s.shared_remaining_room_minor),
-                    account,
-                });
-            }
-            Ok(out)
+        /// Lists retirement and education accounts alongside register footer and today's snapshot
+        /// in ONE Kit read transaction.
+        pub fn retirement_and_education_view_snapshot(
+            &self,
+            mut filter: RegisterFilter,
+        ) -> Result<(Vec<RetirementEducationRow>, Footer, Option<SnapshotDetail>), BookError> {
+            normalize_retirement_education_kinds(&mut filter);
+            filter.validate("account")?;
+            let today = self.today()?;
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let mut all_ret_edu: Vec<(i64, String, Option<String>, Option<i64>)> = Vec::new();
+            let (accounts, footer) = collect_accounts_and_footer_in_txn(
+                &tx,
+                &ctx,
+                &filter,
+                as_of,
+                true,
+                true,
+                |row| capture_ret_edu_account_meta(row, &ctx, &mut all_ret_edu),
+            )?;
+            let rows =
+                enrich_retirement_education_in_txn(&tx, &ctx, today, accounts, &all_ret_edu)?;
+            let snapshot = load_snapshot_in_txn(&tx, today)?;
+            Ok((rows, footer, snapshot))
         }
 
         /// Lists non-balance `benefits_record` rows, optionally filtered to one person.
@@ -1027,12 +945,7 @@ mod engine_accounts {
                     version: row.values.get("version").and_then(Value::as_i64).unwrap_or(1),
                 });
             }
-            out.sort_by(|a, b| {
-                a.program_name
-                    .to_lowercase()
-                    .cmp(&b.program_name.to_lowercase())
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            out.sort_by_cached_key(|a| (a.program_name.to_lowercase(), a.id));
             Ok(out)
         }
 
@@ -1588,12 +1501,7 @@ mod engine_accounts {
                 });
             }
             tx.commit().map_err(map_kit_err)?;
-            out.sort_by(|a, b| {
-                a.person_name
-                    .to_lowercase()
-                    .cmp(&b.person_name.to_lowercase())
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            out.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
             Ok(out)
         }
 
@@ -1662,296 +1570,57 @@ mod engine_accounts {
                 });
             }
             tx.commit().map_err(map_kit_err)?;
-            out.sort_by(|a, b| {
-                a.category
-                    .to_lowercase()
-                    .cmp(&b.category.to_lowercase())
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            out.sort_by_cached_key(|a| (a.category.to_lowercase(), a.id));
             Ok(out)
         }
 
         /// Lists credit and debit cards enriched with `card_extras`, prior products, authorized
         /// users, reward rules, and the 45-day signup-bonus urgent highlight check.
         pub fn list_cards(&self, mut filter: RegisterFilter) -> Result<Vec<CardRow>, BookError> {
-            let requested = filter.kinds.take();
-            let effective_kinds: Vec<String> = match requested {
-                None => CARD_KINDS.iter().map(|s| (*s).to_string()).collect(),
-                Some(kinds) => kinds.into_iter().filter(|k| is_card_kind(k)).collect(),
-            };
-            filter.kinds = Some(effective_kinds);
+            normalize_card_kinds(&mut filter);
+            filter.validate("account")?;
             let today = self.today()?;
-            let accounts = self.list_accounts(filter)?;
-
-            let db = self.db_ref()?;
-            let tx = db.begin().map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
             let mut acc_names: HashMap<i64, String> = HashMap::new();
             let mut acc_autopay: HashMap<i64, (Option<String>, Option<i64>)> = HashMap::new();
-            for row in tx.all_rows("account").map_err(map_kit_err)? {
-                if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                    if let Some(name) = row.values.get("name").and_then(Value::as_str) {
-                        acc_names.insert(id, name.to_string());
-                    }
-                    acc_autopay.insert(
-                        id,
-                        (
-                            row.values
-                                .get("autopay_kind")
-                                .and_then(Value::as_str)
-                                .map(ToOwned::to_owned),
-                            row.values.get("pay_from_account_id").and_then(Value::as_i64),
-                        ),
-                    );
-                }
-            }
+            let (accounts, _) = collect_accounts_and_footer_in_txn(
+                &tx,
+                &ctx,
+                &filter,
+                as_of,
+                true,
+                false,
+                |row| capture_card_account_meta(row, &mut acc_names, &mut acc_autopay),
+            )?;
+            enrich_cards_in_txn(&tx, &ctx, today, accounts, acc_names, acc_autopay)
+        }
 
-            let mut extras: HashMap<i64, Row> = HashMap::new();
-            for row in tx.all_rows("card_extras").map_err(map_kit_err)? {
-                if let Some(id) = row.values.get("account_id").and_then(Value::as_i64) {
-                    extras.insert(id, row);
-                }
-            }
-
-            let mut priors_by_acc: HashMap<i64, Vec<CardPriorProductRecord>> = HashMap::new();
-            for row in tx.all_rows("card_prior_product").map_err(map_kit_err)? {
-                let (Some(id), Some(acc_id)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("account_id").and_then(Value::as_i64),
-                ) else {
-                    continue;
-                };
-                if let Some(changed_on) = parse_row_date(&row, "changed_on")? {
-                    priors_by_acc
-                        .entry(acc_id)
-                        .or_default()
-                        .push(CardPriorProductRecord {
-                            id,
-                            account_id: acc_id,
-                            changed_on,
-                            prior_name: row
-                                .values
-                                .get("prior_name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                        });
-                }
-            }
-            for list in priors_by_acc.values_mut() {
-                list.sort_by_key(|r| (r.changed_on, r.id));
-            }
-
-            let mut auth_by_acc: HashMap<i64, Vec<CardAuthorizedUserRecord>> = HashMap::new();
-            for row in tx.all_rows("card_authorized_user").map_err(map_kit_err)? {
-                let (Some(id), Some(acc_id), Some(pid)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("account_id").and_then(Value::as_i64),
-                    row.values.get("person_id").and_then(Value::as_i64),
-                ) else {
-                    continue;
-                };
-                auth_by_acc
-                    .entry(acc_id)
-                    .or_default()
-                    .push(CardAuthorizedUserRecord {
-                        id,
-                        account_id: acc_id,
-                        person_id: pid,
-                        person_name: people.get(&pid).cloned().unwrap_or_default(),
-                    });
-            }
-            for list in auth_by_acc.values_mut() {
-                list.sort_by(|a, b| {
-                    a.person_name
-                        .to_lowercase()
-                        .cmp(&b.person_name.to_lowercase())
-                        .then_with(|| a.id.cmp(&b.id))
-                });
-            }
-
-            let mut rules_by_acc: HashMap<i64, Vec<CardRewardRuleRecord>> = HashMap::new();
-            for row in tx.all_rows("card_reward_rule").map_err(map_kit_err)? {
-                let (Some(id), Some(acc_id)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("account_id").and_then(Value::as_i64),
-                ) else {
-                    continue;
-                };
-                rules_by_acc
-                    .entry(acc_id)
-                    .or_default()
-                    .push(CardRewardRuleRecord {
-                        id,
-                        account_id: acc_id,
-                        category: row
-                            .values
-                            .get("category")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        rate_bps: row.values.get("rate_bps").and_then(Value::as_i64).unwrap_or(0),
-                        cap_amount: row.values.get("cap_amount").and_then(Value::as_i64),
-                        ends_on: parse_row_date(&row, "ends_on")?,
-                    });
-            }
-            for list in rules_by_acc.values_mut() {
-                list.sort_by(|a, b| {
-                    a.category
-                        .to_lowercase()
-                        .cmp(&b.category.to_lowercase())
-                        .then_with(|| a.id.cmp(&b.id))
-                });
-            }
-
-            let loyalty_by_acc = crate::loyalty::linked_loyalty_by_account_in_txn(&tx)?;
-
-            let mut out = Vec::with_capacity(accounts.len());
-            for account in accounts {
-                let (autopay_kind, pay_from_account_id) = acc_autopay
-                    .get(&account.id)
-                    .cloned()
-                    .unwrap_or((None, None));
-                let pay_from_account_name =
-                    pay_from_account_id.and_then(|aid| acc_names.get(&aid).cloned());
-                let loy = loyalty_by_acc.get(&account.id);
-                let loyalty_program_id = loy.map(|l| l.program_id);
-                let loyalty_program_name = loy.map(|l| l.program_name.clone());
-                let loyalty_program_unit = loy.map(|l| l.unit.clone());
-                let loyalty_points_balance = loy.and_then(|l| l.balance);
-                let loyalty_program_version = loy.map(|l| l.version);
-
-                if let Some(ex) = extras.get(&account.id) {
-                    let status = ex
-                        .values
-                        .get("signup_bonus_status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("not_applicable")
-                        .to_string();
-                    let deadline = parse_row_date(ex, "signup_bonus_deadline")?;
-                    let urgent = signup_bonus_highlight(&status, deadline, today);
-                    let days_left = deadline.map(|d| d.days_since(today));
-                    let debit_id = ex
-                        .values
-                        .get("debit_draws_from_account_id")
-                        .and_then(Value::as_i64);
-                    out.push(CardRow {
-                        has_full_number: ex
-                            .values
-                            .get("full_number")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty()),
-                        has_expiration: ex
-                            .values
-                            .get("expiration")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty()),
-                        has_cvv: ex
-                            .values
-                            .get("cvv")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty()),
-                        has_pin: ex
-                            .values
-                            .get("pin")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty()),
-                        network: ex
-                            .values
-                            .get("network")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        product: ex
-                            .values
-                            .get("product")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        annual_fee_due_on: parse_row_date(ex, "annual_fee_due_on")?,
-                        promo_apr_ends_on: parse_row_date(ex, "promo_apr_ends_on")?,
-                        payoff_payment_amount: ex
-                            .values
-                            .get("payoff_payment_amount")
-                            .and_then(Value::as_i64),
-                        payoff_cadence: ex
-                            .values
-                            .get("payoff_cadence")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        payoff_target_date: parse_row_date(ex, "payoff_target_date")?,
-                        signup_bonus_status: status,
-                        signup_bonus_spend_required: ex
-                            .values
-                            .get("signup_bonus_spend_required")
-                            .and_then(Value::as_i64),
-                        signup_bonus_spend_so_far: ex
-                            .values
-                            .get("signup_bonus_spend_so_far")
-                            .and_then(Value::as_i64),
-                        signup_bonus_deadline: deadline,
-                        signup_bonus_reward_text: ex
-                            .values
-                            .get("signup_bonus_reward_text")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        signup_bonus_urgent: urgent,
-                        signup_bonus_days_left: days_left,
-                        autopay_kind,
-                        autopay_day: ex.values.get("autopay_day").and_then(Value::as_i64),
-                        pay_from_account_id,
-                        pay_from_account_name,
-                        debit_draws_from_account_name: debit_id
-                            .and_then(|did| acc_names.get(&did).cloned()),
-                        debit_draws_from_account_id: debit_id,
-                        prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
-                        authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
-                        reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
-                        loyalty_program_id,
-                        loyalty_program_name,
-                        loyalty_program_unit,
-                        loyalty_points_balance,
-                        loyalty_program_version,
-                        account,
-                    });
-                } else {
-                    out.push(CardRow {
-                        has_full_number: false,
-                        has_expiration: false,
-                        has_cvv: false,
-                        has_pin: false,
-                        network: None,
-                        product: None,
-                        annual_fee_due_on: None,
-                        promo_apr_ends_on: None,
-                        payoff_payment_amount: None,
-                        payoff_cadence: None,
-                        payoff_target_date: None,
-                        signup_bonus_status: "not_applicable".to_string(),
-                        signup_bonus_spend_required: None,
-                        signup_bonus_spend_so_far: None,
-                        signup_bonus_deadline: None,
-                        signup_bonus_reward_text: None,
-                        signup_bonus_urgent: false,
-                        signup_bonus_days_left: None,
-                        autopay_kind,
-                        autopay_day: None,
-                        pay_from_account_id,
-                        pay_from_account_name,
-                        debit_draws_from_account_id: None,
-                        debit_draws_from_account_name: None,
-                        prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
-                        authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
-                        reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
-                        loyalty_program_id,
-                        loyalty_program_name,
-                        loyalty_program_unit,
-                        loyalty_points_balance,
-                        loyalty_program_version,
-                        account,
-                    });
-                }
-            }
-            Ok(out)
+        /// Lists credit and debit cards alongside register footer and today's stored snapshot in
+        /// ONE Kit read transaction with a single scan of `account` and `person`.
+        pub fn cards_view_snapshot(
+            &self,
+            mut filter: RegisterFilter,
+        ) -> Result<(Vec<CardRow>, Footer, Option<SnapshotDetail>), BookError> {
+            normalize_card_kinds(&mut filter);
+            filter.validate("account")?;
+            let today = self.today()?;
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let mut acc_names: HashMap<i64, String> = HashMap::new();
+            let mut acc_autopay: HashMap<i64, (Option<String>, Option<i64>)> = HashMap::new();
+            let (accounts, footer) = collect_accounts_and_footer_in_txn(
+                &tx,
+                &ctx,
+                &filter,
+                as_of,
+                true,
+                true,
+                |row| capture_card_account_meta(row, &mut acc_names, &mut acc_autopay),
+            )?;
+            let rows = enrich_cards_in_txn(&tx, &ctx, today, accounts, acc_names, acc_autopay)?;
+            let snapshot = load_snapshot_in_txn(&tx, today)?;
+            Ok((rows, footer, snapshot))
         }
 
         /// Sets or updates cash-account extras (`apy_bps`, encrypted `account_number`/`member_number`,
@@ -2112,92 +1781,571 @@ mod engine_accounts {
             &self,
             mut filter: RegisterFilter,
         ) -> Result<Vec<CashAccountRow>, BookError> {
-            let requested = filter.kinds.take();
-            let effective_kinds: Vec<String> = match requested {
-                None => CASH_KINDS.iter().map(|s| (*s).to_string()).collect(),
-                Some(kinds) => kinds.into_iter().filter(|k| is_cash_kind(k)).collect(),
-            };
-            filter.kinds = Some(effective_kinds);
-            let accounts = self.list_accounts(filter)?;
-
-            let db = self.db_ref()?;
-            let tx = db.begin().map_err(map_kit_err)?;
-            let mut extras: HashMap<i64, Row> = HashMap::new();
-            for row in tx.all_rows("cash_account_extras").map_err(map_kit_err)? {
-                if let Some(id) = row.values.get("account_id").and_then(Value::as_i64) {
-                    extras.insert(id, row);
-                }
-            }
-
-            let mut out = Vec::with_capacity(accounts.len());
-            for account in accounts {
-                if let Some(ex) = extras.get(&account.id) {
-                    out.push(CashAccountRow {
-                        apy_bps: ex.values.get("apy_bps").and_then(Value::as_i64),
-                        has_account_number: ex
-                            .values
-                            .get("account_number")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty()),
-                        has_member_number: ex
-                            .values
-                            .get("member_number")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty()),
-                        routing_number: ex
-                            .values
-                            .get("routing_number")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        min_balance_waive_fee: ex
-                            .values
-                            .get("min_balance_waive_fee")
-                            .and_then(Value::as_i64),
-                        monthly_fee: ex.values.get("monthly_fee").and_then(Value::as_i64),
-                        fee_waived_when: ex
-                            .values
-                            .get("fee_waived_when")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        direct_deposit_req: ex
-                            .values
-                            .get("direct_deposit_req")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        overdraft_limit: ex.values.get("overdraft_limit").and_then(Value::as_i64),
-                        promo_text: ex
-                            .values
-                            .get("promo_text")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        promo_ends_on: parse_row_date(ex, "promo_ends_on")?,
-                        atm_rebate: ex
-                            .values
-                            .get("atm_rebate")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                        account,
-                    });
-                } else {
-                    out.push(CashAccountRow {
-                        account,
-                        apy_bps: None,
-                        has_account_number: false,
-                        has_member_number: false,
-                        routing_number: None,
-                        min_balance_waive_fee: None,
-                        monthly_fee: None,
-                        fee_waived_when: None,
-                        direct_deposit_req: None,
-                        overdraft_limit: None,
-                        promo_text: None,
-                        promo_ends_on: None,
-                        atm_rebate: None,
-                    });
-                }
-            }
-            Ok(out)
+            normalize_cash_kinds(&mut filter);
+            filter.validate("account")?;
+            let today = self.today()?;
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let (accounts, _) =
+                collect_accounts_and_footer_in_txn(&tx, &ctx, &filter, as_of, true, false, |_| {})?;
+            enrich_cash_accounts_in_txn(&tx, accounts)
         }
+
+        /// Lists cash accounts alongside register footer and today's stored snapshot in ONE Kit
+        /// read transaction.
+        pub fn cash_accounts_view_snapshot(
+            &self,
+            mut filter: RegisterFilter,
+        ) -> Result<(Vec<CashAccountRow>, Footer, Option<SnapshotDetail>), BookError> {
+            normalize_cash_kinds(&mut filter);
+            filter.validate("account")?;
+            let today = self.today()?;
+            let as_of = filter.as_of.unwrap_or(today);
+            let (tx, ctx) = self.begin_read_with_row_context(as_of)?;
+            let (accounts, footer) =
+                collect_accounts_and_footer_in_txn(&tx, &ctx, &filter, as_of, true, true, |_| {})?;
+            let rows = enrich_cash_accounts_in_txn(&tx, accounts)?;
+            let snapshot = load_snapshot_in_txn(&tx, today)?;
+            Ok((rows, footer, snapshot))
+        }
+    }
+
+    fn normalize_retirement_education_kinds(filter: &mut RegisterFilter) {
+        let requested = filter.kinds.take();
+        let effective_kinds: Vec<String> = match requested {
+            None => RETIREMENT_EDUCATION_KINDS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            Some(kinds) => kinds
+                .into_iter()
+                .filter(|k| is_retirement_or_education_kind(k))
+                .collect(),
+        };
+        filter.kinds = Some(effective_kinds);
+    }
+
+    fn normalize_card_kinds(filter: &mut RegisterFilter) {
+        let requested = filter.kinds.take();
+        let effective_kinds: Vec<String> = match requested {
+            None => CARD_KINDS.iter().map(|s| (*s).to_string()).collect(),
+            Some(kinds) => kinds.into_iter().filter(|k| is_card_kind(k)).collect(),
+        };
+        filter.kinds = Some(effective_kinds);
+    }
+
+    fn normalize_cash_kinds(filter: &mut RegisterFilter) {
+        let requested = filter.kinds.take();
+        let effective_kinds: Vec<String> = match requested {
+            None => CASH_KINDS.iter().map(|s| (*s).to_string()).collect(),
+            Some(kinds) => kinds.into_iter().filter(|k| is_cash_kind(k)).collect(),
+        };
+        filter.kinds = Some(effective_kinds);
+    }
+
+    fn capture_card_account_meta(
+        row: &Row,
+        acc_names: &mut HashMap<i64, String>,
+        acc_autopay: &mut HashMap<i64, (Option<String>, Option<i64>)>,
+    ) {
+        if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
+            if let Some(name) = row.values.get("name").and_then(Value::as_str) {
+                acc_names.insert(id, name.to_string());
+            }
+            if row
+                .values
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(is_card_kind)
+            {
+                acc_autopay.insert(
+                    id,
+                    (
+                        row.values
+                            .get("autopay_kind")
+                            .and_then(Value::as_str)
+                            .map(ToOwned::to_owned),
+                        row.values
+                            .get("pay_from_account_id")
+                            .and_then(Value::as_i64),
+                    ),
+                );
+            }
+        }
+    }
+
+    fn capture_ret_edu_account_meta(
+        row: &Row,
+        ctx: &AccountRowContext,
+        out: &mut Vec<(i64, String, Option<String>, Option<i64>)>,
+    ) {
+        let Some(kind) = row.values.get("kind").and_then(Value::as_str) else {
+            return;
+        };
+        if !is_retirement_or_education_kind(kind) {
+            return;
+        }
+        let Some(id) = row.values.get("id").and_then(Value::as_i64) else {
+            return;
+        };
+        let subtype = row
+            .values
+            .get("subtype")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let primary_owner_id = ctx
+            .owners_map
+            .get(&id)
+            .and_then(|os| os.first())
+            .map(|o| o.person_id);
+        out.push((id, kind.to_string(), subtype, primary_owner_id));
+    }
+
+    fn enrich_retirement_education_in_txn(
+        tx: &Transaction<'_>,
+        ctx: &AccountRowContext,
+        today: crate::time::Date,
+        accounts: Vec<crate::AccountRow>,
+        all_ret_edu: &[(i64, String, Option<String>, Option<i64>)],
+    ) -> Result<Vec<RetirementEducationRow>, BookError> {
+        let mut subtypes: HashMap<(String, String), (i64, String)> = HashMap::new();
+        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+            if let (Some(id), Some(kind), Some(code), Some(label)) = (
+                row.values.get("id").and_then(Value::as_i64),
+                row.values.get("account_kind").and_then(Value::as_str),
+                row.values.get("code").and_then(Value::as_str),
+                row.values.get("label").and_then(Value::as_str),
+            ) {
+                subtypes.insert((kind.to_string(), code.to_string()), (id, label.to_string()));
+            }
+        }
+
+        let mut details: HashMap<i64, (bool, Option<i64>, bool)> = HashMap::new();
+        for row in tx
+            .all_rows("retirement_education_detail")
+            .map_err(map_kit_err)?
+        {
+            let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let has_num = row
+                .values
+                .get("account_number")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
+            let custodian = row
+                .values
+                .get("custodian_person_id")
+                .and_then(Value::as_i64);
+            let accepts_emp = row
+                .values
+                .get("accepts_employer_contributions")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            details.insert(acc_id, (has_num, custodian, accepts_emp));
+        }
+
+        let mut beneficiaries_by_acc: HashMap<i64, Vec<BeneficiaryRecord>> = HashMap::new();
+        for row in tx.all_rows("account_beneficiary").map_err(map_kit_err)? {
+            let (Some(id), Some(acc_id), Some(pid)) = (
+                row.values.get("id").and_then(Value::as_i64),
+                row.values.get("account_id").and_then(Value::as_i64),
+                row.values.get("person_id").and_then(Value::as_i64),
+            ) else {
+                continue;
+            };
+            beneficiaries_by_acc
+                .entry(acc_id)
+                .or_default()
+                .push(BeneficiaryRecord {
+                    id,
+                    account_id: acc_id,
+                    person_id: pid,
+                    person_name: ctx
+                        .people
+                        .get(&pid)
+                        .map(|p| p.preferred_name.clone())
+                        .unwrap_or_default(),
+                    percent_bps: row.values.get("percent_bps").and_then(Value::as_i64),
+                });
+        }
+        for list in beneficiaries_by_acc.values_mut() {
+            list.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
+        }
+
+        let contrib_stats =
+            crate::contributions::compute_account_contribution_stats_with_known_in_txn(
+                tx,
+                today.year(),
+                all_ret_edu.iter().map(|(id, kind, subtype, primary_owner)| {
+                    crate::contributions::KnownAccountForContrib {
+                        id: *id,
+                        kind: kind.as_str(),
+                        subtype_code: subtype.as_deref(),
+                        primary_owner_id: *primary_owner,
+                    }
+                }),
+            )?;
+
+        let mut out = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let subtype_meta = account
+                .subtype
+                .as_ref()
+                .and_then(|code| subtypes.get(&(account.kind.clone(), code.clone())));
+            let (has_account_number, custodian_person_id, accepts_employer_contributions) =
+                details.get(&account.id).copied().unwrap_or((false, None, false));
+            let custodian_name = custodian_person_id
+                .and_then(|cid| ctx.people.get(&cid).map(|p| p.preferred_name.clone()));
+            let beneficiaries = beneficiaries_by_acc
+                .remove(&account.id)
+                .unwrap_or_default();
+            let stats = contrib_stats.get(&account.id);
+            out.push(RetirementEducationRow {
+                subtype_id: subtype_meta.map(|(id, _)| *id),
+                subtype_label: subtype_meta.map(|(_, label)| label.clone()),
+                has_account_number,
+                custodian_person_id,
+                custodian_name,
+                accepts_employer_contributions,
+                beneficiaries,
+                ytd_employee_contributions_minor: stats
+                    .map_or(0, |s| s.account_ytd_employee_minor),
+                shared_owner_room_minor: stats.and_then(|s| s.shared_remaining_room_minor),
+                account,
+            });
+        }
+        Ok(out)
+    }
+
+    fn enrich_cards_in_txn(
+        tx: &Transaction<'_>,
+        ctx: &AccountRowContext,
+        today: crate::time::Date,
+        accounts: Vec<crate::AccountRow>,
+        acc_names: HashMap<i64, String>,
+        acc_autopay: HashMap<i64, (Option<String>, Option<i64>)>,
+    ) -> Result<Vec<CardRow>, BookError> {
+        let mut extras: HashMap<i64, Row> = HashMap::new();
+        for row in tx.all_rows("card_extras").map_err(map_kit_err)? {
+            if let Some(id) = row.values.get("account_id").and_then(Value::as_i64) {
+                extras.insert(id, row);
+            }
+        }
+
+        let mut priors_by_acc: HashMap<i64, Vec<CardPriorProductRecord>> = HashMap::new();
+        for row in tx.all_rows("card_prior_product").map_err(map_kit_err)? {
+            let (Some(id), Some(acc_id)) = (
+                row.values.get("id").and_then(Value::as_i64),
+                row.values.get("account_id").and_then(Value::as_i64),
+            ) else {
+                continue;
+            };
+            if let Some(changed_on) = parse_row_date(&row, "changed_on")? {
+                priors_by_acc
+                    .entry(acc_id)
+                    .or_default()
+                    .push(CardPriorProductRecord {
+                        id,
+                        account_id: acc_id,
+                        changed_on,
+                        prior_name: row
+                            .values
+                            .get("prior_name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    });
+            }
+        }
+        for list in priors_by_acc.values_mut() {
+            list.sort_by_key(|r| (r.changed_on, r.id));
+        }
+
+        let mut auth_by_acc: HashMap<i64, Vec<CardAuthorizedUserRecord>> = HashMap::new();
+        for row in tx.all_rows("card_authorized_user").map_err(map_kit_err)? {
+            let (Some(id), Some(acc_id), Some(pid)) = (
+                row.values.get("id").and_then(Value::as_i64),
+                row.values.get("account_id").and_then(Value::as_i64),
+                row.values.get("person_id").and_then(Value::as_i64),
+            ) else {
+                continue;
+            };
+            auth_by_acc
+                .entry(acc_id)
+                .or_default()
+                .push(CardAuthorizedUserRecord {
+                    id,
+                    account_id: acc_id,
+                    person_id: pid,
+                    person_name: ctx
+                        .people
+                        .get(&pid)
+                        .map(|p| p.preferred_name.clone())
+                        .unwrap_or_default(),
+                });
+        }
+        for list in auth_by_acc.values_mut() {
+            list.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
+        }
+
+        let mut rules_by_acc: HashMap<i64, Vec<CardRewardRuleRecord>> = HashMap::new();
+        for row in tx.all_rows("card_reward_rule").map_err(map_kit_err)? {
+            let (Some(id), Some(acc_id)) = (
+                row.values.get("id").and_then(Value::as_i64),
+                row.values.get("account_id").and_then(Value::as_i64),
+            ) else {
+                continue;
+            };
+            rules_by_acc
+                .entry(acc_id)
+                .or_default()
+                .push(CardRewardRuleRecord {
+                    id,
+                    account_id: acc_id,
+                    category: row
+                        .values
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    rate_bps: row.values.get("rate_bps").and_then(Value::as_i64).unwrap_or(0),
+                    cap_amount: row.values.get("cap_amount").and_then(Value::as_i64),
+                    ends_on: parse_row_date(&row, "ends_on")?,
+                });
+        }
+        for list in rules_by_acc.values_mut() {
+            list.sort_by_cached_key(|a| (a.category.to_lowercase(), a.id));
+        }
+
+        let loyalty_by_acc = crate::loyalty::linked_loyalty_by_account_in_txn(tx)?;
+
+        let mut out = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let (autopay_kind, pay_from_account_id) = acc_autopay
+                .get(&account.id)
+                .cloned()
+                .unwrap_or((None, None));
+            let pay_from_account_name =
+                pay_from_account_id.and_then(|aid| acc_names.get(&aid).cloned());
+            let loy = loyalty_by_acc.get(&account.id);
+            let loyalty_program_id = loy.map(|l| l.program_id);
+            let loyalty_program_name = loy.map(|l| l.program_name.clone());
+            let loyalty_program_unit = loy.map(|l| l.unit.clone());
+            let loyalty_points_balance = loy.and_then(|l| l.balance);
+            let loyalty_program_version = loy.map(|l| l.version);
+
+            if let Some(ex) = extras.get(&account.id) {
+                let status = ex
+                    .values
+                    .get("signup_bonus_status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("not_applicable")
+                    .to_string();
+                let deadline = parse_row_date(ex, "signup_bonus_deadline")?;
+                let urgent = signup_bonus_highlight(&status, deadline, today);
+                let days_left = deadline.map(|d| d.days_since(today));
+                let debit_id = ex
+                    .values
+                    .get("debit_draws_from_account_id")
+                    .and_then(Value::as_i64);
+                out.push(CardRow {
+                    has_full_number: ex
+                        .values
+                        .get("full_number")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    has_expiration: ex
+                        .values
+                        .get("expiration")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    has_cvv: ex
+                        .values
+                        .get("cvv")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    has_pin: ex
+                        .values
+                        .get("pin")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    network: ex
+                        .values
+                        .get("network")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    product: ex
+                        .values
+                        .get("product")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    annual_fee_due_on: parse_row_date(ex, "annual_fee_due_on")?,
+                    promo_apr_ends_on: parse_row_date(ex, "promo_apr_ends_on")?,
+                    payoff_payment_amount: ex
+                        .values
+                        .get("payoff_payment_amount")
+                        .and_then(Value::as_i64),
+                    payoff_cadence: ex
+                        .values
+                        .get("payoff_cadence")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    payoff_target_date: parse_row_date(ex, "payoff_target_date")?,
+                    signup_bonus_status: status,
+                    signup_bonus_spend_required: ex
+                        .values
+                        .get("signup_bonus_spend_required")
+                        .and_then(Value::as_i64),
+                    signup_bonus_spend_so_far: ex
+                        .values
+                        .get("signup_bonus_spend_so_far")
+                        .and_then(Value::as_i64),
+                    signup_bonus_deadline: deadline,
+                    signup_bonus_reward_text: ex
+                        .values
+                        .get("signup_bonus_reward_text")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    signup_bonus_urgent: urgent,
+                    signup_bonus_days_left: days_left,
+                    autopay_kind,
+                    autopay_day: ex.values.get("autopay_day").and_then(Value::as_i64),
+                    pay_from_account_id,
+                    pay_from_account_name,
+                    debit_draws_from_account_name: debit_id
+                        .and_then(|did| acc_names.get(&did).cloned()),
+                    debit_draws_from_account_id: debit_id,
+                    prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
+                    authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
+                    reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
+                    loyalty_program_id,
+                    loyalty_program_name,
+                    loyalty_program_unit,
+                    loyalty_points_balance,
+                    loyalty_program_version,
+                    account,
+                });
+            } else {
+                out.push(CardRow {
+                    has_full_number: false,
+                    has_expiration: false,
+                    has_cvv: false,
+                    has_pin: false,
+                    network: None,
+                    product: None,
+                    annual_fee_due_on: None,
+                    promo_apr_ends_on: None,
+                    payoff_payment_amount: None,
+                    payoff_cadence: None,
+                    payoff_target_date: None,
+                    signup_bonus_status: "not_applicable".to_string(),
+                    signup_bonus_spend_required: None,
+                    signup_bonus_spend_so_far: None,
+                    signup_bonus_deadline: None,
+                    signup_bonus_reward_text: None,
+                    signup_bonus_urgent: false,
+                    signup_bonus_days_left: None,
+                    autopay_kind,
+                    autopay_day: None,
+                    pay_from_account_id,
+                    pay_from_account_name,
+                    debit_draws_from_account_id: None,
+                    debit_draws_from_account_name: None,
+                    prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
+                    authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
+                    reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
+                    loyalty_program_id,
+                    loyalty_program_name,
+                    loyalty_program_unit,
+                    loyalty_points_balance,
+                    loyalty_program_version,
+                    account,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    fn enrich_cash_accounts_in_txn(
+        tx: &Transaction<'_>,
+        accounts: Vec<crate::AccountRow>,
+    ) -> Result<Vec<CashAccountRow>, BookError> {
+        let mut extras: HashMap<i64, Row> = HashMap::new();
+        for row in tx.all_rows("cash_account_extras").map_err(map_kit_err)? {
+            if let Some(id) = row.values.get("account_id").and_then(Value::as_i64) {
+                extras.insert(id, row);
+            }
+        }
+
+        let mut out = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            if let Some(ex) = extras.get(&account.id) {
+                out.push(CashAccountRow {
+                    apy_bps: ex.values.get("apy_bps").and_then(Value::as_i64),
+                    has_account_number: ex
+                        .values
+                        .get("account_number")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    has_member_number: ex
+                        .values
+                        .get("member_number")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    routing_number: ex
+                        .values
+                        .get("routing_number")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    min_balance_waive_fee: ex
+                        .values
+                        .get("min_balance_waive_fee")
+                        .and_then(Value::as_i64),
+                    monthly_fee: ex.values.get("monthly_fee").and_then(Value::as_i64),
+                    fee_waived_when: ex
+                        .values
+                        .get("fee_waived_when")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    direct_deposit_req: ex
+                        .values
+                        .get("direct_deposit_req")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    overdraft_limit: ex.values.get("overdraft_limit").and_then(Value::as_i64),
+                    promo_text: ex
+                        .values
+                        .get("promo_text")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    promo_ends_on: parse_row_date(ex, "promo_ends_on")?,
+                    atm_rebate: ex
+                        .values
+                        .get("atm_rebate")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                    account,
+                });
+            } else {
+                out.push(CashAccountRow {
+                    account,
+                    apy_bps: None,
+                    has_account_number: false,
+                    has_member_number: false,
+                    routing_number: None,
+                    min_balance_waive_fee: None,
+                    monthly_fee: None,
+                    fee_waived_when: None,
+                    direct_deposit_req: None,
+                    overdraft_limit: None,
+                    promo_text: None,
+                    promo_ends_on: None,
+                    atm_rebate: None,
+                });
+            }
+        }
+        Ok(out)
     }
 }
 

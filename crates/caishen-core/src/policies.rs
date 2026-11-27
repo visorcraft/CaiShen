@@ -303,7 +303,9 @@ mod engine_policies {
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
     use crate::money::MoneyError;
     use crate::schema::CADENCE_NAMES;
-    use crate::snapshot::{parse_row_date, replace_snapshot_in_txn, Bucket};
+    use crate::snapshot::{
+        parse_row_date, replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, Bucket,
+    };
     use crate::time::Date;
     use crate::{BookError, ConstraintKind, OwnerSummary};
 
@@ -317,22 +319,23 @@ mod engine_policies {
     #[derive(Debug, Clone)]
     pub(crate) struct DatedAmountObservation {
         pub id: i64,
-        pub parent_id: i64,
         pub amount: Option<i64>,
         pub as_of: Date,
         pub recorded_at: i64,
     }
 
+    pub(crate) type DatedObservationMap = HashMap<i64, Vec<DatedAmountObservation>>;
+
     pub(crate) fn load_dated_observations(
         tx: &Transaction<'_>,
         table: &str,
         parent_col: &str,
-    ) -> Result<Vec<DatedAmountObservation>, BookError> {
+    ) -> Result<DatedObservationMap, BookError> {
         let rows = match tx.all_rows(table) {
             Ok(rows) => rows,
-            Err(_) => return Ok(Vec::new()),
+            Err(_) => return Ok(HashMap::new()),
         };
-        let mut out = Vec::with_capacity(rows.len());
+        let mut by_parent: DatedObservationMap = HashMap::new();
         for row in rows {
             let (Some(id), Some(parent_id)) = (
                 row.values.get("id").and_then(Value::as_i64),
@@ -343,31 +346,47 @@ mod engine_policies {
             let Some(as_of) = parse_row_date(&row, "as_of")? else {
                 continue;
             };
-            out.push(DatedAmountObservation {
-                id,
-                parent_id,
-                amount: row.values.get("amount").and_then(Value::as_i64),
-                as_of,
-                recorded_at: row
-                    .values
-                    .get("recorded_at")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0),
-            });
+            by_parent
+                .entry(parent_id)
+                .or_default()
+                .push(DatedAmountObservation {
+                    id,
+                    amount: row.values.get("amount").and_then(Value::as_i64),
+                    as_of,
+                    recorded_at: row
+                        .values
+                        .get("recorded_at")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0),
+                });
         }
-        Ok(out)
+        for list in by_parent.values_mut() {
+            list.sort_by_key(|o| (o.as_of, o.recorded_at, o.id));
+        }
+        Ok(by_parent)
     }
 
     pub(crate) fn latest_dated_amount_as_of(
-        observations: &[DatedAmountObservation],
+        observations: &DatedObservationMap,
         parent_id: i64,
         target_date: Date,
     ) -> (Option<i64>, Option<Date>) {
-        observations
-            .iter()
-            .filter(|o| o.parent_id == parent_id && o.as_of <= target_date)
-            .max_by_key(|o| (o.as_of, o.recorded_at, o.id))
-            .map_or((None, None), |o| (o.amount, Some(o.as_of)))
+        let Some(list) = observations.get(&parent_id) else {
+            return (None, None);
+        };
+        let Some(last) = list.last() else {
+            return (None, None);
+        };
+        if last.as_of <= target_date {
+            return (last.amount, Some(last.as_of));
+        }
+        let idx = list.partition_point(|o| o.as_of <= target_date);
+        if idx == 0 {
+            (None, None)
+        } else {
+            let obs = &list[idx - 1];
+            (obs.amount, Some(obs.as_of))
+        }
     }
 
     fn next_recorded_at_for(tx: &Transaction<'_>, table: &str) -> Result<i64, BookError> {
@@ -418,24 +437,28 @@ mod engine_policies {
     }
 
     fn refresh_today_snapshot_if_present(
+        book: &Book,
         tx: &mut Transaction<'_>,
         today: Date,
     ) -> Result<(), BookError> {
         let today_str = today.to_string();
-        let has_today_snap = tx
-            .all_rows("snapshot")
-            .map_err(map_kit_err)?
-            .into_iter()
-            .any(|row| row.values.get("as_of").and_then(Value::as_str) == Some(today_str.as_str()));
+        let has_today_snap = select_snapshot_by_as_of(tx, &today_str)?.is_some();
         if has_today_snap {
             let settings = load_settings_in_txn(tx)?;
-            let _ = replace_snapshot_in_txn(
+            let obs = book.cached_observations_in_exclusive_tx(tx)?;
+            let scales = book.cached_currency_scales_in_txn(tx)?;
+            let precomputed = obs.balances_as_of(today);
+            let db = book.db_ref().ok();
+            let _ = replace_snapshot_in_txn_with_balances(
                 tx,
+                db,
                 today,
                 settings.include_entities,
                 false,
                 today,
                 today,
+                Some(&precomputed),
+                Some(scales.as_ref()),
             )?;
         }
         Ok(())
@@ -525,7 +548,7 @@ mod engine_policies {
         links_by_pol: HashMap<i64, Vec<i64>>,
         coverages_by_pol: HashMap<i64, Vec<PolicyCoverageRecord>>,
         beneficiaries_by_pol: HashMap<i64, Vec<PolicyBeneficiaryRecord>>,
-        cash_obs: Vec<DatedAmountObservation>,
+        cash_obs: DatedObservationMap,
     }
 
     fn load_policy_context(tx: &Transaction<'_>) -> Result<PolicyLoadContext, BookError> {
@@ -666,7 +689,7 @@ mod engine_policies {
                 });
         }
         for list in coverages_by_pol.values_mut() {
-            list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+            list.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id));
         }
 
         let mut beneficiaries_by_pol: HashMap<i64, Vec<PolicyBeneficiaryRecord>> = HashMap::new();
@@ -690,7 +713,7 @@ mod engine_policies {
                 });
         }
         for list in beneficiaries_by_pol.values_mut() {
-            list.sort_by(|a, b| a.person_name.to_lowercase().cmp(&b.person_name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+            list.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
         }
 
         let cash_obs = load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
@@ -856,7 +879,7 @@ mod engine_policies {
     struct VehicleLoadContext {
         people: HashMap<i64, (String, Option<String>)>,
         odometers_by_veh: HashMap<i64, (i64, Date)>,
-        value_obs: Vec<DatedAmountObservation>,
+        value_obs: DatedObservationMap,
         links_by_veh: HashMap<i64, Vec<i64>>,
         warranties_by_veh: HashMap<i64, Vec<VehicleWarrantyRecord>>,
     }
@@ -967,7 +990,7 @@ mod engine_policies {
                 });
         }
         for list in warranties_by_veh.values_mut() {
-            list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+            list.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id));
         }
 
         Ok(VehicleLoadContext {
@@ -1487,7 +1510,7 @@ mod engine_policies {
                 tx.insert("policy_vehicle_link", link).map_err(map_kit_err)?;
             }
 
-            refresh_today_snapshot_if_present(&mut tx, today)?;
+            refresh_today_snapshot_if_present(self, &mut tx, today)?;
             let updated_row = tx
                 .get_by_pk("policy", &Value::from(req.id))
                 .map_err(map_kit_err)?
@@ -1531,7 +1554,7 @@ mod engine_policies {
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "policy", policy_id)?;
             tx.delete("policy", &Value::from(policy_id))
                 .map_err(map_kit_err)?;
-            refresh_today_snapshot_if_present(&mut tx, today)?;
+            refresh_today_snapshot_if_present(self, &mut tx, today)?;
             tx.commit().map_err(map_kit_err)
         }
 
@@ -1627,7 +1650,7 @@ mod engine_policies {
                 });
             }
             tx.commit().map_err(map_kit_err)?;
-            out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+            out.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id));
             Ok(out)
         }
 
@@ -1736,7 +1759,7 @@ mod engine_policies {
                 });
             }
             tx.commit().map_err(map_kit_err)?;
-            out.sort_by(|a, b| a.person_name.to_lowercase().cmp(&b.person_name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+            out.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
             Ok(out)
         }
 
@@ -1791,13 +1814,19 @@ mod engine_policies {
 
             if req.as_of == today {
                 let settings = load_settings_in_txn(&tx)?;
-                let _ = replace_snapshot_in_txn(
+                let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+                let scales = self.cached_currency_scales_in_txn(&tx)?;
+                let precomputed = obs.balances_as_of(today);
+                let _ = replace_snapshot_in_txn_with_balances(
                     &mut tx,
+                    Some(db),
                     today,
                     settings.include_entities,
                     false,
                     today,
                     req.as_of,
+                    Some(&precomputed),
+                    Some(scales.as_ref()),
                 )?;
             }
 
@@ -1837,13 +1866,7 @@ mod engine_policies {
                 }
                 out.push(row);
             }
-            out.sort_by(|a, b| {
-                a.carrier_name
-                    .to_lowercase()
-                    .cmp(&b.carrier_name.to_lowercase())
-                    .then_with(|| a.policy_type.cmp(&b.policy_type))
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            out.sort_by_cached_key(|a| (a.carrier_name.to_lowercase(), a.policy_type.clone(), a.id));
             Ok(out)
         }
 
@@ -2009,7 +2032,7 @@ mod engine_policies {
             tx.update("vehicle", &Value::from(req.id), patch)
                 .map_err(map_kit_err)?;
 
-            refresh_today_snapshot_if_present(&mut tx, today)?;
+            refresh_today_snapshot_if_present(self, &mut tx, today)?;
             let updated_row = tx
                 .get_by_pk("vehicle", &Value::from(req.id))
                 .map_err(map_kit_err)?
@@ -2063,7 +2086,7 @@ mod engine_policies {
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "vehicle", vehicle_id)?;
             tx.delete("vehicle", &Value::from(vehicle_id))
                 .map_err(map_kit_err)?;
-            refresh_today_snapshot_if_present(&mut tx, today)?;
+            refresh_today_snapshot_if_present(self, &mut tx, today)?;
             tx.commit().map_err(map_kit_err)
         }
 
@@ -2155,13 +2178,19 @@ mod engine_policies {
 
             if counts && req.as_of == today {
                 let settings = load_settings_in_txn(&tx)?;
-                let _ = replace_snapshot_in_txn(
+                let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+                let scales = self.cached_currency_scales_in_txn(&tx)?;
+                let precomputed = obs.balances_as_of(today);
+                let _ = replace_snapshot_in_txn_with_balances(
                     &mut tx,
+                    Some(db),
                     today,
                     settings.include_entities,
                     false,
                     today,
                     req.as_of,
+                    Some(&precomputed),
+                    Some(scales.as_ref()),
                 )?;
             }
 
@@ -2265,12 +2294,7 @@ mod engine_policies {
                 }
                 out.push(row);
             }
-            out.sort_by(|a, b| {
-                a.nickname
-                    .to_lowercase()
-                    .cmp(&b.nickname.to_lowercase())
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            out.sort_by_cached_key(|a| (a.nickname.to_lowercase(), a.id));
             Ok(out)
         }
     }
