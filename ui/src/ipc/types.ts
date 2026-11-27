@@ -45,6 +45,7 @@ export interface DeviceSettingsDto {
   reduced_motion: boolean;
   density: DensityMode;
   register_layouts: Record<string, RegisterLayoutDto>;
+  recent_books?: string[];
 }
 
 export interface PassphraseValidationDto {
@@ -317,6 +318,7 @@ export const KNOWN_IPC_ERROR_CODE_LIST = [
   "wrong_passphrase",
   "locked",
   "book_busy",
+  "directory_not_empty",
   "conflict",
   "person_in_use",
   "secret_field_not_filterable",

@@ -193,7 +193,8 @@ impl MobileService {
             .map_err(|detail| RemoteIpcError::with_details("internal", json!({ "detail": detail })))
     }
 
-    pub fn save_device_settings(&self, settings: DeviceSettings) -> Result<(), RemoteIpcError> {
+    pub fn save_device_settings(&self, mut settings: DeviceSettings) -> Result<(), RemoteIpcError> {
+        settings.normalize_recent_books();
         settings.validate().map_err(|detail| {
             RemoteIpcError::with_details("invalid_constraint", json!({ "detail": detail }))
         })?;

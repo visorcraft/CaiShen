@@ -39,6 +39,8 @@ export interface MessageVariableMap {
   "auth-book-path": undefined;
   "auth-book-path-placeholder": undefined;
   "auth-book-create-path-hint": undefined;
+  "auth-recent-books-title": undefined;
+  "auth-recent-book-remove-aria": { name: string };
   "auth-browse-folder": undefined;
   "auth-browse-folder-aria": undefined;
   "auth-passphrase": undefined;
@@ -282,6 +284,7 @@ export interface MessageVariableMap {
   "error-wrong-passphrase": undefined;
   "error-locked": undefined;
   "error-book-busy": undefined;
+  "error-directory-not-empty": undefined;
   "error-conflict": undefined;
   "error-person-in-use": undefined;
   "error-secret-field-not-filterable": undefined;

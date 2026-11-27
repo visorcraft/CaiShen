@@ -14,6 +14,10 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 pub const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
 /// Upper bound on distinct register layout entries persisted in `settings.json`.
 pub const MAX_REGISTER_LAYOUT_ENTRIES: usize = 64;
+/// Upper bound on recently opened or created book paths persisted in `settings.json`.
+pub const MAX_RECENT_BOOKS: usize = 16;
+/// Upper bound on character length for each persisted recent book path.
+pub const MAX_RECENT_BOOK_CHARS: usize = 1024;
 
 /// Structured failure returned by [`write_file_atomic_0600`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +171,8 @@ pub struct DeviceSettings {
     pub density: String,
     #[serde(default)]
     pub register_layouts: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub recent_books: Vec<String>,
 }
 
 impl Default for DeviceSettings {
@@ -178,12 +184,51 @@ impl Default for DeviceSettings {
             reduced_motion: false,
             density: default_density(),
             register_layouts: BTreeMap::new(),
+            recent_books: Vec::new(),
         }
     }
 }
 
 impl DeviceSettings {
-    /// Validates theme, language, density, and register layout map bounds.
+    /// Normalizes `recent_books` in place by trimming whitespace, dropping empty,
+    /// control-character, or over-length (`> MAX_RECENT_BOOK_CHARS`) entries,
+    /// deduplicating while preserving most-recent-first order, and capping at
+    /// [`MAX_RECENT_BOOKS`].
+    pub fn normalize_recent_books(&mut self) {
+        let mut normalized = Vec::with_capacity(self.recent_books.len().min(MAX_RECENT_BOOKS));
+        for raw in std::mem::take(&mut self.recent_books) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || trimmed.chars().count() > MAX_RECENT_BOOK_CHARS
+                || trimmed.chars().any(char::is_control)
+            {
+                continue;
+            }
+            if normalized.iter().any(|existing: &String| existing == trimmed) {
+                continue;
+            }
+            normalized.push(trimmed.to_string());
+            if normalized.len() >= MAX_RECENT_BOOKS {
+                break;
+            }
+        }
+        self.recent_books = normalized;
+    }
+
+    /// Moves `path` to the front of `recent_books`, deduplicates, and caps at
+    /// [`MAX_RECENT_BOOKS`]. Ignores empty, control-character, or over-length paths.
+    pub fn record_recent_book(&mut self, path: &str) {
+        let trimmed = path.trim();
+        if !trimmed.is_empty()
+            && trimmed.chars().count() <= MAX_RECENT_BOOK_CHARS
+            && !trimmed.chars().any(char::is_control)
+        {
+            self.recent_books.insert(0, trimmed.to_string());
+        }
+        self.normalize_recent_books();
+    }
+
+    /// Validates theme, language, density, register layout map bounds, and recent book paths.
     pub fn validate(&self) -> Result<(), String> {
         if !GREXA_THEMES.contains(&self.theme.as_str()) {
             return Err(format!("unknown theme: {}", self.theme));
@@ -204,6 +249,23 @@ impl DeviceSettings {
             let trimmed = key.trim();
             if trimmed.is_empty() || key.len() > 64 || key.chars().any(char::is_control) {
                 return Err("register layout key must be a valid non-empty identifier".to_string());
+            }
+        }
+        if self.recent_books.len() > MAX_RECENT_BOOKS {
+            return Err(format!(
+                "recent_books exceeds maximum of {MAX_RECENT_BOOKS} entries"
+            ));
+        }
+        for entry in &self.recent_books {
+            let trimmed = entry.trim();
+            if trimmed.is_empty()
+                || entry.chars().count() > MAX_RECENT_BOOK_CHARS
+                || entry.chars().any(char::is_control)
+            {
+                return Err(
+                    "recent_books entry must be a valid non-empty path within length bounds"
+                        .to_string(),
+                );
             }
         }
         Ok(())
@@ -245,8 +307,9 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
             "settings file exceeds maximum size of {MAX_SETTINGS_BYTES} bytes"
         ));
     }
-    let parsed: DeviceSettings =
+    let mut parsed: DeviceSettings =
         serde_json::from_slice(&raw).map_err(|e| format!("parse settings failed: {e}"))?;
+    parsed.normalize_recent_books();
     parsed.validate()?;
     Ok(parsed)
 }
@@ -291,6 +354,7 @@ mod tests {
             reduced_motion: true,
             density: "compact".to_string(),
             register_layouts: BTreeMap::new(),
+            recent_books: vec!["/tmp/qa-verify-ledger/CaiShen".to_string()],
         };
         custom
             .register_layouts
@@ -376,5 +440,136 @@ mod tests {
             Value::String("x".repeat(MAX_SETTINGS_BYTES + 16)),
         );
         assert!(save_settings_atomic(&tmp.path().join("too_big.json"), &oversized_settings).is_err());
+    }
+
+    #[test]
+    fn recent_books_ordering_dedup_normalization_and_cap_at_16() {
+        let mut settings = DeviceSettings::default();
+        assert!(settings.recent_books.is_empty());
+
+        // Ordering: most recently recorded path moves to index 0, whitespace trimmed.
+        settings.record_recent_book("  /tmp/qa-verify-book-1/CaiShen  ");
+        settings.record_recent_book("/tmp/qa-verify-book-2/CaiShen");
+        settings.record_recent_book("/tmp/qa-verify-book-3/CaiShen");
+        assert_eq!(
+            settings.recent_books,
+            vec![
+                "/tmp/qa-verify-book-3/CaiShen",
+                "/tmp/qa-verify-book-2/CaiShen",
+                "/tmp/qa-verify-book-1/CaiShen",
+            ]
+        );
+
+        // Deduplication: re-recording an earlier path moves it to front without duplicates.
+        settings.record_recent_book(" /tmp/qa-verify-book-1/CaiShen ");
+        assert_eq!(
+            settings.recent_books,
+            vec![
+                "/tmp/qa-verify-book-1/CaiShen",
+                "/tmp/qa-verify-book-3/CaiShen",
+                "/tmp/qa-verify-book-2/CaiShen",
+            ]
+        );
+
+        // Empty, whitespace-only, control-character, and >1024-char paths are ignored.
+        settings.record_recent_book("");
+        settings.record_recent_book("   \t  ");
+        settings.record_recent_book("/tmp/qa-verify-bad\npath");
+        settings.record_recent_book(&"x".repeat(MAX_RECENT_BOOK_CHARS + 1));
+        assert_eq!(settings.recent_books.len(), 3);
+
+        // Exactly 1024 chars is accepted.
+        let max_len_path = "a".repeat(MAX_RECENT_BOOK_CHARS);
+        settings.record_recent_book(&max_len_path);
+        assert_eq!(settings.recent_books[0], max_len_path);
+        assert!(settings.validate().is_ok());
+
+        // Cap at MAX_RECENT_BOOKS (16), evicting the oldest entries.
+        let mut capped = DeviceSettings::default();
+        for idx in 0..20 {
+            capped.record_recent_book(&format!("/tmp/qa-verify-book-{idx:02}/CaiShen"));
+        }
+        assert_eq!(capped.recent_books.len(), MAX_RECENT_BOOKS);
+        assert_eq!(capped.recent_books[0], "/tmp/qa-verify-book-19/CaiShen");
+        assert_eq!(
+            capped.recent_books[MAX_RECENT_BOOKS - 1],
+            "/tmp/qa-verify-book-04/CaiShen"
+        );
+        assert!(!capped
+            .recent_books
+            .iter()
+            .any(|p| p == "/tmp/qa-verify-book-00/CaiShen"));
+
+        // Re-recording an existing entry in a full list moves it to front without growing.
+        capped.record_recent_book("/tmp/qa-verify-book-10/CaiShen");
+        assert_eq!(capped.recent_books.len(), MAX_RECENT_BOOKS);
+        assert_eq!(capped.recent_books[0], "/tmp/qa-verify-book-10/CaiShen");
+        assert_eq!(
+            capped
+                .recent_books
+                .iter()
+                .filter(|p| p.as_str() == "/tmp/qa-verify-book-10/CaiShen")
+                .count(),
+            1
+        );
+
+        // Validation rejects raw unnormalized oversized, empty, control-char, and >16 lists.
+        let too_many = DeviceSettings {
+            recent_books: (0..=MAX_RECENT_BOOKS)
+                .map(|i| format!("/tmp/qa-verify-r-{i}"))
+                .collect(),
+            ..Default::default()
+        };
+        assert!(too_many.validate().is_err());
+
+        let blank_entry = DeviceSettings {
+            recent_books: vec!["   ".to_string()],
+            ..Default::default()
+        };
+        assert!(blank_entry.validate().is_err());
+
+        let control_entry = DeviceSettings {
+            recent_books: vec!["/tmp/qa-verify-bad\0path".to_string()],
+            ..Default::default()
+        };
+        assert!(control_entry.validate().is_err());
+
+        let overlong_entry = DeviceSettings {
+            recent_books: vec!["p".repeat(MAX_RECENT_BOOK_CHARS + 1)],
+            ..Default::default()
+        };
+        assert!(overlong_entry.validate().is_err());
+
+        // Legacy settings.json without `recent_books` deserializes cleanly, and dirty lists
+        // are normalized on load.
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy_path = tmp.path().join("legacy_settings.json");
+        fs::write(&legacy_path, r#"{"theme":"dark","language":"en"}"#).unwrap();
+        let loaded_legacy = load_settings(&legacy_path).unwrap();
+        assert_eq!(loaded_legacy.theme, "dark");
+        assert!(loaded_legacy.recent_books.is_empty());
+
+        let dirty_path = tmp.path().join("dirty_settings.json");
+        fs::write(
+            &dirty_path,
+            serde_json::json!({
+                "theme": "system",
+                "language": "en",
+                "recent_books": [
+                    "  /tmp/qa-verify-a  ",
+                    "",
+                    "/tmp/qa-verify-b",
+                    "/tmp/qa-verify-a",
+                    "bad\npath"
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let loaded_dirty = load_settings(&dirty_path).unwrap();
+        assert_eq!(
+            loaded_dirty.recent_books,
+            vec!["/tmp/qa-verify-a", "/tmp/qa-verify-b"]
+        );
     }
 }

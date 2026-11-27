@@ -482,7 +482,7 @@ describe("Branding, zero em-dashes, and Browse folder picker polish", () => {
     await user.type(unlockInput, "-v2");
     expect(unlockInput.value).toBe("/home/user/Books/existing.caishen-v2");
 
-    // 2. Create new book: Browse picks parent directory, then user appends /household.caishen
+    // 2. Create new book: Browse picks parent directory and auto-appends /CaiShen subfolder, remaining editable
     backend.setPickDirectoryResult((mode) =>
       mode === "create" ? "/home/user/Documents" : "/mnt/backups/caishen-2026",
     );
@@ -492,7 +492,7 @@ describe("Branding, zero em-dashes, and Browse folder picker polish", () => {
     await user.click(createBrowse);
 
     await waitFor(() => {
-      expect(createInput.value).toBe("/home/user/Documents");
+      expect(createInput.value).toBe("/home/user/Documents/CaiShen");
     });
     expect(
       backend.calls.some(
@@ -500,8 +500,8 @@ describe("Branding, zero em-dashes, and Browse folder picker polish", () => {
       ),
     ).toBe(true);
 
-    await user.type(createInput, "/household.caishen");
-    expect(createInput.value).toBe("/home/user/Documents/household.caishen");
+    await user.type(createInput, "-household");
+    expect(createInput.value).toBe("/home/user/Documents/CaiShen-household");
 
     // Create book opens Setup Wizard -> add required first person, skip remaining to Budget
     await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase-1234");

@@ -60,6 +60,44 @@ function isHttpsUrl(raw: string): boolean {
   }
 }
 
+export function extractBookBasename(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const withoutTrailing = trimmed.replace(/[\\/]+$/, "");
+  if (!withoutTrailing || /^[A-Za-z]:$/.test(withoutTrailing)) {
+    return trimmed;
+  }
+  const parts = withoutTrailing.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? trimmed;
+}
+
+export function appendCreateBookSubfolder(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const withoutTrailing = trimmed.replace(/[\\/]+$/, "");
+  const isWindowsPath =
+    (trimmed.includes("\\") && !trimmed.includes("/")) ||
+    /^[A-Za-z]:\\|^\\\\/.test(trimmed);
+  const sep = isWindowsPath ? "\\" : "/";
+
+  if (withoutTrailing.length > 0 && !/^[A-Za-z]:$/.test(withoutTrailing)) {
+    const parts = withoutTrailing.split(/[\\/]/).filter(Boolean);
+    const basenameLower = (parts[parts.length - 1] ?? "").toLowerCase();
+    if (basenameLower === "caishen" || basenameLower.endsWith(".caishen")) {
+      return trimmed;
+    }
+  }
+
+  if (trimmed.endsWith("/") || trimmed.endsWith("\\")) {
+    return `${trimmed}CaiShen`;
+  }
+  return `${trimmed}${sep}CaiShen`;
+}
+
 export interface UnlockScreenProps {
   client: CaiShenClient;
   initialPath?: string | null;
@@ -94,7 +132,14 @@ export const UnlockScreen = memo(function UnlockScreen({
   const [showMobileManualConnect, setShowMobileManualConnect] = useState(
     !keychainHasToken,
   );
-  const [path, setPath] = useState(initialPath ?? "");
+  const recentBooks = useMemo(
+    () => settings.recent_books ?? [],
+    [settings.recent_books],
+  );
+  const defaultUnlockPath = (initialPath && initialPath.trim()) || recentBooks[0] || "";
+
+  const [unlockPath, setUnlockPath] = useState(defaultUnlockPath);
+  const [createPath, setCreatePath] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [confirmed, setConfirmed] = useState("");
   const [showSecretInput, setShowSecretInput] = useState(false);
@@ -113,8 +158,22 @@ export const UnlockScreen = memo(function UnlockScreen({
   const [submitting, setSubmitting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const unlockPathDirtyRef = useRef(false);
   const unlockPathInputRef = useRef<HTMLInputElement | null>(null);
+  const unlockPassphraseInputRef = useRef<HTMLInputElement | null>(null);
   const createPathInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Populate unlockPath cleanly when device settings hydrate with recent_books
+  // before the user has edited the field.
+  useEffect(() => {
+    if (
+      !unlockPathDirtyRef.current &&
+      unlockPath.trim().length === 0 &&
+      defaultUnlockPath.length > 0
+    ) {
+      setUnlockPath(defaultUnlockPath);
+    }
+  }, [defaultUnlockPath, unlockPath]);
 
   useEffect(() => {
     if (isMobile) {
@@ -169,11 +228,11 @@ export const UnlockScreen = memo(function UnlockScreen({
 
   const canCreate =
     !submitting &&
-    path.trim().length > 0 &&
+    createPath.trim().length > 0 &&
     validation.ok &&
     acknowledgedLoss;
 
-  const canUnlock = !submitting && path.trim().length > 0 && passphrase.length > 0;
+  const canUnlock = !submitting && unlockPath.trim().length > 0 && passphrase.length > 0;
 
   const hostUrlTrimmed = hostUrl.trim();
   const hostSchemeInsecure =
@@ -197,21 +256,52 @@ export const UnlockScreen = memo(function UnlockScreen({
     clearPassphrases();
   };
 
+  const handleUnlockPathChange = (nextVal: string) => {
+    unlockPathDirtyRef.current = true;
+    setUnlockPath(nextVal);
+  };
+
+  const handleSelectRecentBook = (bookPath: string) => {
+    unlockPathDirtyRef.current = true;
+    setUnlockPath(bookPath);
+    setErrorCode(null);
+    unlockPassphraseInputRef.current?.focus();
+  };
+
+  const handleRemoveRecentBook = (bookPath: string) => {
+    const nextRecent = recentBooks.filter((entry) => entry !== bookPath);
+    onUpdateSettings({
+      ...settings,
+      recent_books: nextRecent,
+    });
+    if (unlockPath.trim() === bookPath) {
+      unlockPathDirtyRef.current = true;
+      setUnlockPath(nextRecent[0] ?? "");
+    }
+  };
+
   const handleBrowseDirectory = async (mode: "open" | "create") => {
     if (browsing || submitting) {
       return;
     }
     setBrowsing(true);
     try {
-      const picked = await client.pickBookDirectory(mode, path.trim() || null);
+      const currentPath = mode === "open" ? unlockPath.trim() : createPath.trim();
+      const picked = await client.pickBookDirectory(mode, currentPath || null);
       if (picked && picked.trim().length > 0) {
-        setPath(picked);
+        const resolved = mode === "create" ? appendCreateBookSubfolder(picked) : picked;
+        if (mode === "open") {
+          unlockPathDirtyRef.current = true;
+          setUnlockPath(resolved);
+        } else {
+          setCreatePath(resolved);
+        }
         setErrorCode(null);
         const inputEl =
           mode === "open" ? unlockPathInputRef.current : createPathInputRef.current;
         if (inputEl) {
           inputEl.focus();
-          const len = picked.length;
+          const len = resolved.length;
           inputEl.setSelectionRange(len, len);
         }
       }
@@ -229,7 +319,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     }
     setSubmitting(true);
     setErrorCode(null);
-    const reqPath = path.trim();
+    const reqPath = createPath.trim();
     const first = passphrase;
     const second = confirmed;
     clearPassphrases();
@@ -259,7 +349,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     }
     setSubmitting(true);
     setErrorCode(null);
-    const reqPath = path.trim();
+    const reqPath = unlockPath.trim();
     const secret = passphrase;
     clearPassphrases();
 
@@ -554,17 +644,71 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <FolderPathInput
                   id="unlock-path"
                   inputRef={unlockPathInputRef}
-                  value={path}
+                  value={unlockPath}
                   placeholder={t("auth-book-path-placeholder")}
                   inputTestId="unlock-path-input"
                   browseTestId="unlock-browse-btn"
                   browseTitle={t("auth-browse-folder-aria")}
                   browseLabel={t("auth-browse-folder")}
                   disabled={submitting || browsing}
-                  onChange={setPath}
+                  onChange={handleUnlockPathChange}
                   onBrowse={() => void handleBrowseDirectory("open")}
                 />
               </div>
+
+              {recentBooks.length > 0 && (
+                <div
+                  className="recent-books-section"
+                  data-testid="recent-books-section"
+                  aria-labelledby="recent-books-heading"
+                >
+                  <div id="recent-books-heading" className="recent-books-heading">
+                    {t("auth-recent-books-title")}
+                  </div>
+                  <ul className="recent-books-list" data-testid="recent-books-list">
+                    {recentBooks.map((bookPath, idx) => {
+                      const isSelected = unlockPath.trim() === bookPath;
+                      const displayName = extractBookBasename(bookPath) || bookPath;
+                      const removeLabel = t("auth-recent-book-remove-aria", {
+                        name: displayName,
+                      });
+                      return (
+                        <li
+                          key={bookPath}
+                          className={`recent-book-item ${isSelected ? "recent-book-item--active" : ""}`}
+                          data-testid={`recent-book-item-${idx}`}
+                          data-selected={isSelected ? "true" : "false"}
+                        >
+                          <button
+                            type="button"
+                            className="recent-book-select-btn"
+                            aria-pressed={isSelected}
+                            data-testid={`recent-book-select-${idx}`}
+                            disabled={submitting}
+                            onClick={() => handleSelectRecentBook(bookPath)}
+                          >
+                            <span className="recent-book-name">{displayName}</span>
+                            <span className="recent-book-path mono" title={bookPath}>
+                              {bookPath}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="recent-book-remove-btn"
+                            aria-label={removeLabel}
+                            title={removeLabel}
+                            data-testid={`recent-book-remove-${idx}`}
+                            disabled={submitting}
+                            onClick={() => handleRemoveRecentBook(bookPath)}
+                          >
+                            ×
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               <div className="field">
                 <label className="field-label" htmlFor="unlock-passphrase">
@@ -572,6 +716,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                 </label>
                 <PasswordInput
                   id="unlock-passphrase"
+                  inputRef={unlockPassphraseInputRef}
                   value={passphrase}
                   revealed={showSecretInput}
                   onChange={setPassphrase}
@@ -607,14 +752,14 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <FolderPathInput
                   id="create-path"
                   inputRef={createPathInputRef}
-                  value={path}
+                  value={createPath}
                   placeholder={t("auth-book-path-placeholder")}
                   inputTestId="create-path-input"
                   browseTestId="create-browse-btn"
                   browseTitle={t("auth-browse-folder-aria")}
                   browseLabel={t("auth-browse-folder")}
                   disabled={submitting || browsing}
-                  onChange={setPath}
+                  onChange={setCreatePath}
                   onBrowse={() => void handleBrowseDirectory("create")}
                 />
                 <div className="field-hint">{t("auth-book-create-path-hint")}</div>

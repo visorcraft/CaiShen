@@ -8,7 +8,7 @@ import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
-import type { DeviceSettingsDto, RegisterLayoutDto } from "@/ipc/types";
+import type { BookStatusDto, DeviceSettingsDto, RegisterLayoutDto } from "@/ipc/types";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
@@ -57,6 +57,7 @@ interface AppInnerProps {
   settings: DeviceSettingsDto;
   onUpdateSettings: (next: DeviceSettingsDto) => void;
   onSaveRegisterLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
+  onRecordRecentBook: (bookPath: string) => void;
   onFlushSettingsSave: () => void;
 }
 
@@ -65,6 +66,7 @@ function AppInner({
   settings,
   onUpdateSettings,
   onSaveRegisterLayout,
+  onRecordRecentBook,
   onFlushSettingsSave,
 }: AppInnerProps) {
   const { t, formatInt } = useI18n();
@@ -76,6 +78,15 @@ function AppInner({
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
 
   const session = useBookSession({ client, onFlushSettingsSave });
+  const handleBookUnlocked = useCallback(
+    (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
+      if (status.path && status.mode !== "hosted") {
+        onRecordRecentBook(status.path);
+      }
+      session.handleBookUnlocked(status, opts);
+    },
+    [onRecordRecentBook, session.handleBookUnlocked],
+  );
   const isInteractiveUnlocked =
     session.bookStatus.unlocked && !session.lockCurtain && !session.bookStatus.disconnected;
 
@@ -290,7 +301,7 @@ function AppInner({
         onOpenSettings={openSettings}
         onOpenAbout={openAbout}
         onKeychainCleared={session.handleKeychainCleared}
-        onUnlocked={session.handleBookUnlocked}
+        onUnlocked={handleBookUnlocked}
       />
     );
   }
@@ -820,6 +831,7 @@ export function App({ client = defaultClient }: AppProps) {
     localeReady,
     updateSettings,
     saveRegisterLayout,
+    recordRecentBook,
     flushPendingSettingsSave,
   } = useDevicePreferences(client);
 
@@ -831,6 +843,7 @@ export function App({ client = defaultClient }: AppProps) {
         settings={settings}
         onUpdateSettings={updateSettings}
         onSaveRegisterLayout={saveRegisterLayout}
+        onRecordRecentBook={recordRecentBook}
         onFlushSettingsSave={flushPendingSettingsSave}
       />
     </I18nProvider>

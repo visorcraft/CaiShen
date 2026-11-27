@@ -2517,7 +2517,9 @@ fn desktop_about_csv_and_backup_ipc_loop() {
 
 #[test]
 fn desktop_pick_book_directory_helpers_validate_modes_and_start_dirs() {
-    use caishen_desktop::commands::{picker_title_for_mode, resolve_picker_start_dir};
+    use caishen_desktop::commands::{
+        picker_title_for_mode, resolve_picked_book_directory, resolve_picker_start_dir,
+    };
 
     assert_eq!(
         picker_title_for_mode("open").unwrap(),
@@ -2556,6 +2558,162 @@ fn desktop_pick_book_directory_helpers_validate_modes_and_start_dirs() {
     // In "backup" mode, an existing directory starts right inside it.
     assert_eq!(
         resolve_picker_start_dir("backup", Some(&existing_book.to_string_lossy())),
-        Some(existing_book)
+        Some(existing_book.clone())
     );
+
+    // In "create" mode, picking a regular folder appends `CaiShen`, without doubling
+    // `CaiShen/CaiShen` or `foo.caishen/CaiShen` (case-insensitively).
+    assert_eq!(
+        resolve_picked_book_directory("create", tmp.path().join("qa-verify-docs")),
+        tmp.path().join("qa-verify-docs").join("CaiShen")
+    );
+    assert_eq!(
+        resolve_picked_book_directory("create", tmp.path().join("CaiShen")),
+        tmp.path().join("CaiShen")
+    );
+    assert_eq!(
+        resolve_picked_book_directory("create", tmp.path().join("caishen")),
+        tmp.path().join("caishen")
+    );
+    assert_eq!(
+        resolve_picked_book_directory("create", tmp.path().join("CAISHEN")),
+        tmp.path().join("CAISHEN")
+    );
+    assert_eq!(
+        resolve_picked_book_directory("create", tmp.path().join("qa-verify-ledger.caishen")),
+        tmp.path().join("qa-verify-ledger.caishen")
+    );
+    assert_eq!(
+        resolve_picked_book_directory("create", tmp.path().join("qa-verify-ledger.CAISHEN")),
+        tmp.path().join("qa-verify-ledger.CAISHEN")
+    );
+    // "open" and "backup" modes return the chosen directory untouched.
+    assert_eq!(
+        resolve_picked_book_directory("open", existing_book.clone()),
+        existing_book.clone()
+    );
+    assert_eq!(
+        resolve_picked_book_directory("backup", existing_book.clone()),
+        existing_book
+    );
+}
+
+#[test]
+fn desktop_create_and_open_book_record_recent_books_and_guard_non_empty_dirs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings_path = tmp.path().join("config").join("settings.json");
+    let svc = DesktopService::new(settings_path.clone());
+
+    // 1. Non-empty directory must be refused with "directory_not_empty" without writing files.
+    let non_empty_dir = tmp.path().join("qa-verify-existing-docs");
+    std::fs::create_dir_all(&non_empty_dir).unwrap();
+    std::fs::write(non_empty_dir.join("notes.txt"), "keep me safe").unwrap();
+
+    let err = svc
+        .create_book(CreateBookReq {
+            path: non_empty_dir.to_string_lossy().into_owned(),
+            passphrase: "qa-verify-passphrase-1234".to_string(),
+            confirmed: "qa-verify-passphrase-1234".to_string(),
+            acknowledged_loss: true,
+            time_zone: "UTC".to_string(),
+        })
+        .unwrap_err();
+    assert_eq!(err.code, "directory_not_empty");
+
+    // Existing folder must still contain only the original user file, and recent_books stays empty.
+    let entries: Vec<String> = std::fs::read_dir(&non_empty_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["notes.txt".to_string()]);
+    assert!(svc.get_device_settings().unwrap().recent_books.is_empty());
+
+    // 2. Non-existent subfolder inside that directory succeeds and records recent_books[0].
+    let book_one = non_empty_dir.join("CaiShen");
+    let book_one_str = book_one.to_string_lossy().into_owned();
+    let st1 = svc
+        .create_book(CreateBookReq {
+            path: book_one_str.clone(),
+            passphrase: "qa-verify-passphrase-1234".to_string(),
+            confirmed: "qa-verify-passphrase-1234".to_string(),
+            acknowledged_loss: true,
+            time_zone: "UTC".to_string(),
+        })
+        .unwrap();
+    assert!(st1.unlocked);
+    assert_eq!(
+        svc.get_device_settings().unwrap().recent_books,
+        vec![book_one_str.clone()]
+    );
+    svc.lock_book();
+
+    // 3. Existing EMPTY directory succeeds and becomes recent_books[0] (most recent first).
+    let book_two = tmp.path().join("qa-verify-empty-dir");
+    std::fs::create_dir_all(&book_two).unwrap();
+    let book_two_str = book_two.to_string_lossy().into_owned();
+    let st2 = svc
+        .create_book(CreateBookReq {
+            path: book_two_str.clone(),
+            passphrase: "qa-verify-passphrase-5678".to_string(),
+            confirmed: "qa-verify-passphrase-5678".to_string(),
+            acknowledged_loss: true,
+            time_zone: "UTC".to_string(),
+        })
+        .unwrap();
+    assert!(st2.unlocked);
+    assert_eq!(
+        svc.get_device_settings().unwrap().recent_books,
+        vec![book_two_str.clone(), book_one_str.clone()]
+    );
+    svc.lock_book();
+
+    // 4. Failed open_book does NOT reorder recent_books.
+    let bad_open = svc.open_book(OpenBookReq {
+        path: book_one_str.clone(),
+        passphrase: "wrong-passphrase-value".to_string(),
+    });
+    assert_eq!(bad_open.unwrap_err().code, "wrong_passphrase");
+    assert_eq!(
+        svc.get_device_settings().unwrap().recent_books,
+        vec![book_two_str.clone(), book_one_str.clone()]
+    );
+
+    // 5. Successful open_book moves book_one back to recent_books[0] (deduped).
+    let reopened = svc
+        .open_book(OpenBookReq {
+            path: book_one_str.clone(),
+            passphrase: "qa-verify-passphrase-1234".to_string(),
+        })
+        .unwrap();
+    assert!(reopened.unlocked);
+    assert_eq!(
+        svc.get_device_settings().unwrap().recent_books,
+        vec![book_one_str.clone(), book_two_str.clone()]
+    );
+    svc.lock_book();
+
+    // 6. Trying to create_book again on an already-created book dir is refused with directory_not_empty.
+    let dup_err = svc
+        .create_book(CreateBookReq {
+            path: book_one_str.clone(),
+            passphrase: "qa-verify-passphrase-9999".to_string(),
+            confirmed: "qa-verify-passphrase-9999".to_string(),
+            acknowledged_loss: true,
+            time_zone: "UTC".to_string(),
+        })
+        .unwrap_err();
+    assert_eq!(dup_err.code, "directory_not_empty");
+
+    // 7. Best-effort settings save: an unwritable/invalid settings path (directory) never breaks open_book.
+    let bad_settings_dir = tmp.path().join("settings_is_a_dir");
+    std::fs::create_dir_all(&bad_settings_dir).unwrap();
+    let svc_bad_settings = DesktopService::new(bad_settings_dir);
+    let opened_anyway = svc_bad_settings
+        .open_book(OpenBookReq {
+            path: book_one_str,
+            passphrase: "qa-verify-passphrase-1234".to_string(),
+        })
+        .unwrap();
+    assert!(opened_anyway.unlocked);
+    svc_bad_settings.lock_book();
 }

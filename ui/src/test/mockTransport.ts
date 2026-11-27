@@ -164,6 +164,7 @@ import type {
   VehicleWarrantyDto,
 } from "@/ipc/types";
 import { defaultCurrencyScale, parseSanitizedDecimalToMinor } from "@/i18n/format";
+import { normalizeRecentBooks, recordRecentBookPath } from "@/hooks/appDefaults";
 
 export interface MockCall {
   command: string;
@@ -197,6 +198,7 @@ export interface MockBackendOptions {
   defaultIncludeEntities?: boolean;
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
+  nonEmptyPaths?: string[];
   pickDirectoryResult?:
     | string
     | null
@@ -273,6 +275,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   let schemaMismatch: SchemaMismatchDto | null = opts.schemaMismatch ?? null;
   let pickDirectoryResult: MockBackendOptions["pickDirectoryResult"] = opts.pickDirectoryResult;
 
+  const nonEmptyPaths = new Set((opts.nonEmptyPaths ?? []).map((p) => p.trim()));
+
   let settings: DeviceSettingsDto = {
     theme: "system",
     language: "en",
@@ -281,6 +285,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     density: "normal",
     register_layouts: {},
     ...opts.settings,
+    recent_books: normalizeRecentBooks(opts.settings?.recent_books),
   };
 
   const people: PersonDto[] = opts.people
@@ -2067,11 +2072,17 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
       switch (command) {
         case "get_device_settings":
-          return { ...settings } as T;
+          return {
+            ...settings,
+            recent_books: [...(settings.recent_books ?? [])],
+          } as T;
 
         case "save_device_settings": {
           const next = args?.settings as DeviceSettingsDto;
-          settings = { ...next };
+          settings = {
+            ...next,
+            recent_books: normalizeRecentBooks(next.recent_books),
+          };
           return undefined as T;
         }
 
@@ -2095,9 +2106,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (req.passphrase !== req.confirmed) {
             throw new IpcClientError("mismatch");
           }
+          if (nonEmptyPaths.has(req.path.trim())) {
+            throw new IpcClientError("directory_not_empty");
+          }
           unlocked = true;
           bookPath = req.path;
           timeZone = req.time_zone;
+          settings = {
+            ...settings,
+            recent_books: recordRecentBookPath(settings.recent_books, req.path),
+          };
           if (opts.people === undefined) {
             people.length = 0;
           }
@@ -2122,6 +2140,10 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           }
           unlocked = true;
           bookPath = req.path;
+          settings = {
+            ...settings,
+            recent_books: recordRecentBookPath(settings.recent_books, req.path),
+          };
           return {
             unlocked: true,
             path: bookPath,

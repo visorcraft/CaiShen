@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type RefObject } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 
 export interface PasswordInputProps {
@@ -9,6 +9,7 @@ export interface PasswordInputProps {
   onToggleReveal: () => void;
   autoComplete?: string;
   disabled?: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
   inputTestId?: string;
   toggleTestId?: string;
   ariaInvalid?: boolean;
@@ -23,6 +24,7 @@ export const PasswordInput = memo(function PasswordInput({
   onToggleReveal,
   autoComplete,
   disabled = false,
+  inputRef,
   inputTestId,
   toggleTestId,
   ariaInvalid,
@@ -33,6 +35,7 @@ export const PasswordInput = memo(function PasswordInput({
   return (
     <div className="password-input-wrap">
       <input
+        ref={inputRef}
         id={id}
         className="password-input"
         type={revealed ? "text" : "password"}

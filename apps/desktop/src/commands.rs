@@ -2063,7 +2063,8 @@ impl DesktopService {
             .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
     }
 
-    pub fn save_device_settings(&self, settings: DeviceSettings) -> Result<(), IpcError> {
+    pub fn save_device_settings(&self, mut settings: DeviceSettings) -> Result<(), IpcError> {
+        settings.normalize_recent_books();
         settings
             .validate()
             .map_err(|detail| IpcError::with_details("invalid_constraint", json!({ "detail": detail })))?;
@@ -2074,6 +2075,22 @@ impl DesktopService {
             .expect("desktop settings lock poisoned");
         save_settings_atomic(&self.inner.settings_path, &settings)
             .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
+    }
+
+    /// Best-effort persistence of a successfully opened or created book path into
+    /// `settings.json`'s `recent_books` list so Unlock defaults to the last used ledger.
+    /// Never fails unlock/create if `settings.json` cannot be read or written.
+    fn record_recent_book_best_effort(&self, path: &std::path::Path) {
+        let path_str = path.to_string_lossy();
+        let Ok(_guard) = self.inner.settings_lock.lock() else {
+            return;
+        };
+        let mut settings = match load_settings(&self.inner.settings_path) {
+            Ok(settings) => settings,
+            Err(_) => return,
+        };
+        settings.record_recent_book(&path_str);
+        let _ = save_settings_atomic(&self.inner.settings_path, &settings);
     }
 
     pub fn validate_passphrase(&self, first: &str, second: &str) -> PassphraseCheckDto {
@@ -2122,12 +2139,13 @@ impl DesktopService {
         if req.path.trim().is_empty() {
             return Err(IpcError::new("invalid_constraint"));
         }
+        let path = PathBuf::from(&req.path);
+        ensure_create_target_dir_empty(&path)?;
         let started_gen = self
             .state()
             .read()
             .expect("desktop state lock poisoned")
             .session_gen;
-        let path = PathBuf::from(&req.path);
         let tz = if req.time_zone.trim().is_empty() {
             "UTC"
         } else {
@@ -2145,7 +2163,9 @@ impl DesktopService {
         .map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
 
-        self.install_embedded_book(started_gen, book, path)
+        let status = self.install_embedded_book(started_gen, book, path.clone())?;
+        self.record_recent_book_best_effort(&path);
+        Ok(status)
     }
 
     pub fn open_book(&self, req: OpenBookReq) -> Result<BookStatusDto, IpcError> {
@@ -2162,7 +2182,9 @@ impl DesktopService {
         let mut book = Book::open(&path, &req.passphrase).map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
 
-        self.install_embedded_book(started_gen, book, path)
+        let status = self.install_embedded_book(started_gen, book, path.clone())?;
+        self.record_recent_book_best_effort(&path);
+        Ok(status)
     }
 
     /// Connects desktop hosted mode to a `caishen host` endpoint without opening any local
@@ -3355,6 +3377,32 @@ pub async fn validate_passphrase(
     Ok(state.validate_passphrase(&first, &second))
 }
 
+/// Default ledger subfolder name automatically appended when choosing a parent folder
+/// in `"create"` mode.
+pub const DEFAULT_BOOK_SUBFOLDER: &str = "CaiShen";
+
+/// Refuses book creation if `path` already exists as a non-empty directory so encrypted
+/// ledger files (`CATALOG`, `_meta`, `tables`) are never scattered into an existing folder.
+/// Non-existent paths and existing empty directories are allowed.
+fn ensure_create_target_dir_empty(path: &std::path::Path) -> Result<(), IpcError> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            let mut entries = std::fs::read_dir(path)
+                .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))?;
+            if entries.next().is_some() {
+                return Err(IpcError::new("directory_not_empty"));
+            }
+            Ok(())
+        }
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(IpcError::with_details(
+            "internal",
+            json!({ "detail": err.to_string() }),
+        )),
+    }
+}
+
 /// Resolves the localized/human-readable native directory dialog title for `pick_book_directory`.
 pub fn picker_title_for_mode(mode: &str) -> Result<&'static str, IpcError> {
     match mode.trim() {
@@ -3362,6 +3410,31 @@ pub fn picker_title_for_mode(mode: &str) -> Result<&'static str, IpcError> {
         "create" => Ok("Choose folder for new CaiShen book"),
         "backup" => Ok("Choose backup destination folder"),
         _ => Err(IpcError::new("invalid_constraint")),
+    }
+}
+
+/// Computes the final path returned by `pick_book_directory` for `mode`.
+///
+/// In `"create"` mode, appends [`DEFAULT_BOOK_SUBFOLDER`] (`"CaiShen"`) unless the chosen
+/// directory's basename is already `"caishen"` (case-insensitive) or ends in `".caishen"`
+/// (case-insensitive), keeping the path editable while avoiding scattering files into a
+/// shared parent folder.
+pub fn resolve_picked_book_directory(mode: &str, chosen: PathBuf) -> PathBuf {
+    if mode.trim() != "create" {
+        return chosen;
+    }
+    let already_book_named = chosen
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower == "caishen" || lower.ends_with(".caishen")
+        })
+        .unwrap_or(false);
+    if already_book_named {
+        chosen
+    } else {
+        chosen.join(DEFAULT_BOOK_SUBFOLDER)
     }
 }
 
@@ -3403,7 +3476,11 @@ pub async fn pick_book_directory(
         dialog = dialog.set_directory(dir);
     }
     let picked = dialog.pick_folder().await;
-    Ok(picked.map(|handle| handle.path().to_string_lossy().into_owned()))
+    Ok(picked.map(|handle| {
+        resolve_picked_book_directory(&mode, handle.path().to_path_buf())
+            .to_string_lossy()
+            .into_owned()
+    }))
 }
 
 #[tauri::command(rename_all = "snake_case")]

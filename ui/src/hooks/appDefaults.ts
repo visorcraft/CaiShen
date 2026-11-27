@@ -79,6 +79,63 @@ export const ALL_DATA_AREAS: readonly DataArea[] = [
   "backup-export",
 ];
 
+export const MAX_RECENT_BOOKS = 16;
+export const MAX_RECENT_BOOK_PATH_LEN = 1024;
+
+export function normalizeRecentBooks(raw?: readonly string[] | null): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") {
+      continue;
+    }
+    const trimmed = entry.trim();
+    if (!trimmed || trimmed.length > MAX_RECENT_BOOK_PATH_LEN) {
+      continue;
+    }
+    if (seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_RECENT_BOOKS) {
+      break;
+    }
+  }
+  return out;
+}
+
+export function recordRecentBookPath(
+  existing: readonly string[] | null | undefined,
+  bookPath: string,
+): string[] {
+  const trimmed = bookPath.trim();
+  if (!trimmed || trimmed.length > MAX_RECENT_BOOK_PATH_LEN) {
+    return normalizeRecentBooks(existing);
+  }
+  return normalizeRecentBooks([trimmed, ...(existing ?? [])]);
+}
+
+export function areStringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   theme: "system",
   language: "en",
@@ -86,6 +143,7 @@ export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   reduced_motion: false,
   density: "normal",
   register_layouts: {},
+  recent_books: [],
 };
 
 export const INITIAL_BOOK_STATUS: BookStatusDto = {
