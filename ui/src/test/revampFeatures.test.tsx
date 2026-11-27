@@ -324,9 +324,28 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     await user.click(screen.getByTestId("settings-blade-ai-mcp"));
     const mcpPanel = await screen.findByTestId("settings-panel-ai-mcp");
     expect(within(mcpPanel).getByTestId("mcp-protocol-version")).toHaveTextContent("2025-03-26");
-    expect(within(mcpPanel).getByTestId("mcp-tool-count")).toHaveTextContent("169");
+    expect(within(mcpPanel).getByTestId("mcp-tool-count")).toHaveTextContent("38");
     expect(within(mcpPanel).getByTestId("mcp-resource-count")).toHaveTextContent("12");
-    expect(within(mcpPanel).getByTestId("mcp-prompt-count")).toHaveTextContent("5");
+    expect(within(mcpPanel).getByTestId("mcp-resource-template-count")).toHaveTextContent("12");
+    expect(within(mcpPanel).getByTestId("mcp-prompt-count")).toHaveTextContent("12");
+    expect(within(mcpPanel).getByTestId("mcp-default-scopes")).toHaveTextContent("ledger:read");
+    expect(within(mcpPanel).getByTestId("mcp-default-scopes")).toHaveTextContent("ledger:write");
+    expect(within(mcpPanel).getByTestId("mcp-opt-in-scopes")).toHaveTextContent("ledger:secrets");
+    expect(within(mcpPanel).getByTestId("mcp-opt-in-scopes")).toHaveTextContent("ledger:delete");
+    expect(within(mcpPanel).getByTestId("mcp-oauth-discovery-url")).toHaveTextContent(
+      "/.well-known/oauth-protected-resource",
+    );
+    expect(within(mcpPanel).getByTestId("mcp-client-snippet-json")).toHaveTextContent("mcpServers");
+    await user.click(within(mcpPanel).getByTestId("mcp-client-tab-chatgpt"));
+    expect(within(mcpPanel).getByTestId("mcp-client-snippet-json")).toHaveTextContent(
+      "oauth_discovery_url",
+    );
+    await user.click(within(mcpPanel).getByTestId("mcp-client-tab-gemini"));
+    expect(within(mcpPanel).getByTestId("mcp-client-snippet-json")).toHaveTextContent("mcpServers");
+    await user.click(within(mcpPanel).getByTestId("mcp-client-tab-grok"));
+    expect(within(mcpPanel).getByTestId("mcp-client-snippet-json")).toHaveTextContent(
+      "streamable-http",
+    );
     expect(within(mcpPanel).getByTestId("mcp-remote-endpoint")).toHaveTextContent(
       "https://ledger.example.com:8443/mcp",
     );
@@ -451,7 +470,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     await user.click(await screen.findByTestId("settings-blade-ai-mcp"));
     const mcpPanel = await screen.findByTestId("settings-panel-ai-mcp");
 
-    expect(within(mcpPanel).getByTestId("mcp-tool-count")).toHaveTextContent("169");
+    expect(within(mcpPanel).getByTestId("mcp-tool-count")).toHaveTextContent("38");
     expect(within(mcpPanel).getByTestId("mcp-stdio-command")).toHaveTextContent(
       "caishen mcp --url https://hosted.example.com:8443",
     );

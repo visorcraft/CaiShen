@@ -1,36 +1,48 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
-use axum::http::header::HeaderName;
+use axum::http::header::{
+    HeaderName, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ORIGIN, RETRY_AFTER, VARY,
+    WWW_AUTHENTICATE,
+};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, options, post};
 use axum::{Json, Router};
 use caishen_core::{
     about_info, BalanceEdit, Book, Date, SaveBalance, SaveOutcome, Session, SessionEdit,
     UndoOutcome, Uuid, MAX_UNDO_HISTORY, SCHEMA_VERSION,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
+use crate::auth::{RateLimiter, TokenRegistry};
 use crate::config::{
-    open_or_create_and_migrate, validate_loopback_bind, HostConfig, LoadedSecrets, ENV_PASSPHRASE,
+    load_books_config, open_or_create_and_migrate, read_bounded_secret_file,
+    validate_loopback_bind, HostConfig, HostRuntimeOptions, LoadedSecrets, ENV_PASSPHRASE,
     ENV_PASSPHRASE_FILE, ENV_TOKEN, ENV_TOKEN_FILE,
 };
+use crate::import_store::ImportSessionStore;
 use crate::mcp::{
-    handle_mcp_delete, handle_mcp_get, handle_mcp_post, HostMcpBackend, McpSessionRegistry,
+    handle_alias_mcp_delete, handle_alias_mcp_get, handle_alias_mcp_post, handle_mcp_delete,
+    handle_mcp_get, handle_mcp_options, handle_mcp_post, HostMcpBackend, McpSessionRegistry,
 };
-use crate::rpc::{dispatch_rpc, is_mutating_rpc, RpcError};
+use crate::oauth::{
+    handle_authorization_server_metadata, handle_oauth_authorize_get, handle_oauth_authorize_post,
+    handle_oauth_register, handle_oauth_token, handle_protected_resource_metadata, OAuthConfig,
+    OAuthState, DEFAULT_OAUTH_TOKEN_TTL_SECS,
+};
+use crate::rpc::{dispatch_rpc_with_context, is_mutating_rpc, RpcContext, RpcError};
 
 pub const HEADER_SCHEMA_VERSION: &str = "x-caishen-schema-version";
 pub const HEADER_UNDO_TOKEN: &str = "x-caishen-undo-token";
@@ -40,8 +52,18 @@ pub const MAX_EMPTY_COMMAND_REQUEST_BYTES: usize = 16 * 1024;
 pub const MAX_RPC_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ATTACHMENT_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
+/// Non-secret summary of one reversible edit recorded in [`UndoLedger`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UndoHistoryItem {
+    pub undo_token: String,
+    pub account_id: i64,
+    pub previous_version: i64,
+    pub description: String,
+    pub recorded_unix_secs: i64,
+}
+
 #[derive(Clone)]
-enum UndoEntry {
+enum UndoEntryKind {
     Account(SessionEdit),
     SessionBacked {
         session: Arc<Session>,
@@ -50,13 +72,24 @@ enum UndoEntry {
     },
 }
 
+#[derive(Clone)]
+struct UndoEntry {
+    kind: UndoEntryKind,
+    description: String,
+    recorded_unix_secs: i64,
+}
+
 /// Server-side bounded undo ledger issuing opaque [`Uuid`] tokens for host-committed edits.
-///
-/// Clients never construct or submit [`SessionEdit`] records; `undo_edit` accepts only an opaque
-/// server-issued `undo_token` and replays the server-recorded edit.
 #[derive(Default)]
 pub struct UndoLedger {
     entries: Mutex<VecDeque<(Uuid, UndoEntry)>>,
+}
+
+fn unix_now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 impl UndoLedger {
@@ -67,7 +100,15 @@ impl UndoLedger {
     }
 
     pub fn record(&self, edit: SessionEdit) -> Uuid {
-        self.record_entry(UndoEntry::Account(edit))
+        self.record_with_desc(edit, "save_balance")
+    }
+
+    pub fn record_with_desc(&self, edit: SessionEdit, desc: &str) -> Uuid {
+        self.record_entry(UndoEntry {
+            kind: UndoEntryKind::Account(edit),
+            description: desc.to_string(),
+            recorded_unix_secs: unix_now_secs(),
+        })
     }
 
     pub fn record_session_edit(
@@ -75,11 +116,16 @@ impl UndoLedger {
         session: Session,
         account_id: i64,
         previous_version: i64,
+        desc: &str,
     ) -> Uuid {
-        self.record_entry(UndoEntry::SessionBacked {
-            session: Arc::new(session),
-            account_id,
-            previous_version,
+        self.record_entry(UndoEntry {
+            kind: UndoEntryKind::SessionBacked {
+                session: Arc::new(session),
+                account_id,
+                previous_version,
+            },
+            description: desc.to_string(),
+            recorded_unix_secs: unix_now_secs(),
         })
     }
 
@@ -95,7 +141,36 @@ impl UndoLedger {
 
     fn peek_entry(&self, token: Uuid) -> Option<UndoEntry> {
         let guard = self.entries.lock().expect("undo ledger lock poisoned");
-        guard.iter().find(|(t, _)| *t == token).map(|(_, e)| e.clone())
+        guard
+            .iter()
+            .find(|(t, _)| *t == token)
+            .map(|(_, e)| e.clone())
+    }
+
+    /// Returns newest-first non-secret undo history items for `list_undo_history`.
+    pub fn list_history(&self) -> Vec<UndoHistoryItem> {
+        let guard = self.entries.lock().expect("undo ledger lock poisoned");
+        guard
+            .iter()
+            .rev()
+            .map(|(tok, e)| {
+                let (account_id, previous_version) = match &e.kind {
+                    UndoEntryKind::Account(edit) => (edit.account_id, edit.previous_version),
+                    UndoEntryKind::SessionBacked {
+                        account_id,
+                        previous_version,
+                        ..
+                    } => (*account_id, *previous_version),
+                };
+                UndoHistoryItem {
+                    undo_token: tok.to_string(),
+                    account_id,
+                    previous_version,
+                    description: e.description.clone(),
+                    recorded_unix_secs: e.recorded_unix_secs,
+                }
+            })
+            .collect()
     }
 
     pub fn undo_token(&self, token: Uuid, book: &mut Book) -> Result<UndoOutcome, RpcError> {
@@ -105,14 +180,14 @@ impl UndoLedger {
                 "unknown or expired undo token",
             ));
         };
-        let (outcome, account_id, previous_version) = match entry {
-            UndoEntry::Account(edit) => {
+        let (outcome, account_id, previous_version) = match entry.kind {
+            UndoEntryKind::Account(edit) => {
                 let session = Session::new();
                 session.note_edit(edit.clone());
                 let outcome = book.undo_last(&session).map_err(RpcError::from_book)?;
                 (outcome, edit.account_id, edit.previous_version)
             }
-            UndoEntry::SessionBacked {
+            UndoEntryKind::SessionBacked {
                 session,
                 account_id,
                 previous_version,
@@ -143,15 +218,14 @@ impl UndoLedger {
         if let Some(pos) = guard.iter().position(|(t, _)| *t == token) {
             guard.remove(pos);
         }
-        // Keep chained undo entries valid under monotonic version bumps after undo.
         for (_, entry) in guard.iter_mut() {
-            match entry {
-                UndoEntry::Account(edit) => {
+            match &mut entry.kind {
+                UndoEntryKind::Account(edit) => {
                     if edit.account_id == account_id && edit.written_version == previous_version {
                         edit.written_version = new_version;
                     }
                 }
-                UndoEntry::SessionBacked {
+                UndoEntryKind::SessionBacked {
                     session,
                     account_id: entry_acc_id,
                     ..
@@ -180,34 +254,25 @@ impl UndoLedger {
     }
 }
 
-pub struct HostState {
+struct AliasBookSlot {
     book: Arc<RwLock<Book>>,
-    token: Zeroizing<Vec<u8>>,
-    backup_dir: Option<PathBuf>,
-    backup_seq: Arc<AtomicU64>,
-    undo_ledger: Arc<UndoLedger>,
     mcp_sessions: Arc<McpSessionRegistry>,
 }
 
-impl HostState {
-    fn verify_bearer(&self, headers: &HeaderMap) -> bool {
-        let Some(raw) = headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-        else {
-            return false;
-        };
-        let Some(provided) = raw.strip_prefix("Bearer ") else {
-            return false;
-        };
-        let a = provided.as_bytes();
-        let b = self.token.as_slice();
-        if a.len() != b.len() || a.is_empty() {
-            return false;
-        }
-        bool::from(a.ct_eq(b))
-    }
+pub struct HostState {
+    book: Arc<RwLock<Book>>,
+    token_registry: Arc<TokenRegistry>,
+    rate_limiter: Arc<RateLimiter>,
+    allowed_origins: Vec<String>,
+    backup_dir: Option<PathBuf>,
+    backup_seq: Arc<AtomicU64>,
+    undo_ledger: Arc<UndoLedger>,
+    import_store: Arc<ImportSessionStore>,
+    mcp_sessions: Arc<McpSessionRegistry>,
+    alias_books: HashMap<String, AliasBookSlot>,
+}
 
+impl HostState {
     pub fn undo_ledger(&self) -> &Arc<UndoLedger> {
         &self.undo_ledger
     }
@@ -215,16 +280,102 @@ impl HostState {
     pub fn mcp_sessions(&self) -> &Arc<McpSessionRegistry> {
         &self.mcp_sessions
     }
+
+    pub fn mcp_sessions_for_alias(&self, alias: &str) -> Option<Arc<McpSessionRegistry>> {
+        self.alias_books
+            .get(alias)
+            .map(|slot| Arc::clone(&slot.mcp_sessions))
+    }
+
+    pub fn token_registry(&self) -> &Arc<TokenRegistry> {
+        &self.token_registry
+    }
+
+    pub fn rate_limiter(&self) -> &Arc<RateLimiter> {
+        &self.rate_limiter
+    }
+
+    pub fn oauth(&self) -> Option<&Arc<OAuthState>> {
+        self.token_registry.oauth()
+    }
+
+    /// Checks whether an HTTP `Origin` header is allowed.
+    ///
+    /// - Absent `Origin` is always allowed (non-browser clients / native apps / stdio proxy).
+    /// - When `--allowed-origins` is configured, exact origin match is required.
+    /// - When `--allowed-origins` is empty, only loopback origins (`http://127.0.0.1*`,
+    ///   `http://localhost*`, `https://localhost*`) are permitted to defend against DNS rebinding.
+    pub fn is_origin_allowed(&self, origin: &str) -> bool {
+        let normalized = origin.trim().trim_end_matches('/');
+        if normalized.is_empty() {
+            return false;
+        }
+        if !self.allowed_origins.is_empty() {
+            return self
+                .allowed_origins
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(normalized));
+        }
+        // Safe default when --allowed-origins is unset: loopback origins only.
+        if let Ok(parsed) = reqwest::Url::parse(normalized) {
+            matches!(
+                parsed.host_str(),
+                Some("127.0.0.1") | Some("localhost") | Some("[::1]")
+            )
+        } else {
+            false
+        }
+    }
+
+    pub fn attach_cors_headers(&self, resp: &mut Response, origin: Option<&str>) {
+        let headers = resp.headers_mut();
+        if let Some(orig) = origin {
+            if self.is_origin_allowed(orig) {
+                if let Ok(val) = HeaderValue::from_str(orig.trim()) {
+                    headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, val);
+                }
+            }
+        }
+        headers.insert(
+            ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static(
+                "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-Caishen-Toolsets",
+            ),
+        );
+        headers.insert(
+            ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("Mcp-Session-Id, Mcp-Protocol-Version"),
+        );
+        headers.insert(VARY, HeaderValue::from_static("Origin"));
+    }
+
+    fn close_all_sessions(&self) {
+        self.mcp_sessions.close_all();
+        for slot in self.alias_books.values() {
+            slot.mcp_sessions.close_all();
+        }
+    }
+
+    fn lock_all_books(&self) {
+        if let Ok(mut b) = self.book.write() {
+            b.lock();
+        }
+        for slot in self.alias_books.values() {
+            if let Ok(mut b) = slot.book.write() {
+                b.lock();
+            }
+        }
+    }
 }
 
 fn bad_schema_header(code: &'static str) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({ "code": code }))).into_response()
 }
 
-/// Validates the required `X-Caishen-Schema-Version` header on every mutating route.
-///
-/// Absent, blank, duplicate, non-UTF-8, or non-integer values are rejected with `400`;
-/// mismatched integer versions are rejected with `409 schema_mismatch`.
 pub(crate) fn check_schema_version(headers: &HeaderMap) -> Option<Response> {
     let mut values = headers.get_all(HEADER_SCHEMA_VERSION).iter();
     let Some(first) = values.next() else {
@@ -266,8 +417,14 @@ pub(crate) fn check_schema_version(headers: &HeaderMap) -> Option<Response> {
     None
 }
 
-fn unauthorized() -> Response {
-    (StatusCode::UNAUTHORIZED, Json(json!({ "code": "unauthorized" }))).into_response()
+fn unauthorized_response(state: &HostState) -> Response {
+    let mut resp = (StatusCode::UNAUTHORIZED, Json(json!({ "code": "unauthorized" }))).into_response();
+    if let Some(oauth) = state.oauth() {
+        if let Ok(hdr) = HeaderValue::from_str(&oauth.www_authenticate_header()) {
+            resp.headers_mut().insert(WWW_AUTHENTICATE, hdr);
+        }
+    }
+    resp
 }
 
 impl IntoResponse for RpcError {
@@ -299,8 +456,6 @@ where
     }
 }
 
-/// Middleware applying defense-in-depth HTTP security headers to every host API response so
-/// balances and revealed secrets are never cached by intermediaries or MIME-sniffed.
 async fn security_headers_mw(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
@@ -323,19 +478,130 @@ async fn security_headers_mw(req: Request, next: Next) -> Response {
     resp
 }
 
-/// Middleware enforcing bearer authentication BEFORE any request body extraction or buffering.
-async fn require_bearer_auth(
+/// Middleware enforcing `Origin` allowlist (`403` on mismatched `Origin`; absent `Origin` always
+/// allowed) and attaching CORS headers on valid-Origin responses.
+async fn origin_and_cors_mw(
     State(state): State<Arc<HostState>>,
     req: Request,
     next: Next,
 ) -> Response {
-    if !state.verify_bearer(req.headers()) {
-        return unauthorized();
+    let origin = req
+        .headers()
+        .get(ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if let Some(ref orig) = origin {
+        if !state.is_origin_allowed(orig) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "code": "origin_forbidden",
+                    "detail": "Origin header is not in allowed origins"
+                })),
+            )
+                .into_response();
+        }
     }
+    let mut resp = next.run(req).await;
+    if origin.is_some() {
+        state.attach_cors_headers(&mut resp, origin.as_deref());
+    }
+    resp
+}
+
+fn client_ip_key(headers: &HeaderMap) -> String {
+    if let Some(fwd) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return fwd.to_string();
+    }
+    if let Some(real) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return real.to_string();
+    }
+    "loopback".to_string()
+}
+
+/// Middleware enforcing multi-source Bearer authentication + per-IP `401` rate limiting BEFORE
+/// any request body extraction or buffering.
+async fn require_bearer_auth(
+    State(state): State<Arc<HostState>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let ip_key = client_ip_key(req.headers());
+    if let Some(retry_after) = state.rate_limiter.is_auth_throttled(&ip_key) {
+        let mut resp = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "code": "auth_rate_limited",
+                "retry_after_secs": retry_after
+            })),
+        )
+            .into_response();
+        if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
+            resp.headers_mut().insert(RETRY_AFTER, v);
+        }
+        return resp;
+    }
+
+    let raw_bearer = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "));
+
+    let principal = raw_bearer.and_then(|tok| state.token_registry.authenticate(tok));
+    let Some(principal) = principal else {
+        if let Err(retry_after) = state.rate_limiter.record_auth_failure(&ip_key) {
+            let mut resp = (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({
+                    "code": "auth_rate_limited",
+                    "retry_after_secs": retry_after
+                })),
+            )
+                .into_response();
+            if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
+                resp.headers_mut().insert(RETRY_AFTER, v);
+            }
+            return resp;
+        }
+        return unauthorized_response(&state);
+    };
+
+    // Non-legacy scoped tokens (`CAISHEN_TOKENS_FILE` and OAuth 2.1 tokens) are strictly bound
+    // to `/mcp` and `/books/{alias}/mcp` (plus `GET /api/v1/status` with `ledger:read`) so they
+    // cannot bypass MCP scope checks, rate limits, toolset restrictions, or audit logging via
+    // direct `/api/v1/rpc/*` or `/api/v1/commands/*` routes. Legacy single-token desktop/mobile
+    // clients keep full `/api/v1/*` parity.
+    let path = req.uri().path();
+    if path.starts_with("/api/v1/") && !principal.is_legacy_rpc_token {
+        let allowed = path == "/api/v1/status" && principal.mcp_permissions.read;
+        if !allowed {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "code": "mcp_token_rpc_forbidden",
+                    "detail": "scoped MCP/OAuth tokens must use /mcp (or /books/{alias}/mcp), not /api/v1/rpc/* or /api/v1/commands/*"
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    req.extensions_mut().insert(principal);
     next.run(req).await
 }
 
-/// Middleware enforcing `X-Caishen-Schema-Version` BEFORE body extraction on mutating commands.
 async fn require_schema_version_mw(req: Request, next: Next) -> Response {
     if let Some(resp) = check_schema_version(req.headers()) {
         return resp;
@@ -343,7 +609,6 @@ async fn require_schema_version_mw(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Middleware enforcing `X-Caishen-Schema-Version` BEFORE body extraction on mutating RPC routes.
 async fn require_schema_version_for_rpc_mw(req: Request, next: Next) -> Response {
     if let Some(method) = req.uri().path().strip_prefix("/api/v1/rpc/") {
         if is_mutating_rpc(method) {
@@ -416,7 +681,6 @@ fn attach_undo_token(resp: &mut Response, undo_token: Option<Uuid>) {
     }
 }
 
-/// Strict command envelope forbidding client-supplied snapshot rows (`SPEC.md` §5, `PLAN.md` Task 11).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveBalancePayload {
@@ -489,7 +753,6 @@ async fn handle_backup(
     State(state): State<Arc<HostState>>,
     body: axum::body::Bytes,
 ) -> Response {
-    // Hosted backup NEVER accepts a destination path from the client (`SPEC.md` §19, `PLAN.md` Task 11).
     if !body.is_empty() {
         let parsed: Result<Value, _> = serde_json::from_slice(&body);
         match parsed {
@@ -586,8 +849,14 @@ async fn handle_rpc_inner(
 
     let book_lock = Arc::clone(&state.book);
     let undo_ledger = Arc::clone(&state.undo_ledger);
+    let import_store = Arc::clone(&state.import_store);
+    let backup_dir = state.backup_dir.clone();
     let res = tokio::task::spawn_blocking(move || {
-        dispatch_rpc(&book_lock, &undo_ledger, &method, params)
+        let ctx = RpcContext {
+            import_store: Some(import_store.as_ref()),
+            backup_dir: backup_dir.as_deref(),
+        };
+        dispatch_rpc_with_context(&book_lock, &undo_ledger, &ctx, &method, params)
     })
     .await;
 
@@ -653,6 +922,13 @@ pub fn build_router(state: Arc<HostState>) -> Router {
                 .delete(handle_mcp_delete)
                 .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_REQUEST_BYTES)),
         )
+        .route(
+            "/books/{alias}/mcp",
+            post(handle_alias_mcp_post)
+                .get(handle_alias_mcp_get)
+                .delete(handle_alias_mcp_delete)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_REQUEST_BYTES)),
+        )
         .merge(commands_router)
         .merge(rpc_router)
         .layer(middleware::from_fn_with_state(
@@ -660,21 +936,49 @@ pub fn build_router(state: Arc<HostState>) -> Router {
             require_bearer_auth,
         ));
 
+    // Unauthenticated CORS preflight (`OPTIONS`) & OAuth 2.1 discovery / authorization endpoints.
     Router::new()
         .route(
             "/api/v1/health",
             get(handle_health).layer(DefaultBodyLimit::max(4 * 1024)),
         )
+        .route(caishen_core::MCP_REMOTE_PATH, options(handle_mcp_options))
+        .route("/books/{alias}/mcp", options(handle_mcp_options))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(handle_protected_resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(handle_authorization_server_metadata),
+        )
+        .route(
+            "/oauth/register",
+            post(handle_oauth_register).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/oauth/authorize",
+            get(handle_oauth_authorize_get)
+                .post(handle_oauth_authorize_post)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/oauth/token",
+            post(handle_oauth_token).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
         .merge(authed_router)
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            origin_and_cors_mw,
+        ))
         .layer(middleware::from_fn(security_headers_mw))
         .with_state(state)
 }
 
-/// Running host server handle returned by [`run_host_for_test`].
+/// Running host server handle returned by [`run_host_for_test`] and [`run_host_with_options_for_test`].
 pub struct HostServerHandle {
     addr: SocketAddr,
-    book: Arc<RwLock<Book>>,
-    undo_ledger: Arc<UndoLedger>,
+    state: Arc<HostState>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: Option<tokio::task::JoinHandle<()>>,
 }
@@ -685,11 +989,19 @@ impl HostServerHandle {
     }
 
     pub fn book(&self) -> &Arc<RwLock<Book>> {
-        &self.book
+        &self.state.book
     }
 
     pub fn undo_ledger(&self) -> &Arc<UndoLedger> {
-        &self.undo_ledger
+        &self.state.undo_ledger
+    }
+
+    pub fn token_registry(&self) -> &Arc<TokenRegistry> {
+        &self.state.token_registry
+    }
+
+    pub fn mcp_sessions(&self) -> &Arc<McpSessionRegistry> {
+        &self.state.mcp_sessions
     }
 
     pub async fn shutdown(mut self) {
@@ -699,121 +1011,251 @@ impl HostServerHandle {
         if let Some(join) = self.join.take() {
             let _ = join.await;
         }
-        if let Ok(mut book) = self.book.write() {
-            book.lock();
-        }
+        self.state.lock_all_books();
     }
 }
 
 struct BoundHostServer {
     listener: TcpListener,
     local_addr: SocketAddr,
-    book: Arc<RwLock<Book>>,
-    undo_ledger: Arc<UndoLedger>,
-    mcp_sessions: Arc<McpSessionRegistry>,
+    state: Arc<HostState>,
     router: Router,
 }
 
 async fn bind_host_server(
     cfg: &HostConfig,
+    options: &HostRuntimeOptions,
     book: Book,
-    token: Zeroizing<Vec<u8>>,
+    legacy_token: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<BoundHostServer, String> {
     let bind_addr = validate_loopback_bind(cfg.bind_addr)?;
+
+    // Optional OAuth 2.1 + PKCE state.
+    let oauth_state = match (&options.oauth_issuer, &options.oauth_admin_secret_file) {
+        (Some(issuer), Some(secret_path)) => {
+            let secret_str = read_bounded_secret_file(
+                secret_path,
+                "CAISHEN_OAUTH_ADMIN_SECRET_FILE",
+                "OAuth admin secret",
+            )?;
+            let admin_secret = Zeroizing::new(secret_str.as_bytes().to_vec());
+            drop(secret_str);
+            Some(Arc::new(OAuthState::new(OAuthConfig {
+                issuer: issuer.clone(),
+                admin_secret,
+                token_ttl_secs: DEFAULT_OAUTH_TOKEN_TTL_SECS,
+            })?))
+        }
+        (None, None) => None,
+        _ => {
+            return Err(
+                "OAuth 2.1 requires BOTH --oauth-issuer and --oauth-admin-secret-file".to_string(),
+            );
+        }
+    };
+
+    let token_registry = Arc::new(TokenRegistry::new(
+        legacy_token,
+        options.mcp_default_permissions.clone(),
+        options.tokens_file.clone(),
+        oauth_state,
+    )?);
+    let rate_limiter = Arc::new(RateLimiter::new(options.rate_limit));
+    let session_ttl = Duration::from_secs(options.session_ttl_secs.max(1));
+
+    // Primary book setup.
     let book = Arc::new(RwLock::new(book));
     let undo_ledger = Arc::new(UndoLedger::new());
+    let import_store = Arc::new(ImportSessionStore::new());
     let backup_seq = Arc::new(AtomicU64::new(1));
-    let mcp_backend = Arc::new(HostMcpBackend::new(
+    let mcp_backend = Arc::new(HostMcpBackend::with_import_store(
         Arc::clone(&book),
         Arc::clone(&undo_ledger),
+        Arc::clone(&import_store),
         cfg.backup_dir.clone(),
         Arc::clone(&backup_seq),
         false,
     ));
-    let mcp_sessions = Arc::new(McpSessionRegistry::new(mcp_backend));
+    let mcp_sessions = Arc::new(McpSessionRegistry::with_ttl(mcp_backend, session_ttl));
+    mcp_sessions.attach_progress_sink();
+
+    // Optional multi-book alias hosting (`--books-config <json>`).
+    let mut alias_books = HashMap::new();
+    if let Some(ref books_cfg_path) = options.books_config {
+        let entries = load_books_config(books_cfg_path)?;
+        for entry in entries {
+            let pass = read_bounded_secret_file(
+                &entry.passphrase_file,
+                "books_config.passphrase_file",
+                &format!("book '{}' passphrase", entry.alias),
+            )?;
+            let alias_host_cfg = HostConfig {
+                book_dir: entry.book_dir.clone(),
+                backup_dir: entry.backup_dir.clone(),
+                bind_addr,
+                time_zone: entry.time_zone.clone(),
+                fail_migrate_for_test: false,
+            };
+            let alias_book = open_or_create_and_migrate(&alias_host_cfg, pass)?;
+            let alias_book_lock = Arc::new(RwLock::new(alias_book));
+            let alias_undo = Arc::new(UndoLedger::new());
+            let alias_import = Arc::new(ImportSessionStore::new());
+            let alias_backend = Arc::new(HostMcpBackend::with_import_store(
+                Arc::clone(&alias_book_lock),
+                alias_undo,
+                alias_import,
+                entry.backup_dir.clone(),
+                Arc::new(AtomicU64::new(1)),
+                false,
+            ));
+            let alias_sessions =
+                Arc::new(McpSessionRegistry::with_ttl(alias_backend, session_ttl));
+            alias_sessions.attach_progress_sink();
+            alias_books.insert(
+                entry.alias,
+                AliasBookSlot {
+                    book: alias_book_lock,
+                    mcp_sessions: alias_sessions,
+                },
+            );
+        }
+    }
+
     let state = Arc::new(HostState {
-        book: Arc::clone(&book),
-        token,
+        book,
+        token_registry,
+        rate_limiter,
+        allowed_origins: options.allowed_origins.clone(),
         backup_dir: cfg.backup_dir.clone(),
         backup_seq,
-        undo_ledger: Arc::clone(&undo_ledger),
-        mcp_sessions: Arc::clone(&mcp_sessions),
+        undo_ledger,
+        import_store,
+        mcp_sessions,
+        alias_books,
     });
 
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|e| format!("bind {bind_addr} failed: {e}"))?;
     let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
-    let router = build_router(state);
+    let router = build_router(Arc::clone(&state));
     Ok(BoundHostServer {
         listener,
         local_addr,
-        book,
-        undo_ledger,
-        mcp_sessions,
+        state,
         router,
     })
 }
 
-/// Starts `caishen host` on `127.0.0.1` for headless multi-threaded integration tests.
+/// Starts `caishen host` on `127.0.0.1` with default runtime options for headless tests.
 pub async fn run_host_for_test(
     cfg: HostConfig,
     passphrase: &str,
     token: &str,
     today_override: Option<Date>,
 ) -> Result<HostServerHandle, String> {
-    let secrets = LoadedSecrets::from_raw(passphrase, token)?;
-    let (pass_z, tok_z) = secrets.into_parts();
+    run_host_with_options_for_test(
+        cfg,
+        HostRuntimeOptions::default(),
+        passphrase,
+        Some(token),
+        today_override,
+    )
+    .await
+}
+
+/// Starts `caishen host` on `127.0.0.1` with explicit [`HostRuntimeOptions`] (multi-token,
+/// OAuth 2.1, custom origins, session TTL, multi-book aliases, rate limits) for integration tests.
+pub async fn run_host_with_options_for_test(
+    cfg: HostConfig,
+    options: HostRuntimeOptions,
+    passphrase: &str,
+    legacy_token: Option<&str>,
+    today_override: Option<Date>,
+) -> Result<HostServerHandle, String> {
+    let pass_z = Zeroizing::new(passphrase.to_string());
+    let tok_z = legacy_token.map(|t| Zeroizing::new(t.as_bytes().to_vec()));
+    if let Some(t) = legacy_token {
+        let _ = LoadedSecrets::from_raw(passphrase, t)?;
+    }
     let mut book = open_or_create_and_migrate(&cfg, pass_z)?;
     book.set_today_override(today_override);
 
-    let bound = bind_host_server(&cfg, book, tok_z).await?;
+    let bound = bind_host_server(&cfg, &options, book, tok_z).await?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let listener = bound.listener;
     let router = bound.router;
-    let mcp_sessions = bound.mcp_sessions;
+    let state_shutdown = Arc::clone(&bound.state);
     let join = tokio::spawn(async move {
         let _ = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
                 let _ = shutdown_rx.await;
-                mcp_sessions.close_all();
+                state_shutdown.close_all_sessions();
             })
             .await;
     });
 
     Ok(HostServerHandle {
         addr: bound.local_addr,
-        book: bound.book,
-        undo_ledger: bound.undo_ledger,
+        state: bound.state,
         shutdown_tx: Some(shutdown_tx),
         join: Some(join),
     })
 }
 
-/// Serves an already-opened, already-migrated [`Book`] on `127.0.0.1` until SIGINT/SIGTERM.
+/// Serves an already-opened, already-migrated [`Book`] on `127.0.0.1` with default options.
 pub async fn serve_book(
     cfg: HostConfig,
     book: Book,
     token: Zeroizing<Vec<u8>>,
 ) -> Result<(), String> {
-    let bound = bind_host_server(&cfg, book, token).await?;
+    serve_book_with_options(cfg, HostRuntimeOptions::default(), book, Some(token)).await
+}
+
+/// Serves an already-opened, already-migrated [`Book`] with full [`HostRuntimeOptions`] and
+/// Unix `SIGHUP` hot-reload for `CAISHEN_TOKENS_FILE` until SIGINT/SIGTERM.
+pub async fn serve_book_with_options(
+    cfg: HostConfig,
+    options: HostRuntimeOptions,
+    book: Book,
+    legacy_token: Option<Zeroizing<Vec<u8>>>,
+) -> Result<(), String> {
+    let bound = bind_host_server(&cfg, &options, book, legacy_token).await?;
     eprintln!(
         "caishen host listening on http://{} (loopback only)",
         bound.local_addr
     );
 
-    let mcp_sessions = bound.mcp_sessions;
+    #[cfg(unix)]
+    let sighup_handle = {
+        let token_registry = Arc::clone(&bound.state.token_registry);
+        tokio::spawn(async move {
+            if let Ok(mut sig) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+            {
+                while sig.recv().await.is_some() {
+                    match token_registry.reload_tokens_file() {
+                        Ok(n) => eprintln!("caishen host reloaded {n} token(s) on SIGHUP"),
+                        Err(e) => eprintln!("caishen host SIGHUP token reload failed: {e}"),
+                    }
+                }
+            }
+        })
+    };
+
+    let state_shutdown = Arc::clone(&bound.state);
     axum::serve(bound.listener, bound.router)
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
-            mcp_sessions.close_all();
+            state_shutdown.close_all_sessions();
         })
         .await
         .map_err(|e| format!("server error: {e}"))?;
 
-    if let Ok(mut b) = bound.book.write() {
-        b.lock();
-    }
+    #[cfg(unix)]
+    sighup_handle.abort();
+
+    bound.state.lock_all_books();
     Ok(())
 }
 
@@ -897,7 +1339,15 @@ mod tests {
         let root = tmp.path().join("backups");
         std::fs::create_dir(&root).unwrap();
 
-        for bad_name in ["", ".", "..", "../escape", "nested/child", r"nested\child", "/abs"] {
+        for bad_name in [
+            "",
+            ".",
+            "..",
+            "../escape",
+            "nested/child",
+            r"nested\child",
+            "/abs",
+        ] {
             let err = validate_backup_root_and_dest(&root, bad_name).unwrap_err();
             assert_eq!(err.status, 400, "bad_name={bad_name:?}");
             assert_eq!(err.code, "invalid_backup_name", "bad_name={bad_name:?}");
@@ -973,7 +1423,7 @@ mod tests {
     }
 
     #[test]
-    fn undo_ledger_bounds_history_and_chains_versions_on_undo() {
+    fn undo_ledger_bounds_history_lists_items_and_chains_versions() {
         let ledger = UndoLedger::new();
         let make_edit = |account_id: i64, previous_version: i64, written_version: i64| SessionEdit {
             account_id,
@@ -991,16 +1441,16 @@ mod tests {
             ledger.record(make_edit(99, v, v + 1));
         }
         assert_eq!(ledger.len(), MAX_UNDO_HISTORY);
-        assert!(ledger.peek_entry(first).is_none(), "oldest entry should be evicted");
+        assert!(ledger.peek_entry(first).is_none());
+        assert_eq!(ledger.list_history().len(), MAX_UNDO_HISTORY);
 
-        // Record two sequential edits on account 7 and verify complete_undone rewrites the chained version.
         let tok_a = ledger.record(make_edit(7, 1, 2));
         let tok_b = ledger.record(make_edit(7, 2, 3));
         ledger.complete_undone(tok_b, 7, 2, 4);
         assert!(ledger.peek_entry(tok_b).is_none());
-        match ledger.peek_entry(tok_a).unwrap() {
-            UndoEntry::Account(edit) => assert_eq!(edit.written_version, 4),
-            UndoEntry::SessionBacked { .. } => panic!("expected Account entry"),
+        match ledger.peek_entry(tok_a).unwrap().kind {
+            UndoEntryKind::Account(edit) => assert_eq!(edit.written_version, 4),
+            UndoEntryKind::SessionBacked { .. } => panic!("expected Account entry"),
         }
     }
 }

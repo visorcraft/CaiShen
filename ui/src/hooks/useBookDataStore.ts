@@ -14,6 +14,7 @@ import type {
   CurrencyDto,
   CustomColumnDefDto,
   CustomColumnValueDto,
+  EducationOverviewDto,
   ExportableRegistersDto,
   IdentityDocumentDto,
   InvestmentsViewDto,
@@ -30,12 +31,14 @@ import type {
   QuoteDto,
   RetirementEducationViewDto,
   SaveBalanceResponseDto,
+  SignupBonusViewDto,
   TaxYearDto,
   UndoResponseDto,
   VehicleRowDto,
 } from "@/ipc/types";
 import {
   EMPTY_AGENDA_VIEW,
+  EMPTY_EDUCATION_OVERVIEW,
   EMPTY_EXPORTABLE,
   EMPTY_NET_WORTH,
   emptyAccountsView,
@@ -62,6 +65,8 @@ export interface BookDataState {
   retirementView: RetirementEducationViewDto;
   subtypes: AccountSubtypeDto[];
   benefits: BenefitsRecordDto[];
+  educationOverview: EducationOverviewDto;
+  signupBonuses: SignupBonusViewDto[];
   loansView: LoansViewDto;
   propertiesView: PropertiesViewDto;
   netWorthOverview: NetWorthOverviewDto;
@@ -99,6 +104,8 @@ export function createEmptyBookDataState(): BookDataState {
     retirementView: emptyRetirementView(),
     subtypes: [],
     benefits: [],
+    educationOverview: EMPTY_EDUCATION_OVERVIEW,
+    signupBonuses: [],
     loansView: emptyLoansView(),
     propertiesView: emptyPropertiesView(),
     netWorthOverview: EMPTY_NET_WORTH,
@@ -140,7 +147,7 @@ export type BookDataAction =
       customColumnValues: CustomColumnValueDto[];
       accountAttachmentsMeta: AttachmentMetaDto[];
     }
-  | { type: "SET_AGENDA"; agendaView: AgendaViewDto }
+  | { type: "SET_AGENDA"; agendaView: AgendaViewDto; signupBonuses?: SignupBonusViewDto[] }
   | {
       type: "SET_NOTIFICATION_SYNC";
       sync:
@@ -154,12 +161,16 @@ export type BookDataAction =
       investmentsView: InvestmentsViewDto;
       currencies?: CurrencyDto[];
       quotes: QuoteDto[];
+      signupBonuses?: SignupBonusViewDto[];
     }
   | {
       type: "SET_RETIREMENT";
       retirementView: RetirementEducationViewDto;
       subtypes?: AccountSubtypeDto[];
       benefits: BenefitsRecordDto[];
+      educationOverview?: EducationOverviewDto;
+      signupBonuses?: SignupBonusViewDto[];
+      accountsView?: AccountsViewDto;
     }
   | {
       type: "SET_LOANS_PROPERTY";
@@ -178,6 +189,7 @@ export type BookDataAction =
       type: "SET_CARDS_CASH";
       cardsView: CardsViewDto;
       cashView: CashAccountsViewDto;
+      signupBonuses?: SignupBonusViewDto[];
       accountsView?: AccountsViewDto;
     }
   | {
@@ -246,7 +258,11 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         accountAttachmentsMeta: action.accountAttachmentsMeta,
       };
     case "SET_AGENDA":
-      return { ...state, agendaView: action.agendaView };
+      return {
+        ...state,
+        agendaView: action.agendaView,
+        ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
+      };
     case "SET_NOTIFICATION_SYNC":
       return {
         ...state,
@@ -261,6 +277,7 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         investmentsView: action.investmentsView,
         ...(action.currencies !== undefined ? { currencies: action.currencies } : {}),
         quotes: action.quotes,
+        ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
       };
     case "SET_RETIREMENT":
       return {
@@ -268,6 +285,11 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         retirementView: action.retirementView,
         ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
         benefits: action.benefits,
+        ...(action.educationOverview !== undefined
+          ? { educationOverview: action.educationOverview }
+          : {}),
+        ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
       };
     case "SET_LOANS_PROPERTY":
       return {
@@ -289,6 +311,7 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         ...state,
         cardsView: action.cardsView,
         cashView: action.cashView,
+        ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
         ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
       };
     case "SET_BUDGET":

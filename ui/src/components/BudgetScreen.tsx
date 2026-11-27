@@ -545,10 +545,12 @@ export const BudgetScreen = memo(function BudgetScreen({
     }
   };
 
-  const resetEmpForm = () => {
+  const resetEmpForm = (preservePerson = false) => {
     setEditingEmpId(null);
     setEditingEmpVersion(1);
-    setEmpPersonId(activePeople[0]?.id ?? 0);
+    if (!preservePerson) {
+      setEmpPersonId(activePeople[0]?.id ?? 0);
+    }
     setEmpEmployer("");
     setEmpJobTitle("");
     setEmpHiredOn(today || `${year}-01-01`);
@@ -649,7 +651,7 @@ export const BudgetScreen = memo(function BudgetScreen({
       } else {
         const created = await client.createEmployment(payload);
         await onDataUpdated();
-        resetEmpForm();
+        resetEmpForm(true);
         setBanner({ kind: "success", text: t("bgt-emp-created", { name: created.employer_name }) });
       }
     } catch (err) {
@@ -1638,6 +1640,7 @@ export const BudgetScreen = memo(function BudgetScreen({
               <strong>
                 {editingEmpId !== null ? t("bgt-emp-edit-title") : t("bgt-emp-add-title")}
               </strong>
+              <span className="field-hint">{t("bgt-emp-multi-hint")}</span>
               <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-emp-person">{t("bgt-emp-person")}</label>
@@ -1825,7 +1828,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                   {t("dialog-save")}
                 </button>
                 {editingEmpId !== null && (
-                  <button type="button" onClick={resetEmpForm}>
+                  <button type="button" onClick={() => resetEmpForm()}>
                     {t("dialog-cancel")}
                   </button>
                 )}

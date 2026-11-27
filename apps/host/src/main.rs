@@ -2,8 +2,8 @@ use std::process::ExitCode;
 
 use caishen_host::{
     load_passphrase_and_clear_env, load_token_and_clear_env, open_or_create_and_migrate,
-    parse_cli_command, run_mcp_local_stdio, run_mcp_remote_stdio, serve_book, CliCommand,
-    LoadedSecrets,
+    parse_cli_command, run_mcp_local_stdio, run_mcp_remote_stdio, serve_book_with_options,
+    CliCommand, LoadedSecrets,
 };
 
 fn main() -> ExitCode {
@@ -16,17 +16,19 @@ fn main() -> ExitCode {
     };
 
     match command {
-        CliCommand::Host(cfg) => {
-            // Synchronously load BOTH secrets from files or env vars and clear env vars BEFORE
+        CliCommand::Host(cfg, options) => {
+            let allow_missing_legacy =
+                options.tokens_file.is_some() || options.oauth_issuer.is_some();
+            // Synchronously load secrets from files or env vars and clear env vars BEFORE
             // spawning Tokio threads or touching the book directory.
-            let secrets = match LoadedSecrets::load_and_clear_env() {
-                Ok(s) => s,
-                Err(msg) => {
-                    eprintln!("caishen host error: {msg}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let (passphrase, token) = secrets.into_parts();
+            let (passphrase, legacy_token) =
+                match LoadedSecrets::load_host_secrets_and_clear_env(allow_missing_legacy) {
+                    Ok(pair) => pair,
+                    Err(msg) => {
+                        eprintln!("caishen host error: {msg}");
+                        return ExitCode::FAILURE;
+                    }
+                };
 
             // Open or create encrypted book, drop/zeroize passphrase, and apply Kit migrations
             // BEFORE binding the listener.
@@ -49,7 +51,8 @@ fn main() -> ExitCode {
                 }
             };
 
-            if let Err(msg) = rt.block_on(serve_book(cfg, book, token)) {
+            if let Err(msg) = rt.block_on(serve_book_with_options(cfg, options, book, legacy_token))
+            {
                 eprintln!("caishen host error: {msg}");
                 return ExitCode::FAILURE;
             }

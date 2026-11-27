@@ -1401,3 +1401,395 @@ async fn desktop_copy_secret_fenced_against_concurrent_lock_book() {
     proxy_task.abort();
     host.shutdown().await;
 }
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_settings() {
+    use caishen_core::{AuditLogFilter, Patch, UpdateBookSettings};
+    use caishen_desktop::commands::RevealSecretReq;
+    use caishen_desktop::commands_accounts_people::{
+        MinorIntArg, UpdateAccountPatch, UpdatePersonPatch,
+    };
+    use caishen_desktop::commands_education::{
+        CreateEducationCourseInput, CreateEducationFundingInput, CreateEducationProfileInput,
+        UpdateEducationCoursePatch, UpdateEducationFundingPatch, UpdateEducationProfilePatch,
+    };
+    use caishen_desktop::commands_signup_bonuses::{
+        CreateSignupBonusInput, CreateSignupBonusRequirementInput, UpdateSignupBonusPatch,
+        UpsertSignupBonusRequirementInput,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("qa-verify-hosted-wave-b-book");
+    let desktop_cfg_dir = tmp.path().join("qa-verify-hosted-wave-b-cfg");
+    fs::create_dir_all(&desktop_cfg_dir).unwrap();
+
+    let pass = "qa-verify-hosted-wb-pass-1234";
+    let tok = "qa-verify-hosted-wb-tok-5678";
+    let today = Date::from_ymd(2026, 4, 15);
+
+    let cfg = HostConfig {
+        book_dir,
+        backup_dir: None,
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let host: HostServerHandle = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host");
+
+    let cert = generate_localhost_cert();
+    let (proxy_addr, proxy_task) = spawn_tls_proxy(&cert, host.addr()).await;
+    let https_url = format!("https://127.0.0.1:{}", proxy_addr.port());
+
+    let svc = DesktopService::new(desktop_cfg_dir.join("settings.json"));
+    svc.connect_hosted(ConnectHostedReq {
+        url: https_url.clone(),
+        token: tok.to_string(),
+        trusted_cert_pem: cert.cert_pem.clone(),
+        save_to_keychain: Some(false),
+    })
+    .expect("connect hosted");
+
+    // 1. People CRUD + secret dob/tax_id redaction + reveal over TLS.
+    let owner = svc
+        .create_person(CreatePersonReq {
+            legal_name: "Hosted Wave B Owner".into(),
+            preferred_name: "Owner".into(),
+            kind: "adult".into(),
+            color: Some("#2D7FF9".into()),
+            relationship: None,
+        })
+        .unwrap();
+    let mut p_patch = UpdatePersonPatch::default();
+    p_patch.preferred_name = Some("Hosted Owner".into());
+    p_patch.dob = Patch::Set("1988-02-20".into());
+    p_patch.tax_id = Patch::Set("987-65-4321".into());
+    p_patch.tax_id_kind = Patch::Set("ssn".into());
+    let updated_owner = svc.update_person(owner.id, p_patch).unwrap();
+    assert_eq!(updated_owner.preferred_name, "Hosted Owner");
+    assert!(updated_owner.has_dob);
+    assert!(updated_owner.has_tax_id);
+    assert_eq!(svc.get_person(owner.id).unwrap().id, owner.id);
+    assert!(svc.archive_person(owner.id).unwrap().archived);
+    assert!(!svc.unarchive_person(owner.id).unwrap().archived);
+
+    let student = svc
+        .create_person(CreatePersonReq {
+            legal_name: "Hosted Student".into(),
+            preferred_name: "Student".into(),
+            kind: "minor".into(),
+            color: Some("#10B981".into()),
+            relationship: Some("child".into()),
+        })
+        .unwrap();
+
+    // 2. Credit card notes + secret note + account lifecycle + Bank multi-req SUB over TLS.
+    let card = svc
+        .create_account(CreateAccountReq {
+            name: "Hosted Rewards Card".into(),
+            kind: "credit_card".into(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".into(),
+            bucket: None,
+            credit_limit_minor: Some("1000000".into()),
+            annual_fee_minor: Some("9500".into()),
+            due_day: Some(12),
+            statement_close_day: Some(18),
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: Some("4242".into()),
+            business: None,
+        })
+        .unwrap();
+
+    let card = svc
+        .update_account_notes(card.id, Some("Hosted card note".into()), card.version)
+        .unwrap();
+    assert_eq!(card.notes.as_deref(), Some("Hosted card note"));
+    let card = svc
+        .set_account_secret_note(card.id, Some("Hosted secret pin".into()), card.version)
+        .unwrap();
+    assert!(card.has_secret_note);
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "account".into(),
+            id: card.id,
+            field: "secret_note".into(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("Hosted secret pin")
+    );
+
+    let card = svc
+        .update_account(
+            card.id,
+            UpdateAccountPatch {
+                expected_version: card.version,
+                name: Some("Hosted Rewards Card Plus".into()),
+                credit_limit_minor: Patch::Set(MinorIntArg::from("1200000")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(card.name, "Hosted Rewards Card Plus");
+    assert_eq!(card.credit_limit_minor.as_deref(), Some("1200000"));
+    let card = svc
+        .close_account(card.id, "2026-04-15".into(), card.version)
+        .unwrap();
+    assert_eq!(card.closed_on.as_deref(), Some("2026-04-15"));
+    let card = svc.reopen_account(card.id, card.version).unwrap();
+    assert_eq!(card.closed_on, None);
+
+    let checking = svc
+        .create_account(CreateAccountReq {
+            name: "Hosted Checking".into(),
+            kind: "checking".into(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".into(),
+            bucket: Some("cash".into()),
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    let sub = svc
+        .create_signup_bonus(CreateSignupBonusInput {
+            account_id: checking.id,
+            title: "Hosted $500 Bank Bonus".into(),
+            status: Some("active".into()),
+            started_on: "2026-03-15".into(),
+            window_days: Some(90),
+            deadline_on: None,
+            reward_kind: "cash".into(),
+            reward_cash_minor: Some(MinorIntArg::from("50000")),
+            reward_currency: Some("USD".into()),
+            reward_points: None,
+            reward_unit: None,
+            reward_text: None,
+            received_on: None,
+            notes: Some("Hosted multi-req".into()),
+            requirements: vec![
+                CreateSignupBonusRequirementInput {
+                    kind: "debit_transactions".into(),
+                    label: Some("20 debit uses".into()),
+                    target_count: Some(20),
+                    current_count: Some(10),
+                    window_days: Some(60),
+                    ..Default::default()
+                },
+                CreateSignupBonusRequirementInput {
+                    kind: "direct_deposit".into(),
+                    label: Some("$5,000 direct deposit".into()),
+                    target_amount_minor: Some(MinorIntArg::from("500000")),
+                    current_amount_minor: Some(MinorIntArg::from("500000")),
+                    currency_code: Some("USD".into()),
+                    window_days: Some(90),
+                    ..Default::default()
+                },
+            ],
+        })
+        .unwrap();
+    assert_eq!(sub.requirements.len(), 2);
+    assert_eq!(svc.list_signup_bonuses(Some(checking.id), None).unwrap().len(), 1);
+    assert_eq!(svc.get_signup_bonus(sub.id).unwrap().id, sub.id);
+
+    let sub = svc
+        .update_signup_bonus_requirement_progress(sub.requirements[0].id, None, Some(20), None)
+        .unwrap();
+    assert!(sub.all_requirements_met);
+
+    let sub = svc
+        .upsert_signup_bonus_requirement(
+            sub.id,
+            UpsertSignupBonusRequirementInput {
+                id: None,
+                kind: "bill_pay".into(),
+                label: Some("1 bill pay".into()),
+                target_count: Some(1),
+                current_count: Some(0),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(sub.requirements.len(), 3);
+    let sub = svc
+        .delete_signup_bonus_requirement(sub.requirements[2].id)
+        .unwrap();
+    assert_eq!(sub.requirements.len(), 2);
+
+    let sub = svc
+        .update_signup_bonus(
+            sub.id,
+            UpdateSignupBonusPatch {
+                expected_version: Some(sub.version),
+                status: Some("posted".into()),
+                received_on: Patch::Set("2026-04-15".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(sub.status, "posted");
+    svc.delete_signup_bonus(sub.id).unwrap();
+    assert!(svc.list_signup_bonuses(Some(checking.id), None).unwrap().is_empty());
+
+    // 3. Education profiles (secret portal_password), courses, funding, overview over TLS.
+    let prof = svc
+        .create_education_profile(CreateEducationProfileInput {
+            person_id: student.id,
+            school_name: "Hosted Prep School".into(),
+            student_id: Some("HP-101".into()),
+            current_grade: Some("10th".into()),
+            portal_url: Some("https://school.example.invalid".into()),
+            portal_username: Some("student1".into()),
+            portal_password: Some("hosted-portal-pw-77".into()),
+            grade_schedule_notes: None,
+            notes: None,
+        })
+        .unwrap();
+    assert!(prof.has_portal_password);
+    assert_eq!(svc.list_education_profiles(Some(student.id)).unwrap().len(), 1);
+    assert_eq!(
+        svc.reveal_secret(RevealSecretReq {
+            entity: "education_profile".into(),
+            id: prof.id,
+            field: "portal_password".into(),
+        })
+        .unwrap()
+        .value
+        .as_deref(),
+        Some("hosted-portal-pw-77")
+    );
+    let mut prof_patch = UpdateEducationProfilePatch::default();
+    prof_patch.expected_version = Some(prof.version);
+    prof_patch.current_grade = Patch::Set("11th".into());
+    let prof = svc.update_education_profile(prof.id, prof_patch).unwrap();
+    assert_eq!(prof.current_grade.as_deref(), Some("11th"));
+
+    let course = svc
+        .create_education_course(CreateEducationCourseInput {
+            person_id: student.id,
+            profile_id: Some(prof.id),
+            grade_or_term: Some("Spring 2026".into()),
+            subject: Some("CS".into()),
+            course_name: "AP Computer Science".into(),
+            status: Some("in_progress".into()),
+            estimated_completion_on: Some("2026-06-01".into()),
+            completed_on: None,
+            credits_bps: Some(10000),
+            grade_mark: None,
+            notes: None,
+        })
+        .unwrap();
+    let course = svc
+        .update_education_course(
+            course.id,
+            UpdateEducationCoursePatch {
+                expected_version: Some(course.version),
+                status: Some("completed".into()),
+                completed_on: Patch::Set("2026-04-15".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(course.status, "completed");
+    assert_eq!(
+        svc.list_education_courses(Some(student.id), Some(prof.id), Some("completed".into()))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let funding = svc
+        .create_education_funding(CreateEducationFundingInput {
+            person_id: student.id,
+            recorded_on: "2026-04-10".into(),
+            academic_term: Some("Spring 2026".into()),
+            kind: "scholarship".into(),
+            title: "Hosted Merit Award".into(),
+            source_or_institution: Some("Foundation".into()),
+            from_account_id: None,
+            amount_minor: MinorIntArg::from("250000"),
+            currency_code: "USD".into(),
+            confirmation_number: None,
+            notes: None,
+        })
+        .unwrap();
+    let funding = svc
+        .update_education_funding(
+            funding.id,
+            UpdateEducationFundingPatch {
+                expected_version: Some(funding.version),
+                notes: Patch::Set("Confirmed".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(funding.notes.as_deref(), Some("Confirmed"));
+    assert_eq!(
+        svc.list_education_funding(Some(student.id), Some("scholarship".into()))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let ov = svc.get_education_overview(Some(student.id)).unwrap();
+    assert_eq!(ov.total_courses_completed, 1);
+    assert_eq!(ov.total_funding_by_currency[0].scholarship_minor, "250000");
+
+    svc.delete_education_funding(funding.id).unwrap();
+    svc.delete_education_course(course.id).unwrap();
+    svc.delete_education_profile(prof.id).unwrap();
+    svc.delete_account(card.id, card.version).unwrap();
+    svc.delete_account(checking.id, checking.version).unwrap();
+    svc.delete_person(student.id).unwrap();
+    svc.delete_person(owner.id).unwrap();
+
+    // 4. Book settings updates cached hosted status, audit log, health check, and MCP info.
+    let updated_settings = svc
+        .update_book_settings(UpdateBookSettings {
+            time_zone: Some("America/New_York".into()),
+            idle_minutes: Some(12),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(updated_settings.time_zone, "America/New_York");
+    assert_eq!(updated_settings.idle_minutes, 12);
+    let status_after = svc.book_status().unwrap();
+    assert_eq!(status_after.time_zone.as_deref(), Some("America/New_York"));
+    assert_eq!(status_after.idle_minutes, 12);
+
+    let _audit = svc.list_audit_log(Some(AuditLogFilter::default())).unwrap();
+    let health = svc.book_health_check().unwrap();
+    assert!(health.healthy);
+
+    let mcp_info = svc.get_mcp_info();
+    assert_eq!(mcp_info.tool_count, 38);
+    assert_eq!(mcp_info.resource_count, 12);
+    assert_eq!(mcp_info.resource_template_count, 12);
+    assert_eq!(mcp_info.prompt_count, 12);
+    assert_eq!(
+        mcp_info.remote_mcp_url.as_deref(),
+        Some(format!("{https_url}/mcp").as_str())
+    );
+
+    proxy_task.abort();
+    host.shutdown().await;
+}

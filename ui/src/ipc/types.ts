@@ -292,7 +292,8 @@ export type SecretEntity =
   | "cash_account_extras"
   | "service"
   | "tax_payment"
-  | "identity_document";
+  | "identity_document"
+  | "education_profile";
 
 export interface SecretFieldReq {
   entity: SecretEntity;
@@ -2054,11 +2055,445 @@ export interface McpInfoDto {
   protocol_version: string;
   tool_count: number;
   resource_count: number;
+  resource_template_count: number;
   prompt_count: number;
   remote_mcp_path: string;
+  oauth_discovery_path: string;
+  default_scopes: string[];
+  opt_in_scopes: string[];
   stdio_command: string;
   hosted_url?: string | null;
   remote_mcp_url?: string | null;
+}
+
+export interface AccountOwnerInputDto {
+  person_id: number;
+  share_weight?: number;
+}
+
+export interface UpdateAccountPatch {
+  expected_version: number;
+  name?: string;
+  kind?: AccountKind | string;
+  subtype?: string | null;
+  institution_id?: number | null;
+  login_id?: number | null;
+  currency?: string;
+  opened_on?: string | null;
+  closed_on?: string | null;
+  counts_toward_net_worth?: boolean;
+  bucket?: BucketCode | string;
+  business?: boolean;
+  notes?: string | null;
+  last4?: string | null;
+  due_day?: number | null;
+  statement_close_day?: number | null;
+  credit_limit_minor?: MinorUnitsString | null;
+  pending_amount_minor?: MinorUnitsString | null;
+  annual_fee_minor?: MinorUnitsString | null;
+  autopay_kind?: string | null;
+  pay_from_account_id?: number | null;
+  owners?: AccountOwnerInputDto[];
+}
+
+export interface PersonDetailDto {
+  id: number;
+  legal_name: string;
+  preferred_name: string;
+  kind: PersonKind | string;
+  color?: string | null;
+  relationship?: string | null;
+  has_dob: boolean;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  has_tax_id: boolean;
+  tax_id_kind?: string | null;
+  archived: boolean;
+}
+
+export interface UpdatePersonPatch {
+  legal_name?: string;
+  preferred_name?: string;
+  kind?: PersonKind | string;
+  color?: string | null;
+  relationship?: string | null;
+  dob?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  tax_id?: string | null;
+  tax_id_kind?: string | null;
+  archived?: boolean;
+}
+
+export type SignupBonusOfferStatus =
+  | "active"
+  | "met"
+  | "posted"
+  | "expired"
+  | "cancelled";
+
+export type SignupBonusRewardKind = "cash" | "points" | "other";
+
+export type SignupBonusRequirementKind =
+  | "spend"
+  | "debit_transactions"
+  | "direct_deposit"
+  | "deposit_amount"
+  | "hold_balance"
+  | "bill_pay"
+  | "trades"
+  | "custom";
+
+export interface SignupBonusRequirementViewDto {
+  id: number;
+  bonus_id: number;
+  sort_order: number;
+  kind: SignupBonusRequirementKind | string;
+  label?: string | null;
+  target_amount_minor?: MinorUnitsString | null;
+  current_amount_minor: MinorUnitsString;
+  currency_code?: string | null;
+  target_count?: number | null;
+  current_count: number;
+  unit_label?: string | null;
+  window_days?: number | null;
+  deadline_on?: string | null;
+  effective_deadline_on?: string | null;
+  days_remaining?: number | null;
+  progress_bps: number;
+  completed: boolean;
+  satisfied: boolean;
+  notes?: string | null;
+}
+
+export interface SignupBonusViewDto {
+  id: number;
+  account_id: number;
+  account_name: string;
+  account_kind: AccountKind | string;
+  account_currency: string;
+  title: string;
+  status: SignupBonusOfferStatus | string;
+  started_on: string;
+  window_days?: number | null;
+  deadline_on?: string | null;
+  effective_deadline_on?: string | null;
+  days_remaining?: number | null;
+  reward_kind: SignupBonusRewardKind | string;
+  reward_cash_minor?: MinorUnitsString | null;
+  reward_currency?: string | null;
+  reward_points?: MinorUnitsString | null;
+  reward_unit?: string | null;
+  reward_text?: string | null;
+  received_on?: string | null;
+  notes?: string | null;
+  version: number;
+  requirements: SignupBonusRequirementViewDto[];
+  all_requirements_met: boolean;
+  earliest_open_deadline?: string | null;
+}
+
+export interface NewSignupBonusRequirementInput {
+  sort_order?: number | null;
+  kind: SignupBonusRequirementKind | string;
+  label?: string | null;
+  target_amount_minor?: MinorUnitsString | null;
+  current_amount_minor?: MinorUnitsString | null;
+  currency_code?: string | null;
+  target_count?: number | null;
+  current_count?: number | null;
+  unit_label?: string | null;
+  window_days?: number | null;
+  deadline_on?: string | null;
+  completed?: boolean | null;
+  notes?: string | null;
+}
+
+export interface NewSignupBonusInput {
+  account_id: number;
+  title: string;
+  status?: SignupBonusOfferStatus | string | null;
+  started_on: string;
+  window_days?: number | null;
+  deadline_on?: string | null;
+  reward_kind: SignupBonusRewardKind | string;
+  reward_cash_minor?: MinorUnitsString | null;
+  reward_currency?: string | null;
+  reward_points?: MinorUnitsString | null;
+  reward_unit?: string | null;
+  reward_text?: string | null;
+  received_on?: string | null;
+  notes?: string | null;
+  requirements: NewSignupBonusRequirementInput[];
+}
+
+export interface UpdateSignupBonusPatch {
+  expected_version?: number;
+  account_id?: number;
+  title?: string;
+  status?: SignupBonusOfferStatus | string;
+  started_on?: string;
+  window_days?: number | null;
+  deadline_on?: string | null;
+  reward_kind?: SignupBonusRewardKind | string;
+  reward_cash_minor?: MinorUnitsString | null;
+  reward_currency?: string | null;
+  reward_points?: MinorUnitsString | null;
+  reward_unit?: string | null;
+  reward_text?: string | null;
+  received_on?: string | null;
+  notes?: string | null;
+}
+
+export interface UpsertSignupBonusRequirementInput {
+  id?: number | null;
+  sort_order?: number | null;
+  kind: SignupBonusRequirementKind | string;
+  label?: string | null;
+  target_amount_minor?: MinorUnitsString | null;
+  current_amount_minor?: MinorUnitsString | null;
+  currency_code?: string | null;
+  target_count?: number | null;
+  current_count?: number | null;
+  unit_label?: string | null;
+  window_days?: number | null;
+  deadline_on?: string | null;
+  completed?: boolean | null;
+  notes?: string | null;
+}
+
+export type EducationCourseStatus = "planned" | "in_progress" | "completed" | "dropped";
+
+export type EducationFundingKind =
+  | "scholarship"
+  | "grant"
+  | "withdrawal_529"
+  | "out_of_pocket"
+  | "tuition";
+
+export interface EducationProfileDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  school_name: string;
+  student_id?: string | null;
+  current_grade?: string | null;
+  portal_url?: string | null;
+  portal_username?: string | null;
+  has_portal_password: boolean;
+  grade_schedule_notes?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface NewEducationProfileInput {
+  person_id: number;
+  school_name: string;
+  student_id?: string | null;
+  current_grade?: string | null;
+  portal_url?: string | null;
+  portal_username?: string | null;
+  portal_password?: string | null;
+  grade_schedule_notes?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateEducationProfilePatch {
+  expected_version?: number;
+  person_id?: number;
+  school_name?: string;
+  student_id?: string | null;
+  current_grade?: string | null;
+  portal_url?: string | null;
+  portal_username?: string | null;
+  portal_password?: string | null;
+  grade_schedule_notes?: string | null;
+  notes?: string | null;
+}
+
+export interface EducationCourseDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  profile_id?: number | null;
+  school_name?: string | null;
+  grade_or_term?: string | null;
+  subject?: string | null;
+  course_name: string;
+  status: EducationCourseStatus | string;
+  estimated_completion_on?: string | null;
+  completed_on?: string | null;
+  credits_bps?: number | null;
+  grade_mark?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface NewEducationCourseInput {
+  person_id: number;
+  profile_id?: number | null;
+  grade_or_term?: string | null;
+  subject?: string | null;
+  course_name: string;
+  status?: EducationCourseStatus | string | null;
+  estimated_completion_on?: string | null;
+  completed_on?: string | null;
+  credits_bps?: number | null;
+  grade_mark?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateEducationCoursePatch {
+  expected_version?: number;
+  person_id?: number;
+  profile_id?: number | null;
+  grade_or_term?: string | null;
+  subject?: string | null;
+  course_name?: string;
+  status?: EducationCourseStatus | string;
+  estimated_completion_on?: string | null;
+  completed_on?: string | null;
+  credits_bps?: number | null;
+  grade_mark?: string | null;
+  notes?: string | null;
+}
+
+export interface EducationFundingDto {
+  id: number;
+  person_id: number;
+  person_name: string;
+  recorded_on: string;
+  academic_term?: string | null;
+  kind: EducationFundingKind | string;
+  title: string;
+  source_or_institution?: string | null;
+  from_account_id?: number | null;
+  from_account_name?: string | null;
+  amount_minor: MinorUnitsString;
+  currency_code: string;
+  confirmation_number?: string | null;
+  notes?: string | null;
+  version: number;
+}
+
+export interface NewEducationFundingInput {
+  person_id: number;
+  recorded_on: string;
+  academic_term?: string | null;
+  kind: EducationFundingKind | string;
+  title: string;
+  source_or_institution?: string | null;
+  from_account_id?: number | null;
+  amount_minor: MinorUnitsString;
+  currency_code: string;
+  confirmation_number?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateEducationFundingPatch {
+  expected_version?: number;
+  person_id?: number;
+  recorded_on?: string;
+  academic_term?: string | null;
+  kind?: EducationFundingKind | string;
+  title?: string;
+  source_or_institution?: string | null;
+  from_account_id?: number | null;
+  amount_minor?: MinorUnitsString;
+  currency_code?: string;
+  confirmation_number?: string | null;
+  notes?: string | null;
+}
+
+export interface EducationFundingCurrencyTotalsDto {
+  currency_code: string;
+  scholarship_minor: MinorUnitsString;
+  grant_minor: MinorUnitsString;
+  withdrawal_529_minor: MinorUnitsString;
+  out_of_pocket_minor: MinorUnitsString;
+  tuition_minor: MinorUnitsString;
+  total_funding_minor: MinorUnitsString;
+  net_out_of_pocket_gap_minor: MinorUnitsString;
+}
+
+export interface EducationPersonSummaryDto {
+  person_id: number;
+  person_name: string;
+  profile_count: number;
+  courses_completed: number;
+  courses_in_progress: number;
+  courses_planned: number;
+  courses_dropped: number;
+  completed_credits_bps: number;
+  funding_by_currency: EducationFundingCurrencyTotalsDto[];
+}
+
+export interface EducationOverviewDto {
+  person_id?: number | null;
+  profiles: EducationProfileDto[];
+  courses: EducationCourseDto[];
+  funding: EducationFundingDto[];
+  per_person: EducationPersonSummaryDto[];
+  total_courses_completed: number;
+  total_courses_in_progress: number;
+  total_courses_planned: number;
+  total_courses_dropped: number;
+  total_completed_credits_bps: number;
+  total_funding_by_currency: EducationFundingCurrencyTotalsDto[];
+}
+
+export interface BookSettingsSummaryDto {
+  reporting_currency: string;
+  reporting_scale: number;
+  time_zone: string;
+  fresh_days: number;
+  aging_days: number;
+  idle_minutes: number;
+  include_entities: boolean;
+}
+
+export interface UpdateBookSettingsPatch {
+  reporting_currency?: string;
+  time_zone?: string;
+  fresh_days?: number;
+  aging_days?: number;
+  idle_minutes?: number;
+  include_entities?: boolean;
+}
+
+export interface AuditLogFilterDto {
+  entity_table?: string | null;
+  action?: string | null;
+  actor_token_id?: string | null;
+  since?: string | null;
+  until?: string | null;
+  limit?: number | null;
+}
+
+export interface AuditLogEntryDto {
+  id: number;
+  recorded_at: string;
+  actor_token_id?: string | null;
+  mcp_session_id?: string | null;
+  tool_name: string;
+  entity_table: string;
+  record_id?: string | null;
+  action: string;
+  summary: string;
+}
+
+export interface BookHealthReportDto {
+  healthy: boolean;
+  schema_version: number;
+  expected_schema_version: number;
+  applied_migrations: number[];
+  internal_tables_ok: boolean;
+  check_issues: string[];
+  dropped_corrupt_runs: number[];
+  table_row_counts: [string, number][];
+  total_rows: number;
 }
 
 export interface BackupResultDto {

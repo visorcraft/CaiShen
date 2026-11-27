@@ -1,0 +1,1368 @@
+import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import {
+  defaultCurrencyScale,
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
+import type { StaticMessageId } from "@/i18n/keys";
+import type { CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  EducationCourseDto,
+  EducationCourseStatus,
+  EducationFundingCurrencyTotalsDto,
+  EducationFundingDto,
+  EducationFundingKind,
+  EducationOverviewDto,
+  EducationProfileDto,
+  PersonDto,
+} from "@/ipc/types";
+import { EmptyState } from "./EmptyState";
+import { PersonFilterBar } from "./PersonFilterBar";
+import { SecretFieldControl } from "./SecretFieldControl";
+import type { BannerMessage } from "./StatusBanner";
+import { creditsBpsToEditable, parseCreditsToBps } from "./formHelpers";
+import { useScreenActions } from "./useScreenActions";
+import { useSecretActions } from "./useSecretActions";
+
+const COURSE_STATUSES: readonly {
+  readonly code: EducationCourseStatus;
+  readonly labelKey: StaticMessageId;
+}[] = [
+  { code: "planned", labelKey: "edu-course-status-planned" },
+  { code: "in_progress", labelKey: "edu-course-status-in-progress" },
+  { code: "completed", labelKey: "edu-course-status-completed" },
+  { code: "dropped", labelKey: "edu-course-status-dropped" },
+];
+
+const FUNDING_KINDS: readonly {
+  readonly code: EducationFundingKind;
+  readonly labelKey: StaticMessageId;
+}[] = [
+  { code: "scholarship", labelKey: "edu-funding-kind-scholarship" },
+  { code: "grant", labelKey: "edu-funding-kind-grant" },
+  { code: "withdrawal_529", labelKey: "edu-funding-kind-withdrawal-529" },
+  { code: "out_of_pocket", labelKey: "edu-funding-kind-out-of-pocket" },
+  { code: "tuition", labelKey: "edu-funding-kind-tuition" },
+];
+
+function courseStatusBadgeClass(status: string): string {
+  switch (status) {
+    case "completed":
+      return "status-badge status-badge--fresh";
+    case "in_progress":
+      return "status-badge status-badge--aging";
+    case "dropped":
+      return "status-badge status-badge--stale";
+    default:
+      return "status-badge status-badge--unknown";
+  }
+}
+
+export interface EducationCoursesSectionProps {
+  client: CaiShenClient;
+  overview: EducationOverviewDto;
+  people: PersonDto[];
+  accounts: AccountRowDto[];
+  today: string;
+  lockEpoch: number;
+  reportingCurrency: string;
+  reportingScale: number;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onBanner: (banner: BannerMessage | null) => void;
+}
+
+export const EducationCoursesSection = memo(function EducationCoursesSection({
+  client,
+  overview,
+  people,
+  accounts,
+  today,
+  lockEpoch,
+  reportingCurrency,
+  reportingScale,
+  onDataUpdated,
+  onLockedError,
+  onBanner,
+}: EducationCoursesSectionProps) {
+  const { locale, t, formatMoney, formatDate, formatInt, formatError } = useI18n();
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const openAccounts = useMemo(() => accounts.filter((a) => !a.closed_on), [accounts]);
+
+  const { handleError, openExternalUrl } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner,
+  });
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: onBanner,
+  });
+
+  // Person filter
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+
+  // Course filters
+  const [courseFilterTerm, setCourseFilterTerm] = useState("");
+  const [courseFilterSubject, setCourseFilterSubject] = useState("");
+  const [courseFilterStatus, setCourseFilterStatus] = useState<string>("all");
+
+  // Profile form state
+  const [editingProfileId, setEditingProfileId] = useState<number | null>(null);
+  const [editingProfileVersion, setEditingProfileVersion] = useState(1);
+  const [profPersonId, setProfPersonId] = useState<number>(activePeople[0]?.id ?? 0);
+  const [profSchoolName, setProfSchoolName] = useState("");
+  const [profStudentId, setProfStudentId] = useState("");
+  const [profGrade, setProfGrade] = useState("");
+  const [profPortalUrl, setProfPortalUrl] = useState("");
+  const [profPortalUser, setProfPortalUser] = useState("");
+  const [profPortalPw, setProfPortalPw] = useState("");
+  const [profClearPw, setProfClearPw] = useState(false);
+  const [profHasSavedPw, setProfHasSavedPw] = useState(false);
+  const [profScheduleNotes, setProfScheduleNotes] = useState("");
+  const [profNotes, setProfNotes] = useState("");
+  const [profBusy, setProfBusy] = useState(false);
+
+  // Course form state
+  const [editingCourseId, setEditingCourseId] = useState<number | null>(null);
+  const [editingCourseVersion, setEditingCourseVersion] = useState(1);
+  const [coursePersonId, setCoursePersonId] = useState<number>(activePeople[0]?.id ?? 0);
+  const [courseProfileId, setCourseProfileId] = useState("");
+  const [courseName, setCourseName] = useState("");
+  const [courseGradeTerm, setCourseGradeTerm] = useState("");
+  const [courseSubject, setCourseSubject] = useState("");
+  const [courseStatus, setCourseStatus] = useState<string>("planned");
+  const [courseEstCompletion, setCourseEstCompletion] = useState("");
+  const [courseCompletedOn, setCourseCompletedOn] = useState("");
+  const [courseCredits, setCourseCredits] = useState("");
+  const [courseGradeMark, setCourseGradeMark] = useState("");
+  const [courseNotes, setCourseNotes] = useState("");
+  const [courseBusy, setCourseBusy] = useState(false);
+
+  // Funding form state
+  const [editingFundingId, setEditingFundingId] = useState<number | null>(null);
+  const [editingFundingVersion, setEditingFundingVersion] = useState(1);
+  const [fundPersonId, setFundPersonId] = useState<number>(activePeople[0]?.id ?? 0);
+  const [fundDate, setFundDate] = useState(today || "2026-01-01");
+  const [fundTerm, setFundTerm] = useState("");
+  const [fundKind, setFundKind] = useState<string>("scholarship");
+  const [fundTitle, setFundTitle] = useState("");
+  const [fundSource, setFundSource] = useState("");
+  const [fundAccountId, setFundAccountId] = useState("");
+  const [fundAmount, setFundAmount] = useState("");
+  const [fundCurrency, setFundCurrency] = useState(reportingCurrency || "USD");
+  const [fundConfirmation, setFundConfirmation] = useState("");
+  const [fundNotes, setFundNotes] = useState("");
+  const [fundBusy, setFundBusy] = useState(false);
+
+  useEffect(() => {
+    const fallbackId = selectedPersonId ?? activePeople[0]?.id ?? 0;
+    if (activePeople.length > 0 && !activePeople.some((p) => p.id === profPersonId)) {
+      setProfPersonId(fallbackId);
+    }
+    if (activePeople.length > 0 && !activePeople.some((p) => p.id === coursePersonId)) {
+      setCoursePersonId(fallbackId);
+    }
+    if (activePeople.length > 0 && !activePeople.some((p) => p.id === fundPersonId)) {
+      setFundPersonId(fallbackId);
+    }
+  }, [activePeople, selectedPersonId, profPersonId, coursePersonId, fundPersonId]);
+
+  useEffect(() => {
+    if (selectedPersonId !== null && editingProfileId === null) {
+      setProfPersonId(selectedPersonId);
+    }
+    if (selectedPersonId !== null && editingCourseId === null) {
+      setCoursePersonId(selectedPersonId);
+    }
+    if (selectedPersonId !== null && editingFundingId === null) {
+      setFundPersonId(selectedPersonId);
+    }
+  }, [selectedPersonId, editingProfileId, editingCourseId, editingFundingId]);
+
+  const filteredProfiles = useMemo(
+    () =>
+      overview.profiles.filter(
+        (p) => selectedPersonId === null || p.person_id === selectedPersonId,
+      ),
+    [overview.profiles, selectedPersonId],
+  );
+
+  const filteredCourses = useMemo(() => {
+    const termQ = courseFilterTerm.trim().toLowerCase();
+    const subjQ = courseFilterSubject.trim().toLowerCase();
+    return overview.courses.filter((c) => {
+      if (selectedPersonId !== null && c.person_id !== selectedPersonId) return false;
+      if (courseFilterStatus !== "all" && c.status !== courseFilterStatus) return false;
+      if (termQ && !(c.grade_or_term ?? "").toLowerCase().includes(termQ)) return false;
+      if (subjQ && !(c.subject ?? "").toLowerCase().includes(subjQ)) return false;
+      return true;
+    });
+  }, [
+    overview.courses,
+    selectedPersonId,
+    courseFilterStatus,
+    courseFilterTerm,
+    courseFilterSubject,
+  ]);
+
+  const filteredFunding = useMemo(
+    () =>
+      overview.funding.filter(
+        (f) => selectedPersonId === null || f.person_id === selectedPersonId,
+      ),
+    [overview.funding, selectedPersonId],
+  );
+
+  const summary = useMemo(() => {
+    if (selectedPersonId !== null) {
+      const found = overview.per_person.find((p) => p.person_id === selectedPersonId);
+      if (found) {
+        return {
+          completed: found.courses_completed,
+          inProgress: found.courses_in_progress,
+          planned: found.courses_planned,
+          fundingByCurrency: found.funding_by_currency,
+        };
+      }
+      return {
+        completed: 0,
+        inProgress: 0,
+        planned: 0,
+        fundingByCurrency: [] as EducationFundingCurrencyTotalsDto[],
+      };
+    }
+    return {
+      completed: overview.total_courses_completed,
+      inProgress: overview.total_courses_in_progress,
+      planned: overview.total_courses_planned,
+      fundingByCurrency: overview.total_funding_by_currency,
+    };
+  }, [overview, selectedPersonId]);
+
+  const formatCurrencyRollup = (
+    pick: (row: EducationFundingCurrencyTotalsDto) => string,
+  ): string => {
+    if (summary.fundingByCurrency.length === 0) {
+      return formatMoney("0", reportingCurrency, reportingScale);
+    }
+    return summary.fundingByCurrency
+      .map((row) => {
+        const sc =
+          row.currency_code === reportingCurrency
+            ? reportingScale
+            : defaultCurrencyScale(row.currency_code);
+        return formatMoney(pick(row), row.currency_code, sc);
+      })
+      .join(" + ");
+  };
+
+  const localizeCourseStatus = (status: string): string => {
+    const found = COURSE_STATUSES.find((s) => s.code === status);
+    return found ? t(found.labelKey) : status;
+  };
+
+  const localizeFundingKind = (kind: string): string => {
+    const found = FUNDING_KINDS.find((k) => k.code === kind);
+    return found ? t(found.labelKey) : kind;
+  };
+
+  // Profile actions
+  const resetProfileForm = () => {
+    setEditingProfileId(null);
+    setEditingProfileVersion(1);
+    setProfSchoolName("");
+    setProfStudentId("");
+    setProfGrade("");
+    setProfPortalUrl("");
+    setProfPortalUser("");
+    setProfPortalPw("");
+    setProfClearPw(false);
+    setProfHasSavedPw(false);
+    setProfScheduleNotes("");
+    setProfNotes("");
+  };
+
+  const startEditProfile = (p: EducationProfileDto) => {
+    setEditingProfileId(p.id);
+    setEditingProfileVersion(p.version);
+    setProfPersonId(p.person_id);
+    setProfSchoolName(p.school_name);
+    setProfStudentId(p.student_id ?? "");
+    setProfGrade(p.current_grade ?? "");
+    setProfPortalUrl(p.portal_url ?? "");
+    setProfPortalUser(p.portal_username ?? "");
+    setProfPortalPw("");
+    setProfClearPw(false);
+    setProfHasSavedPw(p.has_portal_password);
+    setProfScheduleNotes(p.grade_schedule_notes ?? "");
+    setProfNotes(p.notes ?? "");
+  };
+
+  const handleSubmitProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profPersonId || !profSchoolName.trim()) return;
+    setProfBusy(true);
+    onBanner(null);
+    try {
+      if (editingProfileId !== null) {
+        const saved = await client.updateEducationProfile(editingProfileId, {
+          expected_version: editingProfileVersion,
+          person_id: profPersonId,
+          school_name: profSchoolName.trim(),
+          student_id: profStudentId.trim() || null,
+          current_grade: profGrade.trim() || null,
+          portal_url: profPortalUrl.trim() || null,
+          portal_username: profPortalUser.trim() || null,
+          ...(profClearPw
+            ? { portal_password: null }
+            : profPortalPw.trim()
+              ? { portal_password: profPortalPw.trim() }
+              : {}),
+          grade_schedule_notes: profScheduleNotes.trim() || null,
+          notes: profNotes.trim() || null,
+        });
+        secretActions.hide({
+          entity: "education_profile",
+          id: editingProfileId,
+          field: "portal_password",
+        });
+        resetProfileForm();
+        await onDataUpdated();
+        onBanner({ kind: "success", text: t("edu-profile-saved", { school: saved.school_name }) });
+      } else {
+        const saved = await client.createEducationProfile({
+          person_id: profPersonId,
+          school_name: profSchoolName.trim(),
+          student_id: profStudentId.trim() || null,
+          current_grade: profGrade.trim() || null,
+          portal_url: profPortalUrl.trim() || null,
+          portal_username: profPortalUser.trim() || null,
+          portal_password: profPortalPw.trim() || null,
+          grade_schedule_notes: profScheduleNotes.trim() || null,
+          notes: profNotes.trim() || null,
+        });
+        resetProfileForm();
+        await onDataUpdated();
+        onBanner({ kind: "success", text: t("edu-profile-saved", { school: saved.school_name }) });
+      }
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setProfBusy(false);
+    }
+  };
+
+  const handleDeleteProfile = async (id: number) => {
+    setProfBusy(true);
+    onBanner(null);
+    try {
+      await client.deleteEducationProfile(id);
+      if (editingProfileId === id) resetProfileForm();
+      secretActions.hide({ entity: "education_profile", id, field: "portal_password" });
+      await onDataUpdated();
+      onBanner({ kind: "success", text: t("edu-profile-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setProfBusy(false);
+    }
+  };
+
+  // Course actions
+  const resetCourseForm = () => {
+    setEditingCourseId(null);
+    setEditingCourseVersion(1);
+    setCourseProfileId("");
+    setCourseName("");
+    setCourseGradeTerm("");
+    setCourseSubject("");
+    setCourseStatus("planned");
+    setCourseEstCompletion("");
+    setCourseCompletedOn("");
+    setCourseCredits("");
+    setCourseGradeMark("");
+    setCourseNotes("");
+  };
+
+  const startEditCourse = (c: EducationCourseDto) => {
+    setEditingCourseId(c.id);
+    setEditingCourseVersion(c.version);
+    setCoursePersonId(c.person_id);
+    setCourseProfileId(c.profile_id != null ? String(c.profile_id) : "");
+    setCourseName(c.course_name);
+    setCourseGradeTerm(c.grade_or_term ?? "");
+    setCourseSubject(c.subject ?? "");
+    setCourseStatus(c.status);
+    setCourseEstCompletion(c.estimated_completion_on ?? "");
+    setCourseCompletedOn(c.completed_on ?? "");
+    setCourseCredits(creditsBpsToEditable(c.credits_bps));
+    setCourseGradeMark(c.grade_mark ?? "");
+    setCourseNotes(c.notes ?? "");
+  };
+
+  const handleSubmitCourse = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!coursePersonId || !courseName.trim()) return;
+    const creditsBps = parseCreditsToBps(courseCredits);
+    if (creditsBps !== null && Number.isNaN(creditsBps)) {
+      onBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setCourseBusy(true);
+    onBanner(null);
+    try {
+      if (editingCourseId !== null) {
+        const saved = await client.updateEducationCourse(editingCourseId, {
+          expected_version: editingCourseVersion,
+          person_id: coursePersonId,
+          profile_id: courseProfileId ? Number(courseProfileId) : null,
+          grade_or_term: courseGradeTerm.trim() || null,
+          subject: courseSubject.trim() || null,
+          course_name: courseName.trim(),
+          status: courseStatus,
+          estimated_completion_on: courseEstCompletion.trim() || null,
+          completed_on: courseCompletedOn.trim() || null,
+          credits_bps: creditsBps,
+          grade_mark: courseGradeMark.trim() || null,
+          notes: courseNotes.trim() || null,
+        });
+        resetCourseForm();
+        await onDataUpdated();
+        onBanner({ kind: "success", text: t("edu-course-saved", { name: saved.course_name }) });
+      } else {
+        const saved = await client.createEducationCourse({
+          person_id: coursePersonId,
+          profile_id: courseProfileId ? Number(courseProfileId) : null,
+          grade_or_term: courseGradeTerm.trim() || null,
+          subject: courseSubject.trim() || null,
+          course_name: courseName.trim(),
+          status: courseStatus,
+          estimated_completion_on: courseEstCompletion.trim() || null,
+          completed_on: courseCompletedOn.trim() || null,
+          credits_bps: creditsBps,
+          grade_mark: courseGradeMark.trim() || null,
+          notes: courseNotes.trim() || null,
+        });
+        resetCourseForm();
+        await onDataUpdated();
+        onBanner({ kind: "success", text: t("edu-course-saved", { name: saved.course_name }) });
+      }
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setCourseBusy(false);
+    }
+  };
+
+  const handleQuickCourseStatus = async (c: EducationCourseDto, nextStatus: string) => {
+    setCourseBusy(true);
+    onBanner(null);
+    try {
+      await client.updateEducationCourse(c.id, {
+        expected_version: c.version,
+        status: nextStatus,
+        ...(nextStatus === "completed" && !c.completed_on && today ? { completed_on: today } : {}),
+      });
+      await onDataUpdated();
+      onBanner({ kind: "success", text: t("edu-course-saved", { name: c.course_name }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setCourseBusy(false);
+    }
+  };
+
+  const handleDeleteCourse = async (id: number) => {
+    setCourseBusy(true);
+    onBanner(null);
+    try {
+      await client.deleteEducationCourse(id);
+      if (editingCourseId === id) resetCourseForm();
+      await onDataUpdated();
+      onBanner({ kind: "success", text: t("edu-course-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setCourseBusy(false);
+    }
+  };
+
+  // Funding actions
+  const resetFundingForm = () => {
+    setEditingFundingId(null);
+    setEditingFundingVersion(1);
+    setFundDate(today || "2026-01-01");
+    setFundTerm("");
+    setFundKind("scholarship");
+    setFundTitle("");
+    setFundSource("");
+    setFundAccountId("");
+    setFundAmount("");
+    setFundCurrency(reportingCurrency || "USD");
+    setFundConfirmation("");
+    setFundNotes("");
+  };
+
+  const startEditFunding = (f: EducationFundingDto) => {
+    const sc =
+      f.currency_code === reportingCurrency
+        ? reportingScale
+        : defaultCurrencyScale(f.currency_code);
+    setEditingFundingId(f.id);
+    setEditingFundingVersion(f.version);
+    setFundPersonId(f.person_id);
+    setFundDate(f.recorded_on);
+    setFundTerm(f.academic_term ?? "");
+    setFundKind(f.kind);
+    setFundTitle(f.title);
+    setFundSource(f.source_or_institution ?? "");
+    setFundAccountId(f.from_account_id != null ? String(f.from_account_id) : "");
+    setFundAmount(minorUnitsToEditableString(f.amount_minor, sc));
+    setFundCurrency(f.currency_code);
+    setFundConfirmation(f.confirmation_number ?? "");
+    setFundNotes(f.notes ?? "");
+  };
+
+  const handleSubmitFunding = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!fundPersonId || !fundTitle.trim() || !fundDate.trim()) return;
+    const curr = fundCurrency.trim().toUpperCase() || reportingCurrency || "USD";
+    const sc = curr === reportingCurrency ? reportingScale : defaultCurrencyScale(curr);
+    const sanitized = trySanitizeMoneyInput(fundAmount, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      onBanner({ kind: "error", text: formatError("invalid_money") });
+      return;
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, sc);
+    if (!parsed.ok) {
+      onBanner({ kind: "error", text: formatError("invalid_money") });
+      return;
+    }
+
+    setFundBusy(true);
+    onBanner(null);
+    try {
+      if (editingFundingId !== null) {
+        const saved = await client.updateEducationFunding(editingFundingId, {
+          expected_version: editingFundingVersion,
+          person_id: fundPersonId,
+          recorded_on: fundDate.trim(),
+          academic_term: fundTerm.trim() || null,
+          kind: fundKind,
+          title: fundTitle.trim(),
+          source_or_institution: fundSource.trim() || null,
+          from_account_id: fundAccountId ? Number(fundAccountId) : null,
+          amount_minor: parsed.minorUnits,
+          currency_code: curr,
+          confirmation_number: fundConfirmation.trim() || null,
+          notes: fundNotes.trim() || null,
+        });
+        resetFundingForm();
+        await onDataUpdated();
+        onBanner({ kind: "success", text: t("edu-funding-saved", { title: saved.title }) });
+      } else {
+        const saved = await client.createEducationFunding({
+          person_id: fundPersonId,
+          recorded_on: fundDate.trim(),
+          academic_term: fundTerm.trim() || null,
+          kind: fundKind,
+          title: fundTitle.trim(),
+          source_or_institution: fundSource.trim() || null,
+          from_account_id: fundAccountId ? Number(fundAccountId) : null,
+          amount_minor: parsed.minorUnits,
+          currency_code: curr,
+          confirmation_number: fundConfirmation.trim() || null,
+          notes: fundNotes.trim() || null,
+        });
+        resetFundingForm();
+        await onDataUpdated();
+        onBanner({ kind: "success", text: t("edu-funding-saved", { title: saved.title }) });
+      }
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setFundBusy(false);
+    }
+  };
+
+  const handleDeleteFunding = async (id: number) => {
+    setFundBusy(true);
+    onBanner(null);
+    try {
+      await client.deleteEducationFunding(id);
+      if (editingFundingId === id) resetFundingForm();
+      await onDataUpdated();
+      onBanner({ kind: "success", text: t("edu-funding-deleted") });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setFundBusy(false);
+    }
+  };
+
+  const profilesForCoursePerson = useMemo(
+    () => overview.profiles.filter((p) => p.person_id === coursePersonId),
+    [overview.profiles, coursePersonId],
+  );
+
+  return (
+    <div className="edu-shell" data-testid="education-courses-section">
+      <div className="field-hint">{t("edu-subtitle")}</div>
+
+      {/* Person filter */}
+      <PersonFilterBar
+        people={activePeople}
+        selectedPersonId={selectedPersonId}
+        allLabel={t("edu-filter-person-all")}
+        ariaLabel={t("edu-title")}
+        testId="edu-person-chips"
+        onSelectPerson={setSelectedPersonId}
+      />
+
+      {/* Summary metrics */}
+      <div className="edu-summary-grid" data-testid="edu-summary-grid">
+        <div className="edu-summary-tile">
+          <span className="field-hint">{t("edu-metric-completed")}</span>
+          <strong className="mono-num" data-testid="edu-metric-completed">
+            {formatInt(summary.completed)}
+          </strong>
+        </div>
+        <div className="edu-summary-tile">
+          <span className="field-hint">{t("edu-metric-in-progress")}</span>
+          <strong className="mono-num" data-testid="edu-metric-in-progress">
+            {formatInt(summary.inProgress)}
+          </strong>
+        </div>
+        <div className="edu-summary-tile">
+          <span className="field-hint">{t("edu-metric-planned")}</span>
+          <strong className="mono-num" data-testid="edu-metric-planned">
+            {formatInt(summary.planned)}
+          </strong>
+        </div>
+        <div className="edu-summary-tile">
+          <span className="field-hint">{t("edu-metric-scholarships")}</span>
+          <strong className="mono-num" data-testid="edu-metric-scholarships">
+            {formatCurrencyRollup((r) =>
+              (BigInt(r.scholarship_minor) + BigInt(r.grant_minor)).toString(),
+            )}
+          </strong>
+        </div>
+        <div className="edu-summary-tile">
+          <span className="field-hint">{t("edu-metric-529")}</span>
+          <strong className="mono-num" data-testid="edu-metric-529">
+            {formatCurrencyRollup((r) => r.withdrawal_529_minor)}
+          </strong>
+        </div>
+        <div className="edu-summary-tile">
+          <span className="field-hint">{t("edu-metric-out-of-pocket")}</span>
+          <strong className="mono-num" data-testid="edu-metric-out-of-pocket">
+            {formatCurrencyRollup((r) => r.out_of_pocket_minor)}
+          </strong>
+        </div>
+      </div>
+
+      {/* 1. Academic Profiles */}
+      <section className="edu-section" data-testid="edu-profiles-section">
+        <div className="edu-section-header">
+          <h3>{t("edu-profiles-title")}</h3>
+          <span className="tag-badge mono-num">{filteredProfiles.length}</span>
+        </div>
+
+        {activePeople.length > 0 && (
+          <form
+            className="inv-detail-editor inv-detail-editor--flush"
+            data-testid="edu-profile-form"
+            onSubmit={(e) => void handleSubmitProfile(e)}
+          >
+            <div className="field-group">
+              <label htmlFor="edu-prof-person">{t("edu-profile-person")}</label>
+              <select
+                id="edu-prof-person"
+                value={profPersonId}
+                onChange={(e) => setProfPersonId(Number(e.target.value))}
+              >
+                {activePeople.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.preferred_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-school">{t("edu-profile-school")}</label>
+              <input
+                id="edu-prof-school"
+                type="text"
+                required
+                value={profSchoolName}
+                onChange={(e) => setProfSchoolName(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-sid">{t("edu-profile-student-id")}</label>
+              <input
+                id="edu-prof-sid"
+                type="text"
+                value={profStudentId}
+                onChange={(e) => setProfStudentId(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-grade">{t("edu-profile-grade")}</label>
+              <input
+                id="edu-prof-grade"
+                type="text"
+                value={profGrade}
+                onChange={(e) => setProfGrade(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-url">{t("edu-profile-portal-url")}</label>
+              <input
+                id="edu-prof-url"
+                type="url"
+                value={profPortalUrl}
+                onChange={(e) => setProfPortalUrl(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-user">{t("edu-profile-portal-user")}</label>
+              <input
+                id="edu-prof-user"
+                type="text"
+                value={profPortalUser}
+                onChange={(e) => setProfPortalUser(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-pw">{t("edu-profile-portal-password-input")}</label>
+              <input
+                id="edu-prof-pw"
+                type="password"
+                autoComplete="off"
+                value={profPortalPw}
+                onChange={(e) => {
+                  setProfPortalPw(e.target.value);
+                  if (e.target.value) setProfClearPw(false);
+                }}
+              />
+              {editingProfileId !== null && profHasSavedPw && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={profClearPw}
+                    onChange={(e) => {
+                      setProfClearPw(e.target.checked);
+                      if (e.target.checked) setProfPortalPw("");
+                    }}
+                  />
+                  <span>{t("edu-profile-portal-password-clear")}</span>
+                </label>
+              )}
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-sched">{t("edu-profile-schedule-notes")}</label>
+              <input
+                id="edu-prof-sched"
+                type="text"
+                value={profScheduleNotes}
+                onChange={(e) => setProfScheduleNotes(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-prof-notes">{t("col-notes")}</label>
+              <input
+                id="edu-prof-notes"
+                type="text"
+                value={profNotes}
+                onChange={(e) => setProfNotes(e.target.value)}
+              />
+            </div>
+            <div className="btn-row">
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={profBusy || !profSchoolName.trim()}
+                data-testid="edu-profile-submit-btn"
+              >
+                {editingProfileId !== null ? t("edu-profile-save") : t("edu-profile-add")}
+              </button>
+              {editingProfileId !== null && (
+                <button type="button" className="btn-sm btn-subtle" onClick={resetProfileForm}>
+                  {t("dialog-cancel")}
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {filteredProfiles.length === 0 ? (
+          <EmptyState compact={true} message={t("edu-profiles-empty")} />
+        ) : (
+          <div className="edu-item-list">
+            {filteredProfiles.map((p) => {
+              const pwReq = {
+                entity: "education_profile" as const,
+                id: p.id,
+                field: "portal_password",
+              };
+              return (
+                <article
+                  key={p.id}
+                  className="edu-item-card"
+                  data-testid={`edu-profile-row-${p.id}`}
+                >
+                  <div className="inv-card-header">
+                    <div className="row-wrap">
+                      <strong>{p.school_name}</strong>
+                      <span className="tag-badge">{p.person_name}</span>
+                      {p.current_grade && <span className="tag-badge">{p.current_grade}</span>}
+                      {p.student_id && (
+                        <span className="tag-badge mono-num">
+                          {t("edu-profile-student-id")}: {p.student_id}
+                        </span>
+                      )}
+                      {p.portal_username && (
+                        <span className="field-hint mono-num">{p.portal_username}</span>
+                      )}
+                    </div>
+                    <div className="btn-row">
+                      {p.portal_url && (
+                        <button
+                          type="button"
+                          className="btn-sm btn-subtle"
+                          onClick={() => void openExternalUrl(p.portal_url!)}
+                        >
+                          {t("register-open-login")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => startEditProfile(p)}
+                      >
+                        {t("edu-profile-edit")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm btn-danger"
+                        disabled={profBusy}
+                        onClick={() => void handleDeleteProfile(p.id)}
+                      >
+                        {t("nw-action-delete")}
+                      </button>
+                    </div>
+                  </div>
+
+                  {p.grade_schedule_notes && (
+                    <div className="field-hint">{p.grade_schedule_notes}</div>
+                  )}
+                  {p.notes && <div className="field-hint">{p.notes}</div>}
+
+                  <SecretFieldControl
+                    layout="inline"
+                    boxed={true}
+                    label={t("edu-profile-portal-password")}
+                    hasSecret={p.has_portal_password}
+                    isRevealed={secretActions.isRevealed(pwReq)}
+                    revealedValue={secretActions.getValue(pwReq)}
+                    valueTestId={`edu-profile-pw-${p.id}`}
+                    revealTestId={`reveal-edu-profile-pw-${p.id}`}
+                    copyTestId={`copy-edu-profile-pw-${p.id}`}
+                    revealBusy={secretActions.isRevealBusy(pwReq)}
+                    copyBusy={secretActions.isCopyBusy(pwReq)}
+                    onToggleReveal={() => void secretActions.toggleReveal(pwReq)}
+                    onCopy={() => void secretActions.copySecret(pwReq)}
+                  />
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 2. Courses Tracker */}
+      <section className="edu-section" data-testid="edu-courses-section">
+        <div className="edu-section-header">
+          <h3>{t("edu-courses-title")}</h3>
+          <span className="tag-badge mono-num">{filteredCourses.length}</span>
+        </div>
+
+        {/* Course filters */}
+        <div className="edu-filter-bar" data-testid="edu-course-filters">
+          <div className="field-group">
+            <label htmlFor="edu-flt-term">{t("edu-course-filter-term")}</label>
+            <input
+              id="edu-flt-term"
+              type="text"
+              value={courseFilterTerm}
+              onChange={(e) => setCourseFilterTerm(e.target.value)}
+            />
+          </div>
+          <div className="field-group">
+            <label htmlFor="edu-flt-subj">{t("edu-course-filter-subject")}</label>
+            <input
+              id="edu-flt-subj"
+              type="text"
+              value={courseFilterSubject}
+              onChange={(e) => setCourseFilterSubject(e.target.value)}
+            />
+          </div>
+          <div className="field-group">
+            <label htmlFor="edu-flt-status">{t("edu-course-status")}</label>
+            <select
+              id="edu-flt-status"
+              data-testid="edu-course-status-filter"
+              value={courseFilterStatus}
+              onChange={(e) => setCourseFilterStatus(e.target.value)}
+            >
+              <option value="all">{t("edu-course-status-all")}</option>
+              {COURSE_STATUSES.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {t(s.labelKey)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {activePeople.length > 0 && (
+          <form
+            className="inv-detail-editor"
+            data-testid="edu-course-form"
+            onSubmit={(e) => void handleSubmitCourse(e)}
+          >
+            <div className="field-group">
+              <label htmlFor="edu-crs-person">{t("edu-profile-person")}</label>
+              <select
+                id="edu-crs-person"
+                value={coursePersonId}
+                onChange={(e) => {
+                  setCoursePersonId(Number(e.target.value));
+                  setCourseProfileId("");
+                }}
+              >
+                {activePeople.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.preferred_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-profile">{t("edu-course-profile")}</label>
+              <select
+                id="edu-crs-profile"
+                value={courseProfileId}
+                onChange={(e) => setCourseProfileId(e.target.value)}
+              >
+                <option value="">{t("edu-course-profile-none")}</option>
+                {profilesForCoursePerson.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.school_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-name">{t("edu-course-name")}</label>
+              <input
+                id="edu-crs-name"
+                type="text"
+                required
+                value={courseName}
+                onChange={(e) => setCourseName(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-term">{t("edu-course-grade-term")}</label>
+              <input
+                id="edu-crs-term"
+                type="text"
+                value={courseGradeTerm}
+                onChange={(e) => setCourseGradeTerm(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-subj">{t("edu-course-subject")}</label>
+              <input
+                id="edu-crs-subj"
+                type="text"
+                value={courseSubject}
+                onChange={(e) => setCourseSubject(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-status">{t("edu-course-status")}</label>
+              <select
+                id="edu-crs-status"
+                value={courseStatus}
+                onChange={(e) => setCourseStatus(e.target.value)}
+              >
+                {COURSE_STATUSES.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {t(s.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-est">{t("edu-course-est-completion")}</label>
+              <input
+                id="edu-crs-est"
+                type="text"
+                placeholder="YYYY-MM-DD"
+                value={courseEstCompletion}
+                onChange={(e) => setCourseEstCompletion(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-comp">{t("edu-course-completed-on")}</label>
+              <input
+                id="edu-crs-comp"
+                type="text"
+                placeholder="YYYY-MM-DD"
+                value={courseCompletedOn}
+                onChange={(e) => setCourseCompletedOn(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-cred">{t("edu-course-credits")}</label>
+              <input
+                id="edu-crs-cred"
+                type="text"
+                placeholder="3.0"
+                style={{ width: "86px" }}
+                value={courseCredits}
+                onChange={(e) => setCourseCredits(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-mark">{t("edu-course-grade-mark")}</label>
+              <input
+                id="edu-crs-mark"
+                type="text"
+                placeholder="A"
+                style={{ width: "80px" }}
+                value={courseGradeMark}
+                onChange={(e) => setCourseGradeMark(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-crs-notes">{t("col-notes")}</label>
+              <input
+                id="edu-crs-notes"
+                type="text"
+                value={courseNotes}
+                onChange={(e) => setCourseNotes(e.target.value)}
+              />
+            </div>
+            <div className="btn-row">
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={courseBusy || !courseName.trim()}
+                data-testid="edu-course-submit-btn"
+              >
+                {editingCourseId !== null ? t("edu-course-save") : t("edu-course-add")}
+              </button>
+              {editingCourseId !== null && (
+                <button type="button" className="btn-sm btn-subtle" onClick={resetCourseForm}>
+                  {t("dialog-cancel")}
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {filteredCourses.length === 0 ? (
+          <EmptyState compact={true} message={t("edu-courses-empty")} />
+        ) : (
+          <div className="edu-item-list">
+            {filteredCourses.map((c) => (
+              <article
+                key={c.id}
+                className="edu-item-card"
+                data-testid={`edu-course-row-${c.id}`}
+              >
+                <div className="inv-card-header">
+                  <div className="row-wrap">
+                    <strong>{c.course_name}</strong>
+                    <span className={courseStatusBadgeClass(c.status)}>
+                      {localizeCourseStatus(c.status)}
+                    </span>
+                    <span className="tag-badge">{c.person_name}</span>
+                    {c.school_name && <span className="tag-badge">{c.school_name}</span>}
+                    {c.grade_or_term && <span className="tag-badge">{c.grade_or_term}</span>}
+                    {c.subject && <span className="tag-badge">{c.subject}</span>}
+                    {c.credits_bps != null && (
+                      <span className="tag-badge mono-num" data-testid={`edu-course-credits-${c.id}`}>
+                        {creditsBpsToEditable(c.credits_bps)} {t("edu-course-credits")}
+                      </span>
+                    )}
+                    {c.grade_mark && (
+                      <span className="tag-badge mono-num">{c.grade_mark}</span>
+                    )}
+                  </div>
+                  <div className="btn-row">
+                    <select
+                      aria-label={`${c.course_name} ${t("edu-course-status")}`}
+                      data-testid={`edu-course-quick-status-${c.id}`}
+                      value={c.status}
+                      disabled={courseBusy}
+                      onChange={(e) => void handleQuickCourseStatus(c, e.target.value)}
+                    >
+                      {COURSE_STATUSES.map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {t(s.labelKey)}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn-sm" onClick={() => startEditCourse(c)}>
+                      {t("edu-course-edit")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-sm btn-danger"
+                      disabled={courseBusy}
+                      onClick={() => void handleDeleteCourse(c.id)}
+                    >
+                      {t("nw-action-delete")}
+                    </button>
+                  </div>
+                </div>
+                <div className="row-wrap field-hint">
+                  {c.estimated_completion_on && (
+                    <span className="mono-num">
+                      {t("edu-course-est-completion")}: {formatDate(c.estimated_completion_on)}
+                    </span>
+                  )}
+                  {c.completed_on && (
+                    <span className="mono-num">
+                      {t("edu-course-completed-on")}: {formatDate(c.completed_on)}
+                    </span>
+                  )}
+                  {c.notes && <span>{c.notes}</span>}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 3. Scholarships & Academic Funding */}
+      <section className="edu-section" data-testid="edu-funding-section">
+        <div className="edu-section-header">
+          <h3>{t("edu-funding-title")}</h3>
+          <span className="tag-badge mono-num">{filteredFunding.length}</span>
+        </div>
+
+        {activePeople.length > 0 && (
+          <form
+            className="inv-detail-editor inv-detail-editor--flush"
+            data-testid="edu-funding-form"
+            onSubmit={(e) => void handleSubmitFunding(e)}
+          >
+            <div className="field-group">
+              <label htmlFor="edu-fnd-person">{t("edu-profile-person")}</label>
+              <select
+                id="edu-fnd-person"
+                value={fundPersonId}
+                onChange={(e) => setFundPersonId(Number(e.target.value))}
+              >
+                {activePeople.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.preferred_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-date">{t("edu-funding-date")}</label>
+              <input
+                id="edu-fnd-date"
+                type="text"
+                required
+                placeholder="YYYY-MM-DD"
+                value={fundDate}
+                onChange={(e) => setFundDate(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-term">{t("edu-funding-term")}</label>
+              <input
+                id="edu-fnd-term"
+                type="text"
+                value={fundTerm}
+                onChange={(e) => setFundTerm(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-kind">{t("edu-funding-kind")}</label>
+              <select
+                id="edu-fnd-kind"
+                value={fundKind}
+                onChange={(e) => setFundKind(e.target.value)}
+              >
+                {FUNDING_KINDS.map((fk) => (
+                  <option key={fk.code} value={fk.code}>
+                    {t(fk.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-title">{t("edu-funding-item-title")}</label>
+              <input
+                id="edu-fnd-title"
+                type="text"
+                required
+                value={fundTitle}
+                onChange={(e) => setFundTitle(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-src">{t("edu-funding-source")}</label>
+              <input
+                id="edu-fnd-src"
+                type="text"
+                value={fundSource}
+                onChange={(e) => setFundSource(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-acct">{t("edu-funding-account")}</label>
+              <select
+                id="edu-fnd-acct"
+                value={fundAccountId}
+                onChange={(e) => setFundAccountId(e.target.value)}
+              >
+                <option value="">{t("lp-loan-linked-none")}</option>
+                {openAccounts.map((a) => (
+                  <option key={a.id} value={String(a.id)}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-amt">{t("edu-funding-amount")}</label>
+              <input
+                id="edu-fnd-amt"
+                type="text"
+                required
+                value={fundAmount}
+                onChange={(e) => setFundAmount(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-curr">{t("edu-funding-currency")}</label>
+              <input
+                id="edu-fnd-curr"
+                type="text"
+                style={{ width: "80px" }}
+                value={fundCurrency}
+                onChange={(e) => setFundCurrency(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-conf">{t("edu-funding-confirmation")}</label>
+              <input
+                id="edu-fnd-conf"
+                type="text"
+                value={fundConfirmation}
+                onChange={(e) => setFundConfirmation(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="edu-fnd-notes">{t("col-notes")}</label>
+              <input
+                id="edu-fnd-notes"
+                type="text"
+                value={fundNotes}
+                onChange={(e) => setFundNotes(e.target.value)}
+              />
+            </div>
+            <div className="btn-row">
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={fundBusy || !fundTitle.trim() || !fundAmount.trim()}
+                data-testid="edu-funding-submit-btn"
+              >
+                {editingFundingId !== null ? t("edu-funding-save") : t("edu-funding-add")}
+              </button>
+              {editingFundingId !== null && (
+                <button type="button" className="btn-sm btn-subtle" onClick={resetFundingForm}>
+                  {t("dialog-cancel")}
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {filteredFunding.length === 0 ? (
+          <EmptyState compact={true} message={t("edu-funding-empty")} />
+        ) : (
+          <div className="edu-item-list">
+            {filteredFunding.map((f) => {
+              const sc =
+                f.currency_code === reportingCurrency
+                  ? reportingScale
+                  : defaultCurrencyScale(f.currency_code);
+              return (
+                <article
+                  key={f.id}
+                  className="edu-item-card"
+                  data-testid={`edu-funding-row-${f.id}`}
+                >
+                  <div className="inv-card-header">
+                    <div className="row-wrap">
+                      <strong>{f.title}</strong>
+                      <span className="tag-badge">{localizeFundingKind(f.kind)}</span>
+                      <span className="mono-num text-strong">
+                        {formatMoney(f.amount_minor, f.currency_code, sc)}
+                      </span>
+                      <span className="tag-badge">{f.person_name}</span>
+                      <span className="field-hint mono-num">{formatDate(f.recorded_on)}</span>
+                      {f.academic_term && <span className="tag-badge">{f.academic_term}</span>}
+                      {f.source_or_institution && (
+                        <span className="field-hint">{f.source_or_institution}</span>
+                      )}
+                      {f.from_account_name && (
+                        <span className="tag-badge">{f.from_account_name}</span>
+                      )}
+                      {f.confirmation_number && (
+                        <span className="field-hint mono-num">#{f.confirmation_number}</span>
+                      )}
+                    </div>
+                    <div className="btn-row">
+                      <button type="button" className="btn-sm" onClick={() => startEditFunding(f)}>
+                        {t("edu-funding-edit")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm btn-danger"
+                        disabled={fundBusy}
+                        onClick={() => void handleDeleteFunding(f.id)}
+                      >
+                        {t("nw-action-delete")}
+                      </button>
+                    </div>
+                  </div>
+                  {f.notes && <div className="field-hint">{f.notes}</div>}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+});

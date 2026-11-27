@@ -9,6 +9,7 @@ import type {
   CashAccountsViewDto,
   ContributionsOverviewDto,
   DeviceSettingsDto,
+  EducationOverviewDto,
   ExportableRegistersDto,
   FooterDto,
   InvestmentsViewDto,
@@ -221,6 +222,20 @@ export const EMPTY_AGENDA_VIEW: AgendaViewDto = {
 export const EMPTY_EXPORTABLE: ExportableRegistersDto = {
   book_name: "",
   registers: [],
+};
+
+export const EMPTY_EDUCATION_OVERVIEW: EducationOverviewDto = {
+  person_id: null,
+  profiles: [],
+  courses: [],
+  funding: [],
+  per_person: [],
+  total_courses_completed: 0,
+  total_courses_in_progress: 0,
+  total_courses_planned: 0,
+  total_courses_dropped: 0,
+  total_completed_credits_bps: 0,
+  total_funding_by_currency: [],
 };
 
 export function emptyReviewData(): NeedsReviewDto {

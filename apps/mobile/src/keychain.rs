@@ -13,7 +13,7 @@ pub(crate) const MAX_KEYCHAIN_BLOB_BYTES: usize = 64 * 1024;
 
 /// Connection credential bundle stored in the mobile OS keychain (Android Keystore / iOS Keychain).
 ///
-/// Stores ONLY the connection endpoint, bearer token, and accepted TLS certificate PEM — NEVER
+/// Stores ONLY the connection endpoint, bearer token, and accepted TLS certificate PEM - NEVER
 /// the book passphrase.
 #[derive(Debug, Clone)]
 pub struct KeychainEntry {
@@ -36,7 +36,7 @@ pub enum KeychainError {
 ///
 /// On Android (Keystore with `setUserAuthenticationRequired(true)`) and iOS (Keychain with
 /// `kSecAccessControlUserPresence`), retrieving the stored bearer token strictly requires an
-/// explicit operating-system authentication prompt enforced by the OS itself — never a WebView
+/// explicit operating-system authentication prompt enforced by the OS itself - never a WebView
 /// boolean. Silent resume MUST NEVER unlock.
 pub trait KeychainBackend: Send + Sync {
     fn store(&self, entry: &KeychainEntry) -> Result<(), KeychainError>;

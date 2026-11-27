@@ -549,10 +549,12 @@ function AppInner({
                 client={client}
                 view={session.agendaView}
                 people={session.people}
+                signupBonuses={session.signupBonuses}
                 lastNotificationSync={session.lastNotificationSync}
                 onNotificationSynced={session.setLastNotificationSync}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
+                onNavigateToScreen={session.navigateToScreen}
                 onDataUpdated={session.handleAgendaDataUpdated}
                 onLockedError={session.handleLockedError}
               />
@@ -574,6 +576,7 @@ function AppInner({
                 view={session.investmentsView}
                 currencies={session.currencies}
                 quotes={session.quotes}
+                signupBonuses={session.signupBonuses}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -586,8 +589,12 @@ function AppInner({
                 client={client}
                 view={session.retirementView}
                 people={session.people}
+                allAccounts={session.accountsView.rows}
                 subtypes={session.subtypes}
                 benefits={session.benefits}
+                educationOverview={session.educationOverview}
+                signupBonuses={session.signupBonuses}
+                today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -630,6 +637,7 @@ function AppInner({
                 cardsView={session.cardsView}
                 cashView={session.cashView}
                 allAccounts={session.accountsView.rows}
+                signupBonuses={session.signupBonuses}
                 people={session.people}
                 today={today}
                 lockEpoch={lockEpoch}

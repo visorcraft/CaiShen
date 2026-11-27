@@ -1,6 +1,7 @@
+use caishen_core::REGISTER_NAMES;
 use serde_json::{json, Value};
 
-use crate::backend::McpBackendError;
+use crate::backend::{McpBackend, McpBackendError};
 
 /// Static definition of a prompt argument.
 #[derive(Debug, Clone, Copy)]
@@ -43,6 +44,31 @@ const BUDGET_ARGS: &[McpPromptArgDef] = &[
     },
 ];
 
+const TAX_YEAR_ARGS: &[McpPromptArgDef] = &[
+    McpPromptArgDef {
+        name: "tax_year",
+        description: "Optional four-digit tax year (defaults to current civil year).",
+        required: false,
+    },
+    McpPromptArgDef {
+        name: "person_name",
+        description: "Optional household member preferred name.",
+        required: false,
+    },
+];
+
+const ONBOARD_ARGS: &[McpPromptArgDef] = &[McpPromptArgDef {
+    name: "currency",
+    description: "Primary household reporting currency code (for example USD, EUR, THB).",
+    required: false,
+}];
+
+const IMPORT_ARGS: &[McpPromptArgDef] = &[McpPromptArgDef {
+    name: "register",
+    description: "Optional primary focus register (for example account, policy, budget_line).",
+    required: false,
+}];
+
 const PROMPTS: &[McpPromptDef] = &[
     McpPromptDef {
         name: "account_balance_lookup",
@@ -61,12 +87,47 @@ const PROMPTS: &[McpPromptDef] = &[
     },
     McpPromptDef {
         name: "monthly_budget_checkup",
-        description: "Review monthly budget lines, prepaid skips, income sources, housing facts, and net monthly cash flow.",
+        description: "Review monthly budget lines, prepaid skips, multi-job employments, income sources, housing facts, and net monthly cash flow.",
         arguments: BUDGET_ARGS,
     },
     McpPromptDef {
         name: "upcoming_agenda_review",
-        description: "Review upcoming renewals, expiring documents, warranties, annual fees, tax installments, and contribution room milestones.",
+        description: "Review upcoming renewals, expiring documents, warranties, annual fees, sign-up bonus deadlines, tax installments, and contribution room milestones.",
+        arguments: PERSON_FILTER_ARGS,
+    },
+    McpPromptDef {
+        name: "onboard_household_guide",
+        description: "Guide a first-time household setup and atomically create people, accounts, properties, vehicles, loyalty programs, and an initial snapshot.",
+        arguments: ONBOARD_ARGS,
+    },
+    McpPromptDef {
+        name: "tax_quarter_prep",
+        description: "Prepare for an estimated quarterly tax payment by reviewing installments, unlinked payment credits, and pinned tax links.",
+        arguments: TAX_YEAR_ARGS,
+    },
+    McpPromptDef {
+        name: "year_end_contribution_check",
+        description: "Audit remaining retirement and education contribution room (401k, IRA, HSA, 529) across household members before year end.",
+        arguments: TAX_YEAR_ARGS,
+    },
+    McpPromptDef {
+        name: "insurance_renewal_audit",
+        description: "Review all insurance policies, upcoming renewals, coverage limits, linked properties/vehicles, beneficiaries, and cash values.",
+        arguments: PERSON_FILTER_ARGS,
+    },
+    McpPromptDef {
+        name: "import_spreadsheet_walkthrough",
+        description: "Walk through previewing, resolving unclassified kinds/currencies/login conflicts, and committing an .xlsx or .ods spreadsheet import.",
+        arguments: IMPORT_ARGS,
+    },
+    McpPromptDef {
+        name: "credit_card_optimization",
+        description: "Audit credit card utilization, annual fees, reward rules, card notes, and active sign-up bonus progress and deadlines.",
+        arguments: PERSON_FILTER_ARGS,
+    },
+    McpPromptDef {
+        name: "debt_payoff_review",
+        description: "Review all loans and credit card balances, interest rates, due days, autopay configuration, and monthly payoff priorities.",
         arguments: PERSON_FILTER_ARGS,
     },
 ];
@@ -113,28 +174,25 @@ pub fn get_prompt(name: &str, args: Option<&Value>) -> Result<Value, McpBackendE
             let target = opt_arg(args, "account_name");
             let text = match target {
                 Some(q) => format!(
-                    "Use the CaiShen `get_account_balance` tool with `name: \"{q}\"` (and fall back to `list_accounts` if no substring match is returned). Report the formatted balance, currency, last checked date, staleness status, and owners clearly without exposing any secret fields."
+                    "Use `get_account_balance` with `name: \"{q}\"` (and fall back to `manage_accounts(action: \"list\")` if no substring match is returned). Report formatted balance, currency, last checked date, staleness, and owners without revealing any secret fields."
                 ),
-                None => "Use the CaiShen `get_account_balance` or `list_accounts` tool to display current account balances grouped by kind, noting each account's currency, last checked date, and staleness status.".to_string(),
+                None => "Use `get_account_balance` or `manage_accounts(action: \"list\")` to display current account balances grouped by kind, noting currency, last checked date, and staleness.".to_string(),
             };
-            (
-                "Look up account balance(s) from the CaiShen ledger.",
-                text,
-            )
+            ("Look up account balance(s) from the CaiShen ledger.", text)
         }
         "household_net_worth" => {
             let person = opt_arg(args, "person_name");
             let text = match person {
                 Some(p) => format!(
-                    "First call `list_people` to find the person ID matching \"{p}\", then call `get_net_worth` with that `person_id`. Summarize each bucket (cash, investments, retirement, property, vehicles, other assets, debts), note any excluded unknown-balance or missing-quote accounts, and highlight changes versus the most recent snapshot."
+                    "Call `manage_people(action: \"list\")` to find the person ID matching \"{p}\", then call `get_net_worth` with that `person_id`. Summarize each bucket (cash, investments, retirement, property, vehicles, other assets, debts), excluded accounts, and trend versus recent snapshots."
                 ),
-                None => "Call `get_net_worth` and summarize live household net worth across all buckets, total assets, total liabilities, any excluded accounts (unknown balance or missing quote), and the trend across recent snapshots.".to_string(),
+                None => "Call `get_net_worth` (or `household_briefing`) and summarize live household net worth across all buckets, total assets, total liabilities, excluded accounts, and trend across recent snapshots.".to_string(),
             };
             ("Summarize live household net worth and snapshot trends.", text)
         }
         "needs_review_walkthrough" => (
             "Guide a step-by-step Needs Review balance check-in.",
-            "Call `needs_review_view` to fetch every account with a stale or unknown balance. Group them cleanly by staleness and account kind, show the last recorded balance and last checked date, and help me either update each balance with `set_account_balance` or confirm it unchanged with `confirm_account_unchanged`.".to_string(),
+            "Call `needs_review` to fetch every stale or unknown account. Group them by staleness and account kind, show last recorded balance and last checked date, and guide updating balances with `batch_update_balances` (or `set_account_balance` / `confirm_account_unchanged`).".to_string(),
         ),
         "monthly_budget_checkup" => {
             let year = opt_arg(args, "year");
@@ -147,7 +205,7 @@ pub fn get_prompt(name: &str, args: Option<&Value>) -> Result<Value, McpBackendE
             (
                 "Review monthly budget income, bills, and cash flow.",
                 format!(
-                    "Call `get_budget` {period} (passing explicit `year`/`month` if specified). Break down monthly income (employments and non-paycheck income lines), recurring bills (noting any prepaid lines skipped this month and any lines whose linked source differs), housing facts, contribution facts, and net monthly surplus or deficit."
+                    "Call `manage_budget(action: \"view\")` {period} and `monthly_reconciliation_report`. Break down monthly income (all jobs/employments and non-paycheck income lines), recurring bills (noting prepaid skips and linked source drifts), housing facts, and net monthly surplus or deficit."
                 ),
             )
         }
@@ -155,11 +213,100 @@ pub fn get_prompt(name: &str, args: Option<&Value>) -> Result<Value, McpBackendE
             let person = opt_arg(args, "person_name");
             let text = match person {
                 Some(p) => format!(
-                    "Call `list_people` to find \"{p}\", then call `get_agenda` with that `person_id`. Highlight overdue items first, followed by upcoming document expirations, policy renewals, warranty limits, card annual fees, signup bonus deadlines, tax installments, and contribution room milestones."
+                    "Call `manage_people(action: \"list\")` to find \"{p}\", then call `manage_agenda(action: \"get\", person_id: ...)` and `manage_signup_bonuses(action: \"list\", status: \"active\")`. Present overdue items first, then chronological upcoming deadlines."
                 ),
-                None => "Call `get_agenda` and present overdue items first, then upcoming deadlines sorted chronologically (document expirations, policy renewals, warranty date/mileage limits, annual fees, promo rates, signup bonuses, tax installments, and contribution room milestones).".to_string(),
+                None => "Call `manage_agenda(action: \"get\")` and `manage_signup_bonuses(action: \"list\", status: \"active\")`. Present overdue items first, then upcoming deadlines (document expirations, policy renewals, warranties, card annual fees, sign-up bonuses, tax installments, contribution milestones).".to_string(),
             };
             ("Review upcoming financial deadlines and agenda reminders.", text)
+        }
+        "onboard_household_guide" => {
+            let currency = opt_arg(args, "currency").unwrap_or("USD");
+            (
+                "Guide atomic household onboarding into CaiShen.",
+                format!(
+                    "Ask the user for household members (adults, children, entities), primary reporting currency (suggested: {currency}), key accounts with starting balances, properties, vehicles, and loyalty programs. Once confirmed, submit everything in one atomic `onboard_household` call and finish with `household_briefing`."
+                ),
+            )
+        }
+        "tax_quarter_prep" => {
+            let year = opt_arg(args, "tax_year");
+            let person = opt_arg(args, "person_name");
+            let scope = match (year, person) {
+                (Some(y), Some(p)) => format!("for tax year {y} and person \"{p}\""),
+                (Some(y), None) => format!("for tax year {y}"),
+                (None, Some(p)) => format!("for the current tax year and person \"{p}\""),
+                (None, None) => "for the current tax year".to_string(),
+            };
+            (
+                "Prepare quarterly estimated tax payments.",
+                format!(
+                    "Call `manage_tax(action: \"list_years\")` and `manage_tax(action: \"list_links\")` {scope}. Inspect the matching tax year with `manage_tax(action: \"get_year\")`, highlight upcoming/unsettled quarterly installments, net payment credits, processor fees, and remind the user of remaining due amounts."
+                ),
+            )
+        }
+        "year_end_contribution_check" => {
+            let year = opt_arg(args, "tax_year");
+            let person = opt_arg(args, "person_name");
+            let focus = match (year, person) {
+                (Some(y), Some(p)) => format!("for tax year {y} focusing on \"{p}\""),
+                (Some(y), None) => format!("for tax year {y}"),
+                (None, Some(p)) => format!("for the current tax year focusing on \"{p}\""),
+                (None, None) => "for the current tax year".to_string(),
+            };
+            (
+                "Audit retirement and education contribution room.",
+                format!(
+                    "Call `manage_contributions(action: \"overview\")` and `manage_retirement_benefits(action: \"list_accounts\")` {focus}. Show each person's configured limits (including custom 401k limits), employee used amounts, employer matches, and exact remaining room."
+                ),
+            )
+        }
+        "insurance_renewal_audit" => {
+            let person = opt_arg(args, "person_name");
+            let extra = person
+                .map(|p| format!(" Filter by \"{p}\" via `manage_people(action: \"list\")` first."))
+                .unwrap_or_default();
+            (
+                "Audit insurance policies, renewals, coverages, and beneficiaries.",
+                format!(
+                    "Call `manage_policies(action: \"list\")` and `manage_agenda(action: \"get\")`.{extra} Summarize each policy's carrier, renewal date, premium/cadence, autopay status, linked properties/vehicles, coverages, beneficiaries, and latest cash value without revealing policy numbers."
+                ),
+            )
+        }
+        "import_spreadsheet_walkthrough" => {
+            let reg = opt_arg(args, "register");
+            let note = reg
+                .map(|r| format!(" Pay special attention to rows targeting register `{r}`."))
+                .unwrap_or_default();
+            (
+                "Walk through stateful spreadsheet import into CaiShen.",
+                format!(
+                    "Use `manage_import(action: \"preview\")` to parse the `.xlsx` or `.ods` workbook into a server-side `plan_id`. Review every `NeedsKind`, `NeedsCurrencyScale`, `Conflict`, and `Invalid` row with the user, apply explicit choices via `manage_import(action: \"resolve\", plan_id: ...)`, and commit only after confirmation via `manage_import(action: \"commit\", plan_id: ...)`.{note}"
+                ),
+            )
+        }
+        "credit_card_optimization" => {
+            let person = opt_arg(args, "person_name");
+            let extra = person
+                .map(|p| format!(" Focus on \"{p}\" after looking up their person_id with `manage_people(action: \"list\")`."))
+                .unwrap_or_default();
+            (
+                "Optimize credit cards, utilization, fees, rewards, and sign-up bonuses.",
+                format!(
+                    "Call `manage_cards_cash(action: \"list_cards\")` and `manage_signup_bonuses(action: \"list\")`.{extra} Summarize card balances, utilization ratios, annual fees and due dates, reward earning categories, account notes, and active sign-up bonus requirements and days remaining."
+                ),
+            )
+        }
+        "debt_payoff_review" => {
+            let person = opt_arg(args, "person_name");
+            let extra = person
+                .map(|p| format!(" Focus on \"{p}\" via `manage_people(action: \"list\")`."))
+                .unwrap_or_default();
+            (
+                "Review loans, credit card balances, and debt payoff priorities.",
+                format!(
+                    "Call `manage_loans_properties(action: \"list_loans\")`, `manage_cards_cash(action: \"list_cards\")`, and `manage_budget(action: \"view\")`.{extra} Rank liabilities by APR and balance, check autopay and due dates, compare against monthly surplus, and recommend a concrete payoff sequence."
+                ),
+            )
         }
         _ => {
             return Err(McpBackendError::not_found(
@@ -180,5 +327,160 @@ pub fn get_prompt(name: &str, args: Option<&Value>) -> Result<Value, McpBackendE
                 }
             }
         ]
+    }))
+}
+
+/// Implements MCP `completion/complete` for prompt arguments and resource template variables.
+pub fn complete_argument<B: McpBackend>(
+    backend: &B,
+    arg_name: &str,
+    prefix: &str,
+) -> Result<Value, McpBackendError> {
+    let needle = prefix.trim().to_ascii_lowercase();
+    let mut candidates: Vec<String> = match arg_name {
+        "account_name" => {
+            let raw = backend.call_rpc("list_accounts", json!({ "include_closed": false }))?.value;
+            raw.get("rows")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| r.get("name").and_then(Value::as_str).map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        "account_id" => {
+            let raw = backend.call_rpc("list_accounts", json!({ "include_closed": true }))?.value;
+            raw.get("rows")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        "person_name" => {
+            let raw = backend.call_rpc("list_people", Value::Null)?.value;
+            raw.as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| {
+                            r.get("preferred_name")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        "person_id" => {
+            let raw = backend.call_rpc("list_people", Value::Null)?.value;
+            raw.as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        "register" => REGISTER_NAMES.iter().map(|s| (*s).to_string()).collect(),
+        "tax_year" => {
+            let mut years = Vec::new();
+            if let Ok(res) = backend.call_rpc("list_tax_years", Value::Null) {
+                if let Some(arr) = res.value.as_array() {
+                    for row in arr {
+                        if let Some(y) = row.get("year").and_then(Value::as_i64) {
+                            let s = y.to_string();
+                            if !years.contains(&s) {
+                                years.push(s);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(today_res) = backend.call_rpc("today", Value::Null) {
+                let year = today_res
+                    .value
+                    .as_str()
+                    .and_then(|s| s.get(0..4))
+                    .and_then(|y| y.parse::<i32>().ok())
+                    .or_else(|| today_res.value.get("year").and_then(Value::as_i64).map(|y| y as i32));
+                if let Some(y) = year {
+                    for candidate in [y - 1, y, y + 1] {
+                        let s = candidate.to_string();
+                        if !years.contains(&s) {
+                            years.push(s);
+                        }
+                    }
+                }
+            }
+            years
+        }
+        "currency" => {
+            let raw = backend.call_rpc("list_currencies", Value::Null)?.value;
+            raw.as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| r.get("code").and_then(Value::as_str).map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        "property_id" => {
+            let raw = backend.call_rpc("list_properties", json!({ "include_closed": true }))?.value;
+            raw.as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_array)
+                .or_else(|| raw.as_array())
+                .map(|rows| rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string())).collect())
+                .unwrap_or_default()
+        }
+        "policy_id" => {
+            let raw = backend.call_rpc("list_policies", json!({ "include_entities": true }))?.value;
+            raw.as_array()
+                .map(|rows| rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string())).collect())
+                .unwrap_or_default()
+        }
+        "vehicle_id" => {
+            let raw = backend.call_rpc("list_vehicles", json!({ "include_entities": true }))?.value;
+            raw.as_array()
+                .map(|rows| rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string())).collect())
+                .unwrap_or_default()
+        }
+        "program_id" => {
+            let raw = backend.call_rpc("list_loyalty_programs", Value::Null)?.value;
+            raw.as_array()
+                .map(|rows| rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string())).collect())
+                .unwrap_or_default()
+        }
+        "tax_year_id" => {
+            let raw = backend.call_rpc("list_tax_years", Value::Null)?.value;
+            raw.as_array()
+                .map(|rows| rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string())).collect())
+                .unwrap_or_default()
+        }
+        "attachment_id" => {
+            let raw = backend.call_rpc("list_attachments_meta", Value::Null)?.value;
+            raw.as_array()
+                .map(|rows| rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64).map(|id| id.to_string())).collect())
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+
+    candidates.retain(|c| needle.is_empty() || c.to_ascii_lowercase().contains(&needle));
+    candidates.sort();
+    candidates.dedup();
+    let total = candidates.len();
+    let has_more = total > 100;
+    candidates.truncate(100);
+
+    Ok(json!({
+        "completion": {
+            "values": candidates,
+            "total": total,
+            "hasMore": has_more,
+        }
     }))
 }

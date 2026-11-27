@@ -1404,9 +1404,6 @@ pub(crate) fn dispatch_ext(
                 "saved_path": Value::Null,
             }))
         }
-        unknown => Err(RemoteIpcError::with_details(
-            "internal",
-            json!({ "detail": format!("unsupported hosted command: {unknown}") }),
-        )),
+        other => crate::gateway_wave_b::dispatch_wave_b(client, other, args),
     }
 }

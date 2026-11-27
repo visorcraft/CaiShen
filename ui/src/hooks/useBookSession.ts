@@ -32,6 +32,7 @@ import type {
   CurrencyDto,
   CustomColumnDefDto,
   CustomColumnValueDto,
+  EducationOverviewDto,
   ExportableRegistersDto,
   IdentityDocumentDto,
   InvestmentsViewDto,
@@ -52,6 +53,7 @@ import type {
   SaveBalanceResponseDto,
   SchemaMismatchDto,
   SearchHitDto,
+  SignupBonusViewDto,
   TaxYearDto,
   UndoResponseDto,
   VehicleRowDto,
@@ -98,6 +100,8 @@ export interface UseBookSessionResult {
   retirementView: RetirementEducationViewDto;
   subtypes: AccountSubtypeDto[];
   benefits: BenefitsRecordDto[];
+  educationOverview: EducationOverviewDto;
+  signupBonuses: SignupBonusViewDto[];
   loansView: LoansViewDto;
   propertiesView: PropertiesViewDto;
   netWorthFilter: NetWorthFilterDto;
@@ -849,6 +853,8 @@ export function useBookSession({
     retirementView: data.retirementView,
     subtypes: data.subtypes,
     benefits: data.benefits,
+    educationOverview: data.educationOverview,
+    signupBonuses: data.signupBonuses,
     loansView: data.loansView,
     propertiesView: data.propertiesView,
     netWorthFilter,

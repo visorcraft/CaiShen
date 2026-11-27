@@ -91,6 +91,57 @@ export function parsePercentToBps(raw: string, maxBps = 10000): number | null {
 }
 
 /**
+ * Formats integer education credits (`10_000 = 1.0` credit, e.g. `5000` -> `"0.5"`, `10000` -> `"1"`)
+ * using pure integer division/modulo without floating-point rounding.
+ */
+export function creditsBpsToEditable(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) {
+    return "";
+  }
+  const rounded = Math.round(bps);
+  if (rounded === 0) {
+    return "0";
+  }
+  const sign = rounded < 0 ? "-" : "";
+  const abs = Math.abs(rounded);
+  const whole = Math.trunc(abs / 10000);
+  const rem = abs % 10000;
+  if (rem === 0) {
+    return `${sign}${whole}`;
+  }
+  const frac = String(rem).padStart(4, "0").replace(/0+$/, "");
+  return `${sign}${whole}.${frac}`;
+}
+
+/**
+ * Parses a decimal credit value into integer credit basis points (`10_000 = 1.0` credit, `0..=maxBps`).
+ * Accepts up to 4 decimal places, leading-dot decimals (`.5`), and Thai digits.
+ * Returns `null` for blank strings and `NaN` for invalid or out-of-range inputs.
+ */
+export function parseCreditsToBps(raw: string, maxBps = 100_000_000): number | null {
+  const trimmed = normalizeThaiDigits(raw.trim());
+  if (!trimmed) {
+    return null;
+  }
+  const match = /^(?:(\d+)(?:\.(\d{1,4}))?|\.(\d{1,4}))$/.exec(trimmed);
+  if (!match) {
+    return NaN;
+  }
+  const wholeStr = match[1] ?? "0";
+  const fracStr = match[2] ?? match[3] ?? "";
+  if (wholeStr.length > 9) {
+    return NaN;
+  }
+  const whole = Number(wholeStr);
+  const frac = Number(fracStr.padEnd(4, "0"));
+  const bps = whole * 10000 + frac;
+  if (!Number.isSafeInteger(bps) || bps < 0 || bps > maxBps) {
+    return NaN;
+  }
+  return bps;
+}
+
+/**
  * Strictly parses an optional base-10 integer string within `[min, max]`.
  * Returns `null` when blank, the parsed integer when valid, or `"INVALID"` when malformed or out of range.
  */

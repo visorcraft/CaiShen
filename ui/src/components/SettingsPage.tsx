@@ -34,6 +34,7 @@ import {
   type AboutSubView,
 } from "./AboutPages";
 import { BackupExportScreen } from "./BackupExportScreen";
+import { TabBar } from "./TabBar";
 
 export type SettingsBladeId =
   | "appearance"
@@ -67,10 +68,14 @@ export interface SettingsPageProps {
 
 const FALLBACK_MCP_INFO: McpInfoDto = {
   protocol_version: "2025-03-26",
-  tool_count: 169,
+  tool_count: 38,
   resource_count: 12,
-  prompt_count: 5,
+  resource_template_count: 12,
+  prompt_count: 12,
   remote_mcp_path: "/mcp",
+  oauth_discovery_path: "/.well-known/oauth-protected-resource",
+  default_scopes: ["ledger:read", "ledger:write"],
+  opt_in_scopes: ["ledger:secrets", "ledger:delete", "ledger:admin"],
   stdio_command: "caishen mcp --book /path/to/household.caishen",
 };
 
@@ -129,6 +134,9 @@ export const SettingsPage = memo(function SettingsPage({
   const [mcpInfo, setMcpInfo] = useState<McpInfoDto>(FALLBACK_MCP_INFO);
   const [savedNoticeVisible, setSavedNoticeVisible] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const [mcpClientTab, setMcpClientTab] = useState<"claude" | "chatgpt" | "gemini" | "grok">(
+    "claude",
+  );
   const themeGridRef = useRef<HTMLDivElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -313,13 +321,29 @@ export const SettingsPage = memo(function SettingsPage({
     mcpInfo.stdio_command,
   ]);
 
+  const remoteBaseUrl = useMemo(() => {
+    if (mcpInfo.remote_mcp_url) {
+      const pathSuffix = mcpInfo.remote_mcp_path || "/mcp";
+      if (mcpInfo.remote_mcp_url.endsWith(pathSuffix)) {
+        return mcpInfo.remote_mcp_url.slice(0, -pathSuffix.length).replace(/\/+$/, "");
+      }
+      return mcpInfo.remote_mcp_url.replace(/\/+$/, "");
+    }
+    const base = mcpInfo.hosted_url || bookStatus?.host_url || "https://ledger.example.com:8443";
+    return base.replace(/\/+$/, "");
+  }, [bookStatus?.host_url, mcpInfo.hosted_url, mcpInfo.remote_mcp_path, mcpInfo.remote_mcp_url]);
+
   const remoteEndpointUrl = useMemo(() => {
     if (mcpInfo.remote_mcp_url) {
       return mcpInfo.remote_mcp_url;
     }
-    const base = mcpInfo.hosted_url || bookStatus?.host_url || "https://ledger.example.com:8443";
-    return `${base.replace(/\/+$/, "")}${mcpInfo.remote_mcp_path || "/mcp"}`;
-  }, [bookStatus?.host_url, mcpInfo.hosted_url, mcpInfo.remote_mcp_path, mcpInfo.remote_mcp_url]);
+    return `${remoteBaseUrl}${mcpInfo.remote_mcp_path || "/mcp"}`;
+  }, [mcpInfo.remote_mcp_path, mcpInfo.remote_mcp_url, remoteBaseUrl]);
+
+  const oauthDiscoveryUrl = useMemo(() => {
+    const discPath = mcpInfo.oauth_discovery_path || "/.well-known/oauth-protected-resource";
+    return `${remoteBaseUrl}${discPath.startsWith("/") ? discPath : `/${discPath}`}`;
+  }, [mcpInfo.oauth_discovery_path, remoteBaseUrl]);
 
   const remoteConfigJson = useMemo(
     () =>
@@ -339,6 +363,59 @@ export const SettingsPage = memo(function SettingsPage({
       ),
     [remoteEndpointUrl],
   );
+
+  const clientSnippetJson = useMemo(() => {
+    if (mcpClientTab === "claude") {
+      return stdioConfigJson;
+    }
+    if (mcpClientTab === "chatgpt") {
+      return JSON.stringify(
+        {
+          name: "CaiShen",
+          mcp_server_url: remoteEndpointUrl,
+          oauth_discovery_url: oauthDiscoveryUrl,
+          default_scopes: mcpInfo.default_scopes ?? ["ledger:read", "ledger:write"],
+        },
+        null,
+        2,
+      );
+    }
+    if (mcpClientTab === "gemini") {
+      return JSON.stringify(
+        {
+          mcpServers: {
+            caishen: {
+              httpUrl: remoteEndpointUrl,
+              headers: {
+                Authorization: "Bearer YOUR_CAISHEN_HOST_TOKEN",
+              },
+            },
+          },
+        },
+        null,
+        2,
+      );
+    }
+    return JSON.stringify(
+      {
+        mcpServers: {
+          caishen: {
+            transport: "streamable-http",
+            url: remoteEndpointUrl,
+            oauthDiscovery: oauthDiscoveryUrl,
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }, [
+    mcpClientTab,
+    mcpInfo.default_scopes,
+    oauthDiscoveryUrl,
+    remoteEndpointUrl,
+    stdioConfigJson,
+  ]);
 
   const handleSelectBlade = (blade: SettingsBladeId) => {
     setActiveBlade(blade);
@@ -783,12 +860,110 @@ export const SettingsPage = memo(function SettingsPage({
                     </strong>
                   </div>
                   <div className="mcp-stat-tile">
+                    <span className="field-hint">{t("mcp-templates-label")}</span>
+                    <strong className="mono-num" data-testid="mcp-resource-template-count">
+                      {formatInt(mcpInfo.resource_template_count ?? 12)}
+                    </strong>
+                  </div>
+                  <div className="mcp-stat-tile">
                     <span className="field-hint">{t("mcp-prompts-label")}</span>
                     <strong className="mono-num" data-testid="mcp-prompt-count">
                       {formatInt(mcpInfo.prompt_count)}
                     </strong>
                   </div>
                 </div>
+              </section>
+
+              <section className="settings-card" data-testid="mcp-scopes-card">
+                <div className="settings-card-head">
+                  <h3>{t("mcp-scopes-title")}</h3>
+                  <p className="field-hint">{t("mcp-scopes-desc")}</p>
+                </div>
+
+                <div className="secret-box">
+                  <div className="secret-row">
+                    <span className="field-label">{t("mcp-scopes-default-label")}</span>
+                    <div className="mcp-scopes-row" data-testid="mcp-default-scopes">
+                      {(mcpInfo.default_scopes ?? ["ledger:read", "ledger:write"]).map((scope) => (
+                        <span key={scope} className="mcp-scope-pill mcp-scope-pill--default">
+                          {scope}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="secret-row secret-row--bordered">
+                    <span className="field-label">{t("mcp-scopes-optin-label")}</span>
+                    <div className="mcp-scopes-row" data-testid="mcp-opt-in-scopes">
+                      {(
+                        mcpInfo.opt_in_scopes ?? ["ledger:secrets", "ledger:delete", "ledger:admin"]
+                      ).map((scope) => (
+                        <span key={scope} className="mcp-scope-pill mcp-scope-pill--opt-in">
+                          {scope}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="field-hint">{t("mcp-scopes-flags-hint")}</p>
+              </section>
+
+              <section className="settings-card" data-testid="mcp-oauth-card">
+                <div className="row-between">
+                  <div className="settings-card-head">
+                    <h3>{t("mcp-oauth-title")}</h3>
+                    <p className="field-hint">{t("mcp-oauth-desc")}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="mcp-copy-oauth-btn"
+                    onClick={() => void handleCopySnippet("oauth", oauthDiscoveryUrl)}
+                  >
+                    {copiedTarget === "oauth" ? t("about-copied") : t("secret-copy")}
+                  </button>
+                </div>
+
+                <div className="secret-box">
+                  <div className="secret-row">
+                    <span className="field-label">{t("mcp-oauth-discovery-label")}</span>
+                    <span className="mono" data-testid="mcp-oauth-discovery-url">
+                      {oauthDiscoveryUrl}
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              <section className="settings-card" data-testid="mcp-clients-card">
+                <div className="row-between">
+                  <div className="settings-card-head">
+                    <h3>{t("mcp-clients-title")}</h3>
+                    <p className="field-hint">{t("mcp-clients-desc")}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="mcp-copy-client-snippet-btn"
+                    onClick={() => void handleCopySnippet("client", clientSnippetJson)}
+                  >
+                    {copiedTarget === "client" ? t("about-copied") : t("mcp-copy-config")}
+                  </button>
+                </div>
+
+                <TabBar
+                  ariaLabel={t("mcp-clients-title")}
+                  activeTab={mcpClientTab}
+                  tabs={[
+                    { id: "claude" as const, label: t("mcp-client-claude"), testId: "mcp-client-tab-claude" },
+                    { id: "chatgpt" as const, label: t("mcp-client-chatgpt"), testId: "mcp-client-tab-chatgpt" },
+                    { id: "gemini" as const, label: t("mcp-client-gemini"), testId: "mcp-client-tab-gemini" },
+                    { id: "grok" as const, label: t("mcp-client-grok"), testId: "mcp-client-tab-grok" },
+                  ]}
+                  onSelect={setMcpClientTab}
+                />
+
+                <pre className="mcp-code-block mono" data-testid="mcp-client-snippet-json">
+                  {clientSnippetJson}
+                </pre>
               </section>
 
               <section className="settings-card">

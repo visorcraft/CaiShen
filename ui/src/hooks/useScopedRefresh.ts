@@ -332,12 +332,20 @@ export function useScopedRefresh({
   const refreshAgenda = useCallback(async () => {
     const gen = sessionGenRef.current;
     const seq = nextSeq("agenda");
+    const subSeq = nextSeq("entity:signup-bonuses");
     try {
-      const agendaData = await client.getAgenda();
+      const [agendaData, signupBonuses] = await Promise.all([
+        client.getAgenda(),
+        client.listSignupBonuses(),
+      ]);
       if (!isCurrent("agenda", gen, seq)) {
         return;
       }
-      dispatchData({ type: "SET_AGENDA", agendaView: agendaData });
+      dispatchData({
+        type: "SET_AGENDA",
+        agendaView: agendaData,
+        signupBonuses: isCurrent("entity:signup-bonuses", gen, subSeq) ? signupBonuses : undefined,
+      });
       markClean("agenda");
       onClearGlobalError();
     } catch (err) {
@@ -387,11 +395,13 @@ export function useScopedRefresh({
     const gen = sessionGenRef.current;
     const seq = nextSeq("investments");
     const currSeq = nextSeq("entity:currencies");
+    const subSeq = nextSeq("entity:signup-bonuses");
     try {
-      const [investments, currencyList, quoteList] = await Promise.all([
+      const [investments, currencyList, quoteList, signupBonuses] = await Promise.all([
         client.listInvestments(),
         client.listCurrencies(),
         client.listQuotes(),
+        client.listSignupBonuses(),
       ]);
       if (!isCurrent("investments", gen, seq)) {
         return;
@@ -401,6 +411,7 @@ export function useScopedRefresh({
         investmentsView: investments,
         currencies: isCurrent("entity:currencies", gen, currSeq) ? currencyList : undefined,
         quotes: quoteList,
+        signupBonuses: isCurrent("entity:signup-bonuses", gen, subSeq) ? signupBonuses : undefined,
       });
       markClean("investments");
       onClearGlobalError();
@@ -413,12 +424,18 @@ export function useScopedRefresh({
     const gen = sessionGenRef.current;
     const seq = nextSeq("retirement");
     const subSeq = nextSeq("entity:subtypes");
+    const bonusSeq = nextSeq("entity:signup-bonuses");
+    const accDep = startOptionalAccountsDep();
     try {
-      const [retirement, subtypeList, benefitsList] = await Promise.all([
-        client.listRetirementAndEducation(),
-        client.listAccountSubtypes(),
-        client.listBenefitsRecords(),
-      ]);
+      const [retirement, subtypeList, benefitsList, educationOverview, signupBonuses, accounts] =
+        await Promise.all([
+          client.listRetirementAndEducation(),
+          client.listAccountSubtypes(),
+          client.listBenefitsRecords(),
+          client.getEducationOverview(),
+          client.listSignupBonuses(),
+          accDep ? accDep.promise : Promise.resolve(null),
+        ]);
       if (!isCurrent("retirement", gen, seq)) {
         return;
       }
@@ -427,13 +444,29 @@ export function useScopedRefresh({
         retirementView: retirement,
         subtypes: isCurrent("entity:subtypes", gen, subSeq) ? subtypeList : undefined,
         benefits: benefitsList,
+        educationOverview,
+        signupBonuses: isCurrent("entity:signup-bonuses", gen, bonusSeq)
+          ? signupBonuses
+          : undefined,
+        accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
       });
       markClean("retirement");
       onClearGlobalError();
     } catch (err) {
       handleScopedError(err, "retirement", gen, seq);
     }
-  }, [client, dispatchData, handleScopedError, isCurrent, markClean, nextSeq, onClearGlobalError, sessionGenRef]);
+  }, [
+    client,
+    dispatchData,
+    handleScopedError,
+    isCurrent,
+    markClean,
+    nextSeq,
+    onClearGlobalError,
+    resolveOptionalAccountsDep,
+    sessionGenRef,
+    startOptionalAccountsDep,
+  ]);
 
   const refreshLoansProperty = useCallback(async () => {
     const gen = sessionGenRef.current;
@@ -506,11 +539,13 @@ export function useScopedRefresh({
   const refreshCardsCash = useCallback(async () => {
     const gen = sessionGenRef.current;
     const seq = nextSeq("cards-cash");
+    const bonusSeq = nextSeq("entity:signup-bonuses");
     const accDep = startOptionalAccountsDep();
     try {
-      const [cards, cashAccounts, accounts] = await Promise.all([
+      const [cards, cashAccounts, signupBonuses, accounts] = await Promise.all([
         client.listCards(),
         client.listCashAccounts(),
+        client.listSignupBonuses(),
         accDep ? accDep.promise : Promise.resolve(null),
       ]);
       if (!isCurrent("cards-cash", gen, seq)) {
@@ -520,6 +555,9 @@ export function useScopedRefresh({
         type: "SET_CARDS_CASH",
         cardsView: cards,
         cashView: cashAccounts,
+        signupBonuses: isCurrent("entity:signup-bonuses", gen, bonusSeq)
+          ? signupBonuses
+          : undefined,
         accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
       });
       markClean("cards-cash");

@@ -480,6 +480,22 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                           </span>
                         ) : null}
                       </div>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        data-testid={`ctr-room-edit-limit-${roomKey}`}
+                        onClick={() => {
+                          setLimitPersonId(room.person_id);
+                          setLimitSubtypeId(room.subtype_id);
+                          setLimitAmount(
+                            minorUnitsToEditableString(room.limit_amount_minor, reportingScale),
+                          );
+                          setLimitNote(room.limit_note ?? "");
+                          setTab("limits");
+                        }}
+                      >
+                        {t("ctr-room-edit-limit")}
+                      </button>
                     </div>
 
                     <div className="inv-amounts-row">

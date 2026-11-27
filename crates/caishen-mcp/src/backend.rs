@@ -4,6 +4,15 @@ use caishen_core::Uuid;
 use caishen_remote::{Client, RemoteError};
 use serde_json::{json, Value};
 
+/// Per-call actor & session context propagated from MCP transport to backend audit logging and
+/// progress notifications.
+#[derive(Debug, Clone, Default)]
+pub struct McpCallContext {
+    pub actor_token_id: Option<String>,
+    pub mcp_session_id: Option<String>,
+    pub progress_token: Option<Value>,
+}
+
 /// Result returned by [`McpBackend::call_rpc`].
 #[derive(Debug, Clone)]
 pub struct McpCallResult {
@@ -30,6 +39,10 @@ impl McpBackendError {
 
     pub fn bad_request(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::new(400, code, message)
+    }
+
+    pub fn forbidden(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(403, code, message)
     }
 
     pub fn not_found(code: impl Into<String>, message: impl Into<String>) -> Self {
@@ -72,15 +85,84 @@ pub trait McpBackend: Send + Sync {
     /// Never accepts a client-supplied destination path.
     fn request_backup(&self) -> Result<Value, McpBackendError>;
 
+    /// Lists encrypted backups in the configured backup directory.
+    fn list_backups(&self) -> Result<Value, McpBackendError> {
+        self.call_rpc("list_backups", Value::Null).map(|r| r.value)
+    }
+
+    /// Verifies an encrypted backup inside the configured backup directory (passphrase read
+    /// strictly from file/env on local stdio, never plaintext wire args on hosted HTTP).
+    fn verify_backup(&self, params: Value) -> Result<Value, McpBackendError> {
+        self.call_rpc("verify_backup", params).map(|r| r.value)
+    }
+
     /// Runs maintenance compaction on the open encrypted book.
     fn compact(&self) -> Result<Value, McpBackendError>;
 
-    /// Previews a spreadsheet import (`.xlsx` or `.ods`) from a local file path or base64 payload.
+    /// Previews a spreadsheet import (`.xlsx` or `.ods`) and stores the full unredacted plan in
+    /// the bounded server-side zeroized import session store, returning `{ plan_id, plan, ... }`.
     fn preview_import(&self, params: Value) -> Result<Value, McpBackendError> {
-        let _ = params;
-        Err(McpBackendError::unsupported(
-            "preview_import is not supported by this backend",
+        self.call_rpc("preview_import", params).map(|r| r.value)
+    }
+
+    /// Applies explicit kind / currency scale / drop / login conflict resolutions to a server-side
+    /// import plan identified by `plan_id`.
+    fn resolve_import_plan(&self, params: Value) -> Result<Value, McpBackendError> {
+        self.call_rpc("resolve_import_plan", params)
+            .map(|r| r.value)
+    }
+
+    /// Commits a server-side import plan identified by `plan_id` and zeroizes the stored plan.
+    fn commit_import_plan(&self, params: Value) -> Result<Value, McpBackendError> {
+        self.call_rpc("commit_import_plan", params).map(|r| r.value)
+    }
+
+    /// Cancels and zeroizes a server-side import plan identified by `plan_id`.
+    fn cancel_import_plan(&self, plan_id: &str) -> Result<Value, McpBackendError> {
+        self.call_rpc("cancel_import_plan", json!({ "plan_id": plan_id }))
+            .map(|r| r.value)
+    }
+
+    /// Lists server-side undo history metadata (opaque tokens & account IDs, never secrets).
+    fn list_undo_history(&self) -> Result<Value, McpBackendError> {
+        self.call_rpc("list_undo_history", Value::Null)
+            .map(|r| r.value)
+    }
+
+    /// Executes local-stdio-only book lifecycle operations (`list_recent_books`, `open_book`,
+    /// `create_book`, `lock_book`, `rekey_book`), reading passphrases strictly from file or env.
+    fn local_book_lifecycle(&self, action: &str, _params: Value) -> Result<Value, McpBackendError> {
+        Err(McpBackendError::forbidden(
+            "local_stdio_only",
+            format!("book lifecycle action '{action}' is only supported in local stdio mode"),
         ))
+    }
+
+    /// Returns `true` when backed by a local stdio process (as opposed to hosted HTTP or remote).
+    fn is_local_stdio(&self) -> bool {
+        false
+    }
+
+    /// Records a non-secret encrypted `audit_log` entry for an MCP write or `reveal_secret` call.
+    fn record_audit_event(
+        &self,
+        _ctx: &McpCallContext,
+        _tool_name: &str,
+        _entity_table: &str,
+        _record_id: Option<&str>,
+        _action: &str,
+        _summary: &str,
+    ) {
+    }
+
+    /// Emits an optional progress notification during long-running operations (backup/compact/import).
+    fn notify_progress(
+        &self,
+        _ctx: &McpCallContext,
+        _progress: u64,
+        _total: Option<u64>,
+        _message: &str,
+    ) {
     }
 }
 

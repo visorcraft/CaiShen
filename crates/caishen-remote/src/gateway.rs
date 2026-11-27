@@ -46,6 +46,13 @@ pub fn zeroize_secret_json_fields(val: &mut Value) {
                         | "confirmation_number"
                         | "eft_number"
                         | "document_number"
+                        | "portal_password"
+                        | "password"
+                        | "login_password"
+                        | "secret"
+                        | "dob"
+                        | "tax_id"
+                        | "bytes_base64"
                         | "passphrase"
                         | "confirmed"
                         | "token"
@@ -84,6 +91,71 @@ impl std::ops::Deref for ZeroizeJsonGuard {
 impl Drop for ZeroizeJsonGuard {
     fn drop(&mut self) {
         zeroize_secret_json_fields(&mut self.0);
+    }
+}
+
+/// Total tools in the consolidated `core` MCP catalog (23 domain-consolidated + 15 top-level).
+pub const MCP_CONSOLIDATED_TOOL_COUNT: usize = 38;
+/// Static MCP resources exposed by `caishen-mcp`.
+pub const MCP_STATIC_RESOURCE_COUNT: usize = 12;
+/// Dynamic MCP `resourceTemplates` exposed by `caishen-mcp`.
+pub const MCP_RESOURCE_TEMPLATE_COUNT: usize = 12;
+/// MCP prompts exposed by `caishen-mcp`.
+pub const MCP_CONSOLIDATED_PROMPT_COUNT: usize = 12;
+/// RFC 9728 OAuth 2.1 Protected Resource Metadata discovery path on `caishen host`.
+pub const MCP_OAUTH_DISCOVERY_PATH: &str = "/.well-known/oauth-protected-resource";
+/// Default safe MCP scopes enabled out of the box (read + write; no secret reveals or deletes).
+pub const MCP_DEFAULT_SCOPES: &[&str] = &["ledger:read", "ledger:write"];
+/// Opt-in MCP scopes requiring explicit user authorization.
+pub const MCP_OPT_IN_SCOPES: &[&str] = &["ledger:secrets", "ledger:delete", "ledger:admin"];
+
+/// Shared MCP capability metadata returned by `get_mcp_info` on desktop, mobile, and hosted shells.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpInfoDto {
+    pub protocol_version: String,
+    pub tool_count: usize,
+    pub resource_count: usize,
+    pub resource_template_count: usize,
+    pub prompt_count: usize,
+    pub remote_mcp_path: String,
+    pub oauth_discovery_path: String,
+    pub default_scopes: Vec<String>,
+    pub opt_in_scopes: Vec<String>,
+    pub stdio_command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosted_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_mcp_url: Option<String>,
+}
+
+/// Builds the canonical [`McpInfoDto`] for local embedded or hosted remote sessions.
+pub fn build_mcp_info(book_path: Option<&str>, hosted_url: Option<String>) -> McpInfoDto {
+    let remote_mcp_url = hosted_url
+        .as_deref()
+        .map(|u| format!("{}{}", u.trim_end_matches('/'), caishen_core::MCP_REMOTE_PATH));
+    let stdio_command = if let Some(path) = book_path {
+        format!("caishen mcp --book {path}")
+    } else if let Some(ref url) = hosted_url {
+        format!("caishen mcp --url {url}")
+    } else {
+        "caishen mcp --book <path-to-book>".to_string()
+    };
+    McpInfoDto {
+        protocol_version: caishen_core::MCP_PROTOCOL_VERSION.to_string(),
+        tool_count: MCP_CONSOLIDATED_TOOL_COUNT,
+        resource_count: MCP_STATIC_RESOURCE_COUNT,
+        resource_template_count: MCP_RESOURCE_TEMPLATE_COUNT,
+        prompt_count: MCP_CONSOLIDATED_PROMPT_COUNT,
+        remote_mcp_path: caishen_core::MCP_REMOTE_PATH.to_string(),
+        oauth_discovery_path: MCP_OAUTH_DISCOVERY_PATH.to_string(),
+        default_scopes: MCP_DEFAULT_SCOPES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+        opt_in_scopes: MCP_OPT_IN_SCOPES.iter().map(|s| (*s).to_string()).collect(),
+        stdio_command,
+        hosted_url,
+        remote_mcp_url,
     }
 }
 
@@ -1130,6 +1202,7 @@ pub fn dispatch(
     let args = ZeroizeJsonGuard(args);
     match command {
         "get_about_info" => to_ipc_value(about_info()),
+        "get_mcp_info" => to_ipc_value(build_mcp_info(None, Some(client.url().to_string()))),
         "hosted_request_backup" => {
             client.request_backup().map_err(map_remote_error)?;
             Ok(json!({ "backup_completed": true }))
@@ -1723,6 +1796,7 @@ pub fn dispatch(
             let _: Value = client
                 .rpc("set_include_entities", json!({ "include": include }))
                 .map_err(map_remote_error)?;
+            client.update_cached_include_entities(include);
             Ok(Value::Bool(include))
         }
         "list_policies" => {

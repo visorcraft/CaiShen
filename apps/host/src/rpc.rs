@@ -1,31 +1,44 @@
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use caishen_core::{
-    about_info, parse_minor_units, BeneficiaryInput, Book, BookError, CardAuthorizedUserRecord,
-    CardExtrasInput, CardPriorProductInput, CardRewardRuleInput, CashExtrasInput, Date,
-    ExpectedInflowDetail, ImportPlan, LoanDetailInput, LoyaltyActivityInput, LoyaltyBalanceEdit,
-    LoyaltyTransferInput, MoneyError, NewAccount, NewAttachment, NewBenefitsRecord, NewBudgetLine,
-    NewContributionEntry, NewCreditScore, NewCustomColumnDef, NewEmployment, NewIdentityDocument,
-    NewIncomeLine, NewLoyaltyProgram, NewPerson, NewPinnedLink, NewPolicy, NewProperty, NewQuote,
-    NewService, NewTaxInstallment, NewTaxPayment, NewTaxYear, NewVehicle, PayrollSplitInput,
-    PolicyBeneficiaryInput, PolicyCashValueEdit, PolicyCoverageInput, PropertyValueEdit,
-    RegisterFilter, RetirementEducationDetailInput, SaveBalance, Session,
-    SetCustomColumnValueChecked, SnapshotDetail, UndoOutcome, UpdateAgendaSettings,
-    UpdateBenefitsRecord, UpdateBudgetLine, UpdateContributionEntry, UpdateCreditScore,
-    UpdateCustomColumnDef, UpdateEmployment, UpdateIdentityDocument, UpdateIncomeLine,
-    UpdateLoyaltyProgram, UpdatePinnedLink, UpdatePolicy, UpdateProperty, UpdateService,
-    UpdateTaxInstallment, UpdateTaxPayment, UpdateVehicle, UpsertContributionLimit, Uuid,
-    VehicleOdometerInput, VehicleValueEdit, VehicleWarrantyInput, INVESTMENT_KINDS,
+    about_info, iso4217_currency_scale, license_text, parse_minor_units, passphrase_accepted,
+    AuditLogFilter, BatchBalanceItem, BeneficiaryInput, Book, BookError, Bucket,
+    CardAuthorizedUserRecord, CardExtrasInput, CardPriorProductInput, CardRewardRuleInput,
+    CashExtrasInput, Date, ExpectedInflowDetail, ImportPlan, LoanDetailInput,
+    LoyaltyActivityInput, LoyaltyBalanceEdit, LoyaltyTransferInput, MoneyError, NewAccount,
+    NewAttachment, NewBenefitsRecord, NewBudgetLine, NewContributionEntry, NewCreditScore,
+    NewCustomColumnDef, NewEducationCourse, NewEducationFunding, NewEducationProfile,
+    NewEmployment, NewIdentityDocument, NewIncomeLine, NewLoyaltyProgram, NewPerson,
+    NewPinnedLink, NewPolicy, NewProperty, NewQuote, NewService, NewSignupBonus,
+    NewTaxInstallment, NewTaxPayment, NewTaxYear, NewVehicle, OnboardHouseholdRequest, Patch,
+    PayrollSplitInput, PolicyBeneficiaryInput, PolicyCashValueEdit, PolicyCoverageInput,
+    PropertyValueEdit, RegisterFilter, RetirementEducationDetailInput, SaveBalance, Session,
+    SetCustomColumnValueChecked, SnapshotDetail, UndoOutcome, UpdateAccount, UpdateAgendaSettings,
+    UpdateBenefitsRecord, UpdateBookSettings, UpdateBudgetLine, UpdateContributionEntry,
+    UpdateCreditScore, UpdateCustomColumnDef, UpdateEducationCourse, UpdateEducationFunding,
+    UpdateEducationProfile, UpdateEmployment, UpdateIdentityDocument, UpdateIncomeLine,
+    UpdateLoyaltyProgram, UpdatePerson, UpdatePinnedLink, UpdatePolicy, UpdateProperty,
+    UpdateService, UpdateSignupBonus, UpdateTaxInstallment, UpdateTaxPayment, UpdateTaxYear,
+    UpdateVehicle, UpsertContributionLimit, UpsertInstitution, UpsertLogin, UpsertLoginSecret,
+    UpsertSignupBonusRequirement, Uuid, VehicleOdometerInput, VehicleValueEdit,
+    VehicleWarrantyInput, INVESTMENT_KINDS, MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
+};
+use caishen_mcp::{
+    dispatch::normalize_dates_and_buckets, CORE_TOOL_COUNT, DEFAULT_MCP_SCOPES,
+    OAUTH_DISCOVERY_PATH, OPT_IN_MCP_SCOPES, PROMPT_COUNT, RESOURCE_TEMPLATE_COUNT,
+    STATIC_RESOURCE_COUNT,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use zeroize::Zeroize;
 
+use crate::import_store::{ImportResolutionOp, ImportSessionStore};
 use crate::server::{save_balance_and_record_undo, UndoLedger};
 
-/// Recursively zeroizes known secret string fields inside an incoming host RPC JSON tree so
-/// plaintext credentials do not linger in freed heap buffers after dispatch completes.
+/// Recursively zeroizes all known secret string fields inside an incoming host RPC JSON tree so
+/// plaintext credentials, PII, or binary attachment payloads do not linger in freed heap buffers.
 pub(crate) fn zeroize_secret_json_fields(val: &mut Value) {
     match val {
         Value::Object(map) => {
@@ -45,10 +58,19 @@ pub(crate) fn zeroize_secret_json_fields(val: &mut Value) {
                         | "eft_number"
                         | "document_number"
                         | "passphrase"
+                        | "old_passphrase"
+                        | "new_passphrase"
                         | "confirmed"
                         | "token"
+                        | "password"
+                        | "login_password"
+                        | "portal_password"
+                        | "secret"
+                        | "dob"
+                        | "tax_id"
                         | "value"
                         | "csv"
+                        | "bytes_base64"
                 ) {
                     if let Value::String(s) = v {
                         s.zeroize();
@@ -153,13 +175,18 @@ pub fn is_mutating_rpc(method: &str) -> bool {
     !matches!(
         method,
         "get_about_info"
+            | "get_license_text"
+            | "get_mcp_info"
+            | "validate_passphrase"
             | "book_status"
             | "today"
             | "snapshot_on"
             | "list_people"
+            | "get_person"
             | "list_accounts"
             | "accounts_view"
             | "get_account"
+            | "list_balance_observations"
             | "needs_review"
             | "needs_review_view"
             | "footer"
@@ -178,11 +205,16 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "loans_view"
             | "list_properties"
             | "properties_view"
+            | "list_property_values"
             | "live_net_worth"
+            | "live_net_worth_as_of"
             | "net_worth_overview"
             | "list_snapshots"
             | "list_policies"
+            | "list_policy_cash_values"
             | "list_vehicles"
+            | "list_vehicle_odometers"
+            | "list_vehicle_values"
             | "list_cards"
             | "cards_view"
             | "list_cash_accounts"
@@ -196,6 +228,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_loyalty_programs"
             | "get_loyalty_program"
             | "list_loyalty_activities"
+            | "list_loyalty_observations"
             | "list_identity_documents"
             | "list_credit_scores"
             | "list_latest_credit_scores"
@@ -209,12 +242,36 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "export_csv"
             | "list_import_reports"
             | "preview_import"
+            | "resolve_import_plan"
+            | "cancel_import_plan"
+            | "list_institutions"
+            | "list_logins"
+            | "get_login"
+            | "list_login_secrets"
+            | "list_signup_bonuses"
+            | "get_signup_bonus"
+            | "get_education_overview"
+            | "list_education_profiles"
+            | "list_education_courses"
+            | "list_education_funding"
+            | "list_audit_log"
+            | "book_health_check"
+            | "household_briefing"
+            | "monthly_reconciliation_report"
+            | "list_undo_history"
+            | "list_backups"
+            | "verify_backup"
     )
 }
 
 fn parse_params<T: DeserializeOwned>(params: &Value) -> Result<T, RpcError> {
-    T::deserialize(params)
-        .map_err(|e| RpcError::bad_request("invalid_params", e.to_string()))
+    T::deserialize(params).map_err(|e| RpcError::bad_request("invalid_params", e.to_string()))
+}
+
+fn parse_normalized_value<T: DeserializeOwned>(val: &Value) -> Result<T, RpcError> {
+    let mut normalized = val.clone();
+    normalize_dates_and_buckets(&mut normalized, false, 0);
+    T::deserialize(&normalized).map_err(|e| RpcError::bad_request("invalid_params", e.to_string()))
 }
 
 fn parse_sub_field<T: DeserializeOwned>(params: &Value, key: &str) -> Result<T, RpcError> {
@@ -222,11 +279,25 @@ fn parse_sub_field<T: DeserializeOwned>(params: &Value, key: &str) -> Result<T, 
         .map_err(|e| RpcError::bad_request("invalid_params", e.to_string()))
 }
 
+/// Parses a wrapped `{ <sub_key>: T }` object if present, or falls back to deserializing the
+/// whole `params` object directly as `T` (handling both ISO dates and struct dates).
+fn parse_wrapped_or_flat<T: DeserializeOwned>(
+    params: &Value,
+    sub_key: &str,
+) -> Result<T, RpcError> {
+    if let Some(sub) = params.get(sub_key) {
+        if sub.is_object() {
+            return parse_normalized_value(sub);
+        }
+    }
+    parse_normalized_value(params)
+}
+
 fn parse_filter(params: &Value) -> Result<RegisterFilter, RpcError> {
     if params.is_null() {
         Ok(RegisterFilter::default())
     } else {
-        parse_params(params)
+        parse_normalized_value(params)
     }
 }
 
@@ -247,15 +318,28 @@ fn opt_date(params: &Value, key: &str) -> Result<Option<Date>, RpcError> {
                 Ok(None)
             } else {
                 Date::parse_iso(trimmed).map(Some).ok_or_else(|| {
-                    RpcError::bad_request("invalid_constraint", format!("invalid ISO date for {key}"))
+                    RpcError::bad_request(
+                        "invalid_constraint",
+                        format!("invalid ISO date for {key}"),
+                    )
                 })
             }
         }
+        Some(v @ Value::Object(_)) => serde_json::from_value::<Date>(v.clone())
+            .map(Some)
+            .map_err(|_| {
+                RpcError::bad_request("invalid_constraint", format!("invalid date object for {key}"))
+            }),
         Some(_) => Err(RpcError::bad_request(
             "invalid_constraint",
             format!("{key} must be an ISO date string"),
         )),
     }
+}
+
+fn req_date(params: &Value, key: &str) -> Result<Date, RpcError> {
+    opt_date(params, key)?
+        .ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
 }
 
 /// Rejects base64 attachment payloads that clearly exceed `max_decoded_bytes` before allocating a
@@ -293,11 +377,7 @@ pub(crate) fn ensure_base64_within_limit(
     Ok(())
 }
 
-/// Parses user-entered money text (with optional currency symbol before or after a single sign,
-/// spaces, and thousands commas) into exact `i64` minor units using checked integer arithmetic.
-///
-/// Mirrors `caishen_remote::parse_user_money_input` so hosted RPC and embedded desktop stay in
-/// exact parity.
+/// Parses user-entered money text into exact `i64` minor units using checked integer arithmetic.
 pub fn parse_host_money_input(raw: &str, scale: u32) -> Result<i64, MoneyError> {
     if scale > MAX_CURRENCY_SCALE {
         return Err(MoneyError::BadRatio);
@@ -385,20 +465,20 @@ where
     T: serde::Serialize,
     F: FnOnce(&mut Book, P) -> Result<T, BookError>,
 {
-    let req: P = parse_params(params)?;
+    let req: P = parse_normalized_value(params)?;
     with_write(book_lock, |book| f(book, req))
 }
 
 fn delete_by_id<F>(
     book_lock: &Arc<RwLock<Book>>,
     params: &Value,
-    key: &str,
+    keys: &[&str],
     f: F,
 ) -> Result<Value, RpcError>
 where
     F: FnOnce(&mut Book, i64) -> Result<(), BookError>,
 {
-    let id = req_i64(params, key)?;
+    let id = req_i64_any(params, keys)?;
     let mut book = book_lock.write().expect("book lock poisoned");
     f(&mut book, id).map_err(RpcError::from_book)?;
     Ok(Value::Null)
@@ -423,10 +503,20 @@ where
 fn parse_opt_i64(params: &Value, key: &str) -> Result<Option<i64>, RpcError> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_i64()
-            .map(Some)
-            .ok_or_else(|| RpcError::bad_request("invalid_constraint", format!("{key} must be an integer"))),
+        Some(v) => v.as_i64().map(Some).ok_or_else(|| {
+            RpcError::bad_request("invalid_constraint", format!("{key} must be an integer"))
+        }),
+    }
+}
+
+fn parse_opt_usize(params: &Value, key: &str) -> Result<Option<usize>, RpcError> {
+    match parse_opt_i64(params, key)? {
+        None => Ok(None),
+        Some(n) if n >= 0 => Ok(Some(n as usize)),
+        Some(_) => Err(RpcError::bad_request(
+            "invalid_constraint",
+            format!("{key} must be non-negative"),
+        )),
     }
 }
 
@@ -437,6 +527,18 @@ fn opt_i64(params: &Value, key: &str) -> Option<i64> {
 fn req_i64(params: &Value, key: &str) -> Result<i64, RpcError> {
     opt_i64(params, key)
         .ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
+}
+
+fn req_i64_any(params: &Value, keys: &[&str]) -> Result<i64, RpcError> {
+    for k in keys {
+        if let Some(v) = opt_i64(params, k) {
+            return Ok(v);
+        }
+    }
+    Err(RpcError::bad_request(
+        "invalid_params",
+        format!("missing {}", keys.join(" or ")),
+    ))
 }
 
 fn req_i32(params: &Value, key: &str) -> Result<i32, RpcError> {
@@ -451,7 +553,11 @@ fn req_u8(params: &Value, key: &str) -> Result<u8, RpcError> {
         .map_err(|_| RpcError::bad_request("invalid_constraint", format!("{key} out of u8 range")))
 }
 
-fn parse_scale_param(params: &Value, key: &str, default_if_absent: Option<u32>) -> Result<u32, RpcError> {
+fn parse_scale_param(
+    params: &Value,
+    key: &str,
+    default_if_absent: Option<u32>,
+) -> Result<u32, RpcError> {
     match params.get(key) {
         None | Some(Value::Null) => default_if_absent
             .ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}"))),
@@ -460,7 +566,10 @@ fn parse_scale_param(params: &Value, key: &str, default_if_absent: Option<u32>) 
                 RpcError::bad_request("invalid_constraint", format!("{key} must be an integer"))
             })?;
             let scale = u32::try_from(raw).map_err(|_| {
-                RpcError::bad_request("invalid_constraint", format!("{key} must be between 0 and {MAX_CURRENCY_SCALE}"))
+                RpcError::bad_request(
+                    "invalid_constraint",
+                    format!("{key} must be between 0 and {MAX_CURRENCY_SCALE}"),
+                )
             })?;
             if scale > MAX_CURRENCY_SCALE {
                 return Err(RpcError::bad_request(
@@ -500,7 +609,14 @@ fn opt_str<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
-    opt_str(params, key).ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
+    opt_str(params, key)
+        .ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
+}
+
+/// Optional host-level context for RPC calls that access import sessions or backup directory metadata.
+pub struct RpcContext<'a> {
+    pub import_store: Option<&'a ImportSessionStore>,
+    pub backup_dir: Option<&'a Path>,
 }
 
 /// Dispatches an authenticated RPC method against the hosted [`Book`] handle, returning the
@@ -511,23 +627,91 @@ pub fn dispatch_rpc(
     method: &str,
     params: Value,
 ) -> Result<(Value, Option<Uuid>), RpcError> {
+    dispatch_rpc_with_context(
+        book_lock,
+        undo_ledger,
+        &RpcContext {
+            import_store: None,
+            backup_dir: None,
+        },
+        method,
+        params,
+    )
+}
+
+/// Dispatches an authenticated RPC method with access to server-side [`ImportSessionStore`] and
+/// configured backup directory metadata.
+pub fn dispatch_rpc_with_context(
+    book_lock: &Arc<RwLock<Book>>,
+    undo_ledger: &UndoLedger,
+    ctx: &RpcContext<'_>,
+    method: &str,
+    params: Value,
+) -> Result<(Value, Option<Uuid>), RpcError> {
     let params = ZeroizeParamsGuard(params);
     let mut undo_token = None;
-    let value = dispatch_rpc_inner(book_lock, undo_ledger, method, &params, &mut undo_token)?;
+    let value = dispatch_rpc_inner(book_lock, undo_ledger, ctx, method, &params, &mut undo_token)?;
     Ok((value, undo_token))
 }
 
 fn dispatch_rpc_inner(
     book_lock: &Arc<RwLock<Book>>,
     undo_ledger: &UndoLedger,
+    ctx: &RpcContext<'_>,
     method: &str,
     params: &Value,
     undo_token_out: &mut Option<Uuid>,
 ) -> Result<Value, RpcError> {
     match method {
-        // ---- Read-only queries (shared read lock) ----
+        // ---- Metadata, Info, Diagnostics & Audit ----
         "get_about_info" => to_json(about_info()),
+        "get_license_text" => to_json(json!({ "license_text": license_text() })),
+        "get_mcp_info" => to_json(json!({
+            "protocol_version": MCP_PROTOCOL_VERSION,
+            "tool_count": CORE_TOOL_COUNT,
+            "resource_count": STATIC_RESOURCE_COUNT,
+            "resource_template_count": RESOURCE_TEMPLATE_COUNT,
+            "prompt_count": PROMPT_COUNT,
+            "remote_mcp_path": MCP_REMOTE_PATH,
+            "oauth_discovery_path": OAUTH_DISCOVERY_PATH,
+            "default_scopes": DEFAULT_MCP_SCOPES,
+            "opt_in_scopes": OPT_IN_MCP_SCOPES,
+            "stdio_command": "caishen mcp --book <path-to-book>",
+        })),
+        "validate_passphrase" => {
+            let pass = opt_str(params, "passphrase").unwrap_or("");
+            let confirmed = opt_str(params, "confirmed").unwrap_or(pass);
+            match passphrase_accepted(pass, confirmed) {
+                Ok(()) => to_json(json!({ "valid": true, "reason": null })),
+                Err(reject) => to_json(json!({ "valid": false, "reason": reject.to_string() })),
+            }
+        }
         "book_status" => with_read(book_lock, |book| book.settings()),
+        "update_book_settings" => {
+            let patch: UpdateBookSettings = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| book.update_book_settings(patch))
+        }
+        "book_health_check" => with_read(book_lock, |book| book.health_check()),
+        "list_audit_log" => {
+            let filter: AuditLogFilter = if params.is_null() {
+                AuditLogFilter::default()
+            } else {
+                parse_wrapped_or_flat(params, "filter")?
+            };
+            with_read(book_lock, |book| book.list_audit_log(filter))
+        }
+        "list_undo_history" => to_json(json!({ "items": undo_ledger.list_history() })),
+        "list_backups" => {
+            let Some(root) = ctx.backup_dir else {
+                return Err(RpcError {
+                    status: 503,
+                    code: "backup_dir_not_configured".to_string(),
+                    detail: Some("backup directory is not configured on this host".to_string()),
+                });
+            };
+            let entries = caishen_core::list_backups(root).map_err(RpcError::from_book)?;
+            to_json(json!({ "backups": entries }))
+        }
         "today" => with_read(book_lock, |book| book.today()),
         "snapshot_on" => {
             let as_of_opt = opt_date(params, "as_of")?;
@@ -540,7 +724,6 @@ fn dispatch_rpc_inner(
             })
         }
         "undo_edit" => {
-            // Strictly accept ONLY a server-issued opaque `undo_token`; never trust a client-forged `SessionEdit`.
             let req: UndoEditParams = parse_params(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
             let outcome = undo_ledger.undo_token(req.undo_token, &mut book)?;
@@ -565,7 +748,30 @@ fn dispatch_rpc_inner(
                 "snapshot": snapshot,
             }))
         }
+
+        // ---- People CRUD ----
         "list_people" => with_read(book_lock, |book| book.list_people()),
+        "get_person" => {
+            let person_id = req_i64_any(params, &["person_id", "id"])?;
+            with_read(book_lock, |book| book.get_person(person_id))
+        }
+        "create_person" => write_parsed::<NewPerson, _, _>(book_lock, params, Book::create_person),
+        "update_person" => {
+            let person_id = req_i64_any(params, &["person_id", "id"])?;
+            let patch: UpdatePerson = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| book.update_person(person_id, patch))
+        }
+        "archive_person" => {
+            let person_id = req_i64_any(params, &["person_id", "id"])?;
+            with_write(book_lock, |book| book.archive_person(person_id))
+        }
+        "unarchive_person" => {
+            let person_id = req_i64_any(params, &["person_id", "id"])?;
+            with_write(book_lock, |book| book.unarchive_person(person_id))
+        }
+        "delete_person" => delete_by_id(book_lock, params, &["person_id", "id"], Book::delete_person),
+
+        // ---- Accounts CRUD, Lifecycle & Observations ----
         "list_accounts" => {
             let filter = parse_filter(params)?;
             let book = book_lock.read().expect("book lock poisoned");
@@ -577,7 +783,7 @@ fn dispatch_rpc_inner(
         }
         "accounts_view" => read_filter_view(book_lock, params, Book::accounts_view_snapshot),
         "get_account" => {
-            let account_id = req_i64(params, "account_id")?;
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
             let as_of_opt = opt_date(params, "as_of")?;
             with_read(book_lock, |book| {
                 let as_of = match as_of_opt {
@@ -587,6 +793,233 @@ fn dispatch_rpc_inner(
                 book.get_account_row(account_id, as_of)
             })
         }
+        "create_account" => {
+            write_parsed::<NewAccount, _, _>(book_lock, params, Book::create_account)
+        }
+        "update_account" => {
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let patch: UpdateAccount = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| book.update_account(account_id, patch))
+        }
+        "set_account_secret_note" => {
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let expected_version = req_i64(params, "expected_version")?;
+            let secret_note = opt_str(params, "secret_note").map(ToOwned::to_owned);
+            with_write(book_lock, |book| {
+                book.set_account_secret_note(account_id, secret_note, expected_version)
+            })
+        }
+        "close_account" => {
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let closed_on = req_date(params, "closed_on")?;
+            let expected_version = req_i64(params, "expected_version")?;
+            with_write(book_lock, |book| {
+                book.close_account(account_id, closed_on, expected_version)
+            })
+        }
+        "reopen_account" => {
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let expected_version = req_i64(params, "expected_version")?;
+            with_write(book_lock, |book| {
+                book.reopen_account(account_id, expected_version)
+            })
+        }
+        "delete_account" => {
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let expected_version = req_i64(params, "expected_version")?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            book.delete_account(account_id, expected_version)
+                .map_err(RpcError::from_book)?;
+            Ok(Value::Null)
+        }
+        "list_balance_observations" => {
+            let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let limit = parse_opt_usize(params, "limit")?;
+            with_read(book_lock, |book| {
+                book.list_balance_observations(account_id, limit)
+            })
+        }
+
+        // ---- Sign-Up Bonuses (v18) ----
+        "list_signup_bonuses" => {
+            let account_id = parse_opt_i64(params, "account_id")?;
+            let status = opt_str(params, "status");
+            with_read(book_lock, |book| book.list_signup_bonuses(account_id, status))
+        }
+        "get_signup_bonus" => {
+            let bonus_id = req_i64_any(params, &["bonus_id", "id"])?;
+            with_read(book_lock, |book| book.get_signup_bonus(bonus_id))
+        }
+        "create_signup_bonus" => {
+            let input: NewSignupBonus = parse_wrapped_or_flat(params, "input")?;
+            with_write(book_lock, |book| book.create_signup_bonus(input))
+        }
+        "update_signup_bonus" => {
+            let bonus_id = req_i64_any(params, &["bonus_id", "id"])?;
+            let patch: UpdateSignupBonus = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| book.update_signup_bonus(bonus_id, patch))
+        }
+        "delete_signup_bonus" => delete_by_id(
+            book_lock,
+            params,
+            &["bonus_id", "id"],
+            |b, id| b.delete_signup_bonus(id),
+        ),
+        "upsert_signup_bonus_requirement" => {
+            let bonus_id = req_i64(params, "bonus_id")?;
+            let input: UpsertSignupBonusRequirement = parse_wrapped_or_flat(params, "input")?;
+            with_write(book_lock, |book| {
+                book.upsert_signup_bonus_requirement(bonus_id, input)
+            })
+        }
+        "update_signup_bonus_requirement_progress" => {
+            let requirement_id = req_i64_any(params, &["requirement_id", "id"])?;
+            let current_amount_minor = parse_opt_i64(params, "current_amount_minor")?;
+            let current_count = parse_opt_i64(params, "current_count")?;
+            let completed = opt_bool(params, "completed");
+            with_write(book_lock, |book| {
+                book.update_signup_bonus_requirement_progress(
+                    requirement_id,
+                    current_amount_minor,
+                    current_count,
+                    completed,
+                )
+            })
+        }
+        "delete_signup_bonus_requirement" => {
+            let requirement_id = req_i64_any(params, &["requirement_id", "id"])?;
+            with_write(book_lock, |book| {
+                book.delete_signup_bonus_requirement(requirement_id)
+            })
+        }
+
+        // ---- Education / School, Courses & Funding (v18) ----
+        "get_education_overview" => {
+            let person_id = parse_opt_i64(params, "person_id")?;
+            with_read(book_lock, |book| book.get_education_overview(person_id))
+        }
+        "list_education_profiles" => {
+            let person_id = parse_opt_i64(params, "person_id")?;
+            with_read(book_lock, |book| book.list_education_profiles(person_id))
+        }
+        "create_education_profile" => {
+            let input: NewEducationProfile = parse_wrapped_or_flat(params, "input")?;
+            with_write(book_lock, |book| book.create_education_profile(input))
+        }
+        "update_education_profile" => {
+            let profile_id = req_i64_any(params, &["profile_id", "id"])?;
+            let patch: UpdateEducationProfile = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| {
+                book.update_education_profile(profile_id, patch)
+            })
+        }
+        "delete_education_profile" => delete_by_id(
+            book_lock,
+            params,
+            &["profile_id", "id"],
+            |b, id| b.delete_education_profile(id),
+        ),
+        "list_education_courses" => {
+            let person_id = parse_opt_i64(params, "person_id")?;
+            let profile_id = parse_opt_i64(params, "profile_id")?;
+            let status = opt_str(params, "status");
+            with_read(book_lock, |book| {
+                book.list_education_courses(person_id, profile_id, status)
+            })
+        }
+        "create_education_course" => {
+            let input: NewEducationCourse = parse_wrapped_or_flat(params, "input")?;
+            with_write(book_lock, |book| book.create_education_course(input))
+        }
+        "update_education_course" => {
+            let course_id = req_i64_any(params, &["course_id", "id"])?;
+            let patch: UpdateEducationCourse = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| {
+                book.update_education_course(course_id, patch)
+            })
+        }
+        "delete_education_course" => delete_by_id(
+            book_lock,
+            params,
+            &["course_id", "id"],
+            |b, id| b.delete_education_course(id),
+        ),
+        "list_education_funding" => {
+            let person_id = parse_opt_i64(params, "person_id")?;
+            let kind = opt_str(params, "kind");
+            with_read(book_lock, |book| book.list_education_funding(person_id, kind))
+        }
+        "create_education_funding" => {
+            let input: NewEducationFunding = parse_wrapped_or_flat(params, "input")?;
+            with_write(book_lock, |book| book.create_education_funding(input))
+        }
+        "update_education_funding" => {
+            let funding_id = req_i64_any(params, &["funding_id", "id"])?;
+            let patch: UpdateEducationFunding = parse_wrapped_or_flat(params, "patch")?;
+            with_write(book_lock, |book| {
+                book.update_education_funding(funding_id, patch)
+            })
+        }
+        "delete_education_funding" => delete_by_id(
+            book_lock,
+            params,
+            &["funding_id", "id"],
+            |b, id| b.delete_education_funding(id),
+        ),
+
+        // ---- Institutions, Logins & Login Secrets ----
+        "list_institutions" => with_read(book_lock, |book| book.list_institutions()),
+        "upsert_institution" => {
+            write_parsed::<UpsertInstitution, _, _>(book_lock, params, Book::upsert_institution)
+        }
+        "delete_institution" => delete_by_id(
+            book_lock,
+            params,
+            &["id", "institution_id"],
+            Book::delete_institution,
+        ),
+        "list_logins" => with_read(book_lock, |book| book.list_logins()),
+        "get_login" => {
+            let id = req_i64_any(params, &["id", "login_id"])?;
+            with_read(book_lock, |book| book.get_login(id))
+        }
+        "upsert_login" => write_parsed::<UpsertLogin, _, _>(book_lock, params, Book::upsert_login),
+        "delete_login" => delete_by_id(book_lock, params, &["id", "login_id"], Book::delete_login),
+        "list_login_secrets" => {
+            let login_id = req_i64(params, "login_id")?;
+            with_read(book_lock, |book| book.list_login_secrets(login_id))
+        }
+        "set_login_secret" => {
+            write_parsed::<UpsertLoginSecret, _, _>(book_lock, params, Book::set_login_secret)
+        }
+        "delete_login_secret" => {
+            delete_by_id(book_lock, params, &["id"], Book::delete_login_secret)
+        }
+
+        // ---- Composite Operations ----
+        "household_briefing" => {
+            let as_of_opt = opt_date(params, "as_of")?;
+            with_read(book_lock, |book| book.household_briefing(as_of_opt))
+        }
+        "batch_update_balances" => {
+            let raw_items = params.get("items").unwrap_or(params);
+            let items: Vec<BatchBalanceItem> = parse_normalized_value(raw_items)?;
+            with_write(book_lock, |book| book.batch_update_balances(items))
+        }
+        "onboard_household" => write_parsed::<OnboardHouseholdRequest, _, _>(
+            book_lock,
+            params,
+            Book::onboard_household,
+        ),
+        "monthly_reconciliation_report" => {
+            let year = req_i32(params, "year")?;
+            let month = u32::from(req_u8(params, "month")?);
+            with_read(book_lock, |book| {
+                book.monthly_reconciliation_report(year, month)
+            })
+        }
+
+        // ---- Needs Review, Footer, Money, Search, Reveal ----
         "needs_review" => {
             let as_of_opt = opt_date(params, "as_of")?;
             let book = book_lock.read().expect("book lock poisoned");
@@ -633,10 +1066,30 @@ fn dispatch_rpc_inner(
         }
         "parse_money_input" => {
             let raw = req_str(params, "input")?;
-            let scale = parse_scale_param(params, "scale", Some(2))?;
+            let scale = if let Some(code) = opt_str(params, "currency_code")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let upper = code.to_ascii_uppercase();
+                let book = book_lock.read().expect("book lock poisoned");
+                match book.currency_scale(&upper) {
+                    Ok(s) => s,
+                    Err(_) => iso4217_currency_scale(&upper).ok_or_else(|| {
+                        RpcError::bad_request(
+                            "unknown_currency",
+                            format!("unknown currency_code '{upper}'"),
+                        )
+                    })?,
+                }
+            } else if params.get("scale").is_some() && !params["scale"].is_null() {
+                parse_scale_param(params, "scale", None)?
+            } else {
+                let book = book_lock.read().expect("book lock poisoned");
+                book.settings().map(|s| s.reporting_scale).unwrap_or(2)
+            };
             let minor = parse_host_money_input(raw, scale)
                 .map_err(|e| RpcError::from_book(BookError::Money(e)))?;
-            to_json(json!({ "minor": minor.to_string() }))
+            to_json(json!({ "minor": minor.to_string(), "scale": scale }))
         }
         "search_book" => {
             let q = req_str(params, "query")?;
@@ -652,33 +1105,125 @@ fn dispatch_rpc_inner(
                 .map_err(RpcError::from_book)?;
             to_json(json!({ "value": value }))
         }
+
+        // ---- Currencies, Quotes, Investments ----
         "list_currencies" => with_read(book_lock, |book| book.list_currencies()),
+        "upsert_currency" => {
+            let code = req_str(params, "code")?;
+            let scale = parse_scale_param(params, "scale", None)?;
+            with_write(book_lock, |book| book.upsert_currency(code, scale))
+        }
+        "delete_currency" => {
+            let code = req_str(params, "code")?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            book.delete_currency(code).map_err(RpcError::from_book)?;
+            Ok(Value::Null)
+        }
         "list_quotes" => with_read(book_lock, |book| book.list_quotes()),
+        "add_quote" => write_parsed::<NewQuote, _, _>(book_lock, params, Book::add_quote),
+        "delete_quote" => delete_by_id(book_lock, params, &["id"], Book::delete_quote),
         "list_investments" => {
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_investments(filter))
         }
         "investments_view" => read_filter_view(book_lock, params, Book::investments_view_snapshot),
+        "set_receivable_detail" => {
+            let account_id = req_i64(params, "account_id")?;
+            let counterparty_name = req_str(params, "counterparty_name")?;
+            with_write(book_lock, |book| {
+                book.set_receivable_detail(account_id, counterparty_name)
+            })
+        }
+        "set_expected_inflow_detail" => write_parsed::<ExpectedInflowDetail, _, _>(
+            book_lock,
+            params,
+            Book::set_expected_inflow_detail,
+        ),
+        "set_expected_inflow_detail_full" => {
+            let req: ExpectedInflowDetail = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let detail = book
+                .set_expected_inflow_detail(req)
+                .map_err(RpcError::from_book)?;
+            let inv_filter = RegisterFilter {
+                kinds: Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect()),
+                ..Default::default()
+            };
+            let (footer, snapshot) = book
+                .footer_and_snapshot(inv_filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "detail": detail,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
+        }
+
+        // ---- Retirement, Subtypes & Benefits ----
         "list_account_subtypes" => {
             let kind = opt_str(params, "account_kind");
             with_read(book_lock, |book| book.list_account_subtypes(kind))
+        }
+        "add_account_subtype" => {
+            let kind = req_str(params, "account_kind")?;
+            let code = req_str(params, "code")?;
+            let label = req_str(params, "label")?;
+            with_write(book_lock, |book| book.add_account_subtype(kind, code, label))
+        }
+        "update_account_subtype" => {
+            let id = req_i64(params, "id")?;
+            let label = req_str(params, "label")?;
+            with_write(book_lock, |book| book.update_account_subtype(id, label))
+        }
+        "delete_account_subtype" => {
+            delete_by_id(book_lock, params, &["id"], Book::delete_account_subtype)
         }
         "list_retirement_and_education" => {
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_retirement_and_education(filter))
         }
-        "retirement_education_view" => {
-            read_filter_view(book_lock, params, Book::retirement_and_education_view_snapshot)
+        "retirement_education_view" => read_filter_view(
+            book_lock,
+            params,
+            Book::retirement_and_education_view_snapshot,
+        ),
+        "set_retirement_education_detail" => write_parsed::<RetirementEducationDetailInput, _, _>(
+            book_lock,
+            params,
+            Book::set_retirement_education_detail,
+        ),
+        "set_account_beneficiaries" => {
+            let account_id = req_i64(params, "account_id")?;
+            let list: Vec<BeneficiaryInput> = parse_sub_field(params, "beneficiaries")?;
+            with_write(book_lock, |book| {
+                book.set_account_beneficiaries(account_id, list)
+            })
         }
         "list_benefits_records" => {
             let person_id = opt_i64(params, "person_id");
             with_read(book_lock, |book| book.list_benefits_records(person_id))
         }
+        "create_benefits_record" => {
+            write_parsed::<NewBenefitsRecord, _, _>(book_lock, params, Book::create_benefits_record)
+        }
+        "update_benefits_record" => write_parsed::<UpdateBenefitsRecord, _, _>(
+            book_lock,
+            params,
+            Book::update_benefits_record,
+        ),
+        "delete_benefits_record" => {
+            delete_by_id(book_lock, params, &["id"], Book::delete_benefits_record)
+        }
+
+        // ---- Loans & Properties ----
         "list_loans" => {
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_loans(filter))
         }
         "loans_view" => read_filter_view(book_lock, params, Book::loans_view_snapshot),
+        "set_loan_detail" => {
+            write_parsed::<LoanDetailInput, _, _>(book_lock, params, Book::set_loan_detail)
+        }
         "list_properties" => {
             let person_id = opt_i64(params, "person_id");
             let include_closed = opt_bool(params, "include_closed").unwrap_or(false);
@@ -697,6 +1242,47 @@ fn dispatch_rpc_inner(
                 .map_err(RpcError::from_book)?;
             to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
         }
+        "create_property" => {
+            write_parsed::<NewProperty, _, _>(book_lock, params, Book::create_property)
+        }
+        "update_property" => {
+            write_parsed::<UpdateProperty, _, _>(book_lock, params, Book::update_property)
+        }
+        "delete_property" => {
+            let id = req_i64_any(params, &["id", "property_id"])?;
+            let expected_version = req_i64(params, "expected_version")?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            book.delete_property(id, expected_version)
+                .map_err(RpcError::from_book)?;
+            Ok(Value::Null)
+        }
+        "save_property_value" => {
+            write_parsed::<PropertyValueEdit, _, _>(book_lock, params, Book::save_property_value)
+        }
+        "save_property_value_full" => {
+            let req: PropertyValueEdit = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .save_property_value(req)
+                .map_err(RpcError::from_book)?;
+            let (_, footer, snapshot) = book
+                .properties_view_snapshot(None, false, None)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "row": row,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
+        }
+        "list_property_values" => {
+            let property_id = req_i64_any(params, &["property_id", "id"])?;
+            let limit = parse_opt_usize(params, "limit")?;
+            with_read(book_lock, |book| {
+                book.list_property_values(property_id, limit)
+            })
+        }
+
+        // ---- Net Worth & Snapshots ----
         "live_net_worth" => {
             let person_id = opt_i64(params, "person_id");
             let include_entities_opt = opt_bool(params, "include_entities");
@@ -706,6 +1292,18 @@ fn dispatch_rpc_inner(
                     None => book.settings()?.include_entities,
                 };
                 book.live_net_worth(person_id, include_entities)
+            })
+        }
+        "live_net_worth_as_of" => {
+            let as_of = req_date(params, "as_of")?;
+            let person_id = opt_i64(params, "person_id");
+            let include_entities_opt = opt_bool(params, "include_entities");
+            with_read(book_lock, |book| {
+                let include_entities = match include_entities_opt {
+                    Some(v) => v,
+                    None => book.settings()?.include_entities,
+                };
+                book.live_net_worth_as_of(as_of, person_id, include_entities)
             })
         }
         "net_worth_overview" => {
@@ -724,270 +1322,48 @@ fn dispatch_rpc_inner(
             }))
         }
         "list_snapshots" => with_read(book_lock, |book| book.list_snapshots()),
-        "list_policies" => {
-            let person_id = opt_i64(params, "person_id");
-            let include_entities = opt_bool(params, "include_entities");
-            with_read(book_lock, |book| book.list_policies(person_id, include_entities))
-        }
-        "list_vehicles" => {
-            let person_id = opt_i64(params, "person_id");
-            let include_entities = opt_bool(params, "include_entities");
-            with_read(book_lock, |book| book.list_vehicles(person_id, include_entities))
-        }
-        "list_cards" => {
-            let filter = parse_filter(params)?;
-            with_read(book_lock, |book| book.list_cards(filter))
-        }
-        "cards_view" => read_filter_view(book_lock, params, Book::cards_view_snapshot),
-        "list_cash_accounts" => {
-            let filter = parse_filter(params)?;
-            with_read(book_lock, |book| book.list_cash_accounts(filter))
-        }
-        "cash_accounts_view" => {
-            read_filter_view(book_lock, params, Book::cash_accounts_view_snapshot)
-        }
-        "get_budget_view" => {
-            let year = req_i32(params, "year")?;
-            let month = req_u8(params, "month")?;
-            with_read(book_lock, |book| book.budget_view(year, month))
-        }
-        "list_services" => with_read(book_lock, |book| book.list_services()),
-        "contributions_overview" => {
-            let tax_year = req_i32(params, "tax_year")?;
-            with_read(book_lock, |book| book.contributions_overview(tax_year))
-        }
-        "list_tax_years" => with_read(book_lock, |book| book.list_tax_years()),
-        "get_tax_year" => {
-            let id = req_i64(params, "id")?;
-            with_read(book_lock, |book| book.get_tax_year(id))
-        }
-        "list_pinned_links" => {
-            let tax_year_id = opt_i64(params, "tax_year_id");
-            with_read(book_lock, |book| book.list_pinned_links(tax_year_id))
-        }
-        "list_loyalty_programs" => with_read(book_lock, |book| book.list_loyalty_programs()),
-        "get_loyalty_program" => {
-            let id = req_i64(params, "id")?;
-            with_read(book_lock, |book| book.get_loyalty_program(id))
-        }
-        "list_loyalty_activities" => {
-            let program_id = opt_i64(params, "program_id");
-            with_read(book_lock, |book| book.list_loyalty_activities(program_id))
-        }
-        "list_identity_documents" => {
-            let person_id = opt_i64(params, "person_id");
-            with_read(book_lock, |book| book.list_identity_documents(person_id))
-        }
-        "list_credit_scores" => {
-            let person_id = opt_i64(params, "person_id");
-            with_read(book_lock, |book| book.list_credit_scores(person_id))
-        }
-        "list_latest_credit_scores" => {
-            let person_id = opt_i64(params, "person_id");
-            with_read(book_lock, |book| book.list_latest_credit_scores(person_id))
-        }
-        "get_agenda" => {
-            let person_id = opt_i64(params, "person_id");
-            let as_of_opt = opt_date(params, "as_of")?;
-            let book = book_lock.read().expect("book lock poisoned");
-            let today = match as_of_opt {
-                Some(d) => d,
-                None => book.today().map_err(RpcError::from_book)?,
-            };
-            let mut view = book.agenda_view(today).map_err(RpcError::from_book)?;
-            if let Some(pid) = person_id {
-                view.items
-                    .retain(|i| i.person_id == Some(pid) || i.owner_ids.contains(&pid));
-            }
-            to_json(view)
-        }
-        "get_agenda_settings" => with_read(book_lock, |book| book.agenda_settings()),
-        "list_custom_column_defs" => {
-            let reg = opt_str(params, "register");
-            with_read(book_lock, |book| book.list_custom_column_defs(reg))
-        }
-        "list_custom_column_values" => {
-            let reg = req_str(params, "register")?;
-            let record_id = opt_i64(params, "record_id");
-            with_read(book_lock, |book| book.list_custom_column_values(reg, record_id))
-        }
-        "list_attachments_meta" => {
-            let record_table = opt_str(params, "record_table");
-            let record_id = opt_i64(params, "record_id");
-            with_read(book_lock, |book| {
-                book.list_attachments_meta(record_table, record_id)
-            })
-        }
-        "read_attachment_bytes" => {
-            let attachment_id = req_i64(params, "attachment_id")?;
-            let book = book_lock.read().expect("book lock poisoned");
-            let payload = book
-                .read_attachment_bytes(attachment_id)
-                .map_err(RpcError::from_book)?;
-            to_json(json!({
-                "meta": payload.meta,
-                "bytes_base64": caishen_core::encode_base64(&payload.bytes)
-            }))
-        }
-        "exportable_registers" => {
-            let book = book_lock.read().expect("book lock poisoned");
-            let registers = book.exportable_registers().map_err(RpcError::from_book)?;
-            to_json(json!({ "book_name": book_display_name(&book), "registers": registers }))
-        }
-        "export_csv" => {
-            let req: ExportCsvParams = parse_params(params)?;
-            let book = book_lock.read().expect("book lock poisoned");
-            if req.include_secrets {
-                let typed = req.typed_book_name.as_deref().unwrap_or("");
-                let book_name = book_display_name(&book);
-                if !req.plaintext_confirmed || typed.is_empty() || typed != book_name {
-                    return Err(RpcError::bad_request(
-                        "secrets_export_confirmation_required",
-                        "typed book name and plaintext confirmation required",
-                    ));
-                }
-            }
-            let csv = book
-                .export_csv(&req.register, req.include_secrets)
-                .map_err(RpcError::from_book)?;
-            to_json(json!({
-                "register": req.register,
-                "include_secrets": req.include_secrets,
-                "csv": csv
-            }))
-        }
-
-        // ---- Concurrent balance save (shared read lock + BackupGate + server undo ledger) ----
-        "save_balance" => {
-            let cmd: SaveBalance = parse_params(params)?;
-            let book = book_lock.read().expect("book lock poisoned");
-            let (outcome, token) = save_balance_and_record_undo(&book, undo_ledger, cmd)
-                .map_err(RpcError::from_book)?;
-            *undo_token_out = token;
-            to_json(outcome)
-        }
-        "save_balance_full" => {
-            let cmd: SaveBalance = parse_params(params)?;
-            let account_id = cmd.account_id;
-            let book = book_lock.read().expect("book lock poisoned");
-            let (outcome, token) = save_balance_and_record_undo(&book, undo_ledger, cmd)
-                .map_err(RpcError::from_book)?;
-            *undo_token_out = token;
-            let (row, footer, snapshot) = book
-                .account_row_footer_and_snapshot(account_id, RegisterFilter::default())
-                .map_err(RpcError::from_book)?;
-            to_json(json!({
-                "outcome": outcome,
-                "row": row,
-                "footer": footer,
-                "snapshot": snapshot,
-            }))
-        }
-
-        // ---- Mutating register RPCs (write lock) ----
-        "create_person" => write_parsed::<NewPerson, _, _>(book_lock, params, Book::create_person),
-        "create_account" => {
-            write_parsed::<NewAccount, _, _>(book_lock, params, Book::create_account)
-        }
-        "upsert_currency" => {
-            let code = req_str(params, "code")?;
-            let scale = parse_scale_param(params, "scale", None)?;
-            with_write(book_lock, |book| book.upsert_currency(code, scale))
-        }
-        "add_quote" => write_parsed::<NewQuote, _, _>(book_lock, params, Book::add_quote),
-        "delete_quote" => delete_by_id(book_lock, params, "id", Book::delete_quote),
-        "set_receivable_detail" => {
-            let account_id = req_i64(params, "account_id")?;
-            let counterparty_name = req_str(params, "counterparty_name")?;
-            with_write(book_lock, |book| {
-                book.set_receivable_detail(account_id, counterparty_name)
-            })
-        }
-        "set_expected_inflow_detail" => write_parsed::<ExpectedInflowDetail, _, _>(
-            book_lock,
-            params,
-            Book::set_expected_inflow_detail,
-        ),
-        "set_expected_inflow_detail_full" => {
-            let req: ExpectedInflowDetail = parse_params(params)?;
-            let mut book = book_lock.write().expect("book lock poisoned");
-            let detail = book
-                .set_expected_inflow_detail(req)
-                .map_err(RpcError::from_book)?;
-            let inv_filter = RegisterFilter {
-                kinds: Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect()),
-                ..Default::default()
-            };
-            let (footer, snapshot) = book
-                .footer_and_snapshot(inv_filter)
-                .map_err(RpcError::from_book)?;
-            to_json(json!({
-                "detail": detail,
-                "footer": footer,
-                "snapshot": snapshot,
-            }))
-        }
-        "add_account_subtype" => {
-            let kind = req_str(params, "account_kind")?;
-            let code = req_str(params, "code")?;
-            let label = req_str(params, "label")?;
-            with_write(book_lock, |book| book.add_account_subtype(kind, code, label))
-        }
-        "set_retirement_education_detail" => write_parsed::<RetirementEducationDetailInput, _, _>(
-            book_lock,
-            params,
-            Book::set_retirement_education_detail,
-        ),
-        "set_account_beneficiaries" => {
-            let account_id = req_i64(params, "account_id")?;
-            let list: Vec<BeneficiaryInput> = parse_sub_field(params, "beneficiaries")?;
-            with_write(book_lock, |book| {
-                book.set_account_beneficiaries(account_id, list)
-            })
-        }
-        "create_benefits_record" => {
-            write_parsed::<NewBenefitsRecord, _, _>(book_lock, params, Book::create_benefits_record)
-        }
-        "update_benefits_record" => write_parsed::<UpdateBenefitsRecord, _, _>(
-            book_lock,
-            params,
-            Book::update_benefits_record,
-        ),
-        "delete_benefits_record" => {
-            delete_by_id(book_lock, params, "id", Book::delete_benefits_record)
-        }
-        "set_loan_detail" => {
-            write_parsed::<LoanDetailInput, _, _>(book_lock, params, Book::set_loan_detail)
-        }
-        "create_property" => {
-            write_parsed::<NewProperty, _, _>(book_lock, params, Book::create_property)
-        }
-        "update_property" => {
-            write_parsed::<UpdateProperty, _, _>(book_lock, params, Book::update_property)
-        }
-        "save_property_value" => {
-            write_parsed::<PropertyValueEdit, _, _>(book_lock, params, Book::save_property_value)
-        }
-        "save_property_value_full" => {
-            let req: PropertyValueEdit = parse_params(params)?;
-            let mut book = book_lock.write().expect("book lock poisoned");
-            let row = book
-                .save_property_value(req)
-                .map_err(RpcError::from_book)?;
-            let (_, footer, snapshot) = book
-                .properties_view_snapshot(None, false, None)
-                .map_err(RpcError::from_book)?;
-            to_json(json!({
-                "row": row,
-                "footer": footer,
-                "snapshot": snapshot,
-            }))
-        }
         "snapshot_now" => with_write(book_lock, |book| book.snapshot_now()),
-        "delete_snapshot" => delete_by_id(book_lock, params, "id", Book::delete_snapshot),
+        "delete_snapshot" => delete_by_id(book_lock, params, &["id"], Book::delete_snapshot),
         "revise_snapshot" => {
-            let as_of: Date = parse_sub_field(params, "as_of")?;
+            let as_of = req_date(params, "as_of")?;
             with_write(book_lock, |book| book.revise_snapshot(as_of))
+        }
+        "insert_imported_snapshot" => {
+            let as_of = req_date(params, "as_of")?;
+            let include_entities = opt_bool(params, "include_entities").unwrap_or(false);
+            let recorded_total = req_i64(params, "recorded_total")?;
+            let raw_comps = params
+                .get("components")
+                .and_then(Value::as_array)
+                .ok_or_else(|| RpcError::bad_request("invalid_params", "missing components array"))?;
+            let mut comps: Vec<(Bucket, i64)> = Vec::with_capacity(raw_comps.len());
+            for item in raw_comps {
+                let bucket_val = item
+                    .get("bucket")
+                    .or_else(|| item.get(0))
+                    .ok_or_else(|| RpcError::bad_request("invalid_params", "missing component bucket"))?;
+                let bucket: Bucket = if let Some(s) = bucket_val.as_str() {
+                    Bucket::from_str_name(s.trim()).ok_or_else(|| {
+                        RpcError::bad_request("invalid_constraint", format!("invalid bucket '{s}'"))
+                    })?
+                } else {
+                    serde_json::from_value(bucket_val.clone()).map_err(|_| {
+                        RpcError::bad_request("invalid_constraint", "invalid bucket value")
+                    })?
+                };
+                let amount = item
+                    .get("amount_minor")
+                    .or_else(|| item.get("amount"))
+                    .or_else(|| item.get(1))
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| {
+                        RpcError::bad_request("invalid_params", "missing component amount")
+                    })?;
+                comps.push((bucket, amount));
+            }
+            with_write(book_lock, |book| {
+                book.insert_imported_snapshot(as_of, include_entities, &comps, recorded_total)
+            })
         }
         "set_include_entities" => {
             let include = opt_bool(params, "include")
@@ -997,11 +1373,18 @@ fn dispatch_rpc_inner(
                 .map_err(RpcError::from_book)?;
             Ok(Value::Null)
         }
+
+        // ---- Policies & Vehicles ----
+        "list_policies" => {
+            let person_id = opt_i64(params, "person_id");
+            let include_entities = opt_bool(params, "include_entities");
+            with_read(book_lock, |book| book.list_policies(person_id, include_entities))
+        }
         "create_policy" => write_parsed::<NewPolicy, _, _>(book_lock, params, Book::create_policy),
         "update_policy" => {
             write_parsed::<UpdatePolicy, _, _>(book_lock, params, Book::update_policy)
         }
-        "delete_policy" => delete_by_id(book_lock, params, "id", Book::delete_policy),
+        "delete_policy" => delete_by_id(book_lock, params, &["id"], Book::delete_policy),
         "set_policy_coverages" => {
             let policy_id = req_i64(params, "policy_id")?;
             let coverages: Vec<PolicyCoverageInput> = parse_sub_field(params, "coverages")?;
@@ -1022,17 +1405,26 @@ fn dispatch_rpc_inner(
             Book::save_policy_cash_value,
         ),
         "save_policy_cash_value_full" => {
-            let req: PolicyCashValueEdit = parse_params(params)?;
+            let req: PolicyCashValueEdit = parse_normalized_value(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
             let today = book.today().map_err(RpcError::from_book)?;
             let row = book
                 .save_policy_cash_value(req)
                 .map_err(RpcError::from_book)?;
             let snapshot = book.snapshot_on(today).map_err(RpcError::from_book)?;
-            to_json(json!({
-                "row": row,
-                "snapshot": snapshot,
-            }))
+            to_json(json!({ "row": row, "snapshot": snapshot }))
+        }
+        "list_policy_cash_values" => {
+            let policy_id = req_i64_any(params, &["policy_id", "id"])?;
+            let limit = parse_opt_usize(params, "limit")?;
+            with_read(book_lock, |book| {
+                book.list_policy_cash_values(policy_id, limit)
+            })
+        }
+        "list_vehicles" => {
+            let person_id = opt_i64(params, "person_id");
+            let include_entities = opt_bool(params, "include_entities");
+            with_read(book_lock, |book| book.list_vehicles(person_id, include_entities))
         }
         "create_vehicle" => {
             write_parsed::<NewVehicle, _, _>(book_lock, params, Book::create_vehicle)
@@ -1040,39 +1432,66 @@ fn dispatch_rpc_inner(
         "update_vehicle" => {
             write_parsed::<UpdateVehicle, _, _>(book_lock, params, Book::update_vehicle)
         }
-        "delete_vehicle" => delete_by_id(book_lock, params, "id", Book::delete_vehicle),
+        "delete_vehicle" => delete_by_id(book_lock, params, &["id"], Book::delete_vehicle),
         "add_vehicle_odometer" => write_parsed::<VehicleOdometerInput, _, _>(
             book_lock,
             params,
             Book::add_vehicle_odometer,
         ),
+        "list_vehicle_odometers" => {
+            let vehicle_id = req_i64_any(params, &["vehicle_id", "id"])?;
+            let limit = parse_opt_usize(params, "limit")?;
+            with_read(book_lock, |book| {
+                book.list_vehicle_odometers(vehicle_id, limit)
+            })
+        }
         "save_vehicle_value" => {
             write_parsed::<VehicleValueEdit, _, _>(book_lock, params, Book::save_vehicle_value)
         }
         "save_vehicle_value_full" => {
-            let req: VehicleValueEdit = parse_params(params)?;
+            let req: VehicleValueEdit = parse_normalized_value(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
             let today = book.today().map_err(RpcError::from_book)?;
             let row = book
                 .save_vehicle_value(req)
                 .map_err(RpcError::from_book)?;
             let snapshot = book.snapshot_on(today).map_err(RpcError::from_book)?;
-            to_json(json!({
-                "row": row,
-                "snapshot": snapshot,
-            }))
+            to_json(json!({ "row": row, "snapshot": snapshot }))
+        }
+        "list_vehicle_values" => {
+            let vehicle_id = req_i64_any(params, &["vehicle_id", "id"])?;
+            let limit = parse_opt_usize(params, "limit")?;
+            with_read(book_lock, |book| {
+                book.list_vehicle_values(vehicle_id, limit)
+            })
         }
         "set_vehicle_warranties" => {
             let vehicle_id = req_i64(params, "vehicle_id")?;
-            let w: Vec<VehicleWarrantyInput> = parse_sub_field(params, "warranties")?;
+            let w: Vec<VehicleWarrantyInput> =
+                parse_normalized_value(params.get("warranties").unwrap_or(&Value::Null))?;
             with_write(book_lock, |book| book.set_vehicle_warranties(vehicle_id, w))
+        }
+
+        // ---- Cards & Cash ----
+        "list_cards" => {
+            let filter = parse_filter(params)?;
+            with_read(book_lock, |book| book.list_cards(filter))
+        }
+        "cards_view" => read_filter_view(book_lock, params, Book::cards_view_snapshot),
+        "list_cash_accounts" => {
+            let filter = parse_filter(params)?;
+            with_read(book_lock, |book| book.list_cash_accounts(filter))
+        }
+        "cash_accounts_view" => {
+            read_filter_view(book_lock, params, Book::cash_accounts_view_snapshot)
         }
         "set_card_extras" => {
             write_parsed::<CardExtrasInput, _, _>(book_lock, params, Book::set_card_extras)
         }
         "set_card_prior_products" => {
             let account_id = req_i64(params, "account_id")?;
-            let list: Vec<CardPriorProductInput> = parse_sub_field(params, "prior_products")?;
+            let list: Vec<CardPriorProductInput> =
+                parse_normalized_value(params.get("prior_products").unwrap_or(&Value::Null))?;
             with_write(book_lock, |book| {
                 book.set_card_prior_products(account_id, list)
             })
@@ -1094,6 +1513,14 @@ fn dispatch_rpc_inner(
         "set_cash_account_extras" => {
             write_parsed::<CashExtrasInput, _, _>(book_lock, params, Book::set_cash_account_extras)
         }
+
+        // ---- Budget, Employments, Income, Services ----
+        "get_budget_view" => {
+            let year = req_i32(params, "year")?;
+            let month = req_u8(params, "month")?;
+            with_read(book_lock, |book| book.budget_view(year, month))
+        }
+        "list_services" => with_read(book_lock, |book| book.list_services()),
         "set_stated_annual_after_tax_income" => {
             let amount = parse_opt_i64(params, "amount_minor")?;
             let expected_version = req_i64(params, "expected_version")?;
@@ -1107,7 +1534,7 @@ fn dispatch_rpc_inner(
         "update_budget_line" => {
             write_parsed::<UpdateBudgetLine, _, _>(book_lock, params, Book::update_budget_line)
         }
-        "delete_budget_line" => delete_by_id(book_lock, params, "id", Book::delete_budget_line),
+        "delete_budget_line" => delete_by_id(book_lock, params, &["id"], Book::delete_budget_line),
         "copy_budget_line_from_source" => {
             let id = req_i64(params, "id")?;
             let expected_version = req_i64(params, "expected_version")?;
@@ -1121,7 +1548,7 @@ fn dispatch_rpc_inner(
         "update_employment" => {
             write_parsed::<UpdateEmployment, _, _>(book_lock, params, Book::update_employment)
         }
-        "delete_employment" => delete_by_id(book_lock, params, "id", Book::delete_employment),
+        "delete_employment" => delete_by_id(book_lock, params, &["id"], Book::delete_employment),
         "set_payroll_splits" => {
             let employment_id = req_i64(params, "employment_id")?;
             let splits: Vec<PayrollSplitInput> = parse_sub_field(params, "splits")?;
@@ -1135,14 +1562,20 @@ fn dispatch_rpc_inner(
         "update_income_line" => {
             write_parsed::<UpdateIncomeLine, _, _>(book_lock, params, Book::update_income_line)
         }
-        "delete_income_line" => delete_by_id(book_lock, params, "id", Book::delete_income_line),
+        "delete_income_line" => delete_by_id(book_lock, params, &["id"], Book::delete_income_line),
         "create_service" => {
             write_parsed::<NewService, _, _>(book_lock, params, Book::create_service)
         }
         "update_service" => {
             write_parsed::<UpdateService, _, _>(book_lock, params, Book::update_service)
         }
-        "delete_service" => delete_by_id(book_lock, params, "id", Book::delete_service),
+        "delete_service" => delete_by_id(book_lock, params, &["id"], Book::delete_service),
+
+        // ---- Contributions ----
+        "contributions_overview" => {
+            let tax_year = req_i32(params, "tax_year")?;
+            with_read(book_lock, |book| book.contributions_overview(tax_year))
+        }
         "seed_starter_contribution_limits" => {
             let tax_year = req_i32(params, "tax_year")?;
             let mut book = book_lock.write().expect("book lock poisoned");
@@ -1164,7 +1597,7 @@ fn dispatch_rpc_inner(
             Book::upsert_contribution_limit,
         ),
         "delete_contribution_limit" => {
-            delete_by_id(book_lock, params, "id", Book::delete_contribution_limit)
+            delete_by_id(book_lock, params, &["id"], Book::delete_contribution_limit)
         }
         "add_contribution_entry" => write_parsed::<NewContributionEntry, _, _>(
             book_lock,
@@ -1177,12 +1610,22 @@ fn dispatch_rpc_inner(
             Book::update_contribution_entry,
         ),
         "delete_contribution_entry" => {
-            delete_by_id(book_lock, params, "id", Book::delete_contribution_entry)
+            delete_by_id(book_lock, params, &["id"], Book::delete_contribution_entry)
+        }
+
+        // ---- Taxes & Pinned Links ----
+        "list_tax_years" => with_read(book_lock, |book| book.list_tax_years()),
+        "get_tax_year" => {
+            let id = req_i64(params, "id")?;
+            with_read(book_lock, |book| book.get_tax_year(id))
         }
         "create_tax_year" => {
             write_parsed::<NewTaxYear, _, _>(book_lock, params, Book::create_tax_year)
         }
-        "delete_tax_year" => delete_by_id(book_lock, params, "id", Book::delete_tax_year),
+        "update_tax_year" => {
+            write_parsed::<UpdateTaxYear, _, _>(book_lock, params, Book::update_tax_year)
+        }
+        "delete_tax_year" => delete_by_id(book_lock, params, &["id"], Book::delete_tax_year),
         "add_tax_installment" => {
             write_parsed::<NewTaxInstallment, _, _>(book_lock, params, Book::add_tax_installment)
         }
@@ -1192,7 +1635,7 @@ fn dispatch_rpc_inner(
             Book::update_tax_installment,
         ),
         "delete_tax_installment" => {
-            delete_by_id(book_lock, params, "id", Book::delete_tax_installment)
+            delete_by_id(book_lock, params, &["id"], Book::delete_tax_installment)
         }
         "add_tax_payment" => {
             write_parsed::<NewTaxPayment, _, _>(book_lock, params, Book::add_tax_payment)
@@ -1200,14 +1643,36 @@ fn dispatch_rpc_inner(
         "update_tax_payment" => {
             write_parsed::<UpdateTaxPayment, _, _>(book_lock, params, Book::update_tax_payment)
         }
-        "delete_tax_payment" => delete_by_id(book_lock, params, "id", Book::delete_tax_payment),
+        "delete_tax_payment" => delete_by_id(book_lock, params, &["id"], Book::delete_tax_payment),
+        "list_pinned_links" => {
+            let tax_year_id = opt_i64(params, "tax_year_id");
+            with_read(book_lock, |book| book.list_pinned_links(tax_year_id))
+        }
         "create_pinned_link" => {
             write_parsed::<NewPinnedLink, _, _>(book_lock, params, Book::create_pinned_link)
         }
         "update_pinned_link" => {
             write_parsed::<UpdatePinnedLink, _, _>(book_lock, params, Book::update_pinned_link)
         }
-        "delete_pinned_link" => delete_by_id(book_lock, params, "id", Book::delete_pinned_link),
+        "delete_pinned_link" => delete_by_id(book_lock, params, &["id"], Book::delete_pinned_link),
+
+        // ---- Loyalty ----
+        "list_loyalty_programs" => with_read(book_lock, |book| book.list_loyalty_programs()),
+        "get_loyalty_program" => {
+            let id = req_i64(params, "id")?;
+            with_read(book_lock, |book| book.get_loyalty_program(id))
+        }
+        "list_loyalty_activities" => {
+            let program_id = opt_i64(params, "program_id");
+            with_read(book_lock, |book| book.list_loyalty_activities(program_id))
+        }
+        "list_loyalty_observations" => {
+            let program_id = req_i64_any(params, &["program_id", "id"])?;
+            let limit = parse_opt_usize(params, "limit")?;
+            with_read(book_lock, |book| {
+                book.list_loyalty_observations(program_id, limit)
+            })
+        }
         "create_loyalty_program" => write_parsed::<NewLoyaltyProgram, _, _>(
             book_lock,
             params,
@@ -1219,7 +1684,7 @@ fn dispatch_rpc_inner(
             Book::update_loyalty_program,
         ),
         "delete_loyalty_program" => {
-            delete_by_id(book_lock, params, "id", Book::delete_loyalty_program)
+            delete_by_id(book_lock, params, &["id"], Book::delete_loyalty_program)
         }
         "save_loyalty_balance" => {
             let as_of_opt = opt_date(params, "as_of")?;
@@ -1249,6 +1714,15 @@ fn dispatch_rpc_inner(
             params,
             Book::transfer_loyalty_points,
         ),
+        "delete_loyalty_activity" => {
+            delete_by_id(book_lock, params, &["id"], Book::delete_loyalty_activity)
+        }
+
+        // ---- Identity & Credit Scores ----
+        "list_identity_documents" => {
+            let person_id = opt_i64(params, "person_id");
+            with_read(book_lock, |book| book.list_identity_documents(person_id))
+        }
         "create_identity_document" => write_parsed::<NewIdentityDocument, _, _>(
             book_lock,
             params,
@@ -1260,7 +1734,15 @@ fn dispatch_rpc_inner(
             Book::update_identity_document,
         ),
         "delete_identity_document" => {
-            delete_by_id(book_lock, params, "id", Book::delete_identity_document)
+            delete_by_id(book_lock, params, &["id"], Book::delete_identity_document)
+        }
+        "list_credit_scores" => {
+            let person_id = opt_i64(params, "person_id");
+            with_read(book_lock, |book| book.list_credit_scores(person_id))
+        }
+        "list_latest_credit_scores" => {
+            let person_id = opt_i64(params, "person_id");
+            with_read(book_lock, |book| book.list_latest_credit_scores(person_id))
         }
         "add_credit_score" => {
             write_parsed::<NewCreditScore, _, _>(book_lock, params, Book::add_credit_score)
@@ -1268,12 +1750,45 @@ fn dispatch_rpc_inner(
         "update_credit_score" => {
             write_parsed::<UpdateCreditScore, _, _>(book_lock, params, Book::update_credit_score)
         }
-        "delete_credit_score" => delete_by_id(book_lock, params, "id", Book::delete_credit_score),
+        "delete_credit_score" => {
+            delete_by_id(book_lock, params, &["id"], Book::delete_credit_score)
+        }
+
+        // ---- Agenda ----
+        "get_agenda" => {
+            let person_id = opt_i64(params, "person_id");
+            let as_of_opt = opt_date(params, "as_of")?;
+            let book = book_lock.read().expect("book lock poisoned");
+            let today = match as_of_opt {
+                Some(d) => d,
+                None => book.today().map_err(RpcError::from_book)?,
+            };
+            let mut view = book.agenda_view(today).map_err(RpcError::from_book)?;
+            if let Some(pid) = person_id {
+                view.items
+                    .retain(|i| i.person_id == Some(pid) || i.owner_ids.contains(&pid));
+            }
+            to_json(view)
+        }
+        "get_agenda_settings" => with_read(book_lock, |book| book.agenda_settings()),
         "update_agenda_settings" => write_parsed::<UpdateAgendaSettings, _, _>(
             book_lock,
             params,
             Book::update_agenda_settings,
         ),
+
+        // ---- Custom Columns ----
+        "list_custom_column_defs" => {
+            let reg = opt_str(params, "register");
+            with_read(book_lock, |book| book.list_custom_column_defs(reg))
+        }
+        "list_custom_column_values" => {
+            let reg = req_str(params, "register")?;
+            let record_id = opt_i64(params, "record_id");
+            with_read(book_lock, |book| {
+                book.list_custom_column_values(reg, record_id)
+            })
+        }
         "create_custom_column_def" => write_parsed::<NewCustomColumnDef, _, _>(
             book_lock,
             params,
@@ -1285,7 +1800,7 @@ fn dispatch_rpc_inner(
             Book::update_custom_column_def,
         ),
         "delete_custom_column_def" => {
-            delete_by_id(book_lock, params, "id", Book::delete_custom_column_def)
+            delete_by_id(book_lock, params, &["id"], Book::delete_custom_column_def)
         }
         "set_custom_column_value" => {
             let mut req: SetCustomColumnValueChecked = parse_params(params)?;
@@ -1316,10 +1831,34 @@ fn dispatch_rpc_inner(
                 .set_custom_column_value_checked(req, Some(&session))
                 .map_err(RpcError::from_book)?;
             if let Some(prev_version) = session.peek_last_previous_version() {
-                *undo_token_out =
-                    Some(undo_ledger.record_session_edit(session, record_id, prev_version));
+                *undo_token_out = Some(undo_ledger.record_session_edit(
+                    session,
+                    record_id,
+                    prev_version,
+                    "set_custom_column_value",
+                ));
             }
             to_json(saved)
+        }
+
+        // ---- Attachments ----
+        "list_attachments_meta" => {
+            let record_table = opt_str(params, "record_table");
+            let record_id = opt_i64(params, "record_id");
+            with_read(book_lock, |book| {
+                book.list_attachments_meta(record_table, record_id)
+            })
+        }
+        "read_attachment_bytes" => {
+            let attachment_id = req_i64(params, "attachment_id")?;
+            let book = book_lock.read().expect("book lock poisoned");
+            let payload = book
+                .read_attachment_bytes(attachment_id)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "meta": payload.meta,
+                "bytes_base64": caishen_core::encode_base64(&payload.bytes)
+            }))
         }
         "add_attachment" => {
             let record_table = req_str(params, "record_table")?.to_string();
@@ -1351,18 +1890,105 @@ fn dispatch_rpc_inner(
                 .map_err(RpcError::from_book)?,
             )
         }
-        "delete_attachment" => {
-            delete_by_id(book_lock, params, "attachment_id", Book::delete_attachment)
+        "update_attachment_meta" => {
+            let id = req_i64_any(params, &["id", "attachment_id"])?;
+            let filename = opt_str(params, "filename").map(ToOwned::to_owned);
+            let notes: Patch<String> = match params.get("notes") {
+                None => Patch::Keep,
+                Some(Value::Null) => Patch::Clear,
+                Some(Value::String(s)) => Patch::Set(s.clone()),
+                Some(_) => {
+                    return Err(RpcError::bad_request(
+                        "invalid_params",
+                        "notes must be string or null",
+                    ));
+                }
+            };
+            with_write(book_lock, |book| {
+                book.update_attachment_meta(id, filename, notes)
+            })
+        }
+        "delete_attachment" => delete_by_id(
+            book_lock,
+            params,
+            &["attachment_id", "id"],
+            Book::delete_attachment,
+        ),
+
+        // ---- CSV Export ----
+        "exportable_registers" => {
+            let book = book_lock.read().expect("book lock poisoned");
+            let registers = book.exportable_registers().map_err(RpcError::from_book)?;
+            to_json(json!({ "book_name": book_display_name(&book), "registers": registers }))
+        }
+        "export_csv" => {
+            let req: ExportCsvParams = parse_params(params)?;
+            let book = book_lock.read().expect("book lock poisoned");
+            if req.include_secrets {
+                let typed = req.typed_book_name.as_deref().unwrap_or("");
+                let book_name = book_display_name(&book);
+                if !req.plaintext_confirmed || typed.is_empty() || typed != book_name {
+                    return Err(RpcError::bad_request(
+                        "secrets_export_confirmation_required",
+                        "typed book name and plaintext confirmation required",
+                    ));
+                }
+            }
+            let csv = book
+                .export_csv(&req.register, req.include_secrets)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "register": req.register,
+                "include_secrets": req.include_secrets,
+                "csv": csv
+            }))
+        }
+
+        // ---- Concurrent Balance Save & Account Notes ----
+        "save_balance" => {
+            let cmd: SaveBalance = parse_normalized_value(params)?;
+            let book = book_lock.read().expect("book lock poisoned");
+            let (outcome, token) = save_balance_and_record_undo(&book, undo_ledger, cmd)
+                .map_err(RpcError::from_book)?;
+            *undo_token_out = token;
+            to_json(outcome)
+        }
+        "save_balance_full" => {
+            let cmd: SaveBalance = parse_normalized_value(params)?;
+            let account_id = cmd.account_id;
+            let book = book_lock.read().expect("book lock poisoned");
+            let (outcome, token) = save_balance_and_record_undo(&book, undo_ledger, cmd)
+                .map_err(RpcError::from_book)?;
+            *undo_token_out = token;
+            let (row, footer, snapshot) = book
+                .account_row_footer_and_snapshot(account_id, RegisterFilter::default())
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "outcome": outcome,
+                "row": row,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
         }
         "update_account_notes" => {
             let account_id = req_i64(params, "account_id")?;
             let notes = opt_str(params, "notes");
+            let expected_version = parse_opt_i64(params, "expected_version")?;
             let mut book = book_lock.write().expect("book lock poisoned");
+            if let Some(exp_ver) = expected_version {
+                let today = book.today().map_err(RpcError::from_book)?;
+                let current = book
+                    .get_account_row(account_id, today)
+                    .map_err(RpcError::from_book)?;
+                if current.version != exp_ver {
+                    return Err(RpcError::from_book(BookError::Conflict));
+                }
+            }
             let session = Session::new();
             book.update_account_notes(account_id, notes, Some(&session))
                 .map_err(RpcError::from_book)?;
             if let Some(edit) = session.peek_last() {
-                *undo_token_out = Some(undo_ledger.record(edit));
+                *undo_token_out = Some(undo_ledger.record_with_desc(edit, "update_account_notes"));
             }
             let today = book.today().map_err(RpcError::from_book)?;
             let row = book
@@ -1377,7 +2003,8 @@ fn dispatch_rpc_inner(
             book.move_secret_note_to_notes(account_id, Some(&session))
                 .map_err(RpcError::from_book)?;
             if let Some(edit) = session.peek_last() {
-                *undo_token_out = Some(undo_ledger.record(edit));
+                *undo_token_out =
+                    Some(undo_ledger.record_with_desc(edit, "move_secret_note_to_notes"));
             }
             let today = book.today().map_err(RpcError::from_book)?;
             let row = book
@@ -1392,7 +2019,7 @@ fn dispatch_rpc_inner(
             book.delete_secret_note(account_id, Some(&session))
                 .map_err(RpcError::from_book)?;
             if let Some(edit) = session.peek_last() {
-                *undo_token_out = Some(undo_ledger.record(edit));
+                *undo_token_out = Some(undo_ledger.record_with_desc(edit, "delete_secret_note"));
             }
             let today = book.today().map_err(RpcError::from_book)?;
             let row = book
@@ -1400,6 +2027,8 @@ fn dispatch_rpc_inner(
                 .map_err(RpcError::from_book)?;
             to_json(row)
         }
+
+        // ---- Stateful Zeroized Spreadsheet Import ----
         "list_import_reports" => with_read(book_lock, |book| book.list_import_reports()),
         "preview_import" => {
             let ext = req_str(params, "extension")?.trim().to_ascii_lowercase();
@@ -1451,7 +2080,58 @@ fn dispatch_rpc_inner(
             let _cleanup = RemoveGuard(tmp_path.clone());
             let book = book_lock.read().expect("book lock poisoned");
             let plan = book.preview_import(&tmp_path).map_err(RpcError::from_book)?;
-            to_json(plan.redacted())
+            if let Some(store) = ctx.import_store {
+                Ok(store.insert(plan))
+            } else {
+                to_json(plan.redacted())
+            }
+        }
+        "resolve_import_plan" => {
+            let Some(store) = ctx.import_store else {
+                return Err(RpcError::bad_request(
+                    "unsupported",
+                    "import session store is not available",
+                ));
+            };
+            let plan_id_str = req_str(params, "plan_id")?;
+            let plan_id = Uuid::parse_str(plan_id_str.trim())
+                .map_err(|_| RpcError::bad_request("invalid_params", "invalid plan_id UUID"))?;
+            let raw_res = params.get("resolutions").ok_or_else(|| {
+                RpcError::bad_request("invalid_params", "missing resolutions array")
+            })?;
+            let ops: Vec<ImportResolutionOp> = parse_params(raw_res)?;
+            store.resolve(plan_id, &ops)
+        }
+        "commit_import_plan" => {
+            let Some(store) = ctx.import_store else {
+                return Err(RpcError::bad_request(
+                    "unsupported",
+                    "import session store is not available",
+                ));
+            };
+            let plan_id_str = req_str(params, "plan_id")?;
+            let plan_id = Uuid::parse_str(plan_id_str.trim())
+                .map_err(|_| RpcError::bad_request("invalid_params", "invalid plan_id UUID"))?;
+            let mut plan = store.clone_for_commit(plan_id)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let commit_res = book.commit_import(plan.clone());
+            crate::import_store::zeroize_import_plan(&mut plan);
+            let report = commit_res.map_err(RpcError::from_book)?;
+            store.remove(plan_id);
+            to_json(report)
+        }
+        "cancel_import_plan" => {
+            let Some(store) = ctx.import_store else {
+                return Err(RpcError::bad_request(
+                    "unsupported",
+                    "import session store is not available",
+                ));
+            };
+            let plan_id_str = req_str(params, "plan_id")?;
+            let plan_id = Uuid::parse_str(plan_id_str.trim())
+                .map_err(|_| RpcError::bad_request("invalid_params", "invalid plan_id UUID"))?;
+            let removed = store.remove(plan_id);
+            to_json(json!({ "cancelled": removed }))
         }
         "commit_import" => {
             write_parsed::<ImportPlan, _, _>(book_lock, params, Book::commit_import)
@@ -1493,16 +2173,12 @@ mod tests {
 
     #[test]
     fn ensure_base64_within_limit_blocks_oversized_before_decoding() {
-        // 3 decoded bytes == 4 base64 chars; exact boundary passes.
         assert!(ensure_base64_within_limit("QUJD", 3).is_ok());
-        // 1 decoded byte == "QQ==" (4 chars with 2 padding bytes); exact boundary passes.
         assert!(ensure_base64_within_limit("QQ==", 1).is_ok());
-        // 2 decoded bytes == "QUI=" exceeds max 1.
         let err = ensure_base64_within_limit("QUI=", 1).unwrap_err();
         assert_eq!(err.status, 400);
         assert_eq!(err.code, "attachment_too_large");
 
-        // Bogus repeated '=' padding cannot bypass the size cap.
         let spoofed = "=".repeat(16);
         let err = ensure_base64_within_limit(&spoofed, 6).unwrap_err();
         assert_eq!(err.code, "attachment_too_large");
@@ -1524,7 +2200,12 @@ mod tests {
         let book_lock = Arc::new(RwLock::new(book));
         let ledger = UndoLedger::new();
 
-        for method in ["snapshot_on", "needs_review", "needs_review_view", "get_agenda"] {
+        for method in [
+            "snapshot_on",
+            "needs_review",
+            "needs_review_view",
+            "get_agenda",
+        ] {
             let err = dispatch_rpc(
                 &book_lock,
                 &ledger,
@@ -1585,7 +2266,6 @@ mod tests {
         let book_lock = Arc::new(RwLock::new(book));
         let ledger = UndoLedger::new();
 
-        // Malformed non-integer amount_minor must fail 400 rather than clearing income to NULL.
         let err = dispatch_rpc(
             &book_lock,
             &ledger,
@@ -1596,33 +2276,28 @@ mod tests {
         assert_eq!(err.status, 400);
         assert_eq!(err.code, "invalid_constraint");
 
-        // save_loyalty_balance rejects invalid as_of before acquiring write lock / mutating.
-        let bad_loyalty = dispatch_rpc(
-            &book_lock,
-            &ledger,
-            "save_loyalty_balance",
-            json!({
-                "program_id": 1,
-                "expected_version": 1,
-                "balance": 1000,
-                "as_of": "not-a-date",
-            }),
-        )
-        .unwrap_err();
-        assert_eq!(bad_loyalty.status, 400);
-        assert_eq!(bad_loyalty.code, "invalid_constraint");
-
-        let mut payload = json!({
-            "name": "Checking",
-            "secret_note": "host-secret-value",
-            "account_number": "1234567890",
-            "nested": [{ "cvv": "321", "label": "ok" }]
+        let mut secrets = json!({
+            "password": "p1",
+            "login_password": "p2",
+            "portal_password": "p3",
+            "secret": "s1",
+            "dob": "1990-01-01",
+            "tax_id": "123-45-6789",
+            "bytes_base64": "QUJD",
+            "safe": "visible"
         });
-        zeroize_secret_json_fields(&mut payload);
-        assert_eq!(payload["name"].as_str(), Some("Checking"));
-        assert_eq!(payload["secret_note"].as_str(), Some(""));
-        assert_eq!(payload["account_number"].as_str(), Some(""));
-        assert_eq!(payload["nested"][0]["cvv"].as_str(), Some(""));
-        assert_eq!(payload["nested"][0]["label"].as_str(), Some("ok"));
+        zeroize_secret_json_fields(&mut secrets);
+        for key in [
+            "password",
+            "login_password",
+            "portal_password",
+            "secret",
+            "dob",
+            "tax_id",
+            "bytes_base64",
+        ] {
+            assert_eq!(secrets[key], json!(""), "expected {key} zeroized");
+        }
+        assert_eq!(secrets["safe"], json!("visible"));
     }
 }

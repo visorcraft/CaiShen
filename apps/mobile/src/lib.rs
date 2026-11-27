@@ -7,11 +7,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use caishen_core::{
-    about_info, license_text, passphrase_accepted, PassphraseReject, Session, MCP_PROMPT_COUNT,
-    MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH, MCP_RESOURCE_COUNT, MCP_TOOL_COUNT,
-};
-use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
+use caishen_core::{about_info, license_text, passphrase_accepted, PassphraseReject, Session};
+pub use caishen_remote::gateway::McpInfoDto;
+use caishen_remote::gateway::{self, build_mcp_info, map_remote_error, RemoteIpcError};
 use caishen_remote::{
     validate_external_url as validate_external_url_shared, Certificate, Client, RemoteError,
     SchemaMismatchInfo, SecretString,
@@ -78,20 +76,6 @@ impl fmt::Debug for ConnectHostedReq {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostedBackupResultDto {
     pub backup_completed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpInfoDto {
-    pub protocol_version: String,
-    pub tool_count: usize,
-    pub resource_count: usize,
-    pub prompt_count: usize,
-    pub remote_mcp_path: String,
-    pub stdio_command: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hosted_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_mcp_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,23 +207,7 @@ impl MobileService {
             .as_ref()
             .map(|c| c.url().to_string())
             .or_else(|| guard.host_url.clone());
-        let remote_mcp_url = hosted_url
-            .as_deref()
-            .map(|u| format!("{}{}", u.trim_end_matches('/'), MCP_REMOTE_PATH));
-        let stdio_command = match hosted_url {
-            Some(ref url) => format!("caishen mcp --url {url}"),
-            None => "caishen mcp --book <path-to-book>".to_string(),
-        };
-        McpInfoDto {
-            protocol_version: MCP_PROTOCOL_VERSION.to_string(),
-            tool_count: MCP_TOOL_COUNT,
-            resource_count: MCP_RESOURCE_COUNT,
-            prompt_count: MCP_PROMPT_COUNT,
-            remote_mcp_path: MCP_REMOTE_PATH.to_string(),
-            stdio_command,
-            hosted_url,
-            remote_mcp_url,
-        }
+        build_mcp_info(None, hosted_url)
     }
 
     fn build_status(&self, guard: &MobileState) -> BookStatusDto {
@@ -540,11 +508,21 @@ impl MobileService {
 
     /// Dispatches any register/read/edit command through the connected remote client WITHOUT
     /// holding the `MobileService.state` mutex across blocking HTTP I/O (`H2`).
-    pub fn dispatch_hosted(&self, command: &str, args: Value) -> Result<Value, RemoteIpcError> {
+    pub fn dispatch_hosted(
+        &self,
+        command: &str,
+        mut args: Value,
+    ) -> Result<Value, RemoteIpcError> {
         if command == "get_about_info" {
             return gateway::to_ipc_value(about_info());
         }
-        let (client, started_gen) = self.snapshot_client()?;
+        let (client, started_gen) = match self.snapshot_client() {
+            Ok(pair) => pair,
+            Err(err) => {
+                gateway::zeroize_secret_json_fields(&mut args);
+                return Err(err);
+            }
+        };
         let res = gateway::dispatch(&client, &Session::new(), command, args);
 
         match res {
@@ -556,7 +534,21 @@ impl MobileService {
                         return Err(RemoteIpcError::new("locked"));
                     }
                 }
-                if command == "update_agenda_settings" {
+                if matches!(
+                    command,
+                    "update_agenda_settings"
+                        | "update_book_settings"
+                        | "update_account"
+                        | "close_account"
+                        | "reopen_account"
+                        | "delete_account"
+                        | "create_signup_bonus"
+                        | "update_signup_bonus"
+                        | "delete_signup_bonus"
+                        | "upsert_signup_bonus_requirement"
+                        | "update_signup_bonus_requirement_progress"
+                        | "delete_signup_bonus_requirement"
+                ) {
                     self.clear_dispatched_agenda_keys();
                 }
                 Ok(val)
@@ -976,6 +968,60 @@ hosted_cmd_args!(list_custom_column_defs(register: Option<String>));
 hosted_cmd_args!(list_custom_column_values(register: String, record_id: Option<i64>));
 hosted_cmd_args!(list_attachments_meta(record_table: Option<String>, record_id: Option<i64>));
 
+// Wave B: Account Notes & Lifecycle (6)
+hosted_cmd_args!(update_account_notes(account_id: i64, notes: Option<String>, expected_version: i64));
+hosted_cmd_args!(update_account(account_id: i64, patch: Value));
+hosted_cmd_args!(set_account_secret_note(account_id: i64, secret_note: Option<String>, expected_version: i64));
+hosted_cmd_args!(close_account(account_id: i64, closed_on: String, expected_version: i64));
+hosted_cmd_args!(reopen_account(account_id: i64, expected_version: i64));
+hosted_cmd_args!(delete_account(account_id: i64, expected_version: i64));
+
+// Wave B: People CRUD (5)
+hosted_cmd_id!(get_person, person_id);
+hosted_cmd_args!(update_person(person_id: i64, patch: Value));
+hosted_cmd_id!(archive_person, person_id);
+hosted_cmd_id!(unarchive_person, person_id);
+hosted_cmd_id!(delete_person, person_id);
+
+// Wave B: Sign-Up Bonuses (8)
+hosted_cmd_args!(list_signup_bonuses(account_id: Option<i64>, status: Option<String>));
+hosted_cmd_id!(get_signup_bonus, bonus_id);
+hosted_cmd_args!(create_signup_bonus(input: Value));
+hosted_cmd_args!(update_signup_bonus(bonus_id: i64, patch: Value));
+hosted_cmd_id!(delete_signup_bonus, bonus_id);
+hosted_cmd_args!(upsert_signup_bonus_requirement(bonus_id: i64, input: Value));
+hosted_cmd_args!(update_signup_bonus_requirement_progress(
+    requirement_id: i64,
+    current_amount_minor: Option<Value>,
+    current_count: Option<i64>,
+    completed: Option<bool>
+));
+hosted_cmd_id!(delete_signup_bonus_requirement, requirement_id);
+
+// Wave B: Education / School & Courses (13)
+hosted_cmd_opt_id!(get_education_overview, person_id);
+hosted_cmd_opt_id!(list_education_profiles, person_id);
+hosted_cmd_args!(create_education_profile(input: Value));
+hosted_cmd_args!(update_education_profile(profile_id: i64, patch: Value));
+hosted_cmd_id!(delete_education_profile, profile_id);
+hosted_cmd_args!(list_education_courses(
+    person_id: Option<i64>,
+    profile_id: Option<i64>,
+    status: Option<String>
+));
+hosted_cmd_args!(create_education_course(input: Value));
+hosted_cmd_args!(update_education_course(course_id: i64, patch: Value));
+hosted_cmd_id!(delete_education_course, course_id);
+hosted_cmd_args!(list_education_funding(person_id: Option<i64>, kind: Option<String>));
+hosted_cmd_args!(create_education_funding(input: Value));
+hosted_cmd_args!(update_education_funding(funding_id: i64, patch: Value));
+hosted_cmd_id!(delete_education_funding, funding_id);
+
+// Wave B: Book Settings, Audit Log & Health (3)
+hosted_cmd_args!(update_book_settings(patch: Value));
+hosted_cmd_filter!(list_audit_log);
+hosted_cmd_no_args!(book_health_check);
+
 #[tauri::command(rename_all = "snake_case")]
 async fn sync_agenda_notifications(
     state: State<'_, MobileService>,
@@ -1166,6 +1212,41 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             backup_book,
             list_exportable_registers,
             export_register_csv,
+            update_account_notes,
+            update_account,
+            set_account_secret_note,
+            close_account,
+            reopen_account,
+            delete_account,
+            get_person,
+            update_person,
+            archive_person,
+            unarchive_person,
+            delete_person,
+            list_signup_bonuses,
+            get_signup_bonus,
+            create_signup_bonus,
+            update_signup_bonus,
+            delete_signup_bonus,
+            upsert_signup_bonus_requirement,
+            update_signup_bonus_requirement_progress,
+            delete_signup_bonus_requirement,
+            get_education_overview,
+            list_education_profiles,
+            create_education_profile,
+            update_education_profile,
+            delete_education_profile,
+            list_education_courses,
+            create_education_course,
+            update_education_course,
+            delete_education_course,
+            list_education_funding,
+            create_education_funding,
+            update_education_funding,
+            delete_education_funding,
+            update_book_settings,
+            list_audit_log,
+            book_health_check,
         ])
 }
 
@@ -1263,7 +1344,7 @@ mod tests {
             .unwrap();
         assert!(svc.book_status().unwrap().keychain_has_token);
 
-        // Silent resume (OS auth not approved) is REFUSED — no IPC boolean can bypass it!
+        // Silent resume (OS auth not approved) is REFUSED - no IPC boolean can bypass it!
         assert_eq!(
             svc.unlock_from_keychain().unwrap_err().code,
             "keychain_unlock_required"
@@ -1434,11 +1515,33 @@ mod tests {
         assert!(license.contains("Version 3, 29 June 2007"));
 
         let mcp_info = svc.get_mcp_info();
-        assert_eq!(mcp_info.protocol_version, MCP_PROTOCOL_VERSION);
-        assert_eq!(mcp_info.tool_count, MCP_TOOL_COUNT);
-        assert_eq!(mcp_info.resource_count, MCP_RESOURCE_COUNT);
-        assert_eq!(mcp_info.prompt_count, MCP_PROMPT_COUNT);
+        assert_eq!(mcp_info.protocol_version, caishen_core::MCP_PROTOCOL_VERSION);
+        assert_eq!(
+            mcp_info.tool_count,
+            caishen_remote::gateway::MCP_CONSOLIDATED_TOOL_COUNT
+        );
+        assert_eq!(
+            mcp_info.resource_count,
+            caishen_remote::gateway::MCP_STATIC_RESOURCE_COUNT
+        );
+        assert_eq!(
+            mcp_info.resource_template_count,
+            caishen_remote::gateway::MCP_RESOURCE_TEMPLATE_COUNT
+        );
+        assert_eq!(
+            mcp_info.prompt_count,
+            caishen_remote::gateway::MCP_CONSOLIDATED_PROMPT_COUNT
+        );
         assert_eq!(mcp_info.remote_mcp_path, "/mcp");
+        assert_eq!(
+            mcp_info.oauth_discovery_path,
+            "/.well-known/oauth-protected-resource"
+        );
+        assert_eq!(mcp_info.default_scopes, vec!["ledger:read", "ledger:write"]);
+        assert_eq!(
+            mcp_info.opt_in_scopes,
+            vec!["ledger:secrets", "ledger:delete", "ledger:admin"]
+        );
 
         let err = svc
             .copy_secret_to_clipboard(json!({ "entity": "account", "id": 1, "field": "secret_note" }))
@@ -1466,6 +1569,77 @@ mod tests {
                 "12345678".into()
             )),
             json!({ "ok": true })
+        );
+    }
+
+    #[test]
+    fn mobile_wave_b_commands_enforce_locked_gate_and_expose_mcp_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keychain = Arc::new(MemoryKeychainBackend::default());
+        let svc = MobileService::new(tmp.path().join("settings.json"), keychain);
+
+        let wave_b_commands = [
+            "update_account_notes",
+            "update_account",
+            "set_account_secret_note",
+            "close_account",
+            "reopen_account",
+            "delete_account",
+            "get_person",
+            "update_person",
+            "archive_person",
+            "unarchive_person",
+            "delete_person",
+            "list_signup_bonuses",
+            "get_signup_bonus",
+            "create_signup_bonus",
+            "update_signup_bonus",
+            "delete_signup_bonus",
+            "upsert_signup_bonus_requirement",
+            "update_signup_bonus_requirement_progress",
+            "delete_signup_bonus_requirement",
+            "get_education_overview",
+            "list_education_profiles",
+            "create_education_profile",
+            "update_education_profile",
+            "delete_education_profile",
+            "list_education_courses",
+            "create_education_course",
+            "update_education_course",
+            "delete_education_course",
+            "list_education_funding",
+            "create_education_funding",
+            "update_education_funding",
+            "delete_education_funding",
+            "update_book_settings",
+            "list_audit_log",
+            "book_health_check",
+        ];
+        assert_eq!(wave_b_commands.len(), 35);
+
+        for cmd in wave_b_commands {
+            let err = svc
+                .dispatch_hosted(
+                    cmd,
+                    json!({
+                        "secret_note": "must-not-linger",
+                        "input": { "portal_password": "secret-portal-pw" }
+                    }),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, "locked", "command {cmd} must fail locked");
+        }
+
+        let info = svc.get_mcp_info();
+        assert_eq!(info.tool_count, 38);
+        assert_eq!(info.resource_count, 12);
+        assert_eq!(info.resource_template_count, 12);
+        assert_eq!(info.prompt_count, 12);
+        assert_eq!(info.oauth_discovery_path, "/.well-known/oauth-protected-resource");
+        assert_eq!(info.default_scopes, vec!["ledger:read", "ledger:write"]);
+        assert_eq!(
+            info.opt_in_scopes,
+            vec!["ledger:secrets", "ledger:delete", "ledger:admin"]
         );
     }
 }

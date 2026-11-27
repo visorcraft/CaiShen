@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import type { ActiveScreen } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import { defaultCurrencyScale, formatInteger } from "@/i18n/format";
@@ -11,6 +12,7 @@ import type {
   AgendaViewDto,
   NotificationSyncDto,
   PersonDto,
+  SignupBonusViewDto,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { bpsToEditablePercent } from "./formHelpers";
@@ -98,22 +100,74 @@ export interface AgendaScreenProps {
   client: CaiShenClient;
   view: AgendaViewDto;
   people: PersonDto[];
+  signupBonuses?: readonly SignupBonusViewDto[];
   lastNotificationSync: NotificationSyncDto | null;
   onNotificationSynced: (sync: NotificationSyncDto) => void;
   reportingCurrency: string;
   reportingScale: number;
+  onNavigateToScreen?: (screen: ActiveScreen) => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
+}
+
+function accountKindToScreen(kind: string): ActiveScreen {
+  if (
+    kind === "brokerage" ||
+    kind === "crypto_exchange" ||
+    kind === "crypto_wallet" ||
+    kind === "receivable" ||
+    kind === "expected_inflow" ||
+    kind === "other_asset"
+  ) {
+    return "investments";
+  }
+  if (kind === "retirement" || kind === "education") {
+    return "retirement";
+  }
+  return "cards-cash";
+}
+
+function resolveAgendaTargetScreen(
+  item: AgendaItemDto,
+  signupBonuses: readonly SignupBonusViewDto[],
+): ActiveScreen | null {
+  if (item.source_table === "signup_bonus") {
+    const bonus = signupBonuses.find((b) => b.id === item.source_id);
+    return bonus ? accountKindToScreen(bonus.account_kind) : "cards-cash";
+  }
+  if (item.source_table === "signup_bonus_requirement") {
+    const bonus = signupBonuses.find((b) => b.requirements.some((r) => r.id === item.source_id));
+    return bonus ? accountKindToScreen(bonus.account_kind) : "cards-cash";
+  }
+  switch (item.source_table) {
+    case "account":
+      return "cards-cash";
+    case "policy":
+    case "vehicle_warranty":
+      return "insurance-vehicles";
+    case "tax_installment":
+      return "tax";
+    case "service":
+      return "budget";
+    case "contribution_limit":
+      return "contributions";
+    case "identity_document":
+      return "identity";
+    default:
+      return null;
+  }
 }
 
 export const AgendaScreen = memo(function AgendaScreen({
   client,
   view,
   people,
+  signupBonuses = [],
   lastNotificationSync,
   onNotificationSynced,
   reportingCurrency,
   reportingScale,
+  onNavigateToScreen,
   onDataUpdated,
   onLockedError,
 }: AgendaScreenProps) {
@@ -482,6 +536,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                   <tbody>
                     {visibleItems.map((item) => {
                       const details = renderTimingAndAmount(item);
+                      const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
                       const rowStyle = {
                         "--owner-accent": renderOwnerAccent(item),
                       } as CSSProperties;
@@ -534,6 +589,20 @@ export const AgendaScreen = memo(function AgendaScreen({
                               ))}
                             </div>
                           </td>
+                          {onNavigateToScreen && (
+                            <td>
+                              {targetScreen && (
+                                <button
+                                  type="button"
+                                  className="btn-sm btn-subtle"
+                                  data-testid={`ag-open-${item.item_key}`}
+                                  onClick={() => onNavigateToScreen(targetScreen)}
+                                >
+                                  {t("ag-open-source")}
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       );
                     })}

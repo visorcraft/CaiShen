@@ -17,10 +17,14 @@ import type {
   AgendaViewDto,
   AttachmentMetaDto,
   AttachmentPayloadDto,
+  AuditLogEntryDto,
+  AuditLogFilterDto,
   BackupResultDto,
   BeneficiaryDto,
   BenefitsRecordDto,
+  BookHealthReportDto,
   BookMode,
+  BookSettingsSummaryDto,
   BookStatusDto,
   BudgetContributionFactDto,
   BudgetLineDto,
@@ -63,6 +67,12 @@ import type {
   CustomColumnValueDto,
   DeviceSettingsDto,
   DirectoryPickerMode,
+  EducationCourseDto,
+  EducationFundingCurrencyTotalsDto,
+  EducationFundingDto,
+  EducationOverviewDto,
+  EducationPersonSummaryDto,
+  EducationProfileDto,
   EmploymentDto,
   ExpectedInflowDetailDto,
   ExpectedInflowUpdateDto,
@@ -85,9 +95,14 @@ import type {
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
+  NewEducationCourseInput,
+  NewEducationFundingInput,
+  NewEducationProfileInput,
+  NewSignupBonusInput,
   NotificationSyncDto,
   OpenBookReq,
   PayrollSplitDto,
+  PersonDetailDto,
   PersonDto,
   PinnedLinkDto,
   PolicyBeneficiaryDto,
@@ -133,6 +148,8 @@ import type {
   SetRetirementEducationDetailReq,
   SetStatedAnnualIncomeReq,
   SetVehicleWarrantiesReq,
+  SignupBonusRequirementViewDto,
+  SignupBonusViewDto,
   SnapshotDto,
   StatedAnnualIncomeDto,
   TaxInstallmentDto,
@@ -140,25 +157,33 @@ import type {
   TaxYearDto,
   TransferLoyaltyPointsReq,
   UndoResponseDto,
+  UpdateAccountPatch,
   UpdateAgendaSettingsReq,
   UpdateBenefitsRecordReq,
+  UpdateBookSettingsPatch,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateCreditScoreReq,
   UpdateCustomColumnDefReq,
+  UpdateEducationCoursePatch,
+  UpdateEducationFundingPatch,
+  UpdateEducationProfilePatch,
   UpdateEmploymentReq,
   UpdateIdentityDocumentReq,
   UpdateIncomeLineReq,
   UpdateLoyaltyProgramReq,
+  UpdatePersonPatch,
   UpdatePinnedLinkReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
   UpdateServiceReq,
+  UpdateSignupBonusPatch,
   UpdateTaxInstallmentReq,
   UpdateTaxPaymentReq,
   UpdateVehicleReq,
   UpsertContributionLimitReq,
   UpsertCurrencyReq,
+  UpsertSignupBonusRequirementInput,
   VehicleOdometerDto,
   VehicleRowDto,
   VehicleWarrantyDto,
@@ -264,7 +289,10 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const today = opts.today ?? "2026-11-26";
   let bookPath = opts.bookPath ?? "/tmp/qa-verify-book";
   let timeZone = "UTC";
-  const idleMinutes = opts.idleMinutes ?? 5;
+  let bookReportingCurrency = "USD";
+  let freshDays = 14;
+  let agingDays = 45;
+  let idleMinutes = opts.idleMinutes ?? 5;
   let autoClearSupported = opts.autoClearSupported ?? true;
   let forceNextConflict = false;
   let mode: BookMode = opts.mode ?? (opts.isMobile ? "hosted" : "embedded");
@@ -406,6 +434,353 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const cardAuthorizedUsersByAccount: Record<number, CardAuthorizedUserDto[]> = {};
   const cardRewardRulesByAccount: Record<number, CardRewardRuleDto[]> = {};
   const cashExtrasByAccount: Record<number, Omit<SetCashAccountExtrasReq, "account_id">> = {};
+
+  interface StoredSignupBonusRequirement {
+    id: number;
+    bonus_id: number;
+    sort_order: number;
+    kind: string;
+    label: string | null;
+    target_amount_minor: string | null;
+    current_amount_minor: string;
+    currency_code: string | null;
+    target_count: number | null;
+    current_count: number;
+    unit_label: string | null;
+    window_days: number | null;
+    deadline_on: string | null;
+    completed: boolean;
+    notes: string | null;
+  }
+
+  interface StoredSignupBonus {
+    id: number;
+    account_id: number;
+    title: string;
+    status: string;
+    started_on: string;
+    window_days: number | null;
+    deadline_on: string | null;
+    reward_kind: string;
+    reward_cash_minor: string | null;
+    reward_currency: string | null;
+    reward_points: string | null;
+    reward_unit: string | null;
+    reward_text: string | null;
+    received_on: string | null;
+    notes: string | null;
+    version: number;
+    requirements: StoredSignupBonusRequirement[];
+  }
+
+  const signupBonusesStore: StoredSignupBonus[] = [];
+  let nextSignupBonusId = 1;
+  let nextSignupBonusReqId = 1;
+
+  interface StoredEducationProfile {
+    id: number;
+    person_id: number;
+    school_name: string;
+    student_id: string | null;
+    current_grade: string | null;
+    portal_url: string | null;
+    portal_username: string | null;
+    grade_schedule_notes: string | null;
+    notes: string | null;
+    version: number;
+  }
+
+  interface StoredEducationCourse {
+    id: number;
+    person_id: number;
+    profile_id: number | null;
+    grade_or_term: string | null;
+    subject: string | null;
+    course_name: string;
+    status: string;
+    estimated_completion_on: string | null;
+    completed_on: string | null;
+    credits_bps: number | null;
+    grade_mark: string | null;
+    notes: string | null;
+    version: number;
+  }
+
+  interface StoredEducationFunding {
+    id: number;
+    person_id: number;
+    recorded_on: string;
+    academic_term: string | null;
+    kind: string;
+    title: string;
+    source_or_institution: string | null;
+    from_account_id: number | null;
+    amount_minor: string;
+    currency_code: string;
+    confirmation_number: string | null;
+    notes: string | null;
+    version: number;
+  }
+
+  const educationProfilesStore: StoredEducationProfile[] = [];
+  const educationCoursesStore: StoredEducationCourse[] = [];
+  const educationFundingStore: StoredEducationFunding[] = [];
+  const auditLogStore: AuditLogEntryDto[] = [];
+  const personExtrasById: Record<
+    number,
+    { phone: string | null; email: string | null; address: string | null; tax_id_kind: string | null }
+  > = {};
+
+  function toMinorOpt(v: string | number | null | undefined): string | null {
+    if (v === null || v === undefined || v === "") return null;
+    return String(v);
+  }
+
+  function addCivilDays(iso: string, days: number): string | null {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+    if (!m) return null;
+    const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
+    if (Number.isNaN(dt.getTime())) return null;
+    const y = dt.getUTCFullYear();
+    const mo = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const da = String(dt.getUTCDate()).padStart(2, "0");
+    return `${y}-${mo}-${da}`;
+  }
+
+  function componentProgressBps(current: bigint, target: bigint): number {
+    if (target <= 0n) return current >= 0n ? 10000 : 0;
+    if (current <= 0n) return 0;
+    if (current >= target) return 10000;
+    return Number((current * 10000n) / target);
+  }
+
+  function isSubReqSatisfied(r: StoredSignupBonusRequirement): boolean {
+    if (r.completed) return true;
+    const hasTarget = r.target_amount_minor !== null || r.target_count !== null;
+    if (!hasTarget) return false;
+    const amtOk =
+      r.target_amount_minor === null ||
+      BigInt(r.current_amount_minor) >= BigInt(r.target_amount_minor);
+    const cntOk = r.target_count === null || r.current_count >= r.target_count;
+    return amtOk && cntOk;
+  }
+
+  function computeSubReqProgressBps(r: StoredSignupBonusRequirement): number {
+    if (r.completed) return 10000;
+    const ta = r.target_amount_minor !== null ? BigInt(r.target_amount_minor) : null;
+    const tc = r.target_count !== null ? BigInt(r.target_count) : null;
+    if (ta !== null && tc !== null) {
+      const aBps = componentProgressBps(BigInt(r.current_amount_minor), ta);
+      const cBps = componentProgressBps(BigInt(r.current_count), tc);
+      return Math.floor((aBps + cBps) / 2);
+    }
+    if (ta !== null) return componentProgressBps(BigInt(r.current_amount_minor), ta);
+    if (tc !== null) return componentProgressBps(BigInt(r.current_count), tc);
+    return 0;
+  }
+
+  function hydrateSignupBonus(b: StoredSignupBonus, asOfDate: string = today): SignupBonusViewDto {
+    const acct = accounts.find((a) => a.id === b.account_id);
+    const bonusEffectiveDeadline =
+      b.deadline_on ??
+      (b.window_days != null && b.window_days > 0 ? addCivilDays(b.started_on, b.window_days) : null);
+    const bonusDaysRem = bonusEffectiveDeadline
+      ? civilDaysDiff(bonusEffectiveDeadline, asOfDate)
+      : null;
+
+    const reqViews: SignupBonusRequirementViewDto[] = [...b.requirements]
+      .sort((a, c) => a.sort_order - c.sort_order || a.id - c.id)
+      .map((r) => {
+        const effDl =
+          r.deadline_on ??
+          (r.window_days != null && r.window_days > 0
+            ? addCivilDays(b.started_on, r.window_days)
+            : bonusEffectiveDeadline);
+        const daysRem = effDl ? civilDaysDiff(effDl, asOfDate) : null;
+        return {
+          id: r.id,
+          bonus_id: r.bonus_id,
+          sort_order: r.sort_order,
+          kind: r.kind,
+          label: r.label,
+          target_amount_minor: r.target_amount_minor,
+          current_amount_minor: r.current_amount_minor,
+          currency_code: r.currency_code,
+          target_count: r.target_count,
+          current_count: r.current_count,
+          unit_label: r.unit_label,
+          window_days: r.window_days,
+          deadline_on: r.deadline_on,
+          effective_deadline_on: effDl,
+          days_remaining: daysRem,
+          progress_bps: computeSubReqProgressBps(r),
+          completed: r.completed,
+          satisfied: isSubReqSatisfied(r),
+          notes: r.notes,
+        };
+      });
+
+    const allMet = reqViews.length > 0 && reqViews.every((r) => r.satisfied);
+    let earliestOpen: string | null = null;
+    if (b.status === "active") {
+      const candidates: string[] = [];
+      for (const r of reqViews) {
+        if (!r.satisfied && r.effective_deadline_on) {
+          candidates.push(r.effective_deadline_on);
+        }
+      }
+      if (candidates.length === 0 && bonusEffectiveDeadline) {
+        candidates.push(bonusEffectiveDeadline);
+      }
+      candidates.sort();
+      earliestOpen = candidates[0] ?? null;
+    }
+
+    return {
+      id: b.id,
+      account_id: b.account_id,
+      account_name: acct?.name ?? `account-${b.account_id}`,
+      account_kind: acct?.kind ?? "credit_card",
+      account_currency: acct?.currency ?? "USD",
+      title: b.title,
+      status: b.status,
+      started_on: b.started_on,
+      window_days: b.window_days,
+      deadline_on: b.deadline_on,
+      effective_deadline_on: bonusEffectiveDeadline,
+      days_remaining: bonusDaysRem,
+      reward_kind: b.reward_kind,
+      reward_cash_minor: b.reward_cash_minor,
+      reward_currency: b.reward_currency,
+      reward_points: b.reward_points,
+      reward_unit: b.reward_unit,
+      reward_text: b.reward_text,
+      received_on: b.received_on,
+      notes: b.notes,
+      version: b.version,
+      requirements: reqViews,
+      all_requirements_met: allMet,
+      earliest_open_deadline: earliestOpen,
+    };
+  }
+
+  function hydrateEducationProfile(p: StoredEducationProfile): EducationProfileDto {
+    return {
+      id: p.id,
+      person_id: p.person_id,
+      person_name: people.find((x) => x.id === p.person_id)?.preferred_name ?? `person-${p.person_id}`,
+      school_name: p.school_name,
+      student_id: p.student_id,
+      current_grade: p.current_grade,
+      portal_url: p.portal_url,
+      portal_username: p.portal_username,
+      has_portal_password: Boolean(secrets[`education_profile:${p.id}:portal_password`]),
+      grade_schedule_notes: p.grade_schedule_notes,
+      notes: p.notes,
+      version: p.version,
+    };
+  }
+
+  function hydrateEducationCourse(c: StoredEducationCourse): EducationCourseDto {
+    const prof = c.profile_id != null ? educationProfilesStore.find((p) => p.id === c.profile_id) : undefined;
+    return {
+      id: c.id,
+      person_id: c.person_id,
+      person_name: people.find((x) => x.id === c.person_id)?.preferred_name ?? `person-${c.person_id}`,
+      profile_id: c.profile_id,
+      school_name: prof?.school_name ?? null,
+      grade_or_term: c.grade_or_term,
+      subject: c.subject,
+      course_name: c.course_name,
+      status: c.status,
+      estimated_completion_on: c.estimated_completion_on,
+      completed_on: c.completed_on,
+      credits_bps: c.credits_bps,
+      grade_mark: c.grade_mark,
+      notes: c.notes,
+      version: c.version,
+    };
+  }
+
+  function hydrateEducationFunding(f: StoredEducationFunding): EducationFundingDto {
+    const acct = f.from_account_id != null ? accounts.find((a) => a.id === f.from_account_id) : undefined;
+    return {
+      id: f.id,
+      person_id: f.person_id,
+      person_name: people.find((x) => x.id === f.person_id)?.preferred_name ?? `person-${f.person_id}`,
+      recorded_on: f.recorded_on,
+      academic_term: f.academic_term,
+      kind: f.kind,
+      title: f.title,
+      source_or_institution: f.source_or_institution,
+      from_account_id: f.from_account_id,
+      from_account_name: acct?.name ?? null,
+      amount_minor: f.amount_minor,
+      currency_code: f.currency_code,
+      confirmation_number: f.confirmation_number,
+      notes: f.notes,
+      version: f.version,
+    };
+  }
+
+  function rollupEducationFunding(items: StoredEducationFunding[]): EducationFundingCurrencyTotalsDto[] {
+    const byCurr = new Map<
+      string,
+      { scholarship: bigint; grant: bigint; w529: bigint; oop: bigint; tuition: bigint }
+    >();
+    for (const f of items) {
+      const code = f.currency_code.toUpperCase();
+      const acc = byCurr.get(code) ?? {
+        scholarship: 0n,
+        grant: 0n,
+        w529: 0n,
+        oop: 0n,
+        tuition: 0n,
+      };
+      const amt = BigInt(f.amount_minor);
+      if (f.kind === "scholarship") acc.scholarship += amt;
+      else if (f.kind === "grant") acc.grant += amt;
+      else if (f.kind === "withdrawal_529") acc.w529 += amt;
+      else if (f.kind === "out_of_pocket") acc.oop += amt;
+      else if (f.kind === "tuition") acc.tuition += amt;
+      byCurr.set(code, acc);
+    }
+    return [...byCurr.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([currency_code, acc]) => {
+        const totalFunding = acc.scholarship + acc.grant + acc.w529 + acc.oop;
+        const gap = acc.tuition - (acc.scholarship + acc.grant + acc.w529);
+        return {
+          currency_code,
+          scholarship_minor: acc.scholarship.toString(),
+          grant_minor: acc.grant.toString(),
+          withdrawal_529_minor: acc.w529.toString(),
+          out_of_pocket_minor: acc.oop.toString(),
+          tuition_minor: acc.tuition.toString(),
+          total_funding_minor: totalFunding.toString(),
+          net_out_of_pocket_gap_minor: gap.toString(),
+        };
+      });
+  }
+
+  function buildPersonDetail(p: PersonDto): PersonDetailDto {
+    const ex = personExtrasById[p.id];
+    return {
+      id: p.id,
+      legal_name: p.legal_name,
+      preferred_name: p.preferred_name,
+      kind: p.kind,
+      color: p.color ?? null,
+      relationship: p.relationship ?? null,
+      has_dob: Boolean(secrets[`person:${p.id}:dob`]),
+      phone: ex?.phone ?? null,
+      email: ex?.email ?? null,
+      address: ex?.address ?? null,
+      has_tax_id: Boolean(secrets[`person:${p.id}:tax_id`]),
+      tax_id_kind: ex?.tax_id_kind ?? null,
+      archived: p.archived,
+    };
+  }
 
   let statedAnnualAfterTaxIncomeMinor: string | null = null;
   let budgetSettingsVersion = 0;
@@ -1650,6 +2025,83 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         currency: reportingCurrency,
         overdue: stats.overLimit,
       });
+    }
+
+    // 9. Unified multi-requirement sign-up bonus & requirement deadlines
+    for (const rawBonus of signupBonusesStore) {
+      if (rawBonus.status !== "active") continue;
+      const acct = accounts.find((a) => a.id === rawBonus.account_id);
+      if (!acct || acct.closed_on) continue;
+      const view = hydrateSignupBonus(rawBonus, asOfDate);
+      const primaryOwnerId = acct.owner_ids[0] ?? null;
+      const primaryOwnerName =
+        primaryOwnerId != null
+          ? (people.find((p) => p.id === primaryOwnerId)?.preferred_name ?? null)
+          : null;
+      const rewardSummary =
+        view.reward_text ||
+        (view.reward_points
+          ? `${view.reward_points} ${view.reward_unit ?? "pts"}`
+          : view.reward_cash_minor
+            ? `${view.reward_cash_minor} ${view.reward_currency ?? acct.currency}`
+            : null);
+
+      const reqDeadlines = view.requirements.filter(
+        (r) => !r.satisfied && r.effective_deadline_on != null && r.days_remaining != null,
+      );
+      let emittedReq = false;
+      for (const r of reqDeadlines) {
+        if (r.days_remaining! <= agendaSettings.signup_bonus_days) {
+          emittedReq = true;
+          items.push({
+            item_key: `signup_bonus_requirement:${r.id}`,
+            kind: "signup_bonus_deadline",
+            title: `${acct.name}: ${view.title}`,
+            subtitle: r.label ?? rewardSummary,
+            source_table: "signup_bonus_requirement",
+            source_id: r.id,
+            person_id: primaryOwnerId,
+            person_name: primaryOwnerName,
+            owner_ids: [...acct.owner_ids],
+            due_on: r.effective_deadline_on!,
+            days_remaining: r.days_remaining!,
+            remaining_miles: null,
+            mileage_cap: null,
+            current_odometer_miles: null,
+            percent_used_bps: null,
+            amount_minor: r.target_amount_minor ?? null,
+            currency: r.currency_code ?? acct.currency,
+            overdue: r.days_remaining! < 0,
+          });
+        }
+      }
+      if (
+        !emittedReq &&
+        view.effective_deadline_on != null &&
+        view.days_remaining != null &&
+        view.days_remaining <= agendaSettings.signup_bonus_days
+      ) {
+        items.push({
+          item_key: `signup_bonus:${view.id}`,
+          kind: "signup_bonus_deadline",
+          title: `${acct.name}: ${view.title}`,
+          subtitle: rewardSummary,
+          source_table: "signup_bonus",
+          source_id: view.id,
+          person_id: primaryOwnerId,
+          person_name: primaryOwnerName,
+          owner_ids: [...acct.owner_ids],
+          due_on: view.effective_deadline_on,
+          days_remaining: view.days_remaining,
+          remaining_miles: null,
+          mileage_cap: null,
+          current_odometer_miles: null,
+          percent_used_bps: null,
+          amount_minor: view.reward_cash_minor ?? null,
+          currency: view.reward_currency ?? acct.currency,
+          overdue: view.days_remaining < 0,
+        });
+      }
     }
 
     // Strictly excludes stale/unknown balances, loyalty expirations, and prose notes.
@@ -4986,10 +5438,14 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
               : `caishen mcp --book ${bookPath || "/path/to/household.caishen"}`;
           return {
             protocol_version: "2025-03-26",
-            tool_count: 169,
+            tool_count: 38,
             resource_count: 12,
-            prompt_count: 5,
+            resource_template_count: 12,
+            prompt_count: 12,
             remote_mcp_path: "/mcp",
+            oauth_discovery_path: "/.well-known/oauth-protected-resource",
+            default_scopes: ["ledger:read", "ledger:write"],
+            opt_in_scopes: ["ledger:secrets", "ledger:delete", "ledger:admin"],
             stdio_command: stdioCommand,
             ...(remoteBase
               ? {
@@ -5082,6 +5538,792 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             csv,
             saved_path: trimmedOut,
           } satisfies ExportRegisterCsvDto as T;
+        }
+
+        case "update_account_notes": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const expectedVersion = Number(args?.expected_version);
+          const idx = accounts.findIndex((a) => a.id === accountId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          const acct = accounts[idx]!;
+          if (acct.version !== expectedVersion) throw new IpcClientError("conflict");
+          const rawNotes = args?.notes as string | null | undefined;
+          const cleaned = rawNotes != null && rawNotes.trim().length > 0 ? rawNotes.trim() : null;
+          const updated: AccountRowDto = {
+            ...acct,
+            notes: cleaned,
+            version: acct.version + 1,
+          };
+          accounts[idx] = updated;
+          return { ...updated } as T;
+        }
+
+        case "update_account": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const patch = (args?.patch ?? {}) as UpdateAccountPatch;
+          const idx = accounts.findIndex((a) => a.id === accountId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          const acct = accounts[idx]!;
+          if (acct.version !== patch.expected_version) throw new IpcClientError("conflict");
+          const updated: AccountRowDto = { ...acct, version: acct.version + 1 };
+          if (patch.name !== undefined) updated.name = patch.name.trim();
+          if (patch.kind !== undefined) updated.kind = patch.kind;
+          if ("subtype" in patch) updated.subtype = patch.subtype ?? null;
+          if (patch.currency !== undefined) updated.currency = patch.currency;
+          if ("opened_on" in patch) updated.opened_on = patch.opened_on ?? null;
+          if ("closed_on" in patch) updated.closed_on = patch.closed_on ?? null;
+          if (patch.counts_toward_net_worth !== undefined) {
+            updated.counts_toward_net_worth = patch.counts_toward_net_worth;
+          }
+          if (patch.bucket !== undefined) updated.bucket = patch.bucket;
+          if (patch.business !== undefined) updated.business = patch.business;
+          if ("notes" in patch) updated.notes = patch.notes ?? null;
+          if ("last4" in patch) updated.last4 = patch.last4 ?? null;
+          if ("due_day" in patch) updated.due_day = patch.due_day ?? null;
+          if ("statement_close_day" in patch) {
+            updated.statement_close_day = patch.statement_close_day ?? null;
+          }
+          if ("credit_limit_minor" in patch) {
+            updated.credit_limit_minor = toMinorOpt(patch.credit_limit_minor);
+          }
+          if ("pending_amount_minor" in patch) {
+            updated.pending_amount_minor = toMinorOpt(patch.pending_amount_minor);
+          }
+          if ("annual_fee_minor" in patch) {
+            updated.annual_fee_minor = toMinorOpt(patch.annual_fee_minor);
+          }
+          if (patch.owners && patch.owners.length > 0) {
+            updated.owner_ids = patch.owners.map((o) => o.person_id);
+            updated.owner_names = updated.owner_ids.map(
+              (id) => people.find((p) => p.id === id)?.preferred_name ?? `person-${id}`,
+            );
+            updated.is_joint = updated.owner_ids.length > 1;
+          }
+          accounts[idx] = updated;
+          return { ...updated } as T;
+        }
+
+        case "set_account_secret_note": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const expectedVersion = Number(args?.expected_version);
+          const idx = accounts.findIndex((a) => a.id === accountId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          const acct = accounts[idx]!;
+          if (acct.version !== expectedVersion) throw new IpcClientError("conflict");
+          const secretNote = args?.secret_note as string | null | undefined;
+          const secretKey = `account:${accountId}:secret_note`;
+          if (secretNote && secretNote.trim()) {
+            secrets[secretKey] = secretNote.trim();
+          } else {
+            delete secrets[secretKey];
+          }
+          const updated: AccountRowDto = {
+            ...acct,
+            has_secret_note: Boolean(secrets[secretKey]),
+            version: acct.version + 1,
+          };
+          accounts[idx] = updated;
+          return { ...updated } as T;
+        }
+
+        case "close_account": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const closedOn = String(args?.closed_on ?? "");
+          const expectedVersion = Number(args?.expected_version);
+          const idx = accounts.findIndex((a) => a.id === accountId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          const acct = accounts[idx]!;
+          if (acct.version !== expectedVersion) throw new IpcClientError("conflict");
+          const updated: AccountRowDto = { ...acct, closed_on: closedOn, version: acct.version + 1 };
+          accounts[idx] = updated;
+          return { ...updated } as T;
+        }
+
+        case "reopen_account": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const expectedVersion = Number(args?.expected_version);
+          const idx = accounts.findIndex((a) => a.id === accountId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          const acct = accounts[idx]!;
+          if (acct.version !== expectedVersion) throw new IpcClientError("conflict");
+          const updated: AccountRowDto = { ...acct, closed_on: null, version: acct.version + 1 };
+          accounts[idx] = updated;
+          return { ...updated } as T;
+        }
+
+        case "delete_account": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const expectedVersion = Number(args?.expected_version);
+          const idx = accounts.findIndex((a) => a.id === accountId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          if (accounts[idx]!.version !== expectedVersion) throw new IpcClientError("conflict");
+          accounts.splice(idx, 1);
+          for (let i = signupBonusesStore.length - 1; i >= 0; i -= 1) {
+            if (signupBonusesStore[i]!.account_id === accountId) {
+              signupBonusesStore.splice(i, 1);
+            }
+          }
+          return undefined as T;
+        }
+
+        case "get_person": {
+          ensureUnlocked();
+          const personId = Number(args?.person_id);
+          const p = people.find((x) => x.id === personId);
+          if (!p) throw new IpcClientError("not_found");
+          return buildPersonDetail(p) as T;
+        }
+
+        case "update_person": {
+          ensureUnlocked();
+          const personId = Number(args?.person_id);
+          const patch = (args?.patch ?? {}) as UpdatePersonPatch;
+          const p = people.find((x) => x.id === personId);
+          if (!p) throw new IpcClientError("not_found");
+          if (patch.legal_name !== undefined) p.legal_name = patch.legal_name.trim();
+          if (patch.preferred_name !== undefined) p.preferred_name = patch.preferred_name.trim();
+          if (patch.kind !== undefined) p.kind = patch.kind as PersonDto["kind"];
+          if ("color" in patch) p.color = patch.color ?? "#2D7FF9";
+          if ("relationship" in patch) p.relationship = patch.relationship ?? null;
+          if (patch.archived !== undefined) p.archived = patch.archived;
+          const ex = (personExtrasById[personId] ??= {
+            phone: null,
+            email: null,
+            address: null,
+            tax_id_kind: null,
+          });
+          if ("phone" in patch) ex.phone = patch.phone ?? null;
+          if ("email" in patch) ex.email = patch.email ?? null;
+          if ("address" in patch) ex.address = patch.address ?? null;
+          if ("tax_id_kind" in patch) ex.tax_id_kind = patch.tax_id_kind ?? null;
+          if ("dob" in patch) {
+            if (patch.dob) secrets[`person:${personId}:dob`] = patch.dob;
+            else delete secrets[`person:${personId}:dob`];
+          }
+          if ("tax_id" in patch) {
+            if (patch.tax_id) secrets[`person:${personId}:tax_id`] = patch.tax_id;
+            else delete secrets[`person:${personId}:tax_id`];
+          }
+          return buildPersonDetail(p) as T;
+        }
+
+        case "archive_person": {
+          ensureUnlocked();
+          const personId = Number(args?.person_id);
+          const p = people.find((x) => x.id === personId);
+          if (!p) throw new IpcClientError("not_found");
+          p.archived = true;
+          return buildPersonDetail(p) as T;
+        }
+
+        case "unarchive_person": {
+          ensureUnlocked();
+          const personId = Number(args?.person_id);
+          const p = people.find((x) => x.id === personId);
+          if (!p) throw new IpcClientError("not_found");
+          p.archived = false;
+          return buildPersonDetail(p) as T;
+        }
+
+        case "delete_person": {
+          ensureUnlocked();
+          const personId = Number(args?.person_id);
+          const idx = people.findIndex((x) => x.id === personId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          if (
+            accounts.some((a) => a.owner_ids.includes(personId)) ||
+            educationProfilesStore.some((ep) => ep.person_id === personId) ||
+            educationCoursesStore.some((ec) => ec.person_id === personId) ||
+            educationFundingStore.some((ef) => ef.person_id === personId)
+          ) {
+            throw new IpcClientError("person_in_use");
+          }
+          people.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_signup_bonuses": {
+          ensureUnlocked();
+          const accountId = args?.account_id as number | null | undefined;
+          const status = args?.status as string | null | undefined;
+          return signupBonusesStore
+            .filter(
+              (b) =>
+                (accountId == null || b.account_id === accountId) &&
+                (status == null || b.status === status),
+            )
+            .map((b) => hydrateSignupBonus(b)) as T;
+        }
+
+        case "get_signup_bonus": {
+          ensureUnlocked();
+          const bonusId = Number(args?.bonus_id);
+          const b = signupBonusesStore.find((x) => x.id === bonusId);
+          if (!b) throw new IpcClientError("not_found");
+          return hydrateSignupBonus(b) as T;
+        }
+
+        case "create_signup_bonus": {
+          ensureUnlocked();
+          const input = args?.input as NewSignupBonusInput;
+          const acct = accounts.find((a) => a.id === input.account_id);
+          if (!acct || !input.title?.trim() || !input.started_on?.trim()) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const bonusId = nextSignupBonusId++;
+          const reqs: StoredSignupBonusRequirement[] = (input.requirements ?? []).map((r, idx) => ({
+            id: nextSignupBonusReqId++,
+            bonus_id: bonusId,
+            sort_order: r.sort_order ?? idx,
+            kind: r.kind,
+            label: r.label?.trim() || null,
+            target_amount_minor: toMinorOpt(r.target_amount_minor),
+            current_amount_minor: toMinorOpt(r.current_amount_minor) ?? "0",
+            currency_code: r.currency_code?.trim() || null,
+            target_count: r.target_count ?? null,
+            current_count: r.current_count ?? 0,
+            unit_label: r.unit_label?.trim() || null,
+            window_days: r.window_days ?? null,
+            deadline_on: r.deadline_on?.trim() || null,
+            completed: Boolean(r.completed),
+            notes: r.notes?.trim() || null,
+          }));
+          const created: StoredSignupBonus = {
+            id: bonusId,
+            account_id: input.account_id,
+            title: input.title.trim(),
+            status: input.status || "active",
+            started_on: input.started_on.trim(),
+            window_days: input.window_days ?? null,
+            deadline_on: input.deadline_on?.trim() || null,
+            reward_kind: input.reward_kind,
+            reward_cash_minor: toMinorOpt(input.reward_cash_minor),
+            reward_currency: input.reward_currency?.trim() || null,
+            reward_points: toMinorOpt(input.reward_points),
+            reward_unit: input.reward_unit?.trim() || null,
+            reward_text: input.reward_text?.trim() || null,
+            received_on: input.received_on?.trim() || null,
+            notes: input.notes?.trim() || null,
+            version: 1,
+            requirements: reqs,
+          };
+          if (
+            created.status === "active" &&
+            created.requirements.length > 0 &&
+            created.requirements.every(isSubReqSatisfied)
+          ) {
+            created.status = "met";
+          }
+          signupBonusesStore.push(created);
+          return hydrateSignupBonus(created) as T;
+        }
+
+        case "update_signup_bonus": {
+          ensureUnlocked();
+          const bonusId = Number(args?.bonus_id);
+          const patch = (args?.patch ?? {}) as UpdateSignupBonusPatch;
+          const b = signupBonusesStore.find((x) => x.id === bonusId);
+          if (!b) throw new IpcClientError("not_found");
+          if (patch.expected_version != null && b.version !== patch.expected_version) {
+            throw new IpcClientError("conflict");
+          }
+          if (patch.account_id !== undefined) b.account_id = patch.account_id;
+          if (patch.title !== undefined) b.title = patch.title.trim();
+          if (patch.status !== undefined) b.status = patch.status;
+          if (patch.started_on !== undefined) b.started_on = patch.started_on;
+          if ("window_days" in patch) b.window_days = patch.window_days ?? null;
+          if ("deadline_on" in patch) b.deadline_on = patch.deadline_on ?? null;
+          if (patch.reward_kind !== undefined) b.reward_kind = patch.reward_kind;
+          if ("reward_cash_minor" in patch) {
+            b.reward_cash_minor = toMinorOpt(patch.reward_cash_minor);
+          }
+          if ("reward_currency" in patch) b.reward_currency = patch.reward_currency ?? null;
+          if ("reward_points" in patch) b.reward_points = toMinorOpt(patch.reward_points);
+          if ("reward_unit" in patch) b.reward_unit = patch.reward_unit ?? null;
+          if ("reward_text" in patch) b.reward_text = patch.reward_text ?? null;
+          if ("received_on" in patch) b.received_on = patch.received_on ?? null;
+          if ("notes" in patch) b.notes = patch.notes ?? null;
+          b.version += 1;
+          return hydrateSignupBonus(b) as T;
+        }
+
+        case "delete_signup_bonus": {
+          ensureUnlocked();
+          const bonusId = Number(args?.bonus_id);
+          const idx = signupBonusesStore.findIndex((x) => x.id === bonusId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          signupBonusesStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "upsert_signup_bonus_requirement": {
+          ensureUnlocked();
+          const bonusId = Number(args?.bonus_id);
+          const input = args?.input as UpsertSignupBonusRequirementInput;
+          const b = signupBonusesStore.find((x) => x.id === bonusId);
+          if (!b) throw new IpcClientError("not_found");
+          if (input.id != null) {
+            const existing = b.requirements.find((r) => r.id === input.id);
+            if (!existing) throw new IpcClientError("not_found");
+            existing.kind = input.kind;
+            if (input.sort_order != null) existing.sort_order = input.sort_order;
+            existing.label = input.label?.trim() || null;
+            existing.target_amount_minor = toMinorOpt(input.target_amount_minor);
+            if (input.current_amount_minor !== undefined) {
+              existing.current_amount_minor = toMinorOpt(input.current_amount_minor) ?? "0";
+            }
+            existing.currency_code = input.currency_code?.trim() || null;
+            existing.target_count = input.target_count ?? null;
+            if (input.current_count !== undefined && input.current_count !== null) {
+              existing.current_count = input.current_count;
+            }
+            existing.unit_label = input.unit_label?.trim() || null;
+            existing.window_days = input.window_days ?? null;
+            existing.deadline_on = input.deadline_on?.trim() || null;
+            if (input.completed !== undefined && input.completed !== null) {
+              existing.completed = input.completed;
+            } else {
+              // Mirror caishen-core build_requirement_map_in_txn: when `completed` is omitted,
+              // recompute strictly from numeric targets (false for target-less custom requirements).
+              const hasAmt = existing.target_amount_minor != null;
+              const hasCnt = existing.target_count != null;
+              const amtMet =
+                !hasAmt || BigInt(existing.current_amount_minor) >= BigInt(existing.target_amount_minor!);
+              const cntMet = !hasCnt || existing.current_count >= existing.target_count!;
+              existing.completed = (hasAmt || hasCnt) && amtMet && cntMet;
+            }
+            existing.notes = input.notes?.trim() || null;
+          } else {
+            b.requirements.push({
+              id: nextSignupBonusReqId++,
+              bonus_id: bonusId,
+              sort_order: input.sort_order ?? b.requirements.length,
+              kind: input.kind,
+              label: input.label?.trim() || null,
+              target_amount_minor: toMinorOpt(input.target_amount_minor),
+              current_amount_minor: toMinorOpt(input.current_amount_minor) ?? "0",
+              currency_code: input.currency_code?.trim() || null,
+              target_count: input.target_count ?? null,
+              current_count: input.current_count ?? 0,
+              unit_label: input.unit_label?.trim() || null,
+              window_days: input.window_days ?? null,
+              deadline_on: input.deadline_on?.trim() || null,
+              completed: Boolean(input.completed),
+              notes: input.notes?.trim() || null,
+            });
+          }
+          if (
+            b.status === "active" &&
+            b.requirements.length > 0 &&
+            b.requirements.every(isSubReqSatisfied)
+          ) {
+            b.status = "met";
+          }
+          b.version += 1;
+          return hydrateSignupBonus(b) as T;
+        }
+
+        case "update_signup_bonus_requirement_progress": {
+          ensureUnlocked();
+          const reqId = Number(args?.requirement_id);
+          const bonus = signupBonusesStore.find((b) => b.requirements.some((r) => r.id === reqId));
+          if (!bonus) throw new IpcClientError("not_found");
+          const req = bonus.requirements.find((r) => r.id === reqId)!;
+          if (args?.current_amount_minor !== undefined && args?.current_amount_minor !== null) {
+            req.current_amount_minor = String(args.current_amount_minor);
+          }
+          if (args?.current_count !== undefined && args?.current_count !== null) {
+            req.current_count = Number(args.current_count);
+          }
+          if (args?.completed === false) {
+            req.completed = false;
+          } else if (args?.completed === true) {
+            req.completed = true;
+          } else {
+            // Auto-evaluate completion against targets
+            const hasTarget = req.target_amount_minor !== null || req.target_count !== null;
+            if (hasTarget) {
+              const amtOk =
+                req.target_amount_minor === null ||
+                BigInt(req.current_amount_minor) >= BigInt(req.target_amount_minor);
+              const cntOk = req.target_count === null || req.current_count >= req.target_count;
+              req.completed = amtOk && cntOk;
+            }
+          }
+          if (
+            bonus.status === "active" &&
+            bonus.requirements.length > 0 &&
+            bonus.requirements.every(isSubReqSatisfied)
+          ) {
+            bonus.status = "met";
+          }
+          bonus.version += 1;
+          return hydrateSignupBonus(bonus) as T;
+        }
+
+        case "delete_signup_bonus_requirement": {
+          ensureUnlocked();
+          const reqId = Number(args?.requirement_id);
+          const bonus = signupBonusesStore.find((b) => b.requirements.some((r) => r.id === reqId));
+          if (!bonus) throw new IpcClientError("not_found");
+          bonus.requirements = bonus.requirements.filter((r) => r.id !== reqId);
+          bonus.version += 1;
+          return hydrateSignupBonus(bonus) as T;
+        }
+
+        case "get_education_overview": {
+          ensureUnlocked();
+          const personId = args?.person_id as number | null | undefined;
+          const profs = educationProfilesStore.filter(
+            (p) => personId == null || p.person_id === personId,
+          );
+          const crses = educationCoursesStore.filter(
+            (c) => personId == null || c.person_id === personId,
+          );
+          const fnds = educationFundingStore.filter(
+            (f) => personId == null || f.person_id === personId,
+          );
+          const personIds = new Set<number>();
+          for (const p of profs) personIds.add(p.person_id);
+          for (const c of crses) personIds.add(c.person_id);
+          for (const f of fnds) personIds.add(f.person_id);
+
+          const perPerson: EducationPersonSummaryDto[] = [...personIds]
+            .sort((a, b) => a - b)
+            .map((pid) => {
+              const pProfs = profs.filter((x) => x.person_id === pid);
+              const pCrses = crses.filter((x) => x.person_id === pid);
+              const pFnds = fnds.filter((x) => x.person_id === pid);
+              return {
+                person_id: pid,
+                person_name: people.find((x) => x.id === pid)?.preferred_name ?? `person-${pid}`,
+                profile_count: pProfs.length,
+                courses_completed: pCrses.filter((x) => x.status === "completed").length,
+                courses_in_progress: pCrses.filter((x) => x.status === "in_progress").length,
+                courses_planned: pCrses.filter((x) => x.status === "planned").length,
+                courses_dropped: pCrses.filter((x) => x.status === "dropped").length,
+                completed_credits_bps: pCrses
+                  .filter((x) => x.status === "completed")
+                  .reduce((sum, x) => sum + (x.credits_bps ?? 0), 0),
+                funding_by_currency: rollupEducationFunding(pFnds),
+              };
+            });
+
+          return {
+            person_id: personId ?? null,
+            profiles: profs.map(hydrateEducationProfile),
+            courses: crses.map(hydrateEducationCourse),
+            funding: fnds.map(hydrateEducationFunding),
+            per_person: perPerson,
+            total_courses_completed: crses.filter((x) => x.status === "completed").length,
+            total_courses_in_progress: crses.filter((x) => x.status === "in_progress").length,
+            total_courses_planned: crses.filter((x) => x.status === "planned").length,
+            total_courses_dropped: crses.filter((x) => x.status === "dropped").length,
+            total_completed_credits_bps: crses
+              .filter((x) => x.status === "completed")
+              .reduce((sum, x) => sum + (x.credits_bps ?? 0), 0),
+            total_funding_by_currency: rollupEducationFunding(fnds),
+          } satisfies EducationOverviewDto as T;
+        }
+
+        case "list_education_profiles": {
+          ensureUnlocked();
+          const personId = args?.person_id as number | null | undefined;
+          return educationProfilesStore
+            .filter((p) => personId == null || p.person_id === personId)
+            .map(hydrateEducationProfile) as T;
+        }
+
+        case "create_education_profile": {
+          ensureUnlocked();
+          const input = args?.input as NewEducationProfileInput;
+          if (!input.school_name?.trim()) throw new IpcClientError("invalid_constraint");
+          const nextId = educationProfilesStore.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+          if (input.portal_password && input.portal_password.trim()) {
+            secrets[`education_profile:${nextId}:portal_password`] = input.portal_password.trim();
+          }
+          const created: StoredEducationProfile = {
+            id: nextId,
+            person_id: input.person_id,
+            school_name: input.school_name.trim(),
+            student_id: input.student_id?.trim() || null,
+            current_grade: input.current_grade?.trim() || null,
+            portal_url: input.portal_url?.trim() || null,
+            portal_username: input.portal_username?.trim() || null,
+            grade_schedule_notes: input.grade_schedule_notes?.trim() || null,
+            notes: input.notes?.trim() || null,
+            version: 1,
+          };
+          educationProfilesStore.push(created);
+          return hydrateEducationProfile(created) as T;
+        }
+
+        case "update_education_profile": {
+          ensureUnlocked();
+          const profileId = Number(args?.profile_id);
+          const patch = (args?.patch ?? {}) as UpdateEducationProfilePatch;
+          const existing = educationProfilesStore.find((p) => p.id === profileId);
+          if (!existing) throw new IpcClientError("not_found");
+          if (patch.expected_version != null && existing.version !== patch.expected_version) {
+            throw new IpcClientError("conflict");
+          }
+          if (patch.person_id !== undefined) existing.person_id = patch.person_id;
+          if (patch.school_name !== undefined) existing.school_name = patch.school_name.trim();
+          if ("student_id" in patch) existing.student_id = patch.student_id?.trim() || null;
+          if ("current_grade" in patch) existing.current_grade = patch.current_grade?.trim() || null;
+          if ("portal_url" in patch) existing.portal_url = patch.portal_url?.trim() || null;
+          if ("portal_username" in patch) {
+            existing.portal_username = patch.portal_username?.trim() || null;
+          }
+          if ("portal_password" in patch) {
+            const key = `education_profile:${profileId}:portal_password`;
+            if (patch.portal_password && patch.portal_password.trim()) {
+              secrets[key] = patch.portal_password.trim();
+            } else {
+              delete secrets[key];
+            }
+          }
+          if ("grade_schedule_notes" in patch) {
+            existing.grade_schedule_notes = patch.grade_schedule_notes?.trim() || null;
+          }
+          if ("notes" in patch) existing.notes = patch.notes?.trim() || null;
+          existing.version += 1;
+          return hydrateEducationProfile(existing) as T;
+        }
+
+        case "delete_education_profile": {
+          ensureUnlocked();
+          const profileId = Number(args?.profile_id);
+          const idx = educationProfilesStore.findIndex((p) => p.id === profileId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          educationProfilesStore.splice(idx, 1);
+          delete secrets[`education_profile:${profileId}:portal_password`];
+          for (const c of educationCoursesStore) {
+            if (c.profile_id === profileId) c.profile_id = null;
+          }
+          return undefined as T;
+        }
+
+        case "list_education_courses": {
+          ensureUnlocked();
+          const personId = args?.person_id as number | null | undefined;
+          const profileId = args?.profile_id as number | null | undefined;
+          const status = args?.status as string | null | undefined;
+          return educationCoursesStore
+            .filter(
+              (c) =>
+                (personId == null || c.person_id === personId) &&
+                (profileId == null || c.profile_id === profileId) &&
+                (status == null || c.status === status),
+            )
+            .map(hydrateEducationCourse) as T;
+        }
+
+        case "create_education_course": {
+          ensureUnlocked();
+          const input = args?.input as NewEducationCourseInput;
+          if (!input.course_name?.trim()) throw new IpcClientError("invalid_constraint");
+          const nextId = educationCoursesStore.reduce((m, c) => Math.max(m, c.id), 0) + 1;
+          const created: StoredEducationCourse = {
+            id: nextId,
+            person_id: input.person_id,
+            profile_id: input.profile_id ?? null,
+            grade_or_term: input.grade_or_term?.trim() || null,
+            subject: input.subject?.trim() || null,
+            course_name: input.course_name.trim(),
+            status: input.status || "planned",
+            estimated_completion_on: input.estimated_completion_on?.trim() || null,
+            completed_on: input.completed_on?.trim() || null,
+            credits_bps: input.credits_bps ?? null,
+            grade_mark: input.grade_mark?.trim() || null,
+            notes: input.notes?.trim() || null,
+            version: 1,
+          };
+          educationCoursesStore.push(created);
+          return hydrateEducationCourse(created) as T;
+        }
+
+        case "update_education_course": {
+          ensureUnlocked();
+          const courseId = Number(args?.course_id);
+          const patch = (args?.patch ?? {}) as UpdateEducationCoursePatch;
+          const existing = educationCoursesStore.find((c) => c.id === courseId);
+          if (!existing) throw new IpcClientError("not_found");
+          if (patch.expected_version != null && existing.version !== patch.expected_version) {
+            throw new IpcClientError("conflict");
+          }
+          if (patch.person_id !== undefined) existing.person_id = patch.person_id;
+          if ("profile_id" in patch) existing.profile_id = patch.profile_id ?? null;
+          if ("grade_or_term" in patch) existing.grade_or_term = patch.grade_or_term?.trim() || null;
+          if ("subject" in patch) existing.subject = patch.subject?.trim() || null;
+          if (patch.course_name !== undefined) existing.course_name = patch.course_name.trim();
+          if (patch.status !== undefined) existing.status = patch.status;
+          if ("estimated_completion_on" in patch) {
+            existing.estimated_completion_on = patch.estimated_completion_on?.trim() || null;
+          }
+          if ("completed_on" in patch) existing.completed_on = patch.completed_on?.trim() || null;
+          if ("credits_bps" in patch) existing.credits_bps = patch.credits_bps ?? null;
+          if ("grade_mark" in patch) existing.grade_mark = patch.grade_mark?.trim() || null;
+          if ("notes" in patch) existing.notes = patch.notes?.trim() || null;
+          existing.version += 1;
+          return hydrateEducationCourse(existing) as T;
+        }
+
+        case "delete_education_course": {
+          ensureUnlocked();
+          const courseId = Number(args?.course_id);
+          const idx = educationCoursesStore.findIndex((c) => c.id === courseId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          educationCoursesStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "list_education_funding": {
+          ensureUnlocked();
+          const personId = args?.person_id as number | null | undefined;
+          const kind = args?.kind as string | null | undefined;
+          return educationFundingStore
+            .filter(
+              (f) =>
+                (personId == null || f.person_id === personId) &&
+                (kind == null || f.kind === kind),
+            )
+            .map(hydrateEducationFunding) as T;
+        }
+
+        case "create_education_funding": {
+          ensureUnlocked();
+          const input = args?.input as NewEducationFundingInput;
+          if (!input.title?.trim() || !input.recorded_on?.trim()) {
+            throw new IpcClientError("invalid_constraint");
+          }
+          const nextId = educationFundingStore.reduce((m, f) => Math.max(m, f.id), 0) + 1;
+          const created: StoredEducationFunding = {
+            id: nextId,
+            person_id: input.person_id,
+            recorded_on: input.recorded_on.trim(),
+            academic_term: input.academic_term?.trim() || null,
+            kind: input.kind,
+            title: input.title.trim(),
+            source_or_institution: input.source_or_institution?.trim() || null,
+            from_account_id: input.from_account_id ?? null,
+            amount_minor: String(input.amount_minor),
+            currency_code: input.currency_code.trim().toUpperCase() || "USD",
+            confirmation_number: input.confirmation_number?.trim() || null,
+            notes: input.notes?.trim() || null,
+            version: 1,
+          };
+          educationFundingStore.push(created);
+          return hydrateEducationFunding(created) as T;
+        }
+
+        case "update_education_funding": {
+          ensureUnlocked();
+          const fundingId = Number(args?.funding_id);
+          const patch = (args?.patch ?? {}) as UpdateEducationFundingPatch;
+          const existing = educationFundingStore.find((f) => f.id === fundingId);
+          if (!existing) throw new IpcClientError("not_found");
+          if (patch.expected_version != null && existing.version !== patch.expected_version) {
+            throw new IpcClientError("conflict");
+          }
+          if (patch.person_id !== undefined) existing.person_id = patch.person_id;
+          if (patch.recorded_on !== undefined) existing.recorded_on = patch.recorded_on.trim();
+          if ("academic_term" in patch) existing.academic_term = patch.academic_term?.trim() || null;
+          if (patch.kind !== undefined) existing.kind = patch.kind;
+          if (patch.title !== undefined) existing.title = patch.title.trim();
+          if ("source_or_institution" in patch) {
+            existing.source_or_institution = patch.source_or_institution?.trim() || null;
+          }
+          if ("from_account_id" in patch) existing.from_account_id = patch.from_account_id ?? null;
+          if (patch.amount_minor !== undefined) existing.amount_minor = String(patch.amount_minor);
+          if (patch.currency_code !== undefined) {
+            existing.currency_code = patch.currency_code.trim().toUpperCase();
+          }
+          if ("confirmation_number" in patch) {
+            existing.confirmation_number = patch.confirmation_number?.trim() || null;
+          }
+          if ("notes" in patch) existing.notes = patch.notes?.trim() || null;
+          existing.version += 1;
+          return hydrateEducationFunding(existing) as T;
+        }
+
+        case "delete_education_funding": {
+          ensureUnlocked();
+          const fundingId = Number(args?.funding_id);
+          const idx = educationFundingStore.findIndex((f) => f.id === fundingId);
+          if (idx < 0) throw new IpcClientError("not_found");
+          educationFundingStore.splice(idx, 1);
+          return undefined as T;
+        }
+
+        case "update_book_settings": {
+          ensureUnlocked();
+          const patch = (args?.patch ?? {}) as UpdateBookSettingsPatch;
+          if (patch.reporting_currency) {
+            bookReportingCurrency = patch.reporting_currency.trim().toUpperCase();
+          }
+          if (patch.time_zone) timeZone = patch.time_zone.trim();
+          if (patch.fresh_days != null) freshDays = patch.fresh_days;
+          if (patch.aging_days != null) agingDays = patch.aging_days;
+          if (patch.idle_minutes != null) idleMinutes = patch.idle_minutes;
+          if (patch.include_entities != null) defaultIncludeEntities = patch.include_entities;
+          return {
+            reporting_currency: bookReportingCurrency,
+            reporting_scale: defaultCurrencyScale(bookReportingCurrency),
+            time_zone: timeZone,
+            fresh_days: freshDays,
+            aging_days: agingDays,
+            idle_minutes: idleMinutes,
+            include_entities: defaultIncludeEntities,
+          } satisfies BookSettingsSummaryDto as T;
+        }
+
+        case "list_audit_log": {
+          ensureUnlocked();
+          const filter = (args?.filter ?? null) as AuditLogFilterDto | null;
+          return auditLogStore
+            .filter(
+              (entry) =>
+                (!filter?.entity_table || entry.entity_table === filter.entity_table) &&
+                (!filter?.action || entry.action === filter.action) &&
+                (!filter?.actor_token_id || entry.actor_token_id === filter.actor_token_id),
+            )
+            .slice(0, filter?.limit ?? 50)
+            .map((e) => ({ ...e })) as T;
+        }
+
+        case "book_health_check": {
+          ensureUnlocked();
+          return {
+            healthy: true,
+            schema_version: 18,
+            expected_schema_version: 18,
+            applied_migrations: Array.from({ length: 18 }, (_, i) => i + 1),
+            internal_tables_ok: true,
+            check_issues: [],
+            dropped_corrupt_runs: [],
+            table_row_counts: [
+              ["person", people.length],
+              ["account", accounts.length],
+              ["signup_bonus", signupBonusesStore.length],
+              ["education_profile", educationProfilesStore.length],
+              ["education_course", educationCoursesStore.length],
+              ["education_funding", educationFundingStore.length],
+            ],
+            total_rows:
+              people.length +
+              accounts.length +
+              signupBonusesStore.length +
+              educationProfilesStore.length +
+              educationCoursesStore.length +
+              educationFundingStore.length,
+          } satisfies BookHealthReportDto as T;
         }
 
         default:

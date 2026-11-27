@@ -89,8 +89,8 @@ impl JsonRpcResponse {
     }
 }
 
-/// Recursively zeroizes known secret string fields in an MCP JSON payload so plaintext credentials
-/// or notes do not linger in freed heap buffers.
+/// Recursively zeroizes all known secret string fields in an MCP JSON payload so plaintext
+/// credentials, PII, or binary attachment payloads do not linger in freed heap buffers.
 pub fn zeroize_secret_json_fields(val: &mut Value) {
     match val {
         Value::Object(map) => {
@@ -110,13 +110,21 @@ pub fn zeroize_secret_json_fields(val: &mut Value) {
                         | "eft_number"
                         | "document_number"
                         | "passphrase"
+                        | "old_passphrase"
+                        | "new_passphrase"
                         | "confirmed"
                         | "token"
                         | "password"
                         | "login_password"
+                        | "portal_password"
+                        | "secret"
+                        | "dob"
+                        | "tax_id"
                         | "value"
                         | "csv"
                         | "bytes_base64"
+                        | "admin_secret"
+                        | "code_verifier"
                 ) {
                     if let Value::String(s) = v {
                         s.zeroize();
@@ -174,6 +182,17 @@ pub fn tool_ok(val: Value, undo_token: Option<Uuid>) -> Value {
                 "text": text
             }
         ],
+        "structuredContent": structured,
+        "isError": false
+    })
+}
+
+/// Builds a successful MCP `tools/call` response with explicit MCP content blocks (such as native
+/// `image` blocks or `resource_link` references) paired with concise metadata `structuredContent`.
+pub fn tool_ok_with_content(content: Vec<Value>, structured: Value) -> Value {
+    let structured = ensure_structured_object(structured, None);
+    json!({
+        "content": content,
         "structuredContent": structured,
         "isError": false
     })

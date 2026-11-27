@@ -2783,7 +2783,7 @@ input[type="checkbox"] {
 /* ---- AI & MCP Blade ---- */
 .mcp-stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: var(--space-s);
 }
 
@@ -2801,6 +2801,39 @@ input[type="checkbox"] {
   font-size: 18px;
 }
 
+.mcp-scopes-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.mcp-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+  color: var(--text-primary);
+}
+
+.mcp-scope-pill--default {
+  background: var(--status-fresh-bg);
+  color: var(--status-fresh-text);
+  border-color: var(--status-fresh-border);
+}
+
+.mcp-scope-pill--opt-in {
+  background: var(--status-aging-bg);
+  color: var(--status-aging-text);
+  border-color: var(--status-aging-border);
+}
+
 .mcp-code-block {
   margin: 0;
   padding: var(--space-m);
@@ -2811,6 +2844,241 @@ input[type="checkbox"] {
   font-size: 12px;
   overflow-x: auto;
   white-space: pre;
+}
+
+/* ---- Sign-Up Bonuses Panel & Account Notes ---- */
+.sub-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding-top: var(--space-s);
+  border-top: 1px solid var(--separator);
+}
+
+.sub-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.sub-bonus-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.sub-bonus-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+}
+
+.sub-bonus-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.sub-bonus-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.sub-req-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.sub-req-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+}
+
+.sub-req-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.sub-progress-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.sub-progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  overflow: hidden;
+  min-width: 80px;
+}
+
+.sub-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  transition: width var(--duration-normal) var(--easing-standard);
+}
+
+.sub-progress-fill--done {
+  background: var(--status-fresh-border);
+}
+
+.sub-req-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.sub-preset-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.sub-req-builder-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+}
+
+.account-notes-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.account-notes-inline textarea {
+  width: 100%;
+  min-height: 58px;
+  resize: vertical;
+}
+
+.account-notes-snippet {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+/* ---- Education / School & Courses Section ---- */
+.edu-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.edu-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-s);
+}
+
+.edu-summary-tile {
+  background: var(--surface-1);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-input);
+  padding: var(--space-m);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.edu-summary-tile strong {
+  font-size: 18px;
+}
+
+.edu-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  padding: var(--space-l);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+}
+
+.edu-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.edu-section-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.edu-filter-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.edu-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.edu-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+}
+
+.modal-card--wide {
+  max-width: 720px;
 }
 
 /* ---- About, Licenses & Credits Pages ---- */
@@ -3217,6 +3485,16 @@ input[type="checkbox"] {
   [tabindex]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+
+  .sub-progress-track {
+    border: 1px solid CanvasText;
+  }
+
+  .sub-progress-fill,
+  .sub-progress-fill--done {
+    background: Highlight;
+    forced-color-adjust: none;
   }
 }
 

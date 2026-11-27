@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { EMPTY_EDUCATION_OVERVIEW } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -6,17 +7,22 @@ import type {
   AccountRowDto,
   AccountSubtypeDto,
   BenefitsRecordDto,
+  EducationOverviewDto,
   PersonDto,
   RetirementEducationRowDto,
   RetirementEducationViewDto,
+  SignupBonusViewDto,
 } from "@/ipc/types";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
+import { EducationCoursesSection } from "./EducationCoursesSection";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
+import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { TabBar } from "./TabBar";
 import {
   bpsToEditablePercent,
   ownerAccentColor,
@@ -37,8 +43,12 @@ export interface RetirementEducationScreenProps {
   client: CaiShenClient;
   view: RetirementEducationViewDto;
   people: PersonDto[];
+  allAccounts?: AccountRowDto[];
   subtypes: AccountSubtypeDto[];
   benefits: BenefitsRecordDto[];
+  educationOverview?: EducationOverviewDto;
+  signupBonuses?: readonly SignupBonusViewDto[];
+  today?: string;
   lockEpoch: number;
   reportingCurrency: string;
   reportingScale: number;
@@ -89,8 +99,12 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   client,
   view,
   people,
+  allAccounts = [],
   subtypes,
   benefits,
+  educationOverview = EMPTY_EDUCATION_OVERVIEW,
+  signupBonuses = [],
+  today = "",
   lockEpoch,
   reportingCurrency,
   reportingScale,
@@ -100,6 +114,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
 }: RetirementEducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const [tab, setTab] = useState<"accounts" | "school">("accounts");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -308,6 +323,10 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   };
 
   const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
+  const schoolCount =
+    educationOverview.profiles.length +
+    educationOverview.courses.length +
+    educationOverview.funding.length;
 
   return (
     <section className="screen-shell screen-shell--fixed">
@@ -315,19 +334,56 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         title={t("ret-title")}
         subtitle={t("ret-subtitle")}
         actions={
-          <span className="tag-badge" data-testid="ret-row-count">
-            {t("register-row-count", { count: view.rows.length })}
-          </span>
+          <div className="row-wrap">
+            <TabBar
+              ariaLabel={t("ret-title")}
+              activeTab={tab}
+              tabs={[
+                {
+                  id: "accounts" as const,
+                  label: t("ret-tab-accounts-benefits"),
+                  count: view.rows.length,
+                  testId: "ret-tab-accounts",
+                },
+                {
+                  id: "school" as const,
+                  label: t("ret-tab-school-courses"),
+                  count: schoolCount,
+                  testId: "ret-tab-school-courses",
+                },
+              ]}
+              onSelect={setTab}
+            />
+            <span className="tag-badge" data-testid="ret-row-count">
+              {t("register-row-count", { count: view.rows.length })}
+            </span>
+          </div>
         }
       />
 
-      <div className="field-hint">
-        {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
-      </div>
-
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />
 
-      <div className="investments-layout">
+      {tab === "school" ? (
+        <EducationCoursesSection
+          client={client}
+          overview={educationOverview}
+          people={people}
+          accounts={allAccounts.length > 0 ? allAccounts : accountRows}
+          today={today}
+          lockEpoch={lockEpoch}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          onDataUpdated={onDataUpdated}
+          onLockedError={onLockedError}
+          onBanner={setBanner}
+        />
+      ) : (
+        <>
+          <div className="field-hint">
+            {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
+          </div>
+
+          <div className="investments-layout">
         {/* Left: Retirement & Education Accounts */}
         <section
           className="investments-list"
@@ -654,6 +710,16 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                     }
                     onSave={() => void handleSaveBeneficiaries(row)}
                   />
+
+                  <SignupBonusPanel
+                    client={client}
+                    account={acct}
+                    bonuses={signupBonuses}
+                    today={today}
+                    onDataUpdated={onDataUpdated}
+                    onLockedError={onLockedError}
+                    onBanner={setBanner}
+                  />
                 </article>
               );
             })
@@ -870,6 +936,8 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         reportingScale={reportingScale}
         isFiltered={true}
       />
+        </>
+      )}
     </section>
   );
 });

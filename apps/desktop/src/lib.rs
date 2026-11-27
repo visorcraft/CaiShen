@@ -1,13 +1,16 @@
 pub mod commands;
+pub mod commands_accounts_people;
 pub mod commands_agenda;
 pub mod commands_backup;
 pub mod commands_budget;
 pub mod commands_cards;
 pub mod commands_contributions;
 pub mod commands_custom;
+pub mod commands_education;
 pub mod commands_identity;
 pub mod commands_loyalty;
 pub mod commands_policies;
+pub mod commands_signup_bonuses;
 pub mod commands_tax;
 pub mod settings;
 
@@ -191,5 +194,40 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_backup::backup_book,
             commands_backup::list_exportable_registers,
             commands_backup::export_register_csv,
+            commands_accounts_people::update_account_notes,
+            commands_accounts_people::update_account,
+            commands_accounts_people::set_account_secret_note,
+            commands_accounts_people::close_account,
+            commands_accounts_people::reopen_account,
+            commands_accounts_people::delete_account,
+            commands_accounts_people::get_person,
+            commands_accounts_people::update_person,
+            commands_accounts_people::archive_person,
+            commands_accounts_people::unarchive_person,
+            commands_accounts_people::delete_person,
+            commands_signup_bonuses::list_signup_bonuses,
+            commands_signup_bonuses::get_signup_bonus,
+            commands_signup_bonuses::create_signup_bonus,
+            commands_signup_bonuses::update_signup_bonus,
+            commands_signup_bonuses::delete_signup_bonus,
+            commands_signup_bonuses::upsert_signup_bonus_requirement,
+            commands_signup_bonuses::update_signup_bonus_requirement_progress,
+            commands_signup_bonuses::delete_signup_bonus_requirement,
+            commands_education::get_education_overview,
+            commands_education::list_education_profiles,
+            commands_education::create_education_profile,
+            commands_education::update_education_profile,
+            commands_education::delete_education_profile,
+            commands_education::list_education_courses,
+            commands_education::create_education_course,
+            commands_education::update_education_course,
+            commands_education::delete_education_course,
+            commands_education::list_education_funding,
+            commands_education::create_education_funding,
+            commands_education::update_education_funding,
+            commands_education::delete_education_funding,
+            commands_backup::update_book_settings,
+            commands_backup::list_audit_log,
+            commands_backup::book_health_check,
         ])
 }

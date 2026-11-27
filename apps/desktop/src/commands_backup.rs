@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use caishen_core::{
-    about_info, license_text, AboutInfo, MCP_PROMPT_COUNT, MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
-    MCP_RESOURCE_COUNT, MCP_TOOL_COUNT,
+    about_info, license_text, AboutInfo, AuditLogEntry, AuditLogFilter, BookHealthReport,
+    BookSettingsSummary, UpdateBookSettings,
 };
+pub use caishen_remote::gateway::McpInfoDto;
+use caishen_remote::gateway::build_mcp_info;
 use caishen_remote::settings::{write_file_atomic_0600, AtomicWriteError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -72,20 +74,6 @@ pub struct ExportRegisterCsvDto {
     pub saved_path: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpInfoDto {
-    pub protocol_version: String,
-    pub tool_count: usize,
-    pub resource_count: usize,
-    pub prompt_count: usize,
-    pub remote_mcp_path: String,
-    pub stdio_command: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hosted_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_mcp_url: Option<String>,
-}
-
 fn book_display_name(book_path: Option<&PathBuf>) -> String {
     book_path
         .and_then(|p| p.file_name())
@@ -120,26 +108,45 @@ impl DesktopService {
             .as_ref()
             .map(|c| c.url().to_string())
             .or_else(|| guard.host_url.clone());
-        let remote_mcp_url = hosted_url
-            .as_deref()
-            .map(|u| format!("{}{}", u.trim_end_matches('/'), MCP_REMOTE_PATH));
-        let stdio_command = if let Some(ref path) = guard.book_path {
-            format!("caishen mcp --book {}", path.display())
-        } else if let Some(ref url) = hosted_url {
-            format!("caishen mcp --url {url}")
-        } else {
-            "caishen mcp --book <path-to-book>".to_string()
-        };
-        McpInfoDto {
-            protocol_version: MCP_PROTOCOL_VERSION.to_string(),
-            tool_count: MCP_TOOL_COUNT,
-            resource_count: MCP_RESOURCE_COUNT,
-            prompt_count: MCP_PROMPT_COUNT,
-            remote_mcp_path: MCP_REMOTE_PATH.to_string(),
-            stdio_command,
-            hosted_url,
-            remote_mcp_url,
+        let book_path = guard.book_path.as_ref().map(|p| p.display().to_string());
+        build_mcp_info(book_path.as_deref(), hosted_url)
+    }
+
+    pub fn update_book_settings(
+        &self,
+        patch: UpdateBookSettings,
+    ) -> Result<BookSettingsSummary, IpcError> {
+        if let Some(res) =
+            self.try_hosted_with("update_book_settings", || json!({ "patch": &patch }))
+        {
+            if res.is_ok() {
+                self.clear_dispatched_agenda_keys();
+            }
+            return res;
         }
+        let summary = self.with_book_write(|book| book.update_book_settings(patch))?;
+        self.clear_dispatched_agenda_keys();
+        Ok(summary)
+    }
+
+    pub fn list_audit_log(
+        &self,
+        filter: Option<AuditLogFilter>,
+    ) -> Result<Vec<AuditLogEntry>, IpcError> {
+        if let Some(res) =
+            self.try_hosted_with("list_audit_log", || json!({ "filter": &filter }))
+        {
+            return res;
+        }
+        let effective = filter.unwrap_or_default();
+        self.with_book_read(|book| book.list_audit_log(effective))
+    }
+
+    pub fn book_health_check(&self) -> Result<BookHealthReport, IpcError> {
+        if let Some(res) = self.try_hosted_null("book_health_check") {
+            return res;
+        }
+        self.with_book_read(|book| book.health_check())
     }
 
     pub fn backup_book(&self, dest_path: String) -> Result<BackupResultDto, IpcError> {
@@ -255,6 +262,9 @@ desktop_commands! {
     backup_book(dest_path: String) -> BackupResultDto;
     list_exportable_registers() -> ExportableRegistersDto;
     export_register_csv(req: ExportRegisterCsvReq) -> ExportRegisterCsvDto;
+    update_book_settings(patch: UpdateBookSettings) -> BookSettingsSummary;
+    list_audit_log(filter: Option<AuditLogFilter>) -> Vec<AuditLogEntry>;
+    book_health_check() -> BookHealthReport;
 }
 
 #[cfg(test)]
@@ -300,11 +310,33 @@ mod tests {
         assert!(license.contains("Version 3, 29 June 2007"));
 
         let info = svc.get_mcp_info();
-        assert_eq!(info.protocol_version, MCP_PROTOCOL_VERSION);
-        assert_eq!(info.tool_count, MCP_TOOL_COUNT);
-        assert_eq!(info.resource_count, MCP_RESOURCE_COUNT);
-        assert_eq!(info.prompt_count, MCP_PROMPT_COUNT);
+        assert_eq!(info.protocol_version, caishen_core::MCP_PROTOCOL_VERSION);
+        assert_eq!(
+            info.tool_count,
+            caishen_remote::gateway::MCP_CONSOLIDATED_TOOL_COUNT
+        );
+        assert_eq!(
+            info.resource_count,
+            caishen_remote::gateway::MCP_STATIC_RESOURCE_COUNT
+        );
+        assert_eq!(
+            info.resource_template_count,
+            caishen_remote::gateway::MCP_RESOURCE_TEMPLATE_COUNT
+        );
+        assert_eq!(
+            info.prompt_count,
+            caishen_remote::gateway::MCP_CONSOLIDATED_PROMPT_COUNT
+        );
         assert_eq!(info.remote_mcp_path, "/mcp");
+        assert_eq!(
+            info.oauth_discovery_path,
+            "/.well-known/oauth-protected-resource"
+        );
+        assert_eq!(info.default_scopes, vec!["ledger:read", "ledger:write"]);
+        assert_eq!(
+            info.opt_in_scopes,
+            vec!["ledger:secrets", "ledger:delete", "ledger:admin"]
+        );
         assert!(info.stdio_command.starts_with("caishen mcp --book "));
         assert!(info.hosted_url.is_none());
         assert!(info.remote_mcp_url.is_none());

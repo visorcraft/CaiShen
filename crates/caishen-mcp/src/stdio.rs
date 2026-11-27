@@ -58,8 +58,9 @@ pub fn read_bounded_line<R: BufRead>(
 
 /// Runs a newline-delimited JSON-RPC 2.0 MCP loop over `reader` (stdin) and `writer` (stdout).
 ///
-/// Diagnostics are never written to `writer`; notifications emit no output line; incoming line
-/// buffers are zeroized after each message is processed.
+/// Diagnostics are never written to `writer`; incoming notifications emit no output line; server
+/// notifications (such as `notifications/tools/list_changed`) are flushed cleanly after replies;
+/// incoming line buffers are zeroized after each message is processed.
 pub fn serve_stdio<B: McpBackend, R: BufRead, W: Write>(
     server: &McpServer<B>,
     mut reader: R,
@@ -107,6 +108,10 @@ pub fn serve_stdio<B: McpBackend, R: BufRead, W: Write>(
             if let Some(reply) = server.handle_str(trimmed) {
                 writer.write_all(reply.as_bytes())?;
                 writer.write_all(b"\n")?;
+                for notif in server.take_pending_notifications() {
+                    serde_json::to_writer(&mut writer, &notif)?;
+                    writer.write_all(b"\n")?;
+                }
                 writer.flush()?;
             }
         }
@@ -128,15 +133,22 @@ mod tests {
         let mut reader = Cursor::new(&input[..]);
         let mut buf = Vec::new();
 
-        assert_eq!(read_bounded_line(&mut reader, &mut buf, 10).unwrap(), Some(false));
+        assert_eq!(
+            read_bounded_line(&mut reader, &mut buf, 10).unwrap(),
+            Some(false)
+        );
         assert_eq!(buf, b"short\n");
 
-        // Oversized line drains cleanly and clears/zeroizes buf without exceeding cap.
-        assert_eq!(read_bounded_line(&mut reader, &mut buf, 10).unwrap(), Some(true));
+        assert_eq!(
+            read_bounded_line(&mut reader, &mut buf, 10).unwrap(),
+            Some(true)
+        );
         assert!(buf.is_empty());
 
-        // Subsequent normal frame still reads cleanly!
-        assert_eq!(read_bounded_line(&mut reader, &mut buf, 10).unwrap(), Some(false));
+        assert_eq!(
+            read_bounded_line(&mut reader, &mut buf, 10).unwrap(),
+            Some(false)
+        );
         assert_eq!(buf, b"ok\n");
 
         assert_eq!(read_bounded_line(&mut reader, &mut buf, 10).unwrap(), None);

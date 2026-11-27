@@ -17,11 +17,14 @@ import type {
   CashAccountsViewDto,
   PersonDto,
   SignupBonusStatus,
+  SignupBonusViewDto,
 } from "@/ipc/types";
+import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
+import { SignupBonusPanel } from "./SignupBonusPanel";
 import { localizeKind, StalenessBadge } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -185,6 +188,7 @@ export interface CardsCashExtrasScreenProps {
   cardsView: CardsViewDto;
   cashView: CashAccountsViewDto;
   allAccounts: AccountRowDto[];
+  signupBonuses?: readonly SignupBonusViewDto[];
   people: PersonDto[];
   today: string;
   lockEpoch: number;
@@ -284,6 +288,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   cardsView,
   cashView,
   allAccounts,
+  signupBonuses = [],
   people,
   today,
   lockEpoch,
@@ -750,6 +755,18 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         )}
                         <span className="field-hint">{acc.owner_names.join(", ")}</span>
                         <StalenessBadge staleness={acc.staleness} />
+                        {(() => {
+                          const snippet = formatNotesSnippet(acc.notes);
+                          return snippet ? (
+                            <span
+                              className="account-notes-snippet"
+                              title={acc.notes ?? undefined}
+                              data-testid={`card-notes-snippet-${acc.id}`}
+                            >
+                              {t("acct-notes-indicator", { snippet })}
+                            </span>
+                          ) : null;
+                        })()}
                         {row.signup_bonus_urgent && (
                           <span
                             className="status-badge status-badge--stale"
@@ -901,6 +918,24 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         </div>
                       )}
                     </div>
+
+                    <AccountNotesBox
+                      client={client}
+                      account={acc}
+                      onDataUpdated={onDataUpdated}
+                      onLockedError={onLockedError}
+                      onBanner={setBanner}
+                    />
+
+                    <SignupBonusPanel
+                      client={client}
+                      account={acc}
+                      bonuses={signupBonuses}
+                      today={today}
+                      onDataUpdated={onDataUpdated}
+                      onLockedError={onLockedError}
+                      onBanner={setBanner}
+                    />
 
                     <div className="secret-box" data-testid={`card-secrets-${acc.id}`}>
                       <strong>{t("cc-secrets-title")}</strong>
@@ -1603,6 +1638,18 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         )}
                         <span className="field-hint">{acc.owner_names.join(", ")}</span>
                         <StalenessBadge staleness={acc.staleness} />
+                        {(() => {
+                          const snippet = formatNotesSnippet(acc.notes);
+                          return snippet ? (
+                            <span
+                              className="account-notes-snippet"
+                              title={acc.notes ?? undefined}
+                              data-testid={`cash-notes-snippet-${acc.id}`}
+                            >
+                              {t("acct-notes-indicator", { snippet })}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
                       <button
                         type="button"
@@ -1643,6 +1690,24 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         </div>
                       )}
                     </div>
+
+                    <AccountNotesBox
+                      client={client}
+                      account={acc}
+                      onDataUpdated={onDataUpdated}
+                      onLockedError={onLockedError}
+                      onBanner={setBanner}
+                    />
+
+                    <SignupBonusPanel
+                      client={client}
+                      account={acc}
+                      bonuses={signupBonuses}
+                      today={today}
+                      onDataUpdated={onDataUpdated}
+                      onLockedError={onLockedError}
+                      onBanner={setBanner}
+                    />
 
                     <div className="secret-box" data-testid={`cash-secrets-${acc.id}`}>
                       {renderSecretRow(

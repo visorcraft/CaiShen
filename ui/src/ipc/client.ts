@@ -17,9 +17,13 @@ import type {
   AgendaViewDto,
   AttachmentMetaDto,
   AttachmentPayloadDto,
+  AuditLogEntryDto,
+  AuditLogFilterDto,
   BackupResultDto,
   BeneficiaryDto,
   BenefitsRecordDto,
+  BookHealthReportDto,
+  BookSettingsSummaryDto,
   BookStatusDto,
   BudgetLineDto,
   BudgetViewDto,
@@ -58,6 +62,10 @@ import type {
   CustomColumnValueDto,
   DeviceSettingsDto,
   DirectoryPickerMode,
+  EducationCourseDto,
+  EducationFundingDto,
+  EducationOverviewDto,
+  EducationProfileDto,
   EmploymentDto,
   ExpectedInflowUpdateDto,
   ExportRegisterCsvDto,
@@ -80,10 +88,15 @@ import type {
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
+  NewEducationCourseInput,
+  NewEducationFundingInput,
+  NewEducationProfileInput,
+  NewSignupBonusInput,
   NotificationSyncDto,
   OpenBookReq,
   PassphraseValidationDto,
   PayrollSplitDto,
+  PersonDetailDto,
   PersonDto,
   PinnedLinkDto,
   PolicyBeneficiaryDto,
@@ -129,6 +142,7 @@ import type {
   SetRetirementEducationDetailReq,
   SetStatedAnnualIncomeReq,
   SetVehicleWarrantiesReq,
+  SignupBonusViewDto,
   SnapshotDto,
   StatedAnnualIncomeDto,
   TaxInstallmentDto,
@@ -136,25 +150,33 @@ import type {
   TaxYearDto,
   TransferLoyaltyPointsReq,
   UndoResponseDto,
+  UpdateAccountPatch,
   UpdateAgendaSettingsReq,
   UpdateBenefitsRecordReq,
+  UpdateBookSettingsPatch,
   UpdateBudgetLineReq,
   UpdateContributionEntryReq,
   UpdateCreditScoreReq,
   UpdateCustomColumnDefReq,
+  UpdateEducationCoursePatch,
+  UpdateEducationFundingPatch,
+  UpdateEducationProfilePatch,
   UpdateEmploymentReq,
   UpdateIdentityDocumentReq,
   UpdateIncomeLineReq,
   UpdateLoyaltyProgramReq,
+  UpdatePersonPatch,
   UpdatePinnedLinkReq,
   UpdatePolicyReq,
   UpdatePropertyReq,
   UpdateServiceReq,
+  UpdateSignupBonusPatch,
   UpdateTaxInstallmentReq,
   UpdateTaxPaymentReq,
   UpdateVehicleReq,
   UpsertContributionLimitReq,
   UpsertCurrencyReq,
+  UpsertSignupBonusRequirementInput,
   VehicleOdometerDto,
   VehicleRowDto,
   VehicleWarrantyDto,
@@ -392,7 +414,42 @@ export type IpcCommandName =
   | "connect_hosted"
   | "unlock_from_keychain"
   | "clear_mobile_keychain_token"
-  | "hosted_request_backup";
+  | "hosted_request_backup"
+  | "update_account_notes"
+  | "update_account"
+  | "set_account_secret_note"
+  | "close_account"
+  | "reopen_account"
+  | "delete_account"
+  | "get_person"
+  | "update_person"
+  | "archive_person"
+  | "unarchive_person"
+  | "delete_person"
+  | "list_signup_bonuses"
+  | "get_signup_bonus"
+  | "create_signup_bonus"
+  | "update_signup_bonus"
+  | "delete_signup_bonus"
+  | "upsert_signup_bonus_requirement"
+  | "update_signup_bonus_requirement_progress"
+  | "delete_signup_bonus_requirement"
+  | "get_education_overview"
+  | "list_education_profiles"
+  | "create_education_profile"
+  | "update_education_profile"
+  | "delete_education_profile"
+  | "list_education_courses"
+  | "create_education_course"
+  | "update_education_course"
+  | "delete_education_course"
+  | "list_education_funding"
+  | "create_education_funding"
+  | "update_education_funding"
+  | "delete_education_funding"
+  | "update_book_settings"
+  | "list_audit_log"
+  | "book_health_check";
 
 export function normalizeIpcError(err: unknown): IpcClientError {
   if (err instanceof IpcClientError) {
@@ -600,6 +657,82 @@ export interface CaiShenClient {
   unlockFromKeychain(): Promise<BookStatusDto>;
   clearMobileKeychainToken(): Promise<void>;
   hostedRequestBackup(): Promise<HostedBackupResultDto>;
+  updateAccountNotes(
+    accountId: number,
+    notes: string | null,
+    expectedVersion: number,
+  ): Promise<AccountRowDto>;
+  updateAccount(accountId: number, patch: UpdateAccountPatch): Promise<AccountRowDto>;
+  setAccountSecretNote(
+    accountId: number,
+    secretNote: string | null,
+    expectedVersion: number,
+  ): Promise<AccountRowDto>;
+  closeAccount(
+    accountId: number,
+    closedOn: string,
+    expectedVersion: number,
+  ): Promise<AccountRowDto>;
+  reopenAccount(accountId: number, expectedVersion: number): Promise<AccountRowDto>;
+  deleteAccount(accountId: number, expectedVersion: number): Promise<void>;
+  getPerson(personId: number): Promise<PersonDetailDto>;
+  updatePerson(personId: number, patch: UpdatePersonPatch): Promise<PersonDetailDto>;
+  archivePerson(personId: number): Promise<PersonDetailDto>;
+  unarchivePerson(personId: number): Promise<PersonDetailDto>;
+  deletePerson(personId: number): Promise<void>;
+  listSignupBonuses(
+    accountId?: number | null,
+    status?: string | null,
+  ): Promise<SignupBonusViewDto[]>;
+  getSignupBonus(bonusId: number): Promise<SignupBonusViewDto>;
+  createSignupBonus(input: NewSignupBonusInput): Promise<SignupBonusViewDto>;
+  updateSignupBonus(bonusId: number, patch: UpdateSignupBonusPatch): Promise<SignupBonusViewDto>;
+  deleteSignupBonus(bonusId: number): Promise<void>;
+  upsertSignupBonusRequirement(
+    bonusId: number,
+    input: UpsertSignupBonusRequirementInput,
+  ): Promise<SignupBonusViewDto>;
+  updateSignupBonusRequirementProgress(
+    requirementId: number,
+    progress: {
+      current_amount_minor?: MinorUnitsString | null;
+      current_count?: number | null;
+      completed?: boolean | null;
+    },
+  ): Promise<SignupBonusViewDto>;
+  deleteSignupBonusRequirement(requirementId: number): Promise<SignupBonusViewDto>;
+  getEducationOverview(personId?: number | null): Promise<EducationOverviewDto>;
+  listEducationProfiles(personId?: number | null): Promise<EducationProfileDto[]>;
+  createEducationProfile(input: NewEducationProfileInput): Promise<EducationProfileDto>;
+  updateEducationProfile(
+    profileId: number,
+    patch: UpdateEducationProfilePatch,
+  ): Promise<EducationProfileDto>;
+  deleteEducationProfile(profileId: number): Promise<void>;
+  listEducationCourses(
+    personId?: number | null,
+    profileId?: number | null,
+    status?: string | null,
+  ): Promise<EducationCourseDto[]>;
+  createEducationCourse(input: NewEducationCourseInput): Promise<EducationCourseDto>;
+  updateEducationCourse(
+    courseId: number,
+    patch: UpdateEducationCoursePatch,
+  ): Promise<EducationCourseDto>;
+  deleteEducationCourse(courseId: number): Promise<void>;
+  listEducationFunding(
+    personId?: number | null,
+    kind?: string | null,
+  ): Promise<EducationFundingDto[]>;
+  createEducationFunding(input: NewEducationFundingInput): Promise<EducationFundingDto>;
+  updateEducationFunding(
+    fundingId: number,
+    patch: UpdateEducationFundingPatch,
+  ): Promise<EducationFundingDto>;
+  deleteEducationFunding(fundingId: number): Promise<void>;
+  updateBookSettings(patch: UpdateBookSettingsPatch): Promise<BookSettingsSummaryDto>;
+  listAuditLog(filter?: AuditLogFilterDto | null): Promise<AuditLogEntryDto[]>;
+  bookHealthCheck(): Promise<BookHealthReportDto>;
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
@@ -830,6 +963,124 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     unlockFromKeychain: () => call<BookStatusDto>("unlock_from_keychain"),
     clearMobileKeychainToken: () => call<void>("clear_mobile_keychain_token"),
     hostedRequestBackup: () => call<HostedBackupResultDto>("hosted_request_backup"),
+    updateAccountNotes: (accountId, notes, expectedVersion) =>
+      call<AccountRowDto>("update_account_notes", {
+        account_id: accountId,
+        notes: notes ?? null,
+        expected_version: expectedVersion,
+      }),
+    updateAccount: (accountId, patch) =>
+      call<AccountRowDto>("update_account", { account_id: accountId, patch }),
+    setAccountSecretNote: (accountId, secretNote, expectedVersion) =>
+      call<AccountRowDto>("set_account_secret_note", {
+        account_id: accountId,
+        secret_note: secretNote ?? null,
+        expected_version: expectedVersion,
+      }),
+    closeAccount: (accountId, closedOn, expectedVersion) =>
+      call<AccountRowDto>("close_account", {
+        account_id: accountId,
+        closed_on: closedOn,
+        expected_version: expectedVersion,
+      }),
+    reopenAccount: (accountId, expectedVersion) =>
+      call<AccountRowDto>("reopen_account", {
+        account_id: accountId,
+        expected_version: expectedVersion,
+      }),
+    deleteAccount: (accountId, expectedVersion) =>
+      call<void>("delete_account", {
+        account_id: accountId,
+        expected_version: expectedVersion,
+      }),
+    getPerson: (personId) => call<PersonDetailDto>("get_person", { person_id: personId }),
+    updatePerson: (personId, patch) =>
+      call<PersonDetailDto>("update_person", { person_id: personId, patch }),
+    archivePerson: (personId) =>
+      call<PersonDetailDto>("archive_person", { person_id: personId }),
+    unarchivePerson: (personId) =>
+      call<PersonDetailDto>("unarchive_person", { person_id: personId }),
+    deletePerson: (personId) => call<void>("delete_person", { person_id: personId }),
+    listSignupBonuses: (accountId, status) =>
+      call<SignupBonusViewDto[]>("list_signup_bonuses", {
+        account_id: accountId ?? null,
+        status: status ?? null,
+      }),
+    getSignupBonus: (bonusId) =>
+      call<SignupBonusViewDto>("get_signup_bonus", { bonus_id: bonusId }),
+    createSignupBonus: (input) =>
+      call<SignupBonusViewDto>("create_signup_bonus", { input }),
+    updateSignupBonus: (bonusId, patch) =>
+      call<SignupBonusViewDto>("update_signup_bonus", { bonus_id: bonusId, patch }),
+    deleteSignupBonus: (bonusId) =>
+      call<void>("delete_signup_bonus", { bonus_id: bonusId }),
+    upsertSignupBonusRequirement: (bonusId, input) =>
+      call<SignupBonusViewDto>("upsert_signup_bonus_requirement", {
+        bonus_id: bonusId,
+        input,
+      }),
+    updateSignupBonusRequirementProgress: (requirementId, progress) =>
+      call<SignupBonusViewDto>("update_signup_bonus_requirement_progress", {
+        requirement_id: requirementId,
+        current_amount_minor: progress.current_amount_minor ?? null,
+        current_count: progress.current_count ?? null,
+        completed: progress.completed ?? null,
+      }),
+    deleteSignupBonusRequirement: (requirementId) =>
+      call<SignupBonusViewDto>("delete_signup_bonus_requirement", {
+        requirement_id: requirementId,
+      }),
+    getEducationOverview: (personId) =>
+      call<EducationOverviewDto>("get_education_overview", {
+        person_id: personId ?? null,
+      }),
+    listEducationProfiles: (personId) =>
+      call<EducationProfileDto[]>("list_education_profiles", {
+        person_id: personId ?? null,
+      }),
+    createEducationProfile: (input) =>
+      call<EducationProfileDto>("create_education_profile", { input }),
+    updateEducationProfile: (profileId, patch) =>
+      call<EducationProfileDto>("update_education_profile", {
+        profile_id: profileId,
+        patch,
+      }),
+    deleteEducationProfile: (profileId) =>
+      call<void>("delete_education_profile", { profile_id: profileId }),
+    listEducationCourses: (personId, profileId, status) =>
+      call<EducationCourseDto[]>("list_education_courses", {
+        person_id: personId ?? null,
+        profile_id: profileId ?? null,
+        status: status ?? null,
+      }),
+    createEducationCourse: (input) =>
+      call<EducationCourseDto>("create_education_course", { input }),
+    updateEducationCourse: (courseId, patch) =>
+      call<EducationCourseDto>("update_education_course", {
+        course_id: courseId,
+        patch,
+      }),
+    deleteEducationCourse: (courseId) =>
+      call<void>("delete_education_course", { course_id: courseId }),
+    listEducationFunding: (personId, kind) =>
+      call<EducationFundingDto[]>("list_education_funding", {
+        person_id: personId ?? null,
+        kind: kind ?? null,
+      }),
+    createEducationFunding: (input) =>
+      call<EducationFundingDto>("create_education_funding", { input }),
+    updateEducationFunding: (fundingId, patch) =>
+      call<EducationFundingDto>("update_education_funding", {
+        funding_id: fundingId,
+        patch,
+      }),
+    deleteEducationFunding: (fundingId) =>
+      call<void>("delete_education_funding", { funding_id: fundingId }),
+    updateBookSettings: (patch) =>
+      call<BookSettingsSummaryDto>("update_book_settings", { patch }),
+    listAuditLog: (filter) =>
+      call<AuditLogEntryDto[]>("list_audit_log", { filter: filter ?? null }),
+    bookHealthCheck: () => call<BookHealthReportDto>("book_health_check"),
   };
 }
 

@@ -13,13 +13,16 @@ import type {
   InvestmentRowDto,
   InvestmentsViewDto,
   QuoteDto,
+  SignupBonusViewDto,
 } from "@/ipc/types";
+import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ownerAccentColor, parseOptionalInt } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
+import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
-import { StatusBanner } from "./StatusBanner";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useScreenActions } from "./useScreenActions";
 
 export interface InvestmentsQuotesScreenProps {
@@ -27,6 +30,7 @@ export interface InvestmentsQuotesScreenProps {
   view: InvestmentsViewDto;
   currencies: CurrencyDto[];
   quotes: QuoteDto[];
+  signupBonuses?: readonly SignupBonusViewDto[];
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -84,6 +88,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   view,
   currencies,
   quotes,
+  signupBonuses = [],
   today,
   reportingCurrency,
   reportingScale,
@@ -93,9 +98,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
 }: InvestmentsQuotesScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
 
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
@@ -329,6 +332,18 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       {acct.is_joint && (
                         <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                       )}
+                      {(() => {
+                        const snippet = formatNotesSnippet(acct.notes);
+                        return snippet ? (
+                          <span
+                            className="account-notes-snippet"
+                            title={acct.notes ?? undefined}
+                            data-testid={`inv-notes-snippet-${acct.id}`}
+                          >
+                            {t("acct-notes-indicator", { snippet })}
+                          </span>
+                        ) : null;
+                      })()}
                       {item.missing_quote && (
                         <span
                           className="status-badge status-badge--aging"
@@ -523,6 +538,24 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       </button>
                     </div>
                   )}
+
+                  <AccountNotesBox
+                    client={client}
+                    account={acct}
+                    onDataUpdated={onDataUpdated}
+                    onLockedError={onLockedError}
+                    onBanner={setBanner}
+                  />
+
+                  <SignupBonusPanel
+                    client={client}
+                    account={acct}
+                    bonuses={signupBonuses}
+                    today={today}
+                    onDataUpdated={onDataUpdated}
+                    onLockedError={onLockedError}
+                    onBanner={setBanner}
+                  />
                 </article>
               );
             })

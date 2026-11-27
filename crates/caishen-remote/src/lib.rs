@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 pub mod gateway;
 mod gateway_ext;
+mod gateway_wave_b;
 pub mod settings;
 
 pub const HEADER_SCHEMA_VERSION: &str = "X-Caishen-Schema-Version";
@@ -552,11 +553,27 @@ pub fn is_mutating_rpc(method: &str) -> bool {
     !matches!(
         method,
         "get_about_info"
+            | "get_license_text"
+            | "get_mcp_info"
             | "book_status"
+            | "book_health_check"
+            | "list_audit_log"
             | "list_people"
+            | "get_person"
             | "list_accounts"
             | "accounts_view"
             | "get_account"
+            | "list_balance_observations"
+            | "list_signup_bonuses"
+            | "get_signup_bonus"
+            | "get_education_overview"
+            | "list_education_profiles"
+            | "list_education_courses"
+            | "list_education_funding"
+            | "list_institutions"
+            | "list_logins"
+            | "get_login"
+            | "list_login_secrets"
             | "needs_review"
             | "needs_review_view"
             | "footer"
@@ -575,13 +592,18 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "loans_view"
             | "list_properties"
             | "properties_view"
+            | "list_property_values"
             | "live_net_worth"
+            | "live_net_worth_as_of"
             | "net_worth_overview"
             | "list_snapshots"
             | "snapshot_on"
             | "today"
             | "list_policies"
+            | "list_policy_cash_values"
             | "list_vehicles"
+            | "list_vehicle_odometers"
+            | "list_vehicle_values"
             | "list_cards"
             | "cards_view"
             | "list_cash_accounts"
@@ -595,6 +617,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_loyalty_programs"
             | "get_loyalty_program"
             | "list_loyalty_activities"
+            | "list_loyalty_observations"
             | "list_identity_documents"
             | "list_credit_scores"
             | "list_latest_credit_scores"
@@ -608,6 +631,10 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "export_csv"
             | "list_import_reports"
             | "preview_import"
+            | "household_briefing"
+            | "monthly_reconciliation_report"
+            | "list_backups"
+            | "verify_backup"
     )
 }
 
@@ -625,7 +652,7 @@ pub struct Client {
     http: reqwest::Client,
     client_schema_version: i64,
     schema_mismatch: Option<SchemaMismatchInfo>,
-    cached_status: HostStatus,
+    cached_status: Arc<RwLock<HostStatus>>,
     undo_tokens: Arc<Mutex<VecDeque<Uuid>>>,
     currency_scales: Arc<RwLock<Option<HashMap<String, u32>>>>,
 }
@@ -703,7 +730,7 @@ impl Client {
             http,
             client_schema_version,
             schema_mismatch,
-            cached_status: status,
+            cached_status: Arc::new(RwLock::new(status)),
             undo_tokens: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_UNDO_HISTORY))),
             currency_scales: Arc::new(RwLock::new(None)),
         })
@@ -717,8 +744,40 @@ impl Client {
         self.schema_mismatch
     }
 
-    pub fn cached_status(&self) -> &HostStatus {
-        &self.cached_status
+    pub fn cached_status(&self) -> HostStatus {
+        self.cached_status
+            .read()
+            .expect("cached status lock poisoned")
+            .clone()
+    }
+
+    /// Updates the cached book settings summary in place after `update_book_settings`.
+    pub fn update_cached_book_status(&self, summary: BookSettingsSummary) {
+        let mut guard = self
+            .cached_status
+            .write()
+            .expect("cached status lock poisoned");
+        guard.book_status = summary;
+    }
+
+    /// Updates the cached `include_entities` flag in place after `set_include_entities`.
+    pub fn update_cached_include_entities(&self, include: bool) {
+        let mut guard = self
+            .cached_status
+            .write()
+            .expect("cached status lock poisoned");
+        guard.book_status.include_entities = include;
+    }
+
+    /// Fetches fresh host status and replaces the client-side cached status snapshot.
+    pub fn refresh_cached_status(&self) -> Result<HostStatus> {
+        let fresh = self.status()?;
+        let mut guard = self
+            .cached_status
+            .write()
+            .expect("cached status lock poisoned");
+        *guard = fresh.clone();
+        Ok(fresh)
     }
 
     /// Populates the client-side `currency -> scale` cache from a fetched currency list.
@@ -922,7 +981,10 @@ impl Client {
         if let Some(tok) = undo_token {
             self.record_undo_token(tok);
         }
-        if matches!(method, "upsert_currency" | "commit_import") {
+        if matches!(
+            method,
+            "upsert_currency" | "delete_currency" | "commit_import" | "update_book_settings"
+        ) {
             self.invalidate_currency_scales();
         }
 
@@ -1514,5 +1576,117 @@ mod tests {
             gateway::parse_opt_bucket(&serde_json::json!({ "bucket": "  " }), "bucket").unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn wave_b_rpc_mutability_secret_zeroization_and_mcp_info_metadata() {
+        for read_only in [
+            "get_person",
+            "list_signup_bonuses",
+            "get_signup_bonus",
+            "get_education_overview",
+            "list_education_profiles",
+            "list_education_courses",
+            "list_education_funding",
+            "list_audit_log",
+            "book_health_check",
+            "get_mcp_info",
+            "get_license_text",
+        ] {
+            assert!(
+                !is_mutating_rpc(read_only),
+                "expected {read_only} to be read-only"
+            );
+        }
+
+        for mutating in [
+            "update_account_notes",
+            "update_account",
+            "set_account_secret_note",
+            "close_account",
+            "reopen_account",
+            "delete_account",
+            "update_person",
+            "archive_person",
+            "unarchive_person",
+            "delete_person",
+            "create_signup_bonus",
+            "update_signup_bonus",
+            "delete_signup_bonus",
+            "upsert_signup_bonus_requirement",
+            "update_signup_bonus_requirement_progress",
+            "delete_signup_bonus_requirement",
+            "create_education_profile",
+            "update_education_profile",
+            "delete_education_profile",
+            "create_education_course",
+            "update_education_course",
+            "delete_education_course",
+            "create_education_funding",
+            "update_education_funding",
+            "delete_education_funding",
+            "update_book_settings",
+        ] {
+            assert!(
+                is_mutating_rpc(mutating),
+                "expected {mutating} to be mutating"
+            );
+        }
+
+        let mut secret_tree = serde_json::json!({
+            "input": {
+                "school_name": "Northside Academy",
+                "portal_password": "secret-school-password"
+            },
+            "patch": {
+                "dob": "1990-01-01",
+                "tax_id": "123-45-6789",
+                "email": "safe@example.invalid"
+            },
+            "password": "login-pw",
+            "secret": "otp-seed",
+            "bytes_base64": "QUJD"
+        });
+        gateway::zeroize_secret_json_fields(&mut secret_tree);
+        assert_eq!(
+            secret_tree["input"]["school_name"].as_str(),
+            Some("Northside Academy")
+        );
+        assert_eq!(secret_tree["input"]["portal_password"].as_str(), Some(""));
+        assert_eq!(secret_tree["patch"]["dob"].as_str(), Some(""));
+        assert_eq!(secret_tree["patch"]["tax_id"].as_str(), Some(""));
+        assert_eq!(
+            secret_tree["patch"]["email"].as_str(),
+            Some("safe@example.invalid")
+        );
+        assert_eq!(secret_tree["password"].as_str(), Some(""));
+        assert_eq!(secret_tree["secret"].as_str(), Some(""));
+        assert_eq!(secret_tree["bytes_base64"].as_str(), Some(""));
+
+        let hosted = gateway::build_mcp_info(None, Some("https://ledger.example.invalid/".into()));
+        assert_eq!(hosted.tool_count, 38);
+        assert_eq!(hosted.resource_count, 12);
+        assert_eq!(hosted.resource_template_count, 12);
+        assert_eq!(hosted.prompt_count, 12);
+        assert_eq!(hosted.remote_mcp_path, "/mcp");
+        assert_eq!(
+            hosted.remote_mcp_url.as_deref(),
+            Some("https://ledger.example.invalid/mcp")
+        );
+        assert_eq!(
+            hosted.oauth_discovery_path,
+            "/.well-known/oauth-protected-resource"
+        );
+        assert_eq!(hosted.default_scopes, vec!["ledger:read", "ledger:write"]);
+        assert_eq!(
+            hosted.opt_in_scopes,
+            vec!["ledger:secrets", "ledger:delete", "ledger:admin"]
+        );
+        assert_eq!(hosted.stdio_command, "caishen mcp --url https://ledger.example.invalid/");
+
+        let local = gateway::build_mcp_info(Some("/books/family"), None);
+        assert_eq!(local.stdio_command, "caishen mcp --book /books/family");
+        assert!(local.hosted_url.is_none());
+        assert!(local.remote_mcp_url.is_none());
     }
 }

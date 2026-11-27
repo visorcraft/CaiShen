@@ -1270,7 +1270,7 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
         .unwrap();
     assert_eq!(notif_resp.status().as_u16(), 202);
 
-    // 4. tools/list returns all CaiShen tools.
+    // 4. tools/list returns consolidated CaiShen tools under safe-by-default scopes (37 tools; reveal_secret hidden until ledger:secrets opted in!).
     let list_resp = client
         .post(&mcp_url)
         .header("Authorization", format!("Bearer {tok}"))
@@ -1288,7 +1288,7 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
     let list_body: serde_json::Value = list_resp.json().await.unwrap();
     assert_eq!(
         list_body["result"]["tools"].as_array().unwrap().len(),
-        caishen_core::MCP_TOOL_COUNT
+        caishen_mcp::CORE_TOOL_COUNT - 1
     );
 
     // 5. Create person, create account, set balance, query balance over HTTP /mcp.
@@ -1301,8 +1301,9 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
             "id": 3,
             "method": "tools/call",
             "params": {
-                "name": "create_person",
+                "name": "manage_people",
                 "arguments": {
+                    "action": "create",
                     "legal_name": "Bob Tanaka",
                     "preferred_name": "Bob",
                     "kind": "adult"
@@ -1317,7 +1318,7 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
         .unwrap();
     let person_id = person_resp["result"]["structuredContent"]["id"]
         .as_i64()
-        .unwrap_or_else(|| panic!("create_person failed: {person_resp}"));
+        .unwrap_or_else(|| panic!("manage_people create failed: {person_resp}"));
 
     let acct_resp: serde_json::Value = client
         .post(&mcp_url)
@@ -1328,8 +1329,9 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "create_account",
+                "name": "manage_accounts",
                 "arguments": {
+                    "action": "create",
                     "name": "Household Savings",
                     "kind": "savings",
                     "primary_owner_id": person_id,
@@ -1346,7 +1348,7 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
         .unwrap();
     let account_id = acct_resp["result"]["structuredContent"]["id"]
         .as_i64()
-        .unwrap_or_else(|| panic!("create_account failed: {acct_resp}"));
+        .unwrap_or_else(|| panic!("manage_accounts create failed: {acct_resp}"));
 
     let save_resp: serde_json::Value = client
         .post(&mcp_url)
@@ -1411,7 +1413,7 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
         Some(250_075)
     );
 
-    // Hosted MCP MUST reject local filesystem paths in preview_import!
+    // Hosted MCP MUST reject local filesystem paths in manage_import!
     let local_path_err: serde_json::Value = client
         .post(&mcp_url)
         .header("Authorization", format!("Bearer {tok}"))
@@ -1421,8 +1423,8 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
             "id": 7,
             "method": "tools/call",
             "params": {
-                "name": "preview_import",
-                "arguments": { "path": "/etc/passwd" }
+                "name": "manage_import",
+                "arguments": { "action": "preview", "path": "/etc/passwd" }
             }
         }))
         .send()
@@ -1533,7 +1535,7 @@ fn caishen_mcp_local_stdio_subcommand_serves_jsonrpc_and_rejects_cli_secrets() {
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
-                "params": { "name": "get_book_status", "arguments": {} }
+                "params": { "name": "manage_book", "arguments": { "action": "status" } }
             })
         )
         .unwrap();
