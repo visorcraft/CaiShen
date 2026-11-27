@@ -3,8 +3,11 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, SecretFieldReq } from "@/ipc/types";
+import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
+import { useSecretActions } from "./useSecretActions";
 
 export interface RowDetailDrawerProps {
   client: CaiShenClient;
@@ -27,37 +30,17 @@ export function RowDetailDrawer({
 }: RowDetailDrawerProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const contextGenRef = useRef(0);
-  const keyGenRef = useRef<Record<string, number>>({});
-  const revealInFlightRef = useRef<Set<string>>(new Set());
-  const copyInFlightRef = useRef<Set<string>>(new Set());
-  const activeRowIdRef = useRef<number | null>(row?.id ?? null);
-  const lockEpochRef = useRef(lockEpoch);
-  const mountedRef = useRef(true);
-
-  if (activeRowIdRef.current !== (row?.id ?? null) || lockEpochRef.current !== lockEpoch) {
-    contextGenRef.current += 1;
-    keyGenRef.current = {};
-    revealInFlightRef.current.clear();
-    copyInFlightRef.current.clear();
-    activeRowIdRef.current = row?.id ?? null;
-    lockEpochRef.current = lockEpoch;
-  }
-
-  const [revealed, setRevealed] = useState<Record<string, string | null>>({});
-  const [clipboardNotice, setClipboardNotice] = useState<{
-    kind: "success" | "warning" | "error";
-    text: string;
-  } | null>(null);
+  const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      contextGenRef.current += 1;
-    };
-  }, []);
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    contextKey: row?.id ?? null,
+    onLockedError,
+    onNotice: setClipboardNotice,
+    onError: setErrorText,
+  });
 
   useDialogA11y({
     open: Boolean(row),
@@ -65,9 +48,8 @@ export function RowDetailDrawer({
     onClose,
   });
 
-  // Immediately clear revealed secrets whenever row changes or book locks.
+  // Immediately clear transient notices whenever row changes or book locks.
   useEffect(() => {
-    setRevealed({});
     setClipboardNotice(null);
     setErrorText(null);
   }, [row?.id, lockEpoch]);
@@ -78,112 +60,9 @@ export function RowDetailDrawer({
 
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
 
-  const toggleReveal = async (key: string, req: SecretFieldReq) => {
-    const targetRowId = row.id;
-    const ctxGen = contextGenRef.current;
-
-    if (key in revealed) {
-      const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
-      keyGenRef.current[key] = nextKeyGen;
-      revealInFlightRef.current.delete(key);
-      setRevealed((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    if (revealInFlightRef.current.has(key)) {
-      return;
-    }
-    const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
-    keyGenRef.current[key] = nextKeyGen;
-    revealInFlightRef.current.add(key);
-    setErrorText(null);
-    try {
-      const res = await client.revealSecret(req);
-      if (
-        !mountedRef.current ||
-        contextGenRef.current !== ctxGen ||
-        activeRowIdRef.current !== targetRowId ||
-        keyGenRef.current[key] !== nextKeyGen
-      ) {
-        return;
-      }
-      setRevealed((prev) => ({ ...prev, [key]: res.value }));
-    } catch (err) {
-      if (
-        !mountedRef.current ||
-        contextGenRef.current !== ctxGen ||
-        activeRowIdRef.current !== targetRowId ||
-        keyGenRef.current[key] !== nextKeyGen
-      ) {
-        return;
-      }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setErrorText(formatError(ipcErr.code));
-    } finally {
-      if (contextGenRef.current === ctxGen && keyGenRef.current[key] === nextKeyGen) {
-        revealInFlightRef.current.delete(key);
-      }
-    }
-  };
-
-  const handleCopy = async (req: SecretFieldReq) => {
-    const copyKey = `${req.entity}:${req.id}:${req.field}`;
-    if (copyInFlightRef.current.has(copyKey)) {
-      return;
-    }
-    const targetRowId = row.id;
-    const ctxGen = contextGenRef.current;
-    copyInFlightRef.current.add(copyKey);
-    setErrorText(null);
+  const handleCopy = (req: SecretFieldReq) => {
     setClipboardNotice(null);
-    try {
-      const res = await client.copySecretToClipboard(req);
-      if (
-        !mountedRef.current ||
-        contextGenRef.current !== ctxGen ||
-        activeRowIdRef.current !== targetRowId
-      ) {
-        return;
-      }
-      if (!res.copied) {
-        setClipboardNotice({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setClipboardNotice({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setClipboardNotice({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (
-        !mountedRef.current ||
-        contextGenRef.current !== ctxGen ||
-        activeRowIdRef.current !== targetRowId
-      ) {
-        return;
-      }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setClipboardNotice({ kind: "error", text: formatError(ipcErr.code) });
-    } finally {
-      if (contextGenRef.current === ctxGen) {
-        copyInFlightRef.current.delete(copyKey);
-      }
-    }
+    void secretActions.copySecret(req);
   };
 
   const handleOpenLogin = async (url: string) => {
@@ -195,6 +74,17 @@ export function RowDetailDrawer({
     }
   };
 
+  const loginPasswordReq: SecretFieldReq | null =
+    row.login_id !== null && row.login_id !== undefined
+      ? { entity: "login", id: row.login_id, field: "password" }
+      : null;
+
+  const secretNoteReq: SecretFieldReq = {
+    entity: "account",
+    id: row.id,
+    field: "secret_note",
+  };
+
   return (
     <div
       ref={dialogRef}
@@ -204,6 +94,11 @@ export function RowDetailDrawer({
       aria-modal="true"
       aria-labelledby="detail-drawer-title"
       data-testid="row-detail-drawer"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <aside className="drawer-panel">
         <div className="modal-header">
@@ -264,20 +159,14 @@ export function RowDetailDrawer({
         </div>
 
         {errorText && (
-          <div className="banner banner--error" role="alert">
-            <span>{errorText}</span>
-          </div>
+          <StatusBanner banner={{ kind: "error", text: errorText }} />
         )}
 
-        {clipboardNotice && (
-          <div
-            className={`banner banner--${clipboardNotice.kind}`}
-            role="status"
-            data-testid="clipboard-notice"
-          >
-            <span>{clipboardNotice.text}</span>
-          </div>
-        )}
+        <StatusBanner
+          banner={clipboardNotice}
+          testId="clipboard-notice"
+          role="status"
+        />
 
         {/* Login & Password */}
         <section className="secret-box">
@@ -300,45 +189,20 @@ export function RowDetailDrawer({
             <span className="field-label">{t("detail-login-username")}</span>
             <span className="mono-num">{row.login_username ?? t("balance-unknown-dash")}</span>
           </div>
-          {row.login_id !== null && row.login_id !== undefined && (
-            <div className="secret-row">
-              <div>
-                <div className="field-label">{t("detail-login-password")}</div>
-                <div className="secret-value" data-testid="secret-login-password">
-                  {"login:password" in revealed
-                    ? (revealed["login:password"] ?? t("balance-unknown-dash"))
-                    : t("secret-masked")}
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: "6px" }}>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  onClick={() =>
-                    void toggleReveal("login:password", {
-                      entity: "login",
-                      id: row.login_id!,
-                      field: "password",
-                    })
-                  }
-                >
-                  {"login:password" in revealed ? t("secret-hide") : t("secret-reveal")}
-                </button>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  onClick={() =>
-                    void handleCopy({
-                      entity: "login",
-                      id: row.login_id!,
-                      field: "password",
-                    })
-                  }
-                >
-                  {t("secret-copy")}
-                </button>
-              </div>
-            </div>
+          {loginPasswordReq && (
+            <SecretFieldControl
+              layout="stacked"
+              label={t("detail-login-password")}
+              hasSecret={true}
+              isRevealed={secretActions.isRevealed(loginPasswordReq)}
+              revealedValue={secretActions.getValue(loginPasswordReq)}
+              emptyText={t("balance-unknown-dash")}
+              valueTestId="secret-login-password"
+              revealBusy={secretActions.isRevealBusy(loginPasswordReq)}
+              copyBusy={secretActions.isCopyBusy(loginPasswordReq)}
+              onToggleReveal={() => void secretActions.toggleReveal(loginPasswordReq)}
+              onCopy={() => handleCopy(loginPasswordReq)}
+            />
           )}
         </section>
 
@@ -356,41 +220,18 @@ export function RowDetailDrawer({
           {row.has_secret_note ? (
             <>
               <div className="field-hint">{t("detail-secret-note-present")}</div>
-              <div className="secret-row">
-                <div className="secret-value" data-testid="secret-account-note">
-                  {"account:secret_note" in revealed
-                    ? (revealed["account:secret_note"] ?? t("balance-unknown-dash"))
-                    : t("secret-masked")}
-                </div>
-                <div style={{ display: "flex", gap: "6px" }}>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    onClick={() =>
-                      void toggleReveal("account:secret_note", {
-                        entity: "account",
-                        id: row.id,
-                        field: "secret_note",
-                      })
-                    }
-                  >
-                    {"account:secret_note" in revealed ? t("secret-hide") : t("secret-reveal")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    onClick={() =>
-                      void handleCopy({
-                        entity: "account",
-                        id: row.id,
-                        field: "secret_note",
-                      })
-                    }
-                  >
-                    {t("secret-copy")}
-                  </button>
-                </div>
-              </div>
+              <SecretFieldControl
+                layout="stacked"
+                hasSecret={true}
+                isRevealed={secretActions.isRevealed(secretNoteReq)}
+                revealedValue={secretActions.getValue(secretNoteReq)}
+                emptyText={t("balance-unknown-dash")}
+                valueTestId="secret-account-note"
+                revealBusy={secretActions.isRevealBusy(secretNoteReq)}
+                copyBusy={secretActions.isCopyBusy(secretNoteReq)}
+                onToggleReveal={() => void secretActions.toggleReveal(secretNoteReq)}
+                onCopy={() => handleCopy(secretNoteReq)}
+              />
             </>
           ) : (
             <div className="field-hint">{t("detail-secret-note-empty")}</div>

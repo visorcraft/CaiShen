@@ -8,7 +8,9 @@ import type {
   SnapshotDto,
   SnapshotGapDto,
 } from "@/ipc/types";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { localizeSnapshotBucket } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 const BUCKET_SERIES = [
   { key: "cash", color: "var(--chart-cash)" },
@@ -320,38 +322,15 @@ export function NetWorthScreen({
       {/* Live Filters */}
       <div className="register-toolbar">
         <div className="register-toolbar-row">
-          <div className="chip-group" role="group" aria-label={t("nav-people")}>
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={filter.person_id == null}
-              onClick={() => onFilterChange({ ...filter, person_id: null })}
-            >
-              {t("nw-filter-household")}
-            </button>
-            {activePeople.map((person) => (
-              <button
-                key={person.id}
-                type="button"
-                className="chip"
-                aria-pressed={filter.person_id === person.id}
-                data-nw-person-chip={person.id}
-                onClick={() =>
-                  onFilterChange({
-                    ...filter,
-                    person_id: filter.person_id === person.id ? null : person.id,
-                  })
-                }
-              >
-                <span
-                  className="owner-dot"
-                  style={{ background: person.color }}
-                  aria-hidden="true"
-                />
-                <span>{person.preferred_name}</span>
-              </button>
-            ))}
-          </div>
+          <PersonFilterBar
+            people={activePeople}
+            selectedPersonId={filter.person_id ?? null}
+            allLabel={t("nw-filter-household")}
+            ariaLabel={t("nav-people")}
+            toggleOffOnReselect={true}
+            chipDataAttr="nw-person"
+            onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
+          />
 
           <label className="checkbox-field" style={{ alignItems: "center" }}>
             <input
@@ -378,14 +357,7 @@ export function NetWorthScreen({
         <div className="field-hint">{t("nw-filter-note")}</div>
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="nw-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="nw-banner" />
 
       <div className="nw-scroll">
         {/* Live Net Worth Summary */}

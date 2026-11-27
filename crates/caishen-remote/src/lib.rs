@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 pub mod gateway;
 mod gateway_ext;
+pub mod settings;
 
 pub const HEADER_SCHEMA_VERSION: &str = "X-Caishen-Schema-Version";
 pub const HEADER_UNDO_TOKEN: &str = "X-Caishen-Undo-Token";
@@ -191,6 +192,25 @@ where
     rx.recv().map_err(|_| RemoteError::Disconnected)?
 }
 
+/// Validates an external login or pinned link URL before handing it to the OS browser opener.
+///
+/// Requires `http://` or `https://` with a non-empty host, rejects control characters, and
+/// rejects embedded userinfo (`username`/`password`) to prevent credential phishing/confusion.
+pub fn validate_external_url(raw: &str) -> std::result::Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("invalid_url");
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "invalid_url")?;
+    if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() {
+        return Err("invalid_url");
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("invalid_url");
+    }
+    Ok(trimmed.to_string())
+}
+
 /// Validates and normalizes the remote endpoint URL.
 ///
 /// Requires `https://` with a host and strictly rejects embedded userinfo (`username`/`password`),
@@ -242,14 +262,17 @@ fn parse_undo_token_header(headers: &reqwest::header::HeaderMap) -> Option<Uuid>
 }
 
 async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
-    if let Some(len) = resp.content_length() {
+    let initial_cap = if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
             return Err(RemoteError::Transport(format!(
                 "response body exceeds limit of {max_bytes} bytes"
             )));
         }
-    }
-    let mut buf = Vec::new();
+        (len as usize).min(64 * 1024).min(max_bytes)
+    } else {
+        0
+    };
+    let mut buf = Vec::with_capacity(initial_cap);
     while let Some(chunk) = resp.chunk().await.map_err(|e| classify_reqwest_error(&e))? {
         let new_len = buf.len().saturating_add(chunk.len());
         if new_len > max_bytes {
@@ -440,7 +463,6 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "net_worth_overview"
             | "list_snapshots"
             | "snapshot_on"
-            | "property_footer"
             | "today"
             | "list_policies"
             | "list_vehicles"
@@ -520,12 +542,18 @@ impl Client {
         client_schema_version: i64,
     ) -> Result<Self> {
         let (base_dir, base_url) = validate_https_url(url)?;
-        if token.is_empty() {
+        if token.is_empty()
+            || token
+                .expose_secret()
+                .bytes()
+                .any(|b| b < 0x20 || b == 0x7f)
+        {
             return Err(RemoteError::Unauthorized);
         }
         let reqwest_cert = trusted.to_reqwest_cert()?;
         let http = reqwest::Client::builder()
             .tls_built_in_root_certs(false)
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .add_root_certificate(reqwest_cert)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
@@ -852,6 +880,10 @@ mod tests {
             Some(RemoteError::Unauthorized)
         );
         assert_eq!(
+            Client::connect("https://127.0.0.1:8443", SecretString::new("bad\r\ntok"), &cert).err(),
+            Some(RemoteError::Unauthorized)
+        );
+        assert_eq!(
             Client::connect("https://127.0.0.1:8443", token, &cert).err(),
             Some(RemoteError::UntrustedCertificate)
         );
@@ -862,5 +894,153 @@ mod tests {
             join_endpoint(&base_dir, "api/v1/status").unwrap().as_str(),
             "https://127.0.0.1:8443/subpath/api/v1/status"
         );
+    }
+
+    #[test]
+    fn external_url_validation_hardens_scheme_host_and_credentials() {
+        assert_eq!(
+            validate_external_url(" https://bank.invalid/login ").unwrap(),
+            "https://bank.invalid/login"
+        );
+        assert_eq!(
+            validate_external_url("http://localhost:8080/portal").unwrap(),
+            "http://localhost:8080/portal"
+        );
+        for bad in [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://example.invalid/file",
+            "https://user:pass@bank.invalid/login",
+            "https://user@bank.invalid/login",
+            "https://bank.invalid/login\r\nX-Injected: 1",
+            "https://:8080",
+            "https://?query=only",
+            "https://#frag",
+        ] {
+            assert_eq!(
+                validate_external_url(bad),
+                Err("invalid_url"),
+                "expected invalid_url for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_and_host_is_mutating_rpc_stay_in_exact_parity() {
+        let methods = [
+            "get_about_info",
+            "book_status",
+            "today",
+            "snapshot_on",
+            "list_people",
+            "list_accounts",
+            "accounts_view",
+            "needs_review",
+            "needs_review_view",
+            "footer",
+            "parse_money_input",
+            "search_book",
+            "reveal_secret",
+            "list_currencies",
+            "list_quotes",
+            "list_investments",
+            "investments_view",
+            "list_account_subtypes",
+            "list_retirement_and_education",
+            "retirement_education_view",
+            "list_benefits_records",
+            "list_loans",
+            "loans_view",
+            "list_properties",
+            "properties_view",
+            "live_net_worth",
+            "net_worth_overview",
+            "list_snapshots",
+            "list_policies",
+            "list_vehicles",
+            "list_cards",
+            "cards_view",
+            "list_cash_accounts",
+            "cash_accounts_view",
+            "get_budget_view",
+            "list_services",
+            "contributions_overview",
+            "list_tax_years",
+            "get_tax_year",
+            "list_pinned_links",
+            "list_loyalty_programs",
+            "list_loyalty_activities",
+            "list_identity_documents",
+            "list_credit_scores",
+            "list_latest_credit_scores",
+            "get_agenda",
+            "get_agenda_settings",
+            "list_custom_column_defs",
+            "list_custom_column_values",
+            "list_attachments_meta",
+            "read_attachment_bytes",
+            "exportable_registers",
+            "export_csv",
+            // Representative mutating and unknown methods:
+            "create_person",
+            "create_account",
+            "save_balance",
+            "undo_edit",
+            "undo_edit_full",
+            "upsert_currency",
+            "add_attachment",
+            "delete_attachment",
+            "set_custom_column_value",
+            "update_agenda_settings",
+            "property_footer",
+            "nonexistent_rpc",
+        ];
+        for method in methods {
+            assert_eq!(
+                is_mutating_rpc(method),
+                caishen_host::rpc::is_mutating_rpc(method),
+                "is_mutating_rpc drift detected for method '{method}'"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_agenda_notification_formatter_supports_defaults_and_localized_overrides() {
+        use caishen_core::{AgendaItem, AgendaKind, Date};
+
+        let item = AgendaItem {
+            item_key: "warranty_miles:7".to_string(),
+            kind: AgendaKind::WarrantyMileage,
+            title: "Civic Powertrain".to_string(),
+            subtitle: Some("2022 Honda Civic".to_string()),
+            source_table: "vehicle_warranty".to_string(),
+            source_id: 7,
+            person_id: Some(1),
+            person_name: Some("Alex".to_string()),
+            owner_ids: vec![1],
+            due_on: Some(Date::from_ymd(2026, 12, 31)),
+            days_remaining: Some(30),
+            remaining_miles: Some(450),
+            mileage_cap: Some(60_000),
+            current_odometer_miles: Some(59_550),
+            percent_used_bps: None,
+            amount_minor: None,
+            currency: None,
+            overdue: false,
+        };
+        let (title, body) = gateway::format_agenda_notification_text(&item, None);
+        assert_eq!(title, "Warranty mileage: Civic Powertrain");
+        assert!(body.contains("2022 Honda Civic"));
+        assert!(body.contains("Due 2026-12-31"));
+        assert!(body.contains("450 mi remaining"));
+
+        let mut custom = HashMap::new();
+        custom.insert("item_title:warranty_miles:7".to_string(), "Custom Title".to_string());
+        custom.insert("item_body:warranty_miles:7".to_string(), "Custom Body".to_string());
+        let (t2, b2) = gateway::format_agenda_notification_text(&item, Some(&custom));
+        assert_eq!(t2, "Custom Title");
+        assert_eq!(b2, "Custom Body");
     }
 }

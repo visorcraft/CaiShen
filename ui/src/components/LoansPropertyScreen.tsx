@@ -26,6 +26,7 @@ import type {
 } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { StalenessBadge, localizeBucket, localizeSnapshotBucket } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 const CADENCES: readonly { readonly code: CadenceCode; readonly labelKey: StaticMessageId }[] = [
   { code: "weekly", labelKey: "cadence-weekly" },
@@ -611,14 +612,7 @@ export function LoansPropertyScreen({
 
       <div className="field-hint">{t("lp-equity-note")}</div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="lp-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="lp-banner" />
 
       {tab === "loans" ? (
         <>

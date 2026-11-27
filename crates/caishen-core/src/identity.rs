@@ -104,10 +104,14 @@ pub struct CreditScoreRow {
 mod engine_identity {
     use std::collections::HashMap;
 
-    use mongreldb_kit::{Row, Transaction};
+    use mongreldb_kit::Row;
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
+    use crate::row_util::{
+        clean_opt, derive_last4, load_people_names, row_has_nonempty_str, row_i64 as get_i64,
+        row_opt_date as get_date, row_opt_str as get_str,
+    };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
 
@@ -115,55 +119,6 @@ mod engine_identity {
         CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument,
         UpdateCreditScore, UpdateIdentityDocument,
     };
-
-    fn clean_opt(value: Option<String>) -> Option<String> {
-        value.and_then(|s| {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    }
-
-    fn derive_last4(secret: &str) -> Option<String> {
-        let trimmed = secret.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let chars: Vec<char> = trimmed.chars().collect();
-        let start = chars.len().saturating_sub(4);
-        Some(chars[start..].iter().collect())
-    }
-
-    fn get_str(row: &Row, col: &str) -> Option<String> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-    }
-
-    fn get_i64(row: &Row, col: &str) -> Option<i64> {
-        row.values.get(col).and_then(Value::as_i64)
-    }
-
-    fn get_date(row: &Row, col: &str) -> Option<Date> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .and_then(Date::parse_iso)
-    }
-
-    fn load_people_names(tx: &Transaction<'_>) -> Result<HashMap<i64, String>, BookError> {
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = get_i64(&row, "id") {
-                people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-            }
-        }
-        Ok(people)
-    }
 
     fn build_doc_row(
         row: &Row,
@@ -173,8 +128,7 @@ mod engine_identity {
         let person_id = get_i64(row, "person_id").unwrap_or(0);
         let expires_on = get_date(row, "expires_on");
         let days_until_expiry = expires_on.map(|d| d.days_since(today));
-        let has_document_number =
-            get_str(row, "document_number").is_some_and(|s| !s.is_empty());
+        let has_document_number = row_has_nonempty_str(row, "document_number");
         IdentityDocumentRow {
             id: get_i64(row, "id").unwrap_or(0),
             person_id,

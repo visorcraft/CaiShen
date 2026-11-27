@@ -32,15 +32,30 @@ impl Date {
         Some(Self { year, month, day })
     }
 
-    /// Parses a strict `YYYY-MM-DD` civil date string.
+    /// Parses a strict `YYYY-MM-DD` civil date string (4 ASCII year digits, 2 ASCII month digits,
+    /// 2 ASCII day digits; rejects signed tokens such as `+` or `-` in numeric fields).
     pub fn parse_iso(value: &str) -> Option<Self> {
-        let bytes = value.as_bytes();
-        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        let b = value.as_bytes();
+        if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
             return None;
         }
-        let year: i32 = value[0..4].parse().ok()?;
-        let month: u8 = value[5..7].parse().ok()?;
-        let day: u8 = value[8..10].parse().ok()?;
+        if !b[0].is_ascii_digit()
+            || !b[1].is_ascii_digit()
+            || !b[2].is_ascii_digit()
+            || !b[3].is_ascii_digit()
+            || !b[5].is_ascii_digit()
+            || !b[6].is_ascii_digit()
+            || !b[8].is_ascii_digit()
+            || !b[9].is_ascii_digit()
+        {
+            return None;
+        }
+        let year = i32::from(b[0] - b'0') * 1000
+            + i32::from(b[1] - b'0') * 100
+            + i32::from(b[2] - b'0') * 10
+            + i32::from(b[3] - b'0');
+        let month = (b[5] - b'0') * 10 + (b[6] - b'0');
+        let day = (b[8] - b'0') * 10 + (b[9] - b'0');
         Self::try_from_ymd(year, month, day)
     }
 

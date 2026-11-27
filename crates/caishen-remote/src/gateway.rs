@@ -110,6 +110,73 @@ pub fn map_remote_error(err: RemoteError) -> RemoteIpcError {
     }
 }
 
+/// Formats an agenda notification title and body for desktop and mobile OS notifications,
+/// preferring UI-supplied localized `labels` (`item_title:<item_key>` / `item_body:<item_key>` or
+/// kind + suffix labels) before falling back to neutral defaults.
+pub fn format_agenda_notification_text(
+    item: &caishen_core::AgendaItem,
+    labels: Option<&HashMap<String, String>>,
+) -> (String, String) {
+    use caishen_core::AgendaKind;
+
+    if let Some(map) = labels {
+        let title_key = format!("item_title:{}", item.item_key);
+        let body_key = format!("item_body:{}", item.item_key);
+        if let (Some(t), Some(b)) = (map.get(&title_key), map.get(&body_key)) {
+            return (t.clone(), b.clone());
+        }
+    }
+    let default_label = match item.kind {
+        AgendaKind::DocumentExpiration => "Document expiration",
+        AgendaKind::PolicyRenewal => "Policy renewal",
+        AgendaKind::WarrantyDate => "Warranty expiration",
+        AgendaKind::WarrantyMileage => "Warranty mileage",
+        AgendaKind::PromoRateEnd => "Promo rate ending",
+        AgendaKind::SignupBonusDeadline => "Signup bonus deadline",
+        AgendaKind::AnnualFeeDue => "Annual fee due",
+        AgendaKind::TaxInstallmentDue => "Estimated tax due",
+        AgendaKind::RateLockEnd => "Utility rate lock ending",
+        AgendaKind::ManualPremiumDue => "Manual premium due",
+        AgendaKind::ContributionRoom90 => "Contribution room at 90%",
+        AgendaKind::ContributionRoom100 => "Contribution room at 100%",
+    };
+    let label = labels
+        .and_then(|m| m.get(item.kind.as_str()).map(String::as_str))
+        .unwrap_or(default_label);
+    let due_prefix = labels
+        .and_then(|m| m.get("due_prefix").map(String::as_str))
+        .unwrap_or("Due");
+    let miles_suffix = labels
+        .and_then(|m| m.get("miles_remaining").map(String::as_str))
+        .unwrap_or("mi remaining");
+    let percent_suffix = labels
+        .and_then(|m| m.get("percent_used").map(String::as_str))
+        .unwrap_or("% used");
+
+    let title = format!("{label}: {}", item.title);
+    let mut parts = Vec::new();
+    if let Some(sub) = item.subtitle.as_deref() {
+        parts.push(sub.to_string());
+    }
+    if let Some(due) = item.due_on {
+        parts.push(format!("{due_prefix} {due}"));
+    }
+    if let Some(miles) = item.remaining_miles {
+        if item.kind == AgendaKind::WarrantyMileage {
+            parts.push(format!("{miles} {miles_suffix}"));
+        }
+    }
+    if let Some(bps) = item.percent_used_bps {
+        parts.push(format!("{}{percent_suffix}", bps / 100));
+    }
+    let body = if parts.is_empty() {
+        item.title.clone()
+    } else {
+        parts.join(" · ")
+    };
+    (title, body)
+}
+
 pub(crate) fn staleness_str(s: Staleness) -> &'static str {
     match s {
         Staleness::Unknown => "unknown",

@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
+import { StatusBanner } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
 
 const CUSTOM_REGISTERS: readonly {
@@ -198,6 +199,11 @@ export function CustomColumnsModal({
       aria-modal="true"
       aria-labelledby="custom-columns-title"
       data-testid="custom-columns-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div className="modal-panel" style={{ maxWidth: "680px", width: "92vw" }}>
         <div className="modal-header">
@@ -214,15 +220,7 @@ export function CustomColumnsModal({
           <span>{t("ccol-ignored-note")}</span>
         </div>
 
-        {banner && (
-          <div
-            className={`banner banner--${banner.kind}`}
-            role={banner.kind === "error" ? "alert" : "status"}
-            data-testid="ccol-banner"
-          >
-            <span>{banner.text}</span>
-          </div>
-        )}
+        <StatusBanner banner={banner} testId="ccol-banner" />
 
         <div className="field">
           <label htmlFor="ccol-register-select">{t("ccol-register-label")}</label>

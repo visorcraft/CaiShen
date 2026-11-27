@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify every CaiShen Fluent locale parses cleanly and matches English parity.
+"""Verify every CaiShen Fluent locale parses cleanly, matches English parity, and syncs with keys.ts.
 
 Checks performed for every locale directory under `locales/`:
   1. `caishen.ftl` exists and parses cleanly under strict Fluent 1.0 grammar
@@ -12,28 +12,68 @@ Checks performed for every locale directory under `locales/`:
      (attribute variables are validated per-attribute and never merged into
      value variables).
   4. Style & branding hygiene: zero em-dashes (U+2014) and zero spaced
-     `"Cai Shen"` brand strings in any catalog.
+     `"Cai Shen"` brand strings in any catalog or `ui/src/i18n/keys.ts`.
+  5. Exact key & `$variable` parity between `locales/en/caishen.ftl` and
+     TypeScript `MessageVariableMap` in `ui/src/i18n/keys.ts` (including zero
+     duplicate keys in `keys.ts`).
 
 Run from the repository root:
 
     python3 scripts/check_locale_sync.py
+    python3 scripts/check_locale_sync.py --report-unused
 
 Exit codes:
-  0 - all locales parse cleanly and match `en` in message IDs, attributes, and `$variables`.
-  1 - syntax error, missing catalog, style violation, or message/attribute/variable mismatch found.
+  0 - all locales and `keys.ts` parse cleanly and match `en` with 100% parity.
+  1 - syntax error, missing catalog, style violation, or key/attribute/variable mismatch found.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import re
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCALES_ROOT = REPO_ROOT / "locales"
+DEFAULT_KEYS_TS_PATH = REPO_ROOT / "ui" / "src" / "i18n" / "keys.ts"
+DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
+
+# Prefixes resolved dynamically at runtime via template literals in `ui/src/`.
+DYNAMIC_KEY_PREFIXES: tuple[str, ...] = (
+    "error-",
+    "settings-language-",
+    "settings-density-",
+    "theme-",
+    "staleness-",
+    "kind-",
+    "bucket-",
+    "snapshot-bucket-",
+    "person-kind-",
+    "cadence-",
+    "prop-kind-",
+    "lp-loan-subtype-",
+    "cc-bonus-status-",
+    "cc-autopay-",
+    "bgt-cadence-",
+    "bgt-amount-kind-",
+    "bgt-due-rule-",
+    "bgt-tag-",
+    "bgt-link-kind-",
+    "bgt-pay-basis-",
+    "bgt-split-kind-",
+    "ctr-source-",
+    "loy-kind-",
+    "loy-act-",
+    "id-doc-type-",
+    "ag-kind-",
+    "ccol-reg-",
+    "ccol-type-",
+    "bk-reg-",
+)
 
 
 @dataclasses.dataclass
@@ -676,7 +716,7 @@ def compare_catalogs(
 
 
 def check_catalog_hygiene(path: Path) -> list[str]:
-    """Ensure a catalog contains zero U+2014 em-dashes and zero spaced 'Cai Shen'."""
+    """Ensure a file contains zero U+2014 em-dashes and zero spaced 'Cai Shen'."""
     issues: list[str] = []
     for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if "\u2014" in line:
@@ -686,7 +726,249 @@ def check_catalog_hygiene(path: Path) -> list[str]:
     return issues
 
 
-def check_locales_dir(locales_root: Path) -> int:
+def _strip_ts_comments(source: str) -> str:
+    """Strip `//` line comments and `/* ... */` block comments while preserving string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if ch in ('"', "'", "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = source[i]
+                out.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    out.append(source[i])
+                    i += 1
+                elif c == quote:
+                    break
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (source[i] == "*" and source[i + 1] == "/"):
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def parse_ts_message_keys_text(
+    source: str, filename: str = "keys.ts"
+) -> tuple[dict[str, set[str]], list[str]]:
+    """Parse `export interface MessageVariableMap { ... }` into `{msg_id: set(var_names)}`.
+
+    Handles `undefined`, single-line `{ a: string; b: number }`, and multi-line
+    object payload types, while detecting duplicate keys and malformed entries.
+    """
+    cleaned = _strip_ts_comments(source)
+    header = re.search(r"export\s+interface\s+MessageVariableMap\s*\{", cleaned)
+    if not header:
+        return {}, [f"{filename}: could not locate `export interface MessageVariableMap`"]
+
+    # Extract balanced body of MessageVariableMap.
+    pos = header.end()
+    depth = 1
+    body_start = pos
+    n = len(cleaned)
+    while pos < n and depth > 0:
+        ch = cleaned[pos]
+        if ch in ('"', "'"):
+            quote = ch
+            pos += 1
+            while pos < n:
+                if cleaned[pos] == "\\":
+                    pos += 2
+                    continue
+                if cleaned[pos] == quote:
+                    pos += 1
+                    break
+                pos += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        pos += 1
+
+    if depth != 0:
+        return {}, [f"{filename}: unterminated `MessageVariableMap` interface body"]
+
+    body = cleaned[body_start:pos]
+    entries: dict[str, set[str]] = {}
+    errors: list[str] = []
+
+    idx = 0
+    blen = len(body)
+    while idx < blen:
+        while idx < blen and body[idx] in " \t\r\n;":
+            idx += 1
+        if idx >= blen:
+            break
+
+        # Parse quoted key `"foo-bar"` or `'foo-bar'`.
+        quote = body[idx]
+        if quote not in ('"', "'"):
+            errors.append(
+                f"{filename}: expected quoted message key in MessageVariableMap, found {body[idx:idx+20]!r}"
+            )
+            break
+        idx += 1
+        key_start = idx
+        while idx < blen and body[idx] != quote:
+            idx += 1
+        if idx >= blen:
+            errors.append(f"{filename}: unterminated key literal in MessageVariableMap")
+            break
+        key = body[key_start:idx]
+        idx += 1  # closing quote
+
+        while idx < blen and body[idx] in " \t\r\n":
+            idx += 1
+        if idx >= blen or body[idx] != ":":
+            errors.append(f"{filename}: expected ':' after key '{key}'")
+            break
+        idx += 1  # ':'
+
+        while idx < blen and body[idx] in " \t\r\n":
+            idx += 1
+
+        # Parse value type up to top-level ';'.
+        val_start = idx
+        vdepth = 0
+        while idx < blen:
+            c = body[idx]
+            if c == "{":
+                vdepth += 1
+            elif c == "}":
+                vdepth -= 1
+            elif c == ";" and vdepth == 0:
+                break
+            idx += 1
+        type_str = body[val_start:idx].strip()
+        if idx < blen and body[idx] == ";":
+            idx += 1
+
+        if key in entries:
+            errors.append(f"{filename}: duplicate message key '{key}' in MessageVariableMap")
+            continue
+
+        if type_str == "undefined":
+            entries[key] = set()
+        elif type_str.startswith("{") and type_str.endswith("}"):
+            inner = type_str[1:-1].strip()
+            var_names: set[str] = set()
+            if inner:
+                for field in re.split(r"[;,]", inner):
+                    field = field.strip()
+                    if not field:
+                        continue
+                    fm = re.match(r"^(?:readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)\??\s*:", field)
+                    if not fm:
+                        errors.append(
+                            f"{filename}: malformed variable declaration {field!r} on key '{key}'"
+                        )
+                        continue
+                    vname = fm.group(1)
+                    if vname in var_names:
+                        errors.append(
+                            f"{filename}: duplicate variable '{vname}' on key '{key}'"
+                        )
+                    var_names.add(vname)
+            entries[key] = var_names
+        else:
+            errors.append(
+                f"{filename}: unsupported variable payload type {type_str!r} on key '{key}'"
+            )
+
+    return entries, errors
+
+
+def parse_ts_message_keys(path: Path) -> tuple[dict[str, set[str]], list[str]]:
+    """Parse `ui/src/i18n/keys.ts`."""
+    return parse_ts_message_keys_text(path.read_text(encoding="utf-8"), str(path))
+
+
+def compare_with_ts_keys(
+    canonical: dict[str, ParsedEntry], ts_keys: dict[str, set[str]]
+) -> tuple[list[str], list[str], list[str]]:
+    """Compare canonical English Fluent messages (non-terms) against `keys.ts`."""
+    en_message_ids = {k for k, entry in canonical.items() if not entry.is_term}
+    ts_ids = set(ts_keys.keys())
+
+    missing_in_ts = sorted(en_message_ids - ts_ids)
+    extra_in_ts = sorted(ts_ids - en_message_ids)
+
+    var_mismatches: list[str] = []
+    for msg_id in sorted(en_message_ids & ts_ids):
+        en_vars = canonical[msg_id].value_vars
+        ts_vars = ts_keys[msg_id]
+        if en_vars != ts_vars:
+            missing_v = sorted(en_vars - ts_vars)
+            extra_v = sorted(ts_vars - en_vars)
+            parts: list[str] = []
+            if missing_v:
+                parts.append(f"missing in keys.ts: {', '.join(missing_v)}")
+            if extra_v:
+                parts.append(f"extra in keys.ts: {', '.join(extra_v)}")
+            var_mismatches.append(f"{msg_id} ({'; '.join(parts)})")
+
+    return missing_in_ts, extra_in_ts, var_mismatches
+
+
+def find_unused_keys(
+    canonical: dict[str, ParsedEntry],
+    ui_src_root: Path,
+    dynamic_prefixes: tuple[str, ...] = DYNAMIC_KEY_PREFIXES,
+) -> list[str]:
+    """Return canonical message IDs not referenced literally in non-test `ui/src/` files."""
+    if not ui_src_root.exists():
+        return []
+
+    chunks: list[str] = []
+    for path in sorted(ui_src_root.rglob("*")):
+        if not path.is_file() or path.suffix not in (".ts", ".tsx"):
+            continue
+        rel_parts = path.relative_to(ui_src_root).parts
+        if "test" in rel_parts or rel_parts == ("i18n", "keys.ts"):
+            continue
+        chunks.append(path.read_text(encoding="utf-8"))
+    corpus = "\n".join(chunks)
+
+    unused: list[str] = []
+    for msg_id, entry in sorted(canonical.items()):
+        if entry.is_term:
+            continue
+        if any(msg_id.startswith(prefix) for prefix in dynamic_prefixes):
+            continue
+        if f'"{msg_id}"' not in corpus and f"'{msg_id}'" not in corpus:
+            unused.append(msg_id)
+    return unused
+
+
+def check_locales_dir(
+    locales_root: Path,
+    *,
+    keys_ts_path: Path | None = None,
+    ui_src_root: Path | None = None,
+    report_unused: bool = False,
+    fail_on_unused: bool = False,
+) -> int:
     if not locales_root.exists():
         print(f"ERROR: locales directory not found: {locales_root}", file=sys.stderr)
         return 1
@@ -779,6 +1061,67 @@ def check_locales_dir(locales_root: Path) -> int:
                 f"Locale '{tag}': OK ({len(msgs)} messages, 100% key, attribute, and $variable parity)."
             )
 
+    if keys_ts_path is not None:
+        if not keys_ts_path.exists():
+            ok = False
+            print(f"ERROR: TypeScript keys file not found: {keys_ts_path}", file=sys.stderr)
+        else:
+            ts_hygiene = check_catalog_hygiene(keys_ts_path)
+            if ts_hygiene:
+                ok = False
+                print(f"ERROR: {keys_ts_path} hygiene issues:", file=sys.stderr)
+                for issue in ts_hygiene:
+                    print(f"  {issue}", file=sys.stderr)
+            ts_keys, ts_errs = parse_ts_message_keys(keys_ts_path)
+            if ts_errs:
+                ok = False
+                print(f"ERROR: failed to parse {keys_ts_path}:", file=sys.stderr)
+                for err in ts_errs:
+                    print(f"  {err}", file=sys.stderr)
+            else:
+                missing_ts, extra_ts, var_mm = compare_with_ts_keys(canonical_msgs, ts_keys)
+                if missing_ts or extra_ts or var_mm:
+                    ok = False
+                    print(
+                        f"ERROR: {keys_ts_path} is out of sync with '{CANONICAL_LOCALE}':",
+                        file=sys.stderr,
+                    )
+                    if missing_ts:
+                        print(
+                            f"  missing in keys.ts ({len(missing_ts)}): {', '.join(missing_ts)}",
+                            file=sys.stderr,
+                        )
+                    if extra_ts:
+                        print(
+                            f"  extra in keys.ts ({len(extra_ts)}): {', '.join(extra_ts)}",
+                            file=sys.stderr,
+                        )
+                    if var_mm:
+                        print(
+                            f"  variable mismatches ({len(var_mm)}):",
+                            file=sys.stderr,
+                        )
+                        for mm in var_mm:
+                            print(f"    {mm}", file=sys.stderr)
+                else:
+                    print(
+                        f"TypeScript keys '{keys_ts_path.name}': OK ({len(ts_keys)} keys, 100% key and $variable parity with '{CANONICAL_LOCALE}')."
+                    )
+
+    if (report_unused or fail_on_unused) and ui_src_root is not None:
+        unused = find_unused_keys(canonical_msgs, ui_src_root)
+        if unused:
+            stream = sys.stderr if fail_on_unused else sys.stdout
+            label = "ERROR" if fail_on_unused else "INFO"
+            print(
+                f"{label}: {len(unused)} unreferenced static Fluent key(s) in {ui_src_root}: {', '.join(unused)}",
+                file=stream,
+            )
+            if fail_on_unused:
+                ok = False
+        else:
+            print(f"Unused key audit ({ui_src_root}): 0 unreferenced static keys.")
+
     return 0 if ok else 1
 
 
@@ -787,11 +1130,55 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--locales-dir",
         type=Path,
-        default=LOCALES_ROOT,
+        default=None,
         help="Path to locales directory (default: repo locales/)",
     )
+    parser.add_argument(
+        "--keys-ts",
+        type=Path,
+        default=None,
+        help="Path to TypeScript keys.ts (default: ui/src/i18n/keys.ts when using default locales dir)",
+    )
+    parser.add_argument(
+        "--skip-ts-keys",
+        action="store_true",
+        help="Skip verifying ui/src/i18n/keys.ts parity",
+    )
+    parser.add_argument(
+        "--ui-src-dir",
+        type=Path,
+        default=DEFAULT_UI_SRC_ROOT,
+        help="Path to ui/src directory for --report-unused / --fail-on-unused",
+    )
+    parser.add_argument(
+        "--report-unused",
+        action="store_true",
+        help="List static Fluent keys not literally referenced in non-test ui/src/",
+    )
+    parser.add_argument(
+        "--fail-on-unused",
+        action="store_true",
+        help="Exit 1 if any static Fluent keys are unreferenced in non-test ui/src/",
+    )
     args = parser.parse_args(argv)
-    return check_locales_dir(args.locales_dir)
+
+    locales_dir = args.locales_dir if args.locales_dir is not None else LOCALES_ROOT
+    if args.skip_ts_keys:
+        keys_ts_path = None
+    elif args.keys_ts is not None:
+        keys_ts_path = args.keys_ts
+    elif args.locales_dir is None:
+        keys_ts_path = DEFAULT_KEYS_TS_PATH
+    else:
+        keys_ts_path = None
+
+    return check_locales_dir(
+        locales_dir,
+        keys_ts_path=keys_ts_path,
+        ui_src_root=args.ui_src_dir,
+        report_unused=args.report_unused,
+        fail_on_unused=args.fail_on_unused,
+    )
 
 
 if __name__ == "__main__":

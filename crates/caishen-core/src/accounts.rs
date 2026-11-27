@@ -337,11 +337,15 @@ mod engine_accounts {
         collect_accounts_and_footer_in_txn, map_kit_err, AccountRowContext, Book,
     };
     use crate::money::MoneyError;
+    use crate::row_util::{
+        derive_last4, load_people_names, row_bool, row_has_nonempty_str, row_i64, row_opt_str,
+        row_parse_date as parse_row_date, row_str,
+    };
     use crate::schema::{
         AUTOPAY_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS, RETIREMENT_EDUCATION_KINDS,
         SEEDED_EDUCATION_SUBTYPES, SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES,
     };
-    use crate::snapshot::{load_snapshot_in_txn, parse_row_date, SnapshotDetail};
+    use crate::snapshot::{load_snapshot_in_txn, SnapshotDetail};
     use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
     use super::{
@@ -386,31 +390,6 @@ mod engine_accounts {
             }
         }
         Ok(())
-    }
-
-    fn derive_last4(raw: &str) -> Option<String> {
-        let compact: Vec<char> = raw.chars().filter(|c| !c.is_whitespace()).collect();
-        if compact.is_empty() {
-            return None;
-        }
-        let start = compact.len().saturating_sub(4);
-        Some(compact[start..].iter().collect())
-    }
-
-    fn load_people_names(tx: &Transaction<'_>) -> Result<HashMap<i64, String>, BookError> {
-        let mut map = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                let name = row
-                    .values
-                    .get("preferred_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                map.insert(id, name);
-            }
-        }
-        Ok(map)
     }
 
     fn upsert_optional_login(
@@ -628,11 +607,7 @@ mod engine_accounts {
                 .get_by_pk("retirement_education_detail", &Value::from(req.account_id))
                 .map_err(map_kit_err)?;
             let has_account_number = if let Some(existing_row) = existing {
-                let had_secret = existing_row
-                    .values
-                    .get("account_number")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty());
+                let had_secret = row_has_nonempty_str(&existing_row, "account_number");
                 let mut patch = Map::new();
                 if req.clear_account_number {
                     patch.insert("account_number".to_string(), Value::Null);
@@ -1925,23 +1900,12 @@ mod engine_accounts {
             .all_rows("retirement_education_detail")
             .map_err(map_kit_err)?
         {
-            let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
+            let Some(acc_id) = row_i64(&row, "account_id") else {
                 continue;
             };
-            let has_num = row
-                .values
-                .get("account_number")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty());
-            let custodian = row
-                .values
-                .get("custodian_person_id")
-                .and_then(Value::as_i64);
-            let accepts_emp = row
-                .values
-                .get("accepts_employer_contributions")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let has_num = row_has_nonempty_str(&row, "account_number");
+            let custodian = row_i64(&row, "custodian_person_id");
+            let accepts_emp = row_bool(&row, "accepts_employer_contributions");
             details.insert(acc_id, (has_num, custodian, accepts_emp));
         }
 
@@ -2136,50 +2100,20 @@ mod engine_accounts {
             let loyalty_program_version = loy.map(|l| l.version);
 
             if let Some(ex) = extras.get(&account.id) {
-                let status = ex
-                    .values
-                    .get("signup_bonus_status")
-                    .and_then(Value::as_str)
+                let status = row_str(ex, "signup_bonus_status")
                     .unwrap_or("not_applicable")
                     .to_string();
                 let deadline = parse_row_date(ex, "signup_bonus_deadline")?;
                 let urgent = signup_bonus_highlight(&status, deadline, today);
                 let days_left = deadline.map(|d| d.days_since(today));
-                let debit_id = ex
-                    .values
-                    .get("debit_draws_from_account_id")
-                    .and_then(Value::as_i64);
+                let debit_id = row_i64(ex, "debit_draws_from_account_id");
                 out.push(CardRow {
-                    has_full_number: ex
-                        .values
-                        .get("full_number")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.is_empty()),
-                    has_expiration: ex
-                        .values
-                        .get("expiration")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.is_empty()),
-                    has_cvv: ex
-                        .values
-                        .get("cvv")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.is_empty()),
-                    has_pin: ex
-                        .values
-                        .get("pin")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.is_empty()),
-                    network: ex
-                        .values
-                        .get("network")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                    product: ex
-                        .values
-                        .get("product")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    has_full_number: row_has_nonempty_str(ex, "full_number"),
+                    has_expiration: row_has_nonempty_str(ex, "expiration"),
+                    has_cvv: row_has_nonempty_str(ex, "cvv"),
+                    has_pin: row_has_nonempty_str(ex, "pin"),
+                    network: row_opt_str(ex, "network"),
+                    product: row_opt_str(ex, "product"),
                     annual_fee_due_on: parse_row_date(ex, "annual_fee_due_on")?,
                     promo_apr_ends_on: parse_row_date(ex, "promo_apr_ends_on")?,
                     payoff_payment_amount: ex
@@ -2273,7 +2207,7 @@ mod engine_accounts {
     ) -> Result<Vec<CashAccountRow>, BookError> {
         let mut extras: HashMap<i64, Row> = HashMap::new();
         for row in tx.all_rows("cash_account_extras").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("account_id").and_then(Value::as_i64) {
+            if let Some(id) = row_i64(&row, "account_id") {
                 extras.insert(id, row);
             }
         }
@@ -2282,37 +2216,14 @@ mod engine_accounts {
         for account in accounts {
             if let Some(ex) = extras.get(&account.id) {
                 out.push(CashAccountRow {
-                    apy_bps: ex.values.get("apy_bps").and_then(Value::as_i64),
-                    has_account_number: ex
-                        .values
-                        .get("account_number")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.is_empty()),
-                    has_member_number: ex
-                        .values
-                        .get("member_number")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.is_empty()),
-                    routing_number: ex
-                        .values
-                        .get("routing_number")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                    min_balance_waive_fee: ex
-                        .values
-                        .get("min_balance_waive_fee")
-                        .and_then(Value::as_i64),
-                    monthly_fee: ex.values.get("monthly_fee").and_then(Value::as_i64),
-                    fee_waived_when: ex
-                        .values
-                        .get("fee_waived_when")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                    direct_deposit_req: ex
-                        .values
-                        .get("direct_deposit_req")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    apy_bps: row_i64(ex, "apy_bps"),
+                    has_account_number: row_has_nonempty_str(ex, "account_number"),
+                    has_member_number: row_has_nonempty_str(ex, "member_number"),
+                    routing_number: row_opt_str(ex, "routing_number"),
+                    min_balance_waive_fee: row_i64(ex, "min_balance_waive_fee"),
+                    monthly_fee: row_i64(ex, "monthly_fee"),
+                    fee_waived_when: row_opt_str(ex, "fee_waived_when"),
+                    direct_deposit_req: row_opt_str(ex, "direct_deposit_req"),
                     overdraft_limit: ex.values.get("overdraft_limit").and_then(Value::as_i64),
                     promo_text: ex
                         .values

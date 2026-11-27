@@ -1,10 +1,15 @@
 use std::fmt;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use caishen_core::{book_schema, Book, BookError};
 use zeroize::Zeroizing;
+
+/// Upper bound on host secret file size (`CAISHEN_PASSPHRASE_FILE` / `CAISHEN_TOKEN_FILE`) to
+/// prevent unbounded memory allocation if pointed at a large file or special device.
+pub const MAX_SECRET_FILE_BYTES: usize = 64 * 1024;
 
 pub const ENV_PASSPHRASE: &str = "CAISHEN_PASSPHRASE";
 pub const ENV_TOKEN: &str = "CAISHEN_TOKEN";
@@ -131,6 +136,37 @@ fn validate_nonempty_secret(
     Ok(val)
 }
 
+fn read_bounded_secret_file(
+    path: &Path,
+    file_var: &str,
+    label: &str,
+) -> Result<Zeroizing<String>, String> {
+    let file =
+        File::open(path).map_err(|e| format!("unable to read {file_var} ({label}): {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("unable to stat {file_var} ({label}): {e}"))?;
+    if meta.is_dir() {
+        return Err(format!("{file_var} ({label}) points to a directory"));
+    }
+    let mut raw = Zeroizing::new(Vec::new());
+    file.take((MAX_SECRET_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("unable to read {file_var} ({label}): {e}"))?;
+    if raw.len() > MAX_SECRET_FILE_BYTES {
+        return Err(format!(
+            "{file_var} ({label}) exceeds maximum secret file size of {MAX_SECRET_FILE_BYTES} bytes"
+        ));
+    }
+    let bytes = std::mem::take(&mut *raw);
+    let mut content = Zeroizing::new(
+        String::from_utf8(bytes)
+            .map_err(|_| format!("{file_var} ({label}) is not valid UTF-8"))?,
+    );
+    trim_secret_file_in_place(&mut content);
+    validate_nonempty_secret(Some(content), label)
+}
+
 fn read_secret_from_env(
     file_var: &str,
     env_var: &str,
@@ -141,12 +177,7 @@ fn read_secret_from_env(
         if trimmed.is_empty() {
             return Err(format!("empty {file_var} path for host {label}"));
         }
-        let mut content = Zeroizing::new(
-            fs::read_to_string(trimmed)
-                .map_err(|e| format!("unable to read {file_var} ({label}): {e}"))?,
-        );
-        trim_secret_file_in_place(&mut content);
-        return validate_nonempty_secret(Some(content), label);
+        return read_bounded_secret_file(Path::new(trimmed), file_var, label);
     }
     let env_val = std::env::var(env_var).ok().map(Zeroizing::new);
     validate_nonempty_secret(env_val, label)
@@ -322,4 +353,32 @@ pub fn open_or_create_and_migrate(
     }
 
     Ok(book)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_secret_file_reads_valid_and_rejects_oversized_empty_and_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let ok_path = tmp.path().join("pass.txt");
+        fs::write(&ok_path, "super-secret-passphrase\r\n").unwrap();
+        let loaded =
+            read_bounded_secret_file(&ok_path, ENV_PASSPHRASE_FILE, "passphrase").unwrap();
+        assert_eq!(loaded.as_str(), "super-secret-passphrase");
+
+        let huge_path = tmp.path().join("huge.txt");
+        fs::write(&huge_path, vec![b'a'; MAX_SECRET_FILE_BYTES + 1]).unwrap();
+        let err =
+            read_bounded_secret_file(&huge_path, ENV_PASSPHRASE_FILE, "passphrase").unwrap_err();
+        assert!(err.contains("exceeds maximum secret file size"), "{err}");
+
+        let empty_path = tmp.path().join("empty.txt");
+        fs::write(&empty_path, "   \n").unwrap();
+        assert!(read_bounded_secret_file(&empty_path, ENV_TOKEN_FILE, "token").is_err());
+
+        assert!(read_bounded_secret_file(tmp.path(), ENV_TOKEN_FILE, "token").is_err());
+    }
 }

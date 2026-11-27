@@ -1,0 +1,410 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { SecretFieldReq } from "@/ipc/types";
+import type { BannerMessage } from "./StatusBanner";
+
+export function secretKeyOf(req: SecretFieldReq): string {
+  return `${req.entity}:${req.id}:${req.field}`;
+}
+
+export interface UseSecretActionsOptions {
+  client: CaiShenClient;
+  lockEpoch: number;
+  /** Optional scoped identifier (e.g. active row ID) that wipes secrets on change. */
+  contextKey?: string | number | null;
+  onLockedError: () => void;
+  /** Receives clipboard feedback notices (and reveal errors when `onError` is omitted). */
+  onNotice: (notice: BannerMessage) => void;
+  /** Optional dedicated error sink for reveal failures (e.g. drawer error banner). */
+  onError?: (errorText: string | null) => void;
+}
+
+export interface SecretActionsController {
+  revealed: Readonly<Record<string, string | null>>;
+  isRevealed: (req: SecretFieldReq) => boolean;
+  getValue: (req: SecretFieldReq) => string | null | undefined;
+  isRevealBusy: (req: SecretFieldReq) => boolean;
+  isCopyBusy: (req: SecretFieldReq) => boolean;
+  toggleReveal: (req: SecretFieldReq) => Promise<void>;
+  copySecret: (req: SecretFieldReq) => Promise<void>;
+  /** Hides one or more revealed secrets and invalidates any in-flight reveals for them. */
+  hide: (...reqs: SecretFieldReq[]) => void;
+  clearRevealed: () => void;
+}
+
+interface SecretActionState {
+  lockEpoch: number;
+  contextKey: string | number | null;
+  revealed: Record<string, string | null>;
+  busyReveal: Record<string, boolean>;
+  busyCopy: Record<string, boolean>;
+}
+
+const EMPTY_SECRETS: Readonly<Record<string, string | null>> = {};
+const EMPTY_BUSY: Readonly<Record<string, boolean>> = {};
+
+function makeEmptyState(
+  lockEpoch: number,
+  contextKey: string | number | null,
+): SecretActionState {
+  return {
+    lockEpoch,
+    contextKey,
+    revealed: {},
+    busyReveal: {},
+    busyCopy: {},
+  };
+}
+
+/**
+ * Shared secret reveal + clipboard copy hook with:
+ * - Pure, StrictMode-safe scoped state (`lockEpoch` + `contextKey`) so stale secrets never flash across render retries
+ * - Per-key monotonic generation guards (fast Reveal -> Hide -> Reveal race safety)
+ * - In-flight deduplication and unmount guards
+ * - Uniform localized clipboard auto-clear / manual-clear / failure notices
+ */
+export function useSecretActions({
+  client,
+  lockEpoch,
+  contextKey = null,
+  onLockedError,
+  onNotice,
+  onError,
+}: UseSecretActionsOptions): SecretActionsController {
+  const { t, formatError } = useI18n();
+  const mountedRef = useRef(true);
+  const contextGenRef = useRef(0);
+  const keyGenRef = useRef<Record<string, number>>({});
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const copyBusyRef = useRef<Set<string>>(new Set());
+  const latestScopeRef = useRef<{ lockEpoch: number; contextKey: string | number | null }>({
+    lockEpoch,
+    contextKey,
+  });
+
+  const onLockedErrorRef = useRef(onLockedError);
+  const onNoticeRef = useRef(onNotice);
+  const onErrorRef = useRef(onError);
+  const tRef = useRef(t);
+  const formatErrorRef = useRef(formatError);
+
+  const [state, setState] = useState<SecretActionState>(() =>
+    makeEmptyState(lockEpoch, contextKey),
+  );
+
+  // Pure render-time derivation: idempotent across StrictMode double-renders and concurrent retries.
+  const scopeMatches = state.lockEpoch === lockEpoch && state.contextKey === contextKey;
+  const effectiveRevealed = scopeMatches ? state.revealed : EMPTY_SECRETS;
+  const effectiveBusyReveal = scopeMatches ? state.busyReveal : EMPTY_BUSY;
+  const effectiveBusyCopy = scopeMatches ? state.busyCopy : EMPTY_BUSY;
+
+  const revealedRef = useRef<Readonly<Record<string, string | null>>>(effectiveRevealed);
+
+  useLayoutEffect(() => {
+    onLockedErrorRef.current = onLockedError;
+    onNoticeRef.current = onNotice;
+    onErrorRef.current = onError;
+    tRef.current = t;
+    formatErrorRef.current = formatError;
+    revealedRef.current = effectiveRevealed;
+  });
+
+  useLayoutEffect(() => {
+    const prevScope = latestScopeRef.current;
+    if (prevScope.lockEpoch !== lockEpoch || prevScope.contextKey !== contextKey) {
+      latestScopeRef.current = { lockEpoch, contextKey };
+      contextGenRef.current += 1;
+      keyGenRef.current = {};
+      revealBusyRef.current.clear();
+      copyBusyRef.current.clear();
+      revealedRef.current = EMPTY_SECRETS;
+      setState(makeEmptyState(lockEpoch, contextKey));
+    }
+  }, [lockEpoch, contextKey]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      contextGenRef.current += 1;
+    };
+  }, []);
+
+  const reportRevealError = useCallback((text: string) => {
+    if (onErrorRef.current) {
+      onErrorRef.current(text);
+    } else {
+      onNoticeRef.current({ kind: "error", text });
+    }
+  }, []);
+
+  const isScopeStillActive = useCallback(
+    (targetEpoch: number, targetContext: string | number | null, ctxGen: number): boolean =>
+      mountedRef.current &&
+      contextGenRef.current === ctxGen &&
+      latestScopeRef.current.lockEpoch === targetEpoch &&
+      latestScopeRef.current.contextKey === targetContext,
+    [],
+  );
+
+  const hide = useCallback((...reqs: SecretFieldReq[]) => {
+    if (reqs.length === 0) return;
+    const keys = reqs.map(secretKeyOf);
+    for (const key of keys) {
+      keyGenRef.current[key] = (keyGenRef.current[key] ?? 0) + 1;
+      revealBusyRef.current.delete(key);
+    }
+    setState((prev) => {
+      let revealedChanged = false;
+      let busyChanged = false;
+      const nextRevealed = { ...prev.revealed };
+      const nextBusyReveal = { ...prev.busyReveal };
+      for (const key of keys) {
+        if (key in nextRevealed) {
+          delete nextRevealed[key];
+          revealedChanged = true;
+        }
+        if (key in nextBusyReveal) {
+          delete nextBusyReveal[key];
+          busyChanged = true;
+        }
+      }
+      if (!revealedChanged && !busyChanged) {
+        return prev;
+      }
+      return {
+        ...prev,
+        revealed: revealedChanged ? nextRevealed : prev.revealed,
+        busyReveal: busyChanged ? nextBusyReveal : prev.busyReveal,
+      };
+    });
+  }, []);
+
+  const clearRevealed = useCallback(() => {
+    contextGenRef.current += 1;
+    keyGenRef.current = {};
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+    revealedRef.current = EMPTY_SECRETS;
+    const { lockEpoch: curEpoch, contextKey: curContext } = latestScopeRef.current;
+    setState(makeEmptyState(curEpoch, curContext));
+  }, []);
+
+  const toggleReveal = useCallback(
+    async (req: SecretFieldReq) => {
+      const key = secretKeyOf(req);
+      const { lockEpoch: targetEpoch, contextKey: targetContext } = latestScopeRef.current;
+      const ctxGen = contextGenRef.current;
+
+      if (key in revealedRef.current) {
+        keyGenRef.current[key] = (keyGenRef.current[key] ?? 0) + 1;
+        revealBusyRef.current.delete(key);
+        setState((prev) => {
+          if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
+            return prev;
+          }
+          if (!(key in prev.revealed) && !(key in prev.busyReveal)) {
+            return prev;
+          }
+          const nextRevealed = { ...prev.revealed };
+          delete nextRevealed[key];
+          const nextBusyReveal = { ...prev.busyReveal };
+          delete nextBusyReveal[key];
+          return {
+            ...prev,
+            revealed: nextRevealed,
+            busyReveal: nextBusyReveal,
+          };
+        });
+        return;
+      }
+
+      if (revealBusyRef.current.has(key)) {
+        return;
+      }
+
+      const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
+      keyGenRef.current[key] = nextKeyGen;
+      revealBusyRef.current.add(key);
+      setState((prev) => {
+        if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
+          return prev;
+        }
+        return {
+          ...prev,
+          busyReveal: { ...prev.busyReveal, [key]: true },
+        };
+      });
+      onErrorRef.current?.(null);
+
+      try {
+        const res = await client.revealSecret(req);
+        if (
+          !isScopeStillActive(targetEpoch, targetContext, ctxGen) ||
+          keyGenRef.current[key] !== nextKeyGen
+        ) {
+          return;
+        }
+        setState((prev) => {
+          if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
+            return prev;
+          }
+          return {
+            ...prev,
+            revealed: { ...prev.revealed, [key]: res.value },
+          };
+        });
+      } catch (err) {
+        if (
+          !isScopeStillActive(targetEpoch, targetContext, ctxGen) ||
+          keyGenRef.current[key] !== nextKeyGen
+        ) {
+          return;
+        }
+        const ipcErr = normalizeIpcError(err);
+        if (ipcErr.code === "locked") {
+          onLockedErrorRef.current();
+          return;
+        }
+        reportRevealError(formatErrorRef.current(ipcErr.code));
+      } finally {
+        if (
+          contextGenRef.current === ctxGen &&
+          latestScopeRef.current.lockEpoch === targetEpoch &&
+          latestScopeRef.current.contextKey === targetContext &&
+          keyGenRef.current[key] === nextKeyGen
+        ) {
+          revealBusyRef.current.delete(key);
+          if (mountedRef.current) {
+            setState((prev) => {
+              if (
+                prev.lockEpoch !== targetEpoch ||
+                prev.contextKey !== targetContext ||
+                !(key in prev.busyReveal)
+              ) {
+                return prev;
+              }
+              const nextBusyReveal = { ...prev.busyReveal };
+              delete nextBusyReveal[key];
+              return { ...prev, busyReveal: nextBusyReveal };
+            });
+          }
+        }
+      }
+    },
+    [client, isScopeStillActive, reportRevealError],
+  );
+
+  const copySecret = useCallback(
+    async (req: SecretFieldReq) => {
+      const key = secretKeyOf(req);
+      if (copyBusyRef.current.has(key)) {
+        return;
+      }
+
+      const { lockEpoch: targetEpoch, contextKey: targetContext } = latestScopeRef.current;
+      const ctxGen = contextGenRef.current;
+      copyBusyRef.current.add(key);
+      setState((prev) => {
+        if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
+          return prev;
+        }
+        return {
+          ...prev,
+          busyCopy: { ...prev.busyCopy, [key]: true },
+        };
+      });
+      onErrorRef.current?.(null);
+
+      try {
+        const res = await client.copySecretToClipboard(req);
+        if (!isScopeStillActive(targetEpoch, targetContext, ctxGen)) {
+          return;
+        }
+        if (!res.copied) {
+          onNoticeRef.current({ kind: "error", text: tRef.current("secret-copy-failed") });
+        } else if (res.auto_clear_supported) {
+          onNoticeRef.current({
+            kind: "success",
+            text: tRef.current("secret-copied-auto-clear", {
+              seconds: res.clear_after_seconds,
+            }),
+          });
+        } else {
+          onNoticeRef.current({
+            kind: "warning",
+            text: tRef.current("secret-copied-manual-clear", {
+              seconds: res.clear_after_seconds,
+            }),
+          });
+        }
+      } catch (err) {
+        if (!isScopeStillActive(targetEpoch, targetContext, ctxGen)) {
+          return;
+        }
+        const ipcErr = normalizeIpcError(err);
+        if (ipcErr.code === "locked") {
+          onLockedErrorRef.current();
+          return;
+        }
+        onNoticeRef.current({ kind: "error", text: formatErrorRef.current(ipcErr.code) });
+      } finally {
+        if (
+          contextGenRef.current === ctxGen &&
+          latestScopeRef.current.lockEpoch === targetEpoch &&
+          latestScopeRef.current.contextKey === targetContext
+        ) {
+          copyBusyRef.current.delete(key);
+          if (mountedRef.current) {
+            setState((prev) => {
+              if (
+                prev.lockEpoch !== targetEpoch ||
+                prev.contextKey !== targetContext ||
+                !(key in prev.busyCopy)
+              ) {
+                return prev;
+              }
+              const nextBusyCopy = { ...prev.busyCopy };
+              delete nextBusyCopy[key];
+              return { ...prev, busyCopy: nextBusyCopy };
+            });
+          }
+        }
+      }
+    },
+    [client, isScopeStillActive],
+  );
+
+  const isRevealed = useCallback(
+    (req: SecretFieldReq) => secretKeyOf(req) in effectiveRevealed,
+    [effectiveRevealed],
+  );
+
+  const getValue = useCallback(
+    (req: SecretFieldReq) => effectiveRevealed[secretKeyOf(req)],
+    [effectiveRevealed],
+  );
+
+  const isRevealBusy = useCallback(
+    (req: SecretFieldReq) => Boolean(effectiveBusyReveal[secretKeyOf(req)]),
+    [effectiveBusyReveal],
+  );
+
+  const isCopyBusy = useCallback(
+    (req: SecretFieldReq) => Boolean(effectiveBusyCopy[secretKeyOf(req)]),
+    [effectiveBusyCopy],
+  );
+
+  return {
+    revealed: effectiveRevealed,
+    isRevealed,
+    getValue,
+    isRevealBusy,
+    isCopyBusy,
+    toggleReveal,
+    copySecret,
+    hide,
+    clearRevealed,
+  };
+}

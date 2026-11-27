@@ -21,7 +21,10 @@ import type {
   SignupBonusStatus,
 } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeKind, StalenessBadge } from "./StalenessBadge";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useSecretActions } from "./useSecretActions";
 
 const CADENCES: readonly { readonly code: CadenceCode; readonly labelKey: StaticMessageId }[] = [
   { code: "weekly", labelKey: "cadence-weekly" },
@@ -316,27 +319,15 @@ export function CardsCashExtrasScreen({
   const cardAccountRows = useMemo(() => cardsView.rows.map((r) => r.account), [cardsView.rows]);
   const cashAccountRows = useMemo(() => cashView.rows.map((r) => r.account), [cashView.rows]);
 
-  const mountedRef = useRef(true);
-  const lockEpochRef = useRef(lockEpoch);
-  const revealBusyRef = useRef<Set<string>>(new Set());
-  const copyBusyRef = useRef<Set<string>>(new Set());
-  if (lockEpochRef.current !== lockEpoch) {
-    lockEpochRef.current = lockEpoch;
-    revealBusyRef.current.clear();
-    copyBusyRef.current.clear();
-  }
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const [tab, setTab] = useState<"cards" | "cash">("cards");
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
-  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
 
   const [cardDrafts, setCardDrafts] = useState<Record<number, CardExtrasDraft>>(() =>
     buildCardDrafts(cardsView.rows),
@@ -362,11 +353,6 @@ export function CardsCashExtrasScreen({
 
   const prevCardsRowsRef = useRef(cardsView.rows);
   const prevCashRowsRef = useRef(cashView.rows);
-
-  // Purge all revealed card and cash secrets immediately on lock.
-  useEffect(() => {
-    setRevealedSecrets({});
-  }, [lockEpoch]);
 
   useEffect(() => {
     if (prevCardsRowsRef.current === cardsView.rows) {
@@ -395,84 +381,6 @@ export function CardsCashExtrasScreen({
       return;
     }
     setBanner({ kind: "error", text: formatError(ipcErr.code) });
-  };
-
-  const handleToggleSecret = async (
-    entity: "card_extras" | "cash_account_extras",
-    id: number,
-    field: string,
-  ) => {
-    const key = `${entity}:${id}:${field}`;
-    if (key in revealedSecrets) {
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    if (revealBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    revealBusyRef.current.add(key);
-    try {
-      const res = await client.revealSecret({ entity, id, field });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        revealBusyRef.current.delete(key);
-      }
-    }
-  };
-
-  const handleCopySecret = async (
-    entity: "card_extras" | "cash_account_extras",
-    id: number,
-    field: string,
-  ) => {
-    const key = `${entity}:${id}:${field}`;
-    if (copyBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    copyBusyRef.current.add(key);
-    try {
-      const res = await client.copySecretToClipboard({ entity, id, field });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      if (!res.copied) {
-        setBanner({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setBanner({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setBanner({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        copyBusyRef.current.delete(key);
-      }
-    }
   };
 
   const parseOptMoney = (raw: string, scale: number): string | null => {
@@ -566,13 +474,12 @@ export function CardsCashExtrasScreen({
 
       // Reset transient secret inputs and purge stale revealed secret cache for this card.
       setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(updated) }));
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        for (const f of ["full_number", "expiration", "cvv", "pin"]) {
-          delete next[`card_extras:${row.account.id}:${f}`];
-        }
-        return next;
-      });
+      secretActions.hide(
+        { entity: "card_extras", id: row.account.id, field: "full_number" },
+        { entity: "card_extras", id: row.account.id, field: "expiration" },
+        { entity: "card_extras", id: row.account.id, field: "cvv" },
+        { entity: "card_extras", id: row.account.id, field: "pin" },
+      );
       await onDataUpdated();
       setBanner({ kind: "success", text: t("cc-card-extras-saved", { name: row.account.name }) });
     } catch (err) {
@@ -718,12 +625,10 @@ export function CardsCashExtrasScreen({
       });
 
       setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(updated) }));
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        delete next[`cash_account_extras:${row.account.id}:account_number`];
-        delete next[`cash_account_extras:${row.account.id}:member_number`];
-        return next;
-      });
+      secretActions.hide(
+        { entity: "cash_account_extras", id: row.account.id, field: "account_number" },
+        { entity: "cash_account_extras", id: row.account.id, field: "member_number" },
+      );
       await onDataUpdated();
       setBanner({ kind: "success", text: t("cc-cash-extras-saved", { name: row.account.name }) });
     } catch (err) {
@@ -784,38 +689,23 @@ export function CardsCashExtrasScreen({
     hasSecret: boolean,
     testIdPrefix: string,
   ) => {
-    const key = `${entity}:${id}:${field}`;
-    const isRevealed = key in revealedSecrets;
-    const revealedVal = revealedSecrets[key];
+    const req = { entity, id, field };
     return (
-      <div className="secret-row" key={key}>
-        <span>
-          <strong>{t(labelKey)}:</strong>{" "}
-          <span className="secret-value" data-testid={`${testIdPrefix}-${id}-${field}`}>
-            {isRevealed ? (revealedVal ?? t("detail-notes-empty")) : hasSecret ? t("secret-masked") : t("detail-notes-empty")}
-          </span>
-        </span>
-        {hasSecret && (
-          <div style={{ display: "flex", gap: "6px" }}>
-            <button
-              type="button"
-              className="btn-sm"
-              data-testid={`reveal-${testIdPrefix}-${id}-${field}`}
-              onClick={() => void handleToggleSecret(entity, id, field)}
-            >
-              {isRevealed ? t("secret-hide") : t("secret-reveal")}
-            </button>
-            <button
-              type="button"
-              className="btn-sm"
-              data-testid={`copy-${testIdPrefix}-${id}-${field}`}
-              onClick={() => void handleCopySecret(entity, id, field)}
-            >
-              {t("secret-copy")}
-            </button>
-          </div>
-        )}
-      </div>
+      <SecretFieldControl
+        key={`${entity}:${id}:${field}`}
+        layout="inline"
+        label={t(labelKey)}
+        hasSecret={hasSecret}
+        isRevealed={secretActions.isRevealed(req)}
+        revealedValue={secretActions.getValue(req)}
+        valueTestId={`${testIdPrefix}-${id}-${field}`}
+        revealTestId={`reveal-${testIdPrefix}-${id}-${field}`}
+        copyTestId={`copy-${testIdPrefix}-${id}-${field}`}
+        revealBusy={secretActions.isRevealBusy(req)}
+        copyBusy={secretActions.isCopyBusy(req)}
+        onToggleReveal={() => void secretActions.toggleReveal(req)}
+        onCopy={() => void secretActions.copySecret(req)}
+      />
     );
   };
 
@@ -848,18 +738,7 @@ export function CardsCashExtrasScreen({
         </div>
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="cc-banner">
-          <span>{banner.text}</span>
-          <button
-            type="button"
-            className="btn-sm btn-subtle"
-            onClick={() => setBanner(null)}
-          >
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="cc-banner" />
 
       {tab === "cards" ? (
         <>

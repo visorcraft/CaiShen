@@ -62,6 +62,11 @@ export function AboutModal({ open, client, onClose }: AboutModalProps) {
       aria-modal="true"
       aria-labelledby="about-modal-title"
       data-testid="about-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div className="modal-panel" style={{ maxWidth: "560px", width: "92vw" }}>
         <div className="modal-header">

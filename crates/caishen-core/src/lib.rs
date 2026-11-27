@@ -22,6 +22,8 @@ pub mod passphrase;
 pub mod policies;
 pub mod property;
 pub mod quotes;
+#[cfg(feature = "engine")]
+pub(crate) mod row_util;
 pub mod schema;
 pub mod search;
 pub mod snapshot;

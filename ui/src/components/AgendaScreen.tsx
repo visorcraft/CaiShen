@@ -12,6 +12,8 @@ import type {
   NotificationSyncDto,
   PersonDto,
 } from "@/ipc/types";
+import { PersonFilterBar } from "./PersonFilterBar";
+import { StatusBanner } from "./StatusBanner";
 
 const AGENDA_KINDS: readonly {
   readonly kind: AgendaKind;
@@ -459,56 +461,20 @@ export function AgendaScreen({
         </div>
       </div>
 
-      {banner && (
-        <div
-          className={`banner banner--${banner.kind}`}
-          role={banner.kind === "error" ? "alert" : "status"}
-          data-testid="ag-banner"
-        >
-          <span>{banner.text}</span>
-          <button
-            type="button"
-            className="btn-sm btn-subtle"
-            onClick={() => setBanner(null)}
-          >
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ag-banner" />
 
       {tab === "list" ? (
         <>
           {/* Filters: Person chips + Category selector */}
           <div className="toolbar-row">
-            <div
-              className="chip-group"
-              role="group"
-              aria-label={t("ag-filter-person-all")}
-              data-testid="ag-person-chips"
-            >
-              <button
-                type="button"
-                className={`chip ${filterPersonId === null ? "chip--active" : ""}`}
-                onClick={() => setFilterPersonId(null)}
-              >
-                {t("ag-filter-person-all")}
-              </button>
-              {activePeople.map((person) => (
-                <button
-                  key={person.id}
-                  type="button"
-                  className={`chip ${filterPersonId === person.id ? "chip--active" : ""}`}
-                  onClick={() => setFilterPersonId(person.id)}
-                >
-                  <span
-                    className="owner-dot"
-                    style={{ backgroundColor: person.color }}
-                    aria-hidden="true"
-                  />
-                  <span>{person.preferred_name}</span>
-                </button>
-              ))}
-            </div>
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={filterPersonId}
+              allLabel={t("ag-filter-person-all")}
+              ariaLabel={t("ag-filter-person-all")}
+              testId="ag-person-chips"
+              onSelectPerson={setFilterPersonId}
+            />
 
             <label className="inline-meta">
               <span>{t("ag-filter-kind-label")}</span>

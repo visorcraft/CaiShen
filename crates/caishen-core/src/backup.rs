@@ -157,10 +157,9 @@ impl BackupGate {
     }
 }
 
-/// Escapes one CSV cell per RFC 4180.
-pub fn escape_csv_field(field: &str) -> String {
+/// Appends one RFC 4180 CSV cell directly into `out` without allocating a temporary `String`.
+fn push_csv_field(out: &mut String, field: &str) {
     if field.contains([',', '"', '\n', '\r']) {
-        let mut out = String::with_capacity(field.len() + 2);
         out.push('"');
         for ch in field.chars() {
             if ch == '"' {
@@ -169,6 +168,16 @@ pub fn escape_csv_field(field: &str) -> String {
             out.push(ch);
         }
         out.push('"');
+    } else {
+        out.push_str(field);
+    }
+}
+
+/// Escapes one CSV cell per RFC 4180.
+pub fn escape_csv_field(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        let mut out = String::with_capacity(field.len() + 2);
+        push_csv_field(&mut out, field);
         out
     } else {
         field.to_string()
@@ -177,7 +186,9 @@ pub fn escape_csv_field(field: &str) -> String {
 
 #[cfg(feature = "engine")]
 mod engine_backup {
+    use std::cmp::Ordering;
     use std::collections::{HashMap, HashSet};
+    use std::fmt::Write as _;
     use std::fs;
     use std::path::{Component, Path, PathBuf};
     use std::sync::Arc;
@@ -185,10 +196,14 @@ mod engine_backup {
     use serde_json::Value;
 
     use crate::book::map_kit_err;
+    use crate::custom::{
+        list_custom_column_defs_in_txn, list_custom_column_values_for_defs_in_txn,
+    };
+    use crate::row_util::row_i64;
     use crate::schema::{book_schema, is_secret_column, REGISTER_NAMES};
     use crate::{Book, BookError, ConstraintKind};
 
-    use super::{escape_csv_field, BackupGate, BackupReport};
+    use super::{push_csv_field, BackupGate, BackupReport};
 
     fn normalize_lexical(path: &Path) -> PathBuf {
         let mut out = PathBuf::new();
@@ -312,26 +327,52 @@ mod engine_backup {
         Ok(())
     }
 
-    fn value_to_csv_cell(value: Option<&Value>) -> String {
+    fn push_value_as_csv_cell(out: &mut String, value: Option<&Value>) {
         match value {
-            None | Some(Value::Null) => String::new(),
-            Some(Value::Bool(b)) => b.to_string(),
-            Some(Value::Number(n)) => n.to_string(),
-            Some(Value::String(s)) => s.clone(),
-            Some(other) => other.to_string(),
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(true)) => out.push_str("true"),
+            Some(Value::Bool(false)) => out.push_str("false"),
+            Some(Value::Number(n)) => {
+                let _ = write!(out, "{n}");
+            }
+            Some(Value::String(s)) => push_csv_field(out, s),
+            Some(other) => {
+                let s = other.to_string();
+                push_csv_field(out, &s);
+            }
         }
     }
 
-    fn row_sort_key(row: &mongreldb_kit::Row, pk_cols: &[String]) -> (i64, String) {
-        if let Some(first_pk) = pk_cols.first() {
-            match row.values.get(first_pk) {
-                Some(Value::Number(n)) => (n.as_i64().unwrap_or(i64::MAX), String::new()),
-                Some(Value::String(s)) => (i64::MAX, s.clone()),
-                _ => (i64::MAX, String::new()),
+    fn cmp_pk_value(a: Option<&Value>, b: Option<&Value>) -> Ordering {
+        let kind = |v: Option<&Value>| -> u8 {
+            match v {
+                Some(Value::Number(n)) if n.as_i64().is_some() => 0,
+                Some(Value::String(_)) => 1,
+                _ => 2,
             }
-        } else {
-            (i64::MAX, String::new())
+        };
+        kind(a).cmp(&kind(b)).then_with(|| match (a, b) {
+            (Some(Value::Number(na)), Some(Value::Number(nb))) => na
+                .as_i64()
+                .unwrap_or(i64::MAX)
+                .cmp(&nb.as_i64().unwrap_or(i64::MAX)),
+            (Some(Value::String(sa)), Some(Value::String(sb))) => sa.cmp(sb),
+            _ => Ordering::Equal,
+        })
+    }
+
+    fn cmp_rows_by_pk(
+        a: &mongreldb_kit::Row,
+        b: &mongreldb_kit::Row,
+        pk_cols: &[String],
+    ) -> Ordering {
+        for col in pk_cols {
+            let ord = cmp_pk_value(a.values.get(col), b.values.get(col));
+            if ord != Ordering::Equal {
+                return ord;
+            }
         }
+        Ordering::Equal
     }
 
     impl Book {
@@ -504,16 +545,18 @@ mod engine_backup {
 
             let tx = db.begin().map_err(map_kit_err)?;
             let mut rows = tx.all_rows(reg).map_err(map_kit_err)?;
-            rows.sort_by_key(|r| row_sort_key(r, &table.primary_key));
+            rows.sort_by(|a, b| cmp_rows_by_pk(a, b, &table.primary_key));
 
-            // Load custom columns defined on this register (SPEC.md section 6).
-            let custom_defs = self.list_custom_column_defs(Some(reg))?;
+            // Load custom columns and values inside the SAME read transaction for snapshot consistency.
+            let custom_defs = list_custom_column_defs_in_txn(&tx, Some(reg))?;
             let custom_values = if custom_defs.is_empty() {
                 Vec::new()
             } else {
-                self.list_custom_column_values(reg, None)?
+                let def_ids: HashSet<i64> = custom_defs.iter().map(|d| d.id).collect();
+                list_custom_column_values_for_defs_in_txn(&tx, &def_ids, None)?
             };
-            let mut custom_cell_map: HashMap<(i64, i64), String> = HashMap::new();
+            let mut custom_cell_map: HashMap<(i64, i64), String> =
+                HashMap::with_capacity(custom_values.len());
             for cv in custom_values {
                 if let Some(text) = cv.value_text {
                     custom_cell_map.insert((cv.record_id, cv.column_def_id), text);
@@ -521,32 +564,33 @@ mod engine_backup {
             }
 
             let builtin_set: HashSet<&str> = col_names.iter().map(String::as_str).collect();
-            let mut headers: Vec<String> = col_names.clone();
-            for def in &custom_defs {
-                if builtin_set.contains(def.name.as_str()) {
-                    headers.push(format!("custom:{}", def.name));
-                } else {
-                    headers.push(def.name.clone());
-                }
-            }
-
-            let mut csv = String::new();
-            for (idx, h) in headers.iter().enumerate() {
+            let mut csv = String::with_capacity((rows.len() + 1) * (col_names.len() + custom_defs.len()) * 12);
+            for (idx, col) in col_names.iter().enumerate() {
                 if idx > 0 {
                     csv.push(',');
                 }
-                csv.push_str(&escape_csv_field(h));
+                push_csv_field(&mut csv, col);
+            }
+            for def in &custom_defs {
+                if !col_names.is_empty() {
+                    csv.push(',');
+                }
+                if builtin_set.contains(def.name.as_str()) {
+                    let prefixed = format!("custom:{}", def.name);
+                    push_csv_field(&mut csv, &prefixed);
+                } else {
+                    push_csv_field(&mut csv, &def.name);
+                }
             }
             csv.push('\n');
 
             for row in &rows {
-                let record_id = row.values.get("id").and_then(Value::as_i64);
+                let record_id = row_i64(row, "id");
                 for (idx, col) in col_names.iter().enumerate() {
                     if idx > 0 {
                         csv.push(',');
                     }
-                    let cell = value_to_csv_cell(row.values.get(col));
-                    csv.push_str(&escape_csv_field(&cell));
+                    push_value_as_csv_cell(&mut csv, row.values.get(col));
                 }
                 for def in &custom_defs {
                     csv.push(',');
@@ -554,7 +598,7 @@ mod engine_backup {
                         .and_then(|rid| custom_cell_map.get(&(rid, def.id)))
                         .map(String::as_str)
                         .unwrap_or("");
-                    csv.push_str(&escape_csv_field(cell));
+                    push_csv_field(&mut csv, cell);
                 }
                 csv.push('\n');
             }

@@ -1,0 +1,119 @@
+import { memo } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+
+export interface SecretFieldControlProps {
+  /** Optional localized field label rendered inline or stacked above the value. */
+  label?: string;
+  /** Optional non-secret hint displayed beside the label (e.g. last4 or VIN tail). */
+  metaHint?: string;
+  /** Whether a secret value is stored on the backend. */
+  hasSecret: boolean;
+  /** Whether the plaintext value is currently revealed in memory. */
+  isRevealed: boolean;
+  /** Plaintext value returned by `reveal_secret` when `isRevealed` is true. */
+  revealedValue: string | null | undefined;
+  /** Fallback text when `hasSecret` is false or the revealed value is null. */
+  emptyText?: string;
+  /** Visual arrangement of label and secret value. */
+  layout?: "inline" | "stacked";
+  /** Renders a top separator border above the secret row. */
+  borderedTop?: boolean;
+  /** Wraps the row inside a `.secret-box` container. */
+  boxed?: boolean;
+  valueTestId?: string;
+  revealTestId?: string;
+  copyTestId?: string;
+  revealBusy?: boolean;
+  copyBusy?: boolean;
+  onToggleReveal: () => void;
+  onCopy: () => void;
+}
+
+export const SecretFieldControl = memo(function SecretFieldControl({
+  label,
+  metaHint,
+  hasSecret,
+  isRevealed,
+  revealedValue,
+  emptyText,
+  layout = "inline",
+  borderedTop = false,
+  boxed = false,
+  valueTestId,
+  revealTestId,
+  copyTestId,
+  revealBusy = false,
+  copyBusy = false,
+  onToggleReveal,
+  onCopy,
+}: SecretFieldControlProps) {
+  const { t } = useI18n();
+  const fallbackEmpty = emptyText ?? t("detail-notes-empty");
+  const displayValue = !hasSecret
+    ? fallbackEmpty
+    : isRevealed
+      ? (revealedValue ?? fallbackEmpty)
+      : t("secret-masked");
+
+  const rowClassName = borderedTop ? "secret-row secret-row--bordered" : "secret-row";
+
+  const row = (
+    <div className={rowClassName}>
+      {layout === "stacked" ? (
+        <div>
+          {label && <span className="field-label">{label}</span>}
+          {metaHint && (
+            <span className="field-hint secret-meta-hint">
+              {metaHint}
+            </span>
+          )}
+          <div className="secret-value" data-testid={valueTestId}>
+            {displayValue}
+          </div>
+        </div>
+      ) : (
+        <span>
+          {label && (
+            <>
+              <strong>{label}:</strong>{" "}
+            </>
+          )}
+          {metaHint && <span className="field-hint secret-meta-hint">{metaHint} </span>}
+          <span className="secret-value" data-testid={valueTestId}>
+            {displayValue}
+          </span>
+        </span>
+      )}
+
+      {hasSecret && (
+        <div className="secret-actions">
+          <button
+            type="button"
+            className="btn-sm"
+            aria-expanded={isRevealed}
+            disabled={revealBusy}
+            data-testid={revealTestId}
+            onClick={onToggleReveal}
+          >
+            {isRevealed ? t("secret-hide") : t("secret-reveal")}
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={copyBusy}
+            data-testid={copyTestId}
+            onClick={onCopy}
+          >
+            {t("secret-copy")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  if (boxed) {
+    return <div className="secret-box">{row}</div>;
+  }
+
+  return row;
+});

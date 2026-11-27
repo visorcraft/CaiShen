@@ -109,6 +109,7 @@ export function AddAccountDialog({
   useEffect(() => {
     if (open) {
       setBusinessTouched(false);
+      setErrorText(null);
     }
   }, [open]);
 
@@ -236,6 +237,11 @@ export function AddAccountDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-account-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div className="modal-card">
         <div className="modal-header">

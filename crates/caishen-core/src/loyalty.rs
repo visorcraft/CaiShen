@@ -130,6 +130,10 @@ mod engine_loyalty {
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
+    use crate::row_util::{
+        clean_opt, load_people_display, now_unix_millis, row_i64 as get_i64,
+        row_opt_date as get_date, row_opt_str as get_str, upsert_institution_by_name,
+    };
     use crate::schema::LOYALTY_PROGRAM_KINDS;
     use crate::staleness::staleness;
     use crate::time::Date;
@@ -147,58 +151,6 @@ mod engine_loyalty {
         pub unit: String,
         pub balance: Option<i64>,
         pub version: i64,
-    }
-
-    fn clean_opt(value: Option<String>) -> Option<String> {
-        value.and_then(|s| {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    }
-
-    fn get_str(row: &Row, col: &str) -> Option<String> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-    }
-
-    fn get_i64(row: &Row, col: &str) -> Option<i64> {
-        row.values.get(col).and_then(Value::as_i64)
-    }
-
-    fn get_date(row: &Row, col: &str) -> Option<Date> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .and_then(Date::parse_iso)
-    }
-
-    fn now_unix_millis() -> i64 {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0)
-    }
-
-    fn upsert_institution_by_name(tx: &mut Transaction<'_>, name: &str) -> Result<i64, BookError> {
-        let needle = name.trim().to_lowercase();
-        for row in tx.all_rows("institution").map_err(map_kit_err)? {
-            if let Some(existing) = get_str(&row, "name") {
-                if existing.trim().to_lowercase() == needle {
-                    return Ok(get_i64(&row, "id").unwrap_or(0));
-                }
-            }
-        }
-        let mut rec = Map::new();
-        rec.insert("name".to_string(), Value::from(name.trim()));
-        let inserted = tx.insert("institution", rec).map_err(map_kit_err)?;
-        get_i64(&inserted, "id").ok_or_else(|| BookError::Other("institution id missing".into()))
     }
 
     fn upsert_loyalty_login(
@@ -441,18 +393,7 @@ mod engine_loyalty {
     }
 
     fn load_loyalty_context(tx: &Transaction<'_>) -> Result<LoyaltyContext, BookError> {
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = get_i64(&row, "id") {
-                people.insert(
-                    id,
-                    (
-                        get_str(&row, "preferred_name").unwrap_or_default(),
-                        get_str(&row, "color"),
-                    ),
-                );
-            }
-        }
+        let people = load_people_display(tx)?;
 
         let mut accounts = HashMap::new();
         for row in tx.all_rows("account").map_err(map_kit_err)? {

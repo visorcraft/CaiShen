@@ -439,3 +439,94 @@ fn about_info_matches_spec_section_2_and_license() {
     assert!(info.origin.contains("เทพเจ้าแห่งโชคลาภ"));
     assert!(!info.origin.contains('\u{2014}'));
 }
+
+#[test]
+fn export_csv_handles_colliding_custom_headers_multiline_cells_and_pk_ordering() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-csv-custom");
+    let today = Date::from_ymd(2026, 4, 1);
+    let mut book = open_migrated_book(&dir, "qa-verify-csv-pass-1234", today);
+
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "Alice".to_string(),
+            preferred_name: "Alice".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let acc1 = book
+        .create_account(NewAccount {
+            name: "First Account".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    let acc2 = book
+        .create_account(NewAccount {
+            name: "Second Account".to_string(),
+            kind: "savings".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    // Custom column whose name collides with built-in `notes` must be exported as `custom:notes`.
+    let colliding = book
+        .create_custom_column_def(NewCustomColumnDef {
+            register: "account".to_string(),
+            name: "notes".to_string(),
+            col_type: "text".to_string(),
+            sort_order: 0,
+        })
+        .unwrap();
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: colliding.id,
+        record_id: acc1.id,
+        value_text: Some("line1, \"quoted\"\nline2".to_string()),
+    })
+    .unwrap();
+    book.set_custom_column_value(SetCustomColumnValue {
+        column_def_id: colliding.id,
+        record_id: acc2.id,
+        value_text: Some("plain".to_string()),
+    })
+    .unwrap();
+
+    let csv = book.export_csv("account", false).unwrap();
+    let header = csv.lines().next().unwrap();
+    assert!(header.ends_with(",custom:notes"), "header={header}");
+    assert!(csv.contains("\"line1, \"\"quoted\"\"\nline2\""));
+    let pos1 = csv.find("First Account").unwrap();
+    let pos2 = csv.find("Second Account").unwrap();
+    assert!(pos1 < pos2, "rows must be sorted deterministically by PK");
+}

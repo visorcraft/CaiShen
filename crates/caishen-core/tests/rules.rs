@@ -726,3 +726,91 @@ fn credit_score_parser_never_promotes_preceding_pin_and_session_debug_redacts_se
     assert!(!res_dbg.contains("SUPER-SECRET-PW-7788"));
     assert!(res_dbg.contains("[REDACTED]"));
 }
+
+#[test]
+fn date_parse_iso_and_slash_dates_reject_signed_and_non_digit_tokens() {
+    assert_eq!(Date::parse_iso("2026-04-01"), Some(Date::from_ymd(2026, 4, 1)));
+    assert_eq!(Date::parse_iso("2024-02-29"), Some(Date::from_ymd(2024, 2, 29)));
+    assert_eq!(Date::parse_iso("2026-02-29"), None);
+    // Reject signed tokens that Rust's integer `from_str` would otherwise accept.
+    assert_eq!(Date::parse_iso("2026-+1-+2"), None);
+    assert_eq!(Date::parse_iso("+202-01-01"), None);
+    assert_eq!(Date::parse_iso("-001-01-01"), None);
+    assert_eq!(Date::parse_iso("2026-01-+5"), None);
+    assert_eq!(Date::parse_iso("2026-4-01"), None);
+    assert_eq!(Date::parse_iso("2026/04/01"), None);
+    assert_eq!(Date::parse_iso("٢٠٢٦-04-01"), None);
+
+    // Slash dates in credit score parser must also reject signed tokens and 2-digit years.
+    assert_eq!(
+        parse_obvious_credit_score("Experian score 805 (+3/+15/2026)"),
+        None
+    );
+    assert_eq!(
+        parse_obvious_credit_score("Experian score 805 (03/15/26)"),
+        None
+    );
+    assert_eq!(
+        parse_obvious_credit_score("Experian score 805 (03/15/2026)"),
+        Some(("Experian".to_string(), 805, Date::from_ymd(2026, 3, 15)))
+    );
+}
+
+#[test]
+fn iso4217_scale_and_minor_unit_formatting_boundaries() {
+    assert_eq!(iso4217_currency_scale(" usd "), Some(2));
+    assert_eq!(iso4217_currency_scale("jpy"), Some(0));
+    assert_eq!(iso4217_currency_scale("KwD"), Some(3));
+    assert_eq!(iso4217_currency_scale("clf"), Some(4));
+    assert_eq!(iso4217_currency_scale(""), None);
+    assert_eq!(iso4217_currency_scale("US"), None);
+    assert_eq!(iso4217_currency_scale("USDA"), None);
+    assert_eq!(iso4217_currency_scale("US1"), None);
+    assert_eq!(iso4217_currency_scale("€UR"), None);
+
+    for scale in [0u32, 1, 2, 3, 4, 8, MAX_CURRENCY_SCALE] {
+        for sample in [i64::MIN, -1_000_005, -1, 0, 1, 1_000_005, i64::MAX] {
+            let formatted = try_format_minor_units(sample, scale).unwrap();
+            assert_eq!(
+                parse_minor_units(&formatted, scale),
+                Ok(sample),
+                "round-trip failed for sample={sample} scale={scale} formatted={formatted}"
+            );
+        }
+    }
+    assert_eq!(
+        try_format_minor_units(-1, MAX_CURRENCY_SCALE).unwrap(),
+        "-0.000000000000000001"
+    );
+    assert_eq!(try_format_minor_units(0, 0).unwrap(), "0");
+    assert_eq!(try_format_minor_units(i64::MIN, 0).unwrap(), "-9223372036854775808");
+}
+
+#[test]
+fn base64_streaming_decoder_handles_whitespace_and_rejects_malformed_padding() {
+    for len in 0..=64 {
+        let payload: Vec<u8> = (0..len).map(|i| ((i * 37 + 13) & 0xFF) as u8).collect();
+        let encoded = encode_base64(&payload);
+        assert_eq!(decode_base64(&encoded).unwrap(), payload);
+
+        // Interleave ASCII whitespace across quartet boundaries.
+        let mut spaced = String::new();
+        for (idx, ch) in encoded.chars().enumerate() {
+            if idx % 3 == 0 {
+                spaced.push_str(" \r\n\t");
+            }
+            spaced.push(ch);
+        }
+        spaced.push_str("\n ");
+        assert_eq!(decode_base64(&spaced).unwrap(), payload);
+    }
+
+    assert_eq!(decode_base64("   \r\n\t  ").unwrap(), Vec::<u8>::new());
+    for bad in ["a", "ab", "abc", "YQ=A", "YQ==YQ==", "YQ==a", "abc$", "====="] {
+        assert_eq!(
+            decode_base64(bad).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation)),
+            "expected Validation error for malformed base64 {bad:?}"
+        );
+    }
+}

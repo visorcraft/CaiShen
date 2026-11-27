@@ -10,6 +10,7 @@ import {
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AttachmentMetaDto } from "@/ipc/types";
+import { StatusBanner } from "./StatusBanner";
 import { useDialogA11y } from "./useDialogA11y";
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -384,6 +385,11 @@ export function AttachmentsDrawer({
       aria-modal="true"
       aria-labelledby="attachments-drawer-title"
       data-testid="attachments-drawer"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <aside className="drawer-panel">
         <div className="modal-header">
@@ -402,15 +408,7 @@ export function AttachmentsDrawer({
           <span>{t("att-export-note")}</span>
         </div>
 
-        {banner && (
-          <div
-            className={`banner banner--${banner.kind}`}
-            role={banner.kind === "error" ? "alert" : "status"}
-            data-testid="att-banner"
-          >
-            <span>{banner.text}</span>
-          </div>
-        )}
+        <StatusBanner banner={banner} testId="att-banner" />
 
         <form
           className="secret-box"

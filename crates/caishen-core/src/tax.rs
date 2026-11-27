@@ -250,7 +250,10 @@ mod engine_tax {
 
     use crate::accounts::{is_card_kind, is_cash_kind};
     use crate::book::map_kit_err;
-    use crate::money::MoneyError;
+    use crate::row_util::{
+        checked_i64, clean_opt, load_people_names, row_has_nonempty_str, row_i64 as get_i64,
+        row_opt_date as get_date, row_opt_str as get_str,
+    };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
 
@@ -266,39 +269,6 @@ mod engine_tax {
         pub label: String,
         pub remaining_due_minor: Option<i64>,
         pub months_left: i64,
-    }
-
-    fn checked_i64(val: i128) -> Result<i64, BookError> {
-        i64::try_from(val).map_err(|_| BookError::Money(MoneyError::Overflow))
-    }
-
-    fn clean_opt(value: Option<String>) -> Option<String> {
-        value.and_then(|s| {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    }
-
-    fn get_str(row: &Row, col: &str) -> Option<String> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-    }
-
-    fn get_i64(row: &Row, col: &str) -> Option<i64> {
-        row.values.get(col).and_then(Value::as_i64)
-    }
-
-    fn get_date(row: &Row, col: &str) -> Option<Date> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .and_then(Date::parse_iso)
     }
 
     fn validate_year(year: i32) -> Result<(), BookError> {
@@ -317,12 +287,7 @@ mod engine_tax {
     }
 
     fn load_tax_context(tx: &Transaction<'_>) -> Result<TaxContext, BookError> {
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = get_i64(&row, "id") {
-                people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-            }
-        }
+        let people = load_people_names(tx)?;
 
         let mut accounts = HashMap::new();
         for row in tx.all_rows("account").map_err(map_kit_err)? {
@@ -450,9 +415,8 @@ mod engine_tax {
             let method_account_name = method_account_id
                 .and_then(|aid| ctx.accounts.get(&aid))
                 .cloned();
-            let has_confirmation_number =
-                get_str(prow, "confirmation_number").is_some_and(|s| !s.is_empty());
-            let has_eft_number = get_str(prow, "eft_number").is_some_and(|s| !s.is_empty());
+            let has_confirmation_number = row_has_nonempty_str(prow, "confirmation_number");
+            let has_eft_number = row_has_nonempty_str(prow, "eft_number");
 
             payments.push(TaxPaymentRow {
                 id: pid,

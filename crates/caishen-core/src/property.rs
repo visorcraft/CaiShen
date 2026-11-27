@@ -177,7 +177,6 @@ pub struct PropertyFooter {
 #[cfg(feature = "engine")]
 mod engine_property {
     use std::collections::HashMap;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use mongreldb_kit::{Row, Transaction};
     use serde_json::{Map, Value};
@@ -186,9 +185,13 @@ mod engine_property {
         collect_accounts_and_footer_in_txn, load_settings_in_txn, map_kit_err, Book,
     };
     use crate::money::MoneyError;
+    use crate::row_util::{
+        clean_opt_ref as clean_opt, load_people_display, now_unix_micros, row_i64,
+        row_parse_date as parse_row_date, row_str,
+    };
     use crate::schema::{CADENCE_NAMES, PROPERTY_KINDS};
     use crate::snapshot::{
-        convert_to_reporting_indexed, load_snapshot_in_txn, parse_row_date,
+        convert_to_reporting_indexed, load_snapshot_in_txn,
         replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, Bucket, ObservationCache,
         QuoteIndex, SnapshotDetail,
     };
@@ -274,24 +277,15 @@ mod engine_property {
     }
 
     fn next_property_recorded_at(tx: &Transaction<'_>) -> Result<i64, BookError> {
-        let now_micros = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_micros().min(i64::MAX as u128) as i64)
-            .unwrap_or(0);
+        let now_micros = now_unix_micros();
         let max_existing = tx
             .all_rows("property_value_observation")
             .map_err(map_kit_err)?
             .into_iter()
-            .filter_map(|row| row.values.get("recorded_at").and_then(Value::as_i64))
+            .filter_map(|row| row_i64(&row, "recorded_at"))
             .max()
             .unwrap_or(0);
         Ok(now_micros.max(max_existing.saturating_add(1)))
-    }
-
-    fn clean_opt(s: Option<&str>) -> Option<String> {
-        s.map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(ToOwned::to_owned)
     }
 
     fn validate_opt_cadence(cadence: Option<&str>) -> Result<Option<String>, BookError> {
@@ -339,43 +333,22 @@ mod engine_property {
         let quotes = QuoteIndex::load_for_reporting(tx, &settings.reporting_currency, as_of)?;
         let observations = load_property_observations(tx)?;
 
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                let name = row
-                    .values
-                    .get("preferred_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let color = row
-                    .values
-                    .get("color")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned);
-                people.insert(id, (name, color));
-            }
-        }
+        let people = load_people_display(tx)?;
 
         let mut owners_by_prop: HashMap<i64, Vec<PropertyOwnerEntry>> = HashMap::new();
         for row in tx.all_rows("property_owner").map_err(map_kit_err)? {
-            let (Some(prop_id), Some(person_id)) = (
-                row.values.get("property_id").and_then(Value::as_i64),
-                row.values.get("person_id").and_then(Value::as_i64),
-            ) else {
+            let (Some(prop_id), Some(person_id)) =
+                (row_i64(&row, "property_id"), row_i64(&row, "person_id"))
+            else {
                 continue;
             };
             owners_by_prop
                 .entry(prop_id)
                 .or_default()
                 .push(PropertyOwnerEntry {
-                    position: row.values.get("position").and_then(Value::as_i64).unwrap_or(0),
+                    position: row_i64(&row, "position").unwrap_or(0),
                     person_id,
-                    share_weight: row
-                        .values
-                        .get("share_weight")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(1),
+                    share_weight: row_i64(&row, "share_weight").unwrap_or(1),
                 });
         }
         for owners in owners_by_prop.values_mut() {
@@ -384,10 +357,10 @@ mod engine_property {
 
         let mut loans = HashMap::new();
         for acc in tx.all_rows("account").map_err(map_kit_err)? {
-            if acc.values.get("kind").and_then(Value::as_str) != Some("loan") {
+            if row_str(&acc, "kind") != Some("loan") {
                 continue;
             }
-            let Some(acc_id) = acc.values.get("id").and_then(Value::as_i64) else {
+            let Some(acc_id) = row_i64(&acc, "id") else {
                 continue;
             };
             let name = acc

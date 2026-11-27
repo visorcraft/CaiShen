@@ -1,0 +1,323 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "@/App";
+import { useDevicePreferences } from "@/hooks/useDevicePreferences";
+import { useIdleLock } from "@/hooks/useIdleLock";
+import { BoundedLruCache } from "@/i18n/cache";
+import {
+  errorCodeToMessageId,
+  formatMessageFromBundles,
+  getLocaleDisplayName,
+  normalizeLanguagePreference,
+  translateMessage,
+} from "@/i18n/I18nProvider";
+import {
+  formatCivilDate,
+  formatMoneyExact,
+  formatRationalRate,
+  formatUtilization,
+  minorUnitsToDecimalString,
+} from "@/i18n/format";
+import {
+  IpcClientError,
+  KNOWN_IPC_ERROR_CODES,
+  createClient,
+  hasIpcErrorCode,
+  isIpcClientError,
+  normalizeIpcError,
+  type IpcTransport,
+} from "@/ipc/client";
+import type { DeviceSettingsDto } from "@/ipc/types";
+import { createMockBackend, makeQaRow } from "./mockTransport";
+
+function deferred<T>() {
+  let resolve!: (val: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, IPC errors)", () => {
+  it("BoundedLruCache enforces max capacity, refreshes recency on get, and rejects invalid capacities", () => {
+    expect(() => new BoundedLruCache<string, number>(0)).toThrow(RangeError);
+    expect(() => new BoundedLruCache<string, number>(-3)).toThrow(RangeError);
+    expect(() => new BoundedLruCache<string, number>(1.5)).toThrow(RangeError);
+
+    const cache = new BoundedLruCache<string, number>(2);
+    cache.set("a", 1);
+    cache.set("b", 2);
+    // Touch "a" so "b" becomes least recently used.
+    expect(cache.get("a")).toBe(1);
+    cache.set("c", 3);
+
+    expect(cache.size).toBe(2);
+    expect(cache.has("a")).toBe(true);
+    expect(cache.has("b")).toBe(false);
+    expect(cache.get("c")).toBe(3);
+
+    // Updating an existing key does not evict another entry.
+    cache.set("a", 10);
+    expect(cache.size).toBe(2);
+    expect(cache.get("a")).toBe(10);
+    expect(cache.get("c")).toBe(3);
+
+    cache.clear();
+    expect(cache.size).toBe(0);
+  });
+
+  it("format.ts rejects impossible civil dates, formats negative rational rates cleanly, and guards malformed money inputs", () => {
+    // Impossible calendar dates must NOT roll over to the next month/year.
+    expect(formatCivilDate("2026-02-31", "en-US")).toBe("2026-02-31");
+    expect(formatCivilDate("2025-02-29", "en-US")).toBe("2025-02-29");
+    expect(formatCivilDate("2026-13-01", "en-US")).toBe("2026-13-01");
+    // Valid leap day still formats cleanly.
+    expect(formatCivilDate("2024-02-29", "en-US")).toContain("29");
+    expect(formatCivilDate("2024-02-29", "en-US")).toContain("Feb");
+
+    // Negative rational rates must never produce "-.25" or "0.-1".
+    expect(formatRationalRate("-1", "4")).toBe("-0.25");
+    expect(formatRationalRate("-1", "100")).toBe("-0.01");
+    expect(formatRationalRate("-5", "2")).toBe("-2.5");
+    expect(formatRationalRate("-0", "4")).toBe("0");
+    expect(formatRationalRate("1", "3")).toBe("1/3");
+    expect(formatRationalRate("-2", "6")).toBe("-1/3");
+    expect(formatRationalRate("3", "0")).toBe("3/0");
+
+    // Malformed minor units string returns fallback instead of throwing SyntaxError.
+    expect(formatMoneyExact("not-a-number", "USD", 2, "en", "-")).toBe("-");
+    expect(formatMoneyExact("12.34", "USD", 2, "en", "-")).toBe("-");
+    // Invalid scale falls back safely to currency default scale.
+    expect(formatMoneyExact("500", "USD", -1, "en")).toContain("5.00");
+    expect(minorUnitsToDecimalString("-5", 2)).toBe("-0.05");
+
+    // Explicit sign strings and non-finite utilization values.
+    expect(formatUtilization("+0.5", "en-US")).toBe("50.0%");
+    expect(formatUtilization("NaN", "en-US", "-")).toBe("-");
+    expect(formatUtilization(Number.POSITIVE_INFINITY, "en-US", "-")).toBe("-");
+  });
+
+  it("normalizeIpcError handles structured payloads, nested errors, JSON-wrapped Errors, bare known codes, and sanitizes bad details", () => {
+    const existing = new IpcClientError("locked", { source: "test" });
+    expect(normalizeIpcError(existing)).toBe(existing);
+    expect(isIpcClientError(existing)).toBe(true);
+    expect(isIpcClientError(new Error("nope"))).toBe(false);
+
+    // Direct object with whitespace code falls back to internal; non-record details are dropped.
+    expect(normalizeIpcError({ code: "   " }).code).toBe("internal");
+    const badDetails = normalizeIpcError({ code: "conflict", details: ["bad"] });
+    expect(badDetails.code).toBe("conflict");
+    expect(badDetails.details).toBeUndefined();
+
+    // Nested `{ error: { code, details } }` wrapper shape.
+    const nested = normalizeIpcError({ error: { code: "book_busy", details: { pid: 42 } } });
+    expect(nested.code).toBe("book_busy");
+    expect(nested.details).toEqual({ pid: 42 });
+
+    // Bare known code strings (e.g. "locked", "disconnected") are preserved instead of becoming "internal".
+    expect(normalizeIpcError("locked").code).toBe("locked");
+    expect(normalizeIpcError(" disconnected ").code).toBe("disconnected");
+    expect(hasIpcErrorCode("wrong_passphrase", "wrong_passphrase")).toBe(true);
+    expect(normalizeIpcError("arbitrary unknown error text").code).toBe("internal");
+
+    // Error instance wrapping JSON payload (Tauri Error serialization edge case).
+    const wrappedJson = new Error(JSON.stringify({ code: "disconnected", details: { retry: true } }));
+    const parsedWrapped = normalizeIpcError(wrappedJson);
+    expect(parsedWrapped.code).toBe("disconnected");
+    expect(parsedWrapped.details).toEqual({ retry: true });
+
+    // Error instance with bare known error code message.
+    expect(normalizeIpcError(new Error("locked")).code).toBe("locked");
+
+    // Every KnownIpcErrorCode has a matching Fluent `error-*` message in en & th.
+    for (const code of KNOWN_IPC_ERROR_CODES) {
+      const msgId = errorCodeToMessageId(code);
+      expect(msgId, `missing Fluent error message for IPC code '${code}'`).not.toBeNull();
+      expect(translateMessage("en", msgId!)).not.toBe(msgId);
+      expect(translateMessage("th", msgId!)).not.toBe(msgId);
+    }
+
+    // Also verify helper utilities.
+    expect(normalizeLanguagePreference("SYSTEM")).toBe("system");
+    expect(getLocaleDisplayName("en", "en")).toBe("English");
+    expect(formatMessageFromBundles(undefined, undefined, "missing-id")).toBe("missing-id");
+  });
+
+  it("useDevicePreferences ignores stale initial getDeviceSettings response after a user preference edit and flushes debounced layouts on unmount", async () => {
+    const hydrateGate = deferred<DeviceSettingsDto>();
+    const savedPayloads: DeviceSettingsDto[] = [];
+
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "get_device_settings") {
+          return (await hydrateGate.promise) as T;
+        }
+        if (command === "save_device_settings") {
+          savedPayloads.push(args?.settings as DeviceSettingsDto);
+          return undefined as T;
+        }
+        throw new Error(`Unexpected command ${command}`);
+      },
+    };
+    const client = createClient(transport);
+
+    const { result, unmount } = renderHook(() => useDevicePreferences(client));
+
+    // User switches theme to "oled-black" BEFORE initial get_device_settings finishes.
+    act(() => {
+      result.current.updateSettings({
+        ...result.current.settings,
+        theme: "oled-black",
+      });
+    });
+    expect(result.current.settings.theme).toBe("oled-black");
+
+    // Now stale hydration arrives with "light" -> MUST NOT overwrite "oled-black"!
+    await act(async () => {
+      hydrateGate.resolve({
+        theme: "light",
+        language: "th",
+        high_contrast: false,
+        reduced_motion: false,
+        density: "normal",
+        register_layouts: {},
+      });
+      await Promise.resolve();
+    });
+    expect(result.current.settings.theme).toBe("oled-black");
+
+    // Save register layout (debounced 300ms) -> unmounting flushes it immediately!
+    const countBeforeLayout = savedPayloads.length;
+    act(() => {
+      result.current.saveRegisterLayout("register:all", {
+        order: ["name", "balance"],
+        hidden: ["notes"],
+        widths: { name: 260 },
+      });
+    });
+    expect(savedPayloads.length).toBe(countBeforeLayout);
+
+    unmount();
+    expect(savedPayloads.length).toBe(countBeforeLayout + 1);
+    expect(savedPayloads.at(-1)?.register_layouts["register:all"]?.widths.name).toBe(260);
+  });
+
+  it("useIdleLock fires idle lock after inactivity, extends window on user activity, and clears cleanly when locked", () => {
+    vi.useFakeTimers();
+    const onLock = vi.fn();
+
+    const { rerender } = renderHook(
+      ({ unlocked, idleMinutes }) =>
+        useIdleLock({
+          unlocked,
+          idleMinutes,
+          isMobile: false,
+          onLock,
+        }),
+      { initialProps: { unlocked: true, idleMinutes: 1 } },
+    );
+
+    // Advance 40s, then record mouse activity -> should NOT lock at 60s!
+    act(() => {
+      vi.advanceTimersByTime(40_000);
+    });
+    fireEvent(window, new Event("mousemove"));
+
+    act(() => {
+      vi.advanceTimersByTime(30_000); // 70s total, only 30s since activity
+    });
+    expect(onLock).not.toHaveBeenCalled();
+
+    // Advance remaining 30s with no activity -> idle lock fires!
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(onLock).toHaveBeenCalledTimes(1);
+    expect(onLock).toHaveBeenCalledWith("idle");
+
+    // Locking cancels any future timer.
+    onLock.mockClear();
+    rerender({ unlocked: false, idleMinutes: 1 });
+    act(() => {
+      vi.advanceTimersByTime(120_000);
+    });
+    expect(onLock).not.toHaveBeenCalled();
+  });
+
+  it("useBookSession recovers cleanly when a register filter IPC fails transiently (no wedged stale view) and purges immediately on disconnected error", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "qa-infra-checking",
+          kind: "checking",
+          bucket: "cash",
+          balance_minor: "50000",
+          converted_balance_minor: "50000",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 2,
+          name: "qa-infra-card",
+          kind: "credit_card",
+          bucket: "liability",
+          balance_minor: "15000",
+          converted_balance_minor: "15000",
+          staleness: "fresh",
+        }),
+      ],
+    });
+
+    let failNextCardsFilter = true;
+    let triggerDisconnectedOnAgenda = false;
+    const wrappedTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (
+          command === "list_accounts" &&
+          failNextCardsFilter &&
+          Array.isArray((args?.filter as { kinds?: string[] } | undefined)?.kinds) &&
+          ((args?.filter as { kinds?: string[] }).kinds ?? []).includes("credit_card")
+        ) {
+          failNextCardsFilter = false;
+          throw { code: "internal" };
+        }
+        if (command === "get_agenda" && triggerDisconnectedOnAgenda) {
+          throw "disconnected";
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+
+    render(<App client={createClient(wrappedTransport)} />);
+    await user.click(await screen.findByRole("button", { name: /^Register/i }));
+    await screen.findByTestId("balance-cell-1");
+
+    // Switch to Credit cards -> fails transiently once, shows error banner.
+    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    await screen.findByRole("alert");
+
+    // Navigate away and back to Register -> MUST retry Credit cards instead of staying wedged on old rows!
+    await user.click(screen.getByRole("button", { name: /^Needs review/i }));
+    await user.click(screen.getByRole("button", { name: /^Register/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("balance-cell-2")).toBeInTheDocument();
+      expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();
+    });
+
+    // Trigger bare "disconnected" error string on Agenda -> synchronously purges rows and renders DisconnectedScreen!
+    triggerDisconnectedOnAgenda = true;
+    await user.click(screen.getByRole("button", { name: /^Agenda/i }));
+    expect(await screen.findByTestId("disconnected-screen")).toBeInTheDocument();
+    expect(screen.queryByTestId("balance-cell-2")).not.toBeInTheDocument();
+  });
+});

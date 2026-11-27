@@ -9,29 +9,38 @@ pub const MAX_CURRENCY_SCALE: u32 = 18;
 /// Returns the canonical ISO 4217 decimal scale for known fiat currency codes, or `None` for
 /// user-defined units (such as `BTC`, `ETH`, or custom commodities).
 pub fn iso4217_currency_scale(code: &str) -> Option<u32> {
-    match code.trim().to_ascii_uppercase().as_str() {
+    let bytes = code.trim().as_bytes();
+    if bytes.len() != 3 || !bytes.iter().all(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let upper = [
+        bytes[0].to_ascii_uppercase(),
+        bytes[1].to_ascii_uppercase(),
+        bytes[2].to_ascii_uppercase(),
+    ];
+    match &upper {
         // 0-decimal ISO 4217 currencies.
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF"
-        | "UGX" | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => Some(0),
+        b"BIF" | b"CLP" | b"DJF" | b"GNF" | b"ISK" | b"JPY" | b"KMF" | b"KRW" | b"PYG" | b"RWF"
+        | b"UGX" | b"UYI" | b"VND" | b"VUV" | b"XAF" | b"XOF" | b"XPF" => Some(0),
         // 3-decimal ISO 4217 currencies.
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => Some(3),
+        b"BHD" | b"IQD" | b"JOD" | b"KWD" | b"LYD" | b"OMR" | b"TND" => Some(3),
         // 4-decimal ISO 4217 unit of account codes.
-        "CLF" | "UYW" => Some(4),
+        b"CLF" | b"UYW" => Some(4),
         // Standard 2-decimal ISO 4217 currencies.
-        "AED" | "AFN" | "ALL" | "AMD" | "ANG" | "AOA" | "ARS" | "AUD" | "AWG" | "AZN"
-        | "BAM" | "BBD" | "BDT" | "BGN" | "BMD" | "BND" | "BOB" | "BRL" | "BSD" | "BTN"
-        | "BWP" | "BYN" | "BZD" | "CAD" | "CDF" | "CHF" | "CNY" | "COP" | "CRC" | "CUP"
-        | "CVE" | "CZK" | "DKK" | "DOP" | "DZD" | "EGP" | "ERN" | "ETB" | "EUR" | "FJD"
-        | "FKP" | "GBP" | "GEL" | "GHS" | "GIP" | "GMD" | "GTQ" | "GYD" | "HKD" | "HNL"
-        | "HRK" | "HTG" | "HUF" | "IDR" | "ILS" | "INR" | "IRR" | "JMD" | "KES" | "KGS"
-        | "KHR" | "KPW" | "KYD" | "KZT" | "LAK" | "LBP" | "LKR" | "LRD" | "LSL" | "MAD"
-        | "MDL" | "MGA" | "MKD" | "MMK" | "MNT" | "MOP" | "MRU" | "MUR" | "MVR" | "MWK"
-        | "MXN" | "MYR" | "MZN" | "NAD" | "NGN" | "NIO" | "NOK" | "NPR" | "NZD" | "PAB"
-        | "PEN" | "PGK" | "PHP" | "PKR" | "PLN" | "QAR" | "RON" | "RSD" | "RUB" | "SAR"
-        | "SBD" | "SCR" | "SDG" | "SEK" | "SGD" | "SHP" | "SLE" | "SLL" | "SOS" | "SRD"
-        | "SSP" | "STN" | "SVC" | "SYP" | "SZL" | "THB" | "TJS" | "TMT" | "TOP" | "TRY"
-        | "TTD" | "TWD" | "TZS" | "UAH" | "USD" | "UYU" | "UZS" | "VES" | "WST" | "XCD"
-        | "YER" | "ZAR" | "ZMW" | "ZWL" => Some(2),
+        b"AED" | b"AFN" | b"ALL" | b"AMD" | b"ANG" | b"AOA" | b"ARS" | b"AUD" | b"AWG" | b"AZN"
+        | b"BAM" | b"BBD" | b"BDT" | b"BGN" | b"BMD" | b"BND" | b"BOB" | b"BRL" | b"BSD" | b"BTN"
+        | b"BWP" | b"BYN" | b"BZD" | b"CAD" | b"CDF" | b"CHF" | b"CNY" | b"COP" | b"CRC" | b"CUP"
+        | b"CVE" | b"CZK" | b"DKK" | b"DOP" | b"DZD" | b"EGP" | b"ERN" | b"ETB" | b"EUR" | b"FJD"
+        | b"FKP" | b"GBP" | b"GEL" | b"GHS" | b"GIP" | b"GMD" | b"GTQ" | b"GYD" | b"HKD" | b"HNL"
+        | b"HRK" | b"HTG" | b"HUF" | b"IDR" | b"ILS" | b"INR" | b"IRR" | b"JMD" | b"KES" | b"KGS"
+        | b"KHR" | b"KPW" | b"KYD" | b"KZT" | b"LAK" | b"LBP" | b"LKR" | b"LRD" | b"LSL" | b"MAD"
+        | b"MDL" | b"MGA" | b"MKD" | b"MMK" | b"MNT" | b"MOP" | b"MRU" | b"MUR" | b"MVR" | b"MWK"
+        | b"MXN" | b"MYR" | b"MZN" | b"NAD" | b"NGN" | b"NIO" | b"NOK" | b"NPR" | b"NZD" | b"PAB"
+        | b"PEN" | b"PGK" | b"PHP" | b"PKR" | b"PLN" | b"QAR" | b"RON" | b"RSD" | b"RUB" | b"SAR"
+        | b"SBD" | b"SCR" | b"SDG" | b"SEK" | b"SGD" | b"SHP" | b"SLE" | b"SLL" | b"SOS" | b"SRD"
+        | b"SSP" | b"STN" | b"SVC" | b"SYP" | b"SZL" | b"THB" | b"TJS" | b"TMT" | b"TOP" | b"TRY"
+        | b"TTD" | b"TWD" | b"TZS" | b"UAH" | b"USD" | b"UYU" | b"UZS" | b"VES" | b"WST" | b"XCD"
+        | b"YER" | b"ZAR" | b"ZMW" | b"ZWL" => Some(2),
         _ => None,
     }
 }
@@ -351,19 +360,56 @@ pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyEr
     if scale > MAX_CURRENCY_SCALE {
         return Err(MoneyError::BadRatio);
     }
-    if scale == 0 {
-        return Ok(amount.to_string());
+    let negative = amount < 0;
+    let mut abs_val = amount.unsigned_abs();
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    if abs_val == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while abs_val > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (abs_val % 10) as u8;
+            abs_val /= 10;
+        }
     }
-    let sign = if amount < 0 { "-" } else { "" };
-    let digits = amount.unsigned_abs().to_string();
+    let digits = &buf[pos..];
     let scale_usize = scale as usize;
+    let sign_len = usize::from(negative);
+
+    if scale_usize == 0 {
+        let mut out = String::with_capacity(sign_len + digits.len());
+        if negative {
+            out.push('-');
+        }
+        // SAFETY: `digits` contains strictly ASCII `'0'..='9'`.
+        out.push_str(std::str::from_utf8(digits).expect("ASCII decimal digits"));
+        return Ok(out);
+    }
+
     if digits.len() <= scale_usize {
-        let zeros = "0".repeat(scale_usize - digits.len());
-        Ok(format!("{sign}0.{zeros}{digits}"))
+        let zeros = scale_usize - digits.len();
+        let mut out = String::with_capacity(sign_len + 2 + scale_usize);
+        if negative {
+            out.push('-');
+        }
+        out.push_str("0.");
+        for _ in 0..zeros {
+            out.push('0');
+        }
+        out.push_str(std::str::from_utf8(digits).expect("ASCII decimal digits"));
+        Ok(out)
     } else {
         let split_at = digits.len() - scale_usize;
-        let (whole, frac) = digits.split_at(split_at);
-        Ok(format!("{sign}{whole}.{frac}"))
+        let mut out = String::with_capacity(sign_len + digits.len() + 1);
+        if negative {
+            out.push('-');
+        }
+        out.push_str(std::str::from_utf8(&digits[..split_at]).expect("ASCII decimal digits"));
+        out.push('.');
+        out.push_str(std::str::from_utf8(&digits[split_at..]).expect("ASCII decimal digits"));
+        Ok(out)
     }
 }
 

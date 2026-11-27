@@ -757,21 +757,32 @@ fn parse_civil_date_str(raw: &str) -> Option<Date> {
     if let Some(d) = Date::parse_iso(s) {
         return Some(d);
     }
-    let parts: Vec<&str> = s.split('/').collect();
-    if parts.len() == 3 {
-        let m: u8 = parts[0].parse().ok()?;
-        let d: u8 = parts[1].parse().ok()?;
-        let y: i32 = parts[2].parse().ok()?;
-        return Date::try_from_ymd(y, m, d);
+    let mut parts = s.split('/');
+    let m_str = parts.next()?;
+    let d_str = parts.next()?;
+    let y_str = parts.next()?;
+    if parts.next().is_some() {
+        return None;
     }
-    None
+    if m_str.is_empty()
+        || d_str.is_empty()
+        || y_str.len() != 4
+        || !m_str.bytes().all(|b| b.is_ascii_digit())
+        || !d_str.bytes().all(|b| b.is_ascii_digit())
+        || !y_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let m: u8 = m_str.parse().ok()?;
+    let d: u8 = d_str.parse().ok()?;
+    let y: i32 = y_str.parse().ok()?;
+    Date::try_from_ymd(y, m, d)
 }
 
 #[cfg(feature = "engine")]
 mod engine_import {
     use std::collections::{HashMap, HashSet};
     use std::path::Path;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use calamine::{open_workbook_auto, Data, Reader};
     use mongreldb_kit::Transaction;
@@ -779,6 +790,7 @@ mod engine_import {
 
     use crate::book::{insert_observation_in_txn, load_settings_in_txn, map_kit_err};
     use crate::money::{iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE};
+    use crate::row_util::{derive_last4, now_unix_secs};
     use crate::schema::INVESTMENT_KINDS;
     use crate::snapshot::{load_currency_scales, save_imported_snapshot_in_txn, Bucket};
     use crate::tax::starter_us_tax_installments;
@@ -831,23 +843,6 @@ mod engine_import {
         "attachment_blob",
         "attachment_chunk",
     ];
-
-    fn now_unix_secs() -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs().min(i64::MAX as u64) as i64)
-            .unwrap_or(0)
-    }
-
-    fn derive_last4(secret: &str) -> Option<String> {
-        let trimmed = secret.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let chars: Vec<char> = trimmed.chars().collect();
-        let start = chars.len().saturating_sub(4);
-        Some(chars[start..].iter().collect())
-    }
 
     fn cell_to_string(cell: &Data) -> String {
         match cell {

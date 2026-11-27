@@ -235,6 +235,10 @@ mod engine_snapshot {
 
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
     use crate::money::{convert_minor, minor_ratio, split_joint, MoneyError};
+    use crate::row_util::{
+        row_bool, row_bool_or, row_i64, row_parse_date as parse_row_date, row_req_i64, row_req_str,
+        row_str,
+    };
     use crate::time::Date;
     use crate::BookError;
 
@@ -263,32 +267,14 @@ mod engine_snapshot {
         pub recorded_at: i64,
     }
 
-    pub(crate) fn parse_row_date(row: &Row, col: &str) -> Result<Option<Date>, BookError> {
-        match row.values.get(col) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) => Date::parse_iso(s)
-                .map(Some)
-                .ok_or_else(|| BookError::Other(format!("invalid date in column {col}: {s}"))),
-            _ => Err(BookError::Other(format!("non-string date in column {col}"))),
-        }
-    }
-
     pub(crate) fn load_currency_scales(
         tx: &Transaction<'_>,
     ) -> Result<HashMap<String, u32>, BookError> {
         let rows = tx.all_rows("currency").map_err(map_kit_err)?;
         let mut map = HashMap::with_capacity(rows.len());
         for row in rows {
-            let code = row
-                .values
-                .get("code")
-                .and_then(Value::as_str)
-                .ok_or_else(|| BookError::Other("currency.code missing".to_string()))?;
-            let scale = row
-                .values
-                .get("scale")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("currency.scale missing".to_string()))?;
+            let code = row_req_str(&row, "currency", "code")?;
+            let scale = row_req_i64(&row, "currency", "scale")?;
             let scale_u32 = u32::try_from(scale).map_err(|_| MoneyError::BadRatio)?;
             map.insert(code.to_string(), scale_u32);
         }
@@ -301,28 +287,12 @@ mod engine_snapshot {
         let rows = tx.all_rows("balance_observation").map_err(map_kit_err)?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            let id = row
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("balance_observation.id missing".to_string()))?;
-            let account_id = row
-                .values
-                .get("account_id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| {
-                    BookError::Other("balance_observation.account_id missing".to_string())
-                })?;
-            let amount = row.values.get("amount").and_then(Value::as_i64);
+            let id = row_req_i64(&row, "balance_observation", "id")?;
+            let account_id = row_req_i64(&row, "balance_observation", "account_id")?;
+            let amount = row_i64(&row, "amount");
             let as_of = parse_row_date(&row, "as_of")?
                 .ok_or_else(|| BookError::Other("balance_observation.as_of missing".to_string()))?;
-            let recorded_at = row
-                .values
-                .get("recorded_at")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| {
-                    BookError::Other("balance_observation.recorded_at missing".to_string())
-                })?;
+            let recorded_at = row_req_i64(&row, "balance_observation", "recorded_at")?;
             out.push(ObservationRecord {
                 id,
                 account_id,
@@ -338,33 +308,11 @@ mod engine_snapshot {
         let rows = tx.all_rows("quote").map_err(map_kit_err)?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            let id = row
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("quote.id missing".to_string()))?;
-            let base_code = row
-                .values
-                .get("base_code")
-                .and_then(Value::as_str)
-                .ok_or_else(|| BookError::Other("quote.base_code missing".to_string()))?
-                .to_string();
-            let quote_currency = row
-                .values
-                .get("quote_currency")
-                .and_then(Value::as_str)
-                .ok_or_else(|| BookError::Other("quote.quote_currency missing".to_string()))?
-                .to_string();
-            let numerator = row
-                .values
-                .get("numerator")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("quote.numerator missing".to_string()))?;
-            let denominator = row
-                .values
-                .get("denominator")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("quote.denominator missing".to_string()))?;
+            let id = row_req_i64(&row, "quote", "id")?;
+            let base_code = row_req_str(&row, "quote", "base_code")?.to_string();
+            let quote_currency = row_req_str(&row, "quote", "quote_currency")?.to_string();
+            let numerator = row_req_i64(&row, "quote", "numerator")?;
+            let denominator = row_req_i64(&row, "quote", "denominator")?;
             let as_of = parse_row_date(&row, "as_of")?
                 .ok_or_else(|| BookError::Other("quote.as_of missing".to_string()))?;
             out.push(QuoteRecord {
@@ -551,13 +499,13 @@ mod engine_snapshot {
         }
     }
 
-    pub(crate) fn convert_to_reporting_indexed(
+    pub(crate) fn convert_to_reporting_indexed<'q>(
         native_minor: i64,
         currency: &str,
         reporting_currency: &str,
         scales: &HashMap<String, u32>,
-        quotes: &QuoteIndex,
-    ) -> Result<Option<(i64, Option<SnapshotQuoteRow>)>, BookError> {
+        quotes: &'q QuoteIndex,
+    ) -> Result<Option<(i64, Option<&'q QuoteRecord>)>, BookError> {
         if currency == reporting_currency {
             return Ok(Some((native_minor, None)));
         }
@@ -577,71 +525,7 @@ mod engine_snapshot {
             quote_scale,
         )?;
         let converted = convert_minor(native_minor, num, den)?;
-        let quote_row = SnapshotQuoteRow {
-            base_code: quote.base_code.clone(),
-            quote_currency: quote.quote_currency.clone(),
-            numerator: quote.numerator,
-            denominator: quote.denominator,
-            quote_as_of: quote.as_of,
-        };
-        Ok(Some((converted, Some(quote_row))))
-    }
-
-    /// Selects the newest quote on or before `target_date` for `(base_code, quote_currency)`.
-    #[allow(dead_code)]
-    pub(crate) fn newest_quote_as_of<'a>(
-        quotes: &'a [QuoteRecord],
-        base_code: &str,
-        quote_currency: &str,
-        target_date: Date,
-    ) -> Option<&'a QuoteRecord> {
-        quotes
-            .iter()
-            .filter(|q| {
-                q.base_code == base_code
-                    && q.quote_currency == quote_currency
-                    && q.as_of <= target_date
-            })
-            .max_by_key(|q| (q.as_of, q.id))
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn convert_to_reporting(
-        native_minor: i64,
-        currency: &str,
-        reporting_currency: &str,
-        scales: &HashMap<String, u32>,
-        quotes: &[QuoteRecord],
-        target_date: Date,
-    ) -> Result<Option<(i64, Option<SnapshotQuoteRow>)>, BookError> {
-        if currency == reporting_currency {
-            return Ok(Some((native_minor, None)));
-        }
-        let Some(quote) = newest_quote_as_of(quotes, currency, reporting_currency, target_date)
-        else {
-            return Ok(None);
-        };
-        let base_scale = *scales
-            .get(currency)
-            .ok_or_else(|| BookError::Other(format!("unknown currency scale: {currency}")))?;
-        let quote_scale = *scales.get(reporting_currency).ok_or_else(|| {
-            BookError::Other(format!("unknown currency scale: {reporting_currency}"))
-        })?;
-        let (num, den) = minor_ratio(
-            quote.numerator as i128,
-            quote.denominator as i128,
-            base_scale,
-            quote_scale,
-        )?;
-        let converted = convert_minor(native_minor, num, den)?;
-        let quote_row = SnapshotQuoteRow {
-            base_code: quote.base_code.clone(),
-            quote_currency: quote.quote_currency.clone(),
-            numerator: quote.numerator,
-            denominator: quote.denominator,
-            quote_as_of: quote.as_of,
-        };
-        Ok(Some((converted, Some(quote_row))))
+        Ok(Some((converted, Some(quote))))
     }
 
     pub(crate) fn select_snapshot_by_as_of(
@@ -894,29 +778,13 @@ mod engine_snapshot {
 
         let mut bucket_totals: BTreeMap<String, i64> = BTreeMap::new();
         let mut gaps: Vec<SnapshotGapRow> = Vec::new();
-        let mut used_quotes: BTreeMap<(String, String), SnapshotQuoteRow> = BTreeMap::new();
+        let mut used_quotes: BTreeMap<(&str, &str), &QuoteRecord> = BTreeMap::new();
 
         for acc in accounts {
-            let acc_id = acc
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
-            let kind = acc
-                .values
-                .get("kind")
-                .and_then(Value::as_str)
-                .ok_or_else(|| BookError::Other("account.kind missing".to_string()))?;
-            let currency = acc
-                .values
-                .get("currency")
-                .and_then(Value::as_str)
-                .unwrap_or("USD");
-            let bucket_str = acc
-                .values
-                .get("bucket")
-                .and_then(Value::as_str)
-                .ok_or_else(|| BookError::Other("account.bucket missing".to_string()))?;
+            let acc_id = row_req_i64(&acc, "account", "id")?;
+            let kind = row_req_str(&acc, "account", "kind")?;
+            let currency = row_str(&acc, "currency").unwrap_or("USD");
+            let bucket_str = row_req_str(&acc, "account", "bucket")?;
             let debt = is_debt_kind(kind);
             let bucket = if debt {
                 Bucket::Liability
@@ -926,18 +794,10 @@ mod engine_snapshot {
             };
             let opened_on = parse_row_date(&acc, "opened_on")?;
             let closed_on = parse_row_date(&acc, "closed_on")?;
-            let raw_counts_toward_net_worth = acc
-                .values
-                .get("counts_toward_net_worth")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let raw_counts_toward_net_worth = row_bool_or(&acc, "counts_toward_net_worth", true);
             let counts_toward_net_worth = raw_counts_toward_net_worth
                 && !(kind == "expected_inflow" && received_inflows.contains(&acc_id));
-            let business = acc
-                .values
-                .get("business")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let business = row_bool(&acc, "business");
 
             let balance_minor = match precomputed_balances {
                 Some(map) => map.get(&acc_id).copied().flatten(),
@@ -987,7 +847,8 @@ mod engine_snapshot {
                         Some((converted, used_quote)) => {
                             if let Some(q) = used_quote {
                                 used_quotes
-                                    .insert((q.base_code.clone(), q.quote_currency.clone()), q);
+                                    .entry((q.base_code.as_str(), q.quote_currency.as_str()))
+                                    .or_insert(q);
                             }
                             let signed = signed_bucket_contribution(bucket, converted)?;
                             let entry = bucket_totals
@@ -1268,66 +1129,163 @@ mod engine_snapshot {
             }
         }
 
-        // Replace snapshot_gap rows for this snapshot.
-        let existing_gaps: Vec<i64> = if is_new_snapshot {
-            Vec::new()
-        } else {
-            select_by_snapshot_id(tx, "snapshot_gap", snapshot_id)?
-                .into_iter()
-                .filter_map(|row| row.values.get("id").and_then(Value::as_i64))
-                .collect()
-        };
-        for gap_id in existing_gaps {
-            tx.delete("snapshot_gap", &Value::from(gap_id))
-                .map_err(map_kit_err)?;
-        }
+        // Reconcile snapshot_gap rows cleanly (keep unchanged, delete stale, batch-insert new).
         gaps.sort_by(|a, b| {
             (a.account_id, a.property_id, &a.reason).cmp(&(b.account_id, b.property_id, &b.reason))
         });
+        let existing_gaps: Vec<Row> = if is_new_snapshot {
+            Vec::new()
+        } else {
+            select_by_snapshot_id(tx, "snapshot_gap", snapshot_id)?
+        };
+        let mut remaining_gaps: BTreeMap<(Option<i64>, Option<i64>, &str), &SnapshotGapRow> =
+            BTreeMap::new();
         for gap in &gaps {
-            let mut row = Map::new();
-            row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
-            row.insert(
-                "account_id".to_string(),
-                gap.account_id.map_or(Value::Null, Value::from),
-            );
-            row.insert(
-                "property_id".to_string(),
-                gap.property_id.map_or(Value::Null, Value::from),
-            );
-            row.insert("reason".to_string(), Value::from(gap.reason.as_str()));
-            tx.insert("snapshot_gap", row).map_err(map_kit_err)?;
+            remaining_gaps.insert((gap.account_id, gap.property_id, gap.reason.as_str()), gap);
+        }
+        for row in &existing_gaps {
+            let row_id = row_req_i64(row, "snapshot_gap", "id")?;
+            let acc_id = row_i64(row, "account_id");
+            let prop_id = row_i64(row, "property_id");
+            let reason = row_str(row, "reason").unwrap_or_default();
+            if remaining_gaps.remove(&(acc_id, prop_id, reason)).is_none() {
+                tx.delete("snapshot_gap", &Value::from(row_id))
+                    .map_err(map_kit_err)?;
+            }
+        }
+        if !remaining_gaps.is_empty() {
+            let to_insert: Vec<&SnapshotGapRow> = remaining_gaps.into_values().collect();
+            if let (Some(database), true) = (db, to_insert.len() > 1) {
+                let first_id = database
+                    .allocate_sequence("snapshot_gap_id", to_insert.len() as i64)
+                    .map_err(map_kit_err)?;
+                let mut rows_to_insert = Vec::with_capacity(to_insert.len());
+                for (offset, gap) in to_insert.into_iter().enumerate() {
+                    let mut row = Map::new();
+                    row.insert("id".to_string(), Value::from(first_id + offset as i64));
+                    row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+                    row.insert(
+                        "account_id".to_string(),
+                        gap.account_id.map_or(Value::Null, Value::from),
+                    );
+                    row.insert(
+                        "property_id".to_string(),
+                        gap.property_id.map_or(Value::Null, Value::from),
+                    );
+                    row.insert("reason".to_string(), Value::from(gap.reason.as_str()));
+                    rows_to_insert.push(row);
+                }
+                tx.insert_many("snapshot_gap", rows_to_insert)
+                    .map_err(map_kit_err)?;
+            } else {
+                for gap in to_insert {
+                    let mut row = Map::new();
+                    row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+                    row.insert(
+                        "account_id".to_string(),
+                        gap.account_id.map_or(Value::Null, Value::from),
+                    );
+                    row.insert(
+                        "property_id".to_string(),
+                        gap.property_id.map_or(Value::Null, Value::from),
+                    );
+                    row.insert("reason".to_string(), Value::from(gap.reason.as_str()));
+                    tx.insert("snapshot_gap", row).map_err(map_kit_err)?;
+                }
+            }
         }
 
-        // Replace snapshot_quote rows for this snapshot.
-        let existing_quotes: Vec<i64> = if is_new_snapshot {
+        // Reconcile snapshot_quote rows cleanly (update only changed rows, delete stale, batch-insert new).
+        let quote_list: Vec<SnapshotQuoteRow> = used_quotes
+            .into_values()
+            .map(|q| SnapshotQuoteRow {
+                base_code: q.base_code.clone(),
+                quote_currency: q.quote_currency.clone(),
+                numerator: q.numerator,
+                denominator: q.denominator,
+                quote_as_of: q.as_of,
+            })
+            .collect();
+        let existing_quotes: Vec<Row> = if is_new_snapshot {
             Vec::new()
         } else {
             select_by_snapshot_id(tx, "snapshot_quote", snapshot_id)?
-                .into_iter()
-                .filter_map(|row| row.values.get("id").and_then(Value::as_i64))
-                .collect()
         };
-        for quote_id in existing_quotes {
-            tx.delete("snapshot_quote", &Value::from(quote_id))
-                .map_err(map_kit_err)?;
-        }
-        let quote_list: Vec<SnapshotQuoteRow> = used_quotes.into_values().collect();
+        let mut remaining_quotes: BTreeMap<(&str, &str), &SnapshotQuoteRow> = BTreeMap::new();
         for q in &quote_list {
-            let mut row = Map::new();
-            row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
-            row.insert("base_code".to_string(), Value::from(q.base_code.as_str()));
-            row.insert(
-                "quote_currency".to_string(),
-                Value::from(q.quote_currency.as_str()),
-            );
-            row.insert("numerator".to_string(), Value::from(q.numerator));
-            row.insert("denominator".to_string(), Value::from(q.denominator));
-            row.insert(
-                "quote_as_of".to_string(),
-                Value::from(q.quote_as_of.to_string()),
-            );
-            tx.insert("snapshot_quote", row).map_err(map_kit_err)?;
+            remaining_quotes.insert((q.base_code.as_str(), q.quote_currency.as_str()), q);
+        }
+        for row in &existing_quotes {
+            let row_id = row_req_i64(row, "snapshot_quote", "id")?;
+            let base = row_str(row, "base_code").unwrap_or_default();
+            let quote_cur = row_str(row, "quote_currency").unwrap_or_default();
+            if let Some(new_q) = remaining_quotes.remove(&(base, quote_cur)) {
+                let old_num = row_i64(row, "numerator");
+                let old_den = row_i64(row, "denominator");
+                let old_date = parse_row_date(row, "quote_as_of")?;
+                if old_num != Some(new_q.numerator)
+                    || old_den != Some(new_q.denominator)
+                    || old_date != Some(new_q.quote_as_of)
+                {
+                    let mut patch = Map::new();
+                    patch.insert("numerator".to_string(), Value::from(new_q.numerator));
+                    patch.insert("denominator".to_string(), Value::from(new_q.denominator));
+                    patch.insert(
+                        "quote_as_of".to_string(),
+                        Value::from(new_q.quote_as_of.to_string()),
+                    );
+                    tx.update("snapshot_quote", &Value::from(row_id), patch)
+                        .map_err(map_kit_err)?;
+                }
+            } else {
+                tx.delete("snapshot_quote", &Value::from(row_id))
+                    .map_err(map_kit_err)?;
+            }
+        }
+        if !remaining_quotes.is_empty() {
+            let to_insert: Vec<&SnapshotQuoteRow> = remaining_quotes.into_values().collect();
+            if let (Some(database), true) = (db, to_insert.len() > 1) {
+                let first_id = database
+                    .allocate_sequence("snapshot_quote_id", to_insert.len() as i64)
+                    .map_err(map_kit_err)?;
+                let mut rows_to_insert = Vec::with_capacity(to_insert.len());
+                for (offset, q) in to_insert.into_iter().enumerate() {
+                    let mut row = Map::new();
+                    row.insert("id".to_string(), Value::from(first_id + offset as i64));
+                    row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+                    row.insert("base_code".to_string(), Value::from(q.base_code.as_str()));
+                    row.insert(
+                        "quote_currency".to_string(),
+                        Value::from(q.quote_currency.as_str()),
+                    );
+                    row.insert("numerator".to_string(), Value::from(q.numerator));
+                    row.insert("denominator".to_string(), Value::from(q.denominator));
+                    row.insert(
+                        "quote_as_of".to_string(),
+                        Value::from(q.quote_as_of.to_string()),
+                    );
+                    rows_to_insert.push(row);
+                }
+                tx.insert_many("snapshot_quote", rows_to_insert)
+                    .map_err(map_kit_err)?;
+            } else {
+                for q in to_insert {
+                    let mut row = Map::new();
+                    row.insert("snapshot_id".to_string(), Value::from(snapshot_id));
+                    row.insert("base_code".to_string(), Value::from(q.base_code.as_str()));
+                    row.insert(
+                        "quote_currency".to_string(),
+                        Value::from(q.quote_currency.as_str()),
+                    );
+                    row.insert("numerator".to_string(), Value::from(q.numerator));
+                    row.insert("denominator".to_string(), Value::from(q.denominator));
+                    row.insert(
+                        "quote_as_of".to_string(),
+                        Value::from(q.quote_as_of.to_string()),
+                    );
+                    tx.insert("snapshot_quote", row).map_err(map_kit_err)?;
+                }
+            }
         }
 
         let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
@@ -1453,11 +1411,31 @@ mod engine_snapshot {
         Ok(map)
     }
 
+    fn owner_share_for_person(
+        amount: i64,
+        owners: &[OwnerShareEntry],
+        person_id: Option<i64>,
+    ) -> Result<i64, BookError> {
+        let Some(pid) = person_id else {
+            return Ok(amount);
+        };
+        if owners.len() == 1 && owners[0].person_id == pid && owners[0].share_weight > 0 {
+            return Ok(amount);
+        }
+        let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
+        let parts = split_joint(amount, &weights)?;
+        let idx = owners
+            .iter()
+            .position(|o| o.person_id == pid)
+            .expect("filtered owner present");
+        Ok(parts[idx])
+    }
+
     type GapLabelMaps = (HashMap<i64, String>, HashMap<i64, String>);
 
-    fn lookup_gap_labels_in_txn(
+    fn lookup_gap_labels_in_txn<'a>(
         tx: &Transaction<'_>,
-        gaps: &[SnapshotGapRow],
+        gaps: impl IntoIterator<Item = &'a SnapshotGapRow>,
     ) -> Result<GapLabelMaps, BookError> {
         let mut acc_labels: HashMap<i64, String> = HashMap::new();
         let mut prop_labels: HashMap<i64, String> = HashMap::new();
@@ -1468,7 +1446,7 @@ mod engine_snapshot {
                         .get_by_pk("account", &Value::from(acc_id))
                         .map_err(map_kit_err)?
                     {
-                        if let Some(name) = row.values.get("name").and_then(Value::as_str) {
+                        if let Some(name) = row_str(&row, "name") {
                             e.insert(name.to_string());
                         }
                     }
@@ -1480,7 +1458,7 @@ mod engine_snapshot {
                         .get_by_pk("property", &Value::from(prop_id))
                         .map_err(map_kit_err)?
                     {
-                        if let Some(nick) = row.values.get("nickname").and_then(Value::as_str) {
+                        if let Some(nick) = row_str(&row, "nickname") {
                             e.insert(nick.to_string());
                         }
                     }
@@ -1735,18 +1713,7 @@ mod engine_snapshot {
                             });
                         }
                         Some((converted, _)) => {
-                            let share = if let Some(pid) = person_id {
-                                let weights: Vec<i64> =
-                                    owners.iter().map(|o| o.share_weight).collect();
-                                let parts = split_joint(converted, &weights)?;
-                                let idx = owners
-                                    .iter()
-                                    .position(|o| o.person_id == pid)
-                                    .expect("filtered owner present");
-                                parts[idx]
-                            } else {
-                                converted
-                            };
+                            let share = owner_share_for_person(converted, owners, person_id)?;
                             let signed = signed_bucket_contribution(bucket, share)?;
                             let entry = bucket_totals
                                 .entry(bucket.as_str().to_string())
@@ -1821,18 +1788,7 @@ mod engine_snapshot {
                         }
                         ContributorStatus::Included => {
                             let val = value_minor.expect("included property has value");
-                            let share = if let Some(pid) = person_id {
-                                let weights: Vec<i64> =
-                                    owners.iter().map(|o| o.share_weight).collect();
-                                let parts = split_joint(val, &weights)?;
-                                let idx = owners
-                                    .iter()
-                                    .position(|o| o.person_id == pid)
-                                    .expect("filtered property owner present");
-                                parts[idx]
-                            } else {
-                                val
-                            };
+                            let share = owner_share_for_person(val, owners, person_id)?;
                             let signed = signed_bucket_contribution(bucket, share)?;
                             let entry = bucket_totals
                                 .entry(bucket.as_str().to_string())
@@ -1880,23 +1836,8 @@ mod engine_snapshot {
                     let (val_opt, _) =
                         crate::policies::latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
                     if let Some(val) = val_opt {
-                        let share = if let Some(pid) = person_id {
-                            let weights: Vec<i64> =
-                                owners.iter().map(|o| o.share_weight).collect();
-                            let parts = split_joint(val, &weights)?;
-                            let idx = owners
-                                .iter()
-                                .position(|o| o.person_id == pid)
-                                .expect("filtered policy owner present");
-                            parts[idx]
-                        } else {
-                            val
-                        };
-                        let bucket_str = pol
-                            .values
-                            .get("cash_value_bucket")
-                            .and_then(Value::as_str)
-                            .unwrap_or("retirement");
+                        let share = owner_share_for_person(val, owners, person_id)?;
+                        let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
                         let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
                             BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
                         })?;
@@ -2108,16 +2049,12 @@ mod engine_snapshot {
             )?;
             let snapshots = list_snapshots_in_txn(&tx)?;
 
-            let mut all_gaps: Vec<SnapshotGapRow> = Vec::new();
-            all_gaps.extend(live.gaps.iter().cloned());
-            for snap in &snapshots {
-                all_gaps.extend(snap.gaps.iter().cloned());
-            }
-            let (acc_labels, prop_labels) = if all_gaps.is_empty() {
-                (HashMap::new(), HashMap::new())
-            } else {
-                lookup_gap_labels_in_txn(&tx, &all_gaps)?
-            };
+            let (acc_labels, prop_labels) = lookup_gap_labels_in_txn(
+                &tx,
+                live.gaps
+                    .iter()
+                    .chain(snapshots.iter().flat_map(|snap| snap.gaps.iter())),
+            )?;
 
             Ok((
                 live,
@@ -2157,8 +2094,8 @@ mod engine_snapshot {
 #[cfg(feature = "engine")]
 pub(crate) use engine_snapshot::{
     convert_to_reporting_indexed, load_currency_scales, load_observations, load_quotes,
-    parse_row_date, replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of,
-    ObservationCache, ObservationRecord, QuoteIndex,
+    replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, ObservationCache,
+    ObservationRecord, QuoteIndex,
 };
 #[cfg(feature = "engine")]
 pub use engine_snapshot::{

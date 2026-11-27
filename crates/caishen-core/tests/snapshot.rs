@@ -566,3 +566,178 @@ fn explicit_revise_of_past_imported_snapshot_recomputes_from_accounts_including_
         ]
     );
 }
+
+#[test]
+fn snapshot_reconciliation_preserves_unchanged_gaps_and_quotes_and_updates_changes() {
+    let today = Date::from_ymd(2026, 4, 10);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = add_person(&mut book, "qa-verify-reconcile", "adult");
+
+    book.upsert_currency("EUR", 2).unwrap();
+    book.upsert_currency("GBP", 2).unwrap();
+    book.upsert_currency("CAD", 2).unwrap();
+
+    book.add_quote(NewQuote {
+        base_code: "EUR".to_string(),
+        quote_currency: "USD".to_string(),
+        numerator: 110,
+        denominator: 100,
+        as_of: today,
+    })
+    .unwrap();
+    book.add_quote(NewQuote {
+        base_code: "GBP".to_string(),
+        quote_currency: "USD".to_string(),
+        numerator: 125,
+        denominator: 100,
+        as_of: today,
+    })
+    .unwrap();
+
+    let mk_acc = |name: &str, currency: &str| NewAccount {
+        name: name.to_string(),
+        kind: "checking".to_string(),
+        subtype: None,
+        primary_owner_id: p1,
+        additional_owner_ids: Vec::new(),
+        currency: currency.to_string(),
+        bucket: None,
+        credit_limit: None,
+        annual_fee: None,
+        due_day: None,
+        statement_close_day: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+        secret_note: None,
+        last4: None,
+        business: None,
+    };
+
+    let usd_main = book.create_account(mk_acc("USD Main", "USD")).unwrap();
+    let usd_blank = book.create_account(mk_acc("USD Blank", "USD")).unwrap();
+    let eur_acc = book.create_account(mk_acc("EUR Cash", "EUR")).unwrap();
+    let gbp_acc = book.create_account(mk_acc("GBP Cash", "GBP")).unwrap();
+    let cad_acc = book.create_account(mk_acc("CAD NoQuote", "CAD")).unwrap();
+
+    for (acc, amt) in [
+        (&eur_acc, 10_000),
+        (&gbp_acc, 10_000),
+        (&cad_acc, 10_000),
+        (&usd_main, 50_000),
+    ] {
+        book.save_balance(SaveBalance {
+            account_id: acc.id,
+            expected_version: acc.version,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    }
+
+    type GapSnapshotRow = (i64, Option<i64>, String);
+    type QuoteSnapshotRow = (i64, String, i64);
+    let read_child_ids = |book: &Book| -> (Vec<GapSnapshotRow>, Vec<QuoteSnapshotRow>) {
+        book.read_txn(|tx| {
+            let mut gaps: Vec<(i64, Option<i64>, String)> = tx
+                .all_rows("snapshot_gap")?
+                .into_iter()
+                .map(|r| {
+                    (
+                        r.values.get("id").and_then(|v| v.as_i64()).unwrap(),
+                        r.values.get("account_id").and_then(|v| v.as_i64()),
+                        r.values
+                            .get("reason")
+                            .and_then(|v| v.as_str())
+                            .unwrap()
+                            .to_string(),
+                    )
+                })
+                .collect();
+            gaps.sort();
+            let mut quotes: Vec<(i64, String, i64)> = tx
+                .all_rows("snapshot_quote")?
+                .into_iter()
+                .map(|r| {
+                    (
+                        r.values.get("id").and_then(|v| v.as_i64()).unwrap(),
+                        r.values
+                            .get("base_code")
+                            .and_then(|v| v.as_str())
+                            .unwrap()
+                            .to_string(),
+                        r.values.get("numerator").and_then(|v| v.as_i64()).unwrap(),
+                    )
+                })
+                .collect();
+            quotes.sort();
+            Ok((gaps, quotes))
+        })
+        .unwrap()
+    };
+
+    let (gaps_before, quotes_before) = read_child_ids(&book);
+    assert_eq!(gaps_before.len(), 2);
+    assert_eq!(quotes_before.len(), 2);
+
+    // Updating USD Main leaves gaps and quotes identical -> row IDs must NOT churn!
+    book.save_balance(SaveBalance {
+        account_id: usd_main.id,
+        expected_version: 2,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(60_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    let (gaps_after_same, quotes_after_same) = read_child_ids(&book);
+    assert_eq!(gaps_after_same, gaps_before);
+    assert_eq!(quotes_after_same, quotes_before);
+
+    // Now update EUR quote rate and resolve USD Blank gap; CAD gap and GBP quote stay untouched.
+    book.add_quote(NewQuote {
+        base_code: "EUR".to_string(),
+        quote_currency: "USD".to_string(),
+        numerator: 115,
+        denominator: 100,
+        as_of: today,
+    })
+    .unwrap();
+    book.save_balance(SaveBalance {
+        account_id: usd_blank.id,
+        expected_version: usd_blank.version,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(20_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let (gaps_after_change, quotes_after_change) = read_child_ids(&book);
+    let cad_gap_before = gaps_before
+        .iter()
+        .find(|g| g.1 == Some(cad_acc.id))
+        .cloned()
+        .unwrap();
+    assert_eq!(gaps_after_change, vec![cad_gap_before]);
+
+    let eur_id_before = quotes_before.iter().find(|q| q.1 == "EUR").unwrap().0;
+    let gbp_before = quotes_before.iter().find(|q| q.1 == "GBP").cloned().unwrap();
+    assert_eq!(
+        quotes_after_change.iter().find(|q| q.1 == "GBP"),
+        Some(&gbp_before)
+    );
+    assert_eq!(
+        quotes_after_change.iter().find(|q| q.1 == "EUR"),
+        Some(&(eur_id_before, "EUR".to_string(), 115))
+    );
+
+    let snap = book.snapshot_on(today).unwrap().unwrap();
+    // 60_000 + 20_000 + 11_500 (EUR) + 12_500 (GBP) = 104_000.
+    assert_eq!(snap.total_minor, 104_000);
+}

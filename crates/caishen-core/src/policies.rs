@@ -295,16 +295,20 @@ pub struct VehicleRow {
 #[cfg(feature = "engine")]
 mod engine_policies {
     use std::collections::{HashMap, HashSet};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use mongreldb_kit::{Row, Transaction};
     use serde_json::{Map, Value};
 
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
     use crate::money::MoneyError;
+    use crate::row_util::{
+        clean_opt_ref as clean_opt, derive_last4, load_people_display, now_unix_micros,
+        row_bool, row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date,
+        row_req_i64, row_str, row_str_or_empty,
+    };
     use crate::schema::CADENCE_NAMES;
     use crate::snapshot::{
-        parse_row_date, replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, Bucket,
+        replace_snapshot_in_txn_with_balances, select_snapshot_by_as_of, Bucket,
     };
     use crate::time::Date;
     use crate::{BookError, ConstraintKind, OwnerSummary};
@@ -390,33 +394,15 @@ mod engine_policies {
     }
 
     fn next_recorded_at_for(tx: &Transaction<'_>, table: &str) -> Result<i64, BookError> {
-        let now_micros = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_micros().min(i64::MAX as u128) as i64)
-            .unwrap_or(0);
+        let now_micros = now_unix_micros();
         let max_existing = tx
             .all_rows(table)
             .map_err(map_kit_err)?
             .into_iter()
-            .filter_map(|row| row.values.get("recorded_at").and_then(Value::as_i64))
+            .filter_map(|row| row_i64(&row, "recorded_at"))
             .max()
             .unwrap_or(0);
         Ok(now_micros.max(max_existing.saturating_add(1)))
-    }
-
-    fn clean_opt(s: Option<&str>) -> Option<String> {
-        s.map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(ToOwned::to_owned)
-    }
-
-    fn derive_last4(raw: &str) -> Option<String> {
-        let chars: Vec<char> = raw.chars().filter(|c| !c.is_whitespace()).collect();
-        if chars.is_empty() {
-            return None;
-        }
-        let start = chars.len().saturating_sub(4);
-        Some(chars[start..].iter().collect())
     }
 
     fn validate_opt_cadence(cadence: Option<&str>) -> Result<Option<String>, BookError> {
@@ -552,66 +538,35 @@ mod engine_policies {
     }
 
     fn load_policy_context(tx: &Transaction<'_>) -> Result<PolicyLoadContext, BookError> {
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                people.insert(
-                    id,
-                    (
-                        row.values
-                            .get("preferred_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        row.values
-                            .get("color")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                    ),
-                );
-            }
-        }
+        let people = load_people_display(tx)?;
         let mut accounts = HashMap::new();
         for row in tx.all_rows("account").map_err(map_kit_err)? {
-            if let (Some(id), Some(name)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("name").and_then(Value::as_str),
-            ) {
+            if let (Some(id), Some(name)) = (row_i64(&row, "id"), row_str(&row, "name")) {
                 accounts.insert(id, name.to_string());
             }
         }
         let mut properties = HashMap::new();
         for row in tx.all_rows("property").map_err(map_kit_err)? {
-            if let (Some(id), Some(nick)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("nickname").and_then(Value::as_str),
-            ) {
+            if let (Some(id), Some(nick)) = (row_i64(&row, "id"), row_str(&row, "nickname")) {
                 properties.insert(id, nick.to_string());
             }
         }
         let mut vehicles = HashMap::new();
         for row in tx.all_rows("vehicle").map_err(map_kit_err)? {
-            if let (Some(id), Some(nick)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("nickname").and_then(Value::as_str),
-            ) {
+            if let (Some(id), Some(nick)) = (row_i64(&row, "id"), row_str(&row, "nickname")) {
                 vehicles.insert(id, nick.to_string());
             }
         }
         let mut logins = HashMap::new();
         for row in tx.all_rows("login").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
+            if let Some(id) = row_i64(&row, "id") {
                 logins.insert(
                     id,
                     (
-                        row.values
-                            .get("username")
-                            .and_then(Value::as_str)
+                        row_str(&row, "username")
                             .filter(|s| !s.is_empty())
                             .map(ToOwned::to_owned),
-                        row.values
-                            .get("url")
-                            .and_then(Value::as_str)
+                        row_str(&row, "url")
                             .filter(|s| !s.is_empty())
                             .map(ToOwned::to_owned),
                     ),
@@ -790,56 +745,23 @@ mod engine_policies {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            carrier_name: row
-                .values
-                .get("carrier_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            has_policy_number: row
-                .values
-                .get("policy_number")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty()),
-            last4: row.values.get("last4").and_then(Value::as_str).map(ToOwned::to_owned),
+            carrier_name: row_str_or_empty(row, "carrier_name"),
+            has_policy_number: row_has_nonempty_str(row, "policy_number"),
+            last4: row_opt_str(row, "last4"),
             term_start: parse_row_date(row, "term_start")?,
             term_end: parse_row_date(row, "term_end")?,
             renewal_date: parse_row_date(row, "renewal_date")?,
-            premium_amount: row.values.get("premium_amount").and_then(Value::as_i64),
-            premium_cadence: row
-                .values
-                .get("premium_cadence")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
+            premium_amount: row_i64(row, "premium_amount"),
+            premium_cadence: row_opt_str(row, "premium_cadence"),
             next_premium_on: parse_row_date(row, "next_premium_on")?,
-            autopay: row
-                .values
-                .get("autopay")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            autopay: row_bool(row, "autopay"),
             pay_from_account_name: pay_from_account_id
                 .and_then(|aid| ctx.accounts.get(&aid).cloned()),
             pay_from_account_id,
-            agent_name: row
-                .values
-                .get("agent_name")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            agent_email: row
-                .values
-                .get("agent_email")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            agent_phone: row
-                .values
-                .get("agent_phone")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            agent_company: row
-                .values
-                .get("agent_company")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
+            agent_name: row_opt_str(row, "agent_name"),
+            agent_email: row_opt_str(row, "agent_email"),
+            agent_phone: row_opt_str(row, "agent_phone"),
+            agent_company: row_opt_str(row, "agent_company"),
             login_id,
             login_username,
             login_url,
@@ -847,27 +769,15 @@ mod engine_policies {
                 .and_then(|pid| ctx.properties.get(&pid).cloned()),
             linked_property_id,
             linked_vehicle_ids: ctx.links_by_pol.get(&id).cloned().unwrap_or_default(),
-            death_benefit: row.values.get("death_benefit").and_then(Value::as_i64),
+            death_benefit: row_i64(row, "death_benefit"),
             cash_value_minor,
             cash_value_as_of,
             cash_value_bucket,
-            cash_value_counts_toward_net_worth: row
-                .values
-                .get("cash_value_counts_toward_net_worth")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            no_autopay_warning: row
-                .values
-                .get("no_autopay_warning")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            business: row
-                .values
-                .get("business")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            notes: row.values.get("notes").and_then(Value::as_str).map(ToOwned::to_owned),
-            version: row.values.get("version").and_then(Value::as_i64).unwrap_or(1),
+            cash_value_counts_toward_net_worth: row_bool(row, "cash_value_counts_toward_net_worth"),
+            no_autopay_warning: row_bool(row, "no_autopay_warning"),
+            business: row_bool(row, "business"),
+            notes: row_opt_str(row, "notes"),
+            version: row_i64(row, "version").unwrap_or(1),
             owner_ids,
             owners,
             is_joint,
@@ -888,32 +798,14 @@ mod engine_policies {
         tx: &Transaction<'_>,
         as_of: Date,
     ) -> Result<VehicleLoadContext, BookError> {
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                people.insert(
-                    id,
-                    (
-                        row.values
-                            .get("preferred_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        row.values
-                            .get("color")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned),
-                    ),
-                );
-            }
-        }
+        let people = load_people_display(tx)?;
 
         let mut latest_odom_keys: HashMap<i64, (Date, i64, i64, i64)> = HashMap::new();
         for row in tx.all_rows("vehicle_odometer").map_err(map_kit_err)? {
             let (Some(id), Some(veh_id), Some(miles)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("vehicle_id").and_then(Value::as_i64),
-                row.values.get("miles").and_then(Value::as_i64),
+                row_i64(&row, "id"),
+                row_i64(&row, "vehicle_id"),
+                row_i64(&row, "miles"),
             ) else {
                 continue;
             };
@@ -923,11 +815,7 @@ mod engine_policies {
             if obs_date > as_of {
                 continue;
             }
-            let rec = row
-                .values
-                .get("recorded_at")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let rec = row_i64(&row, "recorded_at").unwrap_or(0);
             let replace = match latest_odom_keys.get(&veh_id) {
                 None => true,
                 Some(&(d, r, oid, _)) => (obs_date, rec, id) > (d, r, oid),
@@ -945,10 +833,9 @@ mod engine_policies {
 
         let mut links_by_veh: HashMap<i64, Vec<i64>> = HashMap::new();
         for row in tx.all_rows("policy_vehicle_link").map_err(map_kit_err)? {
-            if let (Some(pol_id), Some(veh_id)) = (
-                row.values.get("policy_id").and_then(Value::as_i64),
-                row.values.get("vehicle_id").and_then(Value::as_i64),
-            ) {
+            if let (Some(pol_id), Some(veh_id)) =
+                (row_i64(&row, "policy_id"), row_i64(&row, "vehicle_id"))
+            {
                 links_by_veh.entry(veh_id).or_default().push(pol_id);
             }
         }
@@ -959,13 +846,11 @@ mod engine_policies {
 
         let mut warranties_by_veh: HashMap<i64, Vec<VehicleWarrantyRecord>> = HashMap::new();
         for row in tx.all_rows("vehicle_warranty").map_err(map_kit_err)? {
-            let (Some(id), Some(veh_id)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("vehicle_id").and_then(Value::as_i64),
-            ) else {
+            let (Some(id), Some(veh_id)) = (row_i64(&row, "id"), row_i64(&row, "vehicle_id"))
+            else {
                 continue;
             };
-            let cap = row.values.get("mileage_cap").and_then(Value::as_i64);
+            let cap = row_i64(&row, "mileage_cap");
             let cur_miles = odometers_by_veh.get(&veh_id).map(|(m, _)| *m);
             warranties_by_veh
                 .entry(veh_id)
@@ -973,20 +858,11 @@ mod engine_policies {
                 .push(VehicleWarrantyRecord {
                     id,
                     vehicle_id: veh_id,
-                    name: row
-                        .values
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    name: row_str_or_empty(&row, "name"),
                     end_date: parse_row_date(&row, "end_date")?,
                     mileage_cap: cap,
                     remaining_miles: warranty_remaining_miles(cap, cur_miles),
-                    notes: row
-                        .values
-                        .get("notes")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    notes: row_opt_str(&row, "notes"),
                 });
         }
         for list in warranties_by_veh.values_mut() {
@@ -1007,26 +883,14 @@ mod engine_policies {
         ctx: &VehicleLoadContext,
         as_of: Date,
     ) -> Result<VehicleRow, BookError> {
-        let id = row
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("vehicle.id missing".to_string()))?;
-        let owner_person_id = row
-            .values
-            .get("owner_person_id")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let id = row_req_i64(row, "vehicle", "id")?;
+        let owner_person_id = row_i64(row, "owner_person_id").unwrap_or(0);
         let (owner_name, owner_color) = ctx
             .people
             .get(&owner_person_id)
             .cloned()
             .unwrap_or_else(|| (String::new(), None));
-        let bucket_str = row
-            .values
-            .get("bucket")
-            .and_then(Value::as_str)
-            .unwrap_or("other_asset");
+        let bucket_str = row_str(row, "bucket").unwrap_or("other_asset");
         let bucket = Bucket::from_str_name(bucket_str)
             .ok_or_else(|| BookError::Other(format!("invalid vehicle.bucket: {bucket_str}")))?;
         let (current_odometer_miles, current_odometer_as_of) = ctx
@@ -1037,31 +901,14 @@ mod engine_policies {
 
         Ok(VehicleRow {
             id,
-            nickname: row
-                .values
-                .get("nickname")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            year: row.values.get("year").and_then(Value::as_i64),
-            make: row.values.get("make").and_then(Value::as_str).map(ToOwned::to_owned),
-            model: row.values.get("model").and_then(Value::as_str).map(ToOwned::to_owned),
-            has_vin: row
-                .values
-                .get("vin")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty()),
-            vin_last: row
-                .values
-                .get("vin_last")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            plate: row.values.get("plate").and_then(Value::as_str).map(ToOwned::to_owned),
-            plate_region: row
-                .values
-                .get("plate_region")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
+            nickname: row_str_or_empty(row, "nickname"),
+            year: row_i64(row, "year"),
+            make: row_opt_str(row, "make"),
+            model: row_opt_str(row, "model"),
+            has_vin: row_has_nonempty_str(row, "vin"),
+            vin_last: row_opt_str(row, "vin_last"),
+            plate: row_opt_str(row, "plate"),
+            plate_region: row_opt_str(row, "plate_region"),
             owner_person_id,
             owner_name,
             owner_color,

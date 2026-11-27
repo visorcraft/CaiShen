@@ -11,6 +11,7 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { StalenessBadge } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 const PROGRAM_KINDS: readonly {
   readonly code: LoyaltyProgramKind;
@@ -449,14 +450,7 @@ export function LoyaltyScreen({
         {t("loy-nw-excluded-note")}
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="loy-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="loy-banner" />
 
       <div className="nw-scroll">
         {tab === "programs" && (

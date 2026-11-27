@@ -2,21 +2,23 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use mongreldb_kit::{Database, KitError, Row, Transaction};
 use serde_json::{Map, Value};
 
 use crate::money::{format_minor_units, parse_minor_units, split_joint, MoneyError};
 use crate::passphrase::passphrase_accepted;
+use crate::row_util::{
+    now_unix_micros, row_bool, row_bool_or, row_has_nonempty_str, row_i64, row_opt_str,
+    row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
+};
 use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
 pub use crate::schema::{proof_schema, KitSchema};
 use crate::search::search_in_txn;
 use crate::snapshot::{
     convert_to_reporting_indexed, is_debt_kind, load_currency_scales, load_observations,
-    load_snapshot_in_txn, parse_row_date, replace_snapshot_in_txn_with_balances,
-    save_imported_snapshot_in_txn, Bucket, ObservationCache, ObservationRecord, QuoteIndex,
-    SnapshotDetail,
+    load_snapshot_in_txn, replace_snapshot_in_txn_with_balances, save_imported_snapshot_in_txn,
+    Bucket, ObservationCache, ObservationRecord, QuoteIndex, SnapshotDetail,
 };
 use crate::staleness::staleness;
 use crate::time::{today_in_time_zone, Date};
@@ -71,46 +73,15 @@ pub(crate) fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings,
         .map_err(map_kit_err)?
         .ok_or_else(|| BookError::Other("book_settings row missing".to_string()))?;
     Ok(BookSettings {
-        reporting_currency: row
-            .values
-            .get("reporting_currency")
-            .and_then(Value::as_str)
+        reporting_currency: row_str(&row, "reporting_currency")
             .unwrap_or("USD")
             .to_string(),
-        time_zone: row
-            .values
-            .get("time_zone")
-            .and_then(Value::as_str)
-            .unwrap_or("UTC")
-            .to_string(),
-        fresh_days: row
-            .values
-            .get("fresh_days")
-            .and_then(Value::as_i64)
-            .unwrap_or(14),
-        aging_days: row
-            .values
-            .get("aging_days")
-            .and_then(Value::as_i64)
-            .unwrap_or(30),
-        idle_minutes: row
-            .values
-            .get("idle_minutes")
-            .and_then(Value::as_i64)
-            .unwrap_or(5),
-        include_entities: row
-            .values
-            .get("include_entities")
-            .and_then(Value::as_bool)
-            .unwrap_or(true),
+        time_zone: row_str(&row, "time_zone").unwrap_or("UTC").to_string(),
+        fresh_days: row_i64(&row, "fresh_days").unwrap_or(14),
+        aging_days: row_i64(&row, "aging_days").unwrap_or(30),
+        idle_minutes: row_i64(&row, "idle_minutes").unwrap_or(5),
+        include_entities: row_bool_or(&row, "include_entities", true),
     })
-}
-
-fn now_micros_i64() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_micros().min(i64::MAX as u128) as i64)
-        .unwrap_or(0)
 }
 
 /// Inserts a single balance observation row inside an open Kit transaction. Does not commit `tx`.
@@ -291,11 +262,15 @@ fn apply_balance_edit_in_txn_with_hints(
                 edit_as_of: None,
             })
         }
-        BalanceEdit::Set { amount, as_of } => {
+        BalanceEdit::Set { amount, as_of } | BalanceEdit::Correct { amount, as_of, .. } => {
+            let correction_of = match cmd.edit {
+                BalanceEdit::Correct { correction_of, .. } => Some(correction_of),
+                _ => None,
+            };
             let (prev_max_as_of, recorded_at) = if let Some(cache) = obs_cache {
                 (
                     cache.max_as_of(cmd.account_id),
-                    now_micros_i64().max(cache.max_recorded_at.saturating_add(1)),
+                    now_unix_micros().max(cache.max_recorded_at.saturating_add(1)),
                 )
             } else {
                 let existing_obs = load_observations(tx)?;
@@ -309,7 +284,7 @@ fn apply_balance_edit_in_txn_with_hints(
                     .map(|obs| obs.recorded_at)
                     .max()
                     .unwrap_or(0);
-                let rec = now_micros_i64().max(max_rec.saturating_add(1));
+                let rec = now_unix_micros().max(max_rec.saturating_add(1));
                 (prev_max, rec)
             };
             let obs = insert_observation_in_txn_with_id(
@@ -320,71 +295,7 @@ fn apply_balance_edit_in_txn_with_hints(
                 as_of,
                 recorded_at,
                 next_version,
-                None,
-            )?;
-
-            let changes_current_as_of_today =
-                as_of == today && prev_max_as_of.is_none_or(|max_d| max_d <= today);
-
-            let mut patch = Map::new();
-            patch.insert("version".to_string(), Value::from(next_version));
-            if changes_current_as_of_today {
-                patch.insert("last_checked".to_string(), Value::from(today.to_string()));
-            }
-            tx.update("account", &Value::from(cmd.account_id), patch)
-                .map_err(map_kit_err)?;
-
-            let obs_id = obs.id;
-            Ok(AppliedBalanceEdit {
-                outcome: SaveOutcome::Applied(obs),
-                session_edit: Some(SessionEdit {
-                    account_id: cmd.account_id,
-                    previous_version: current_version,
-                    written_version: next_version,
-                    previous_last_checked,
-                    inserted_observation_id: Some(obs_id),
-                    edit_as_of: Some(as_of),
-                    previous_notes: None,
-                    previous_secret_note: None,
-                }),
-                should_replace_today_snapshot: changes_current_as_of_today,
-                edit_as_of: Some(as_of),
-            })
-        }
-        BalanceEdit::Correct {
-            amount,
-            as_of,
-            correction_of,
-        } => {
-            let (prev_max_as_of, recorded_at) = if let Some(cache) = obs_cache {
-                (
-                    cache.max_as_of(cmd.account_id),
-                    now_micros_i64().max(cache.max_recorded_at.saturating_add(1)),
-                )
-            } else {
-                let existing_obs = load_observations(tx)?;
-                let prev_max = existing_obs
-                    .iter()
-                    .filter(|obs| obs.account_id == cmd.account_id)
-                    .map(|obs| obs.as_of)
-                    .max();
-                let max_rec = existing_obs
-                    .iter()
-                    .map(|obs| obs.recorded_at)
-                    .max()
-                    .unwrap_or(0);
-                let rec = now_micros_i64().max(max_rec.saturating_add(1));
-                (prev_max, rec)
-            };
-            let obs = insert_observation_in_txn_with_id(
-                tx,
-                preallocated_obs_id,
-                cmd.account_id,
-                amount,
-                as_of,
-                recorded_at,
-                next_version,
-                Some(correction_of),
+                correction_of,
             )?;
 
             let changes_current_as_of_today =
@@ -430,22 +341,13 @@ pub(crate) fn load_owners_by_account(tx: &Transaction<'_>) -> Result<OwnersByAcc
     let rows = tx.all_rows("account_owner").map_err(map_kit_err)?;
     let mut map: OwnersByAccount = HashMap::new();
     for row in rows {
-        let Some(acc_id) = row.values.get("account_id").and_then(Value::as_i64) else {
+        let (Some(acc_id), Some(person_id)) =
+            (row_i64(&row, "account_id"), row_i64(&row, "person_id"))
+        else {
             continue;
         };
-        let Some(person_id) = row.values.get("person_id").and_then(Value::as_i64) else {
-            continue;
-        };
-        let position = row
-            .values
-            .get("position")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let share_weight = row
-            .values
-            .get("share_weight")
-            .and_then(Value::as_i64)
-            .unwrap_or(1);
+        let position = row_i64(&row, "position").unwrap_or(0);
+        let share_weight = row_i64(&row, "share_weight").unwrap_or(1);
         map.entry(acc_id).or_default().push(AccountOwnerEntry {
             position,
             person_id,
@@ -491,21 +393,12 @@ pub(crate) fn load_row_context_with_obs(
 
     let mut people = HashMap::new();
     for row in tx.all_rows("person").map_err(map_kit_err)? {
-        if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
+        if let Some(id) = row_i64(&row, "id") {
             people.insert(
                 id,
                 PersonDisplay {
-                    preferred_name: row
-                        .values
-                        .get("preferred_name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    color: row
-                        .values
-                        .get("color")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    preferred_name: row_str_or_empty(&row, "preferred_name"),
+                    color: row_opt_str(&row, "color"),
                 },
             );
         }
@@ -513,26 +406,13 @@ pub(crate) fn load_row_context_with_obs(
 
     let mut logins = HashMap::new();
     for row in tx.all_rows("login").map_err(map_kit_err)? {
-        if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-            let has_password = row
-                .values
-                .get("password")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty());
+        if let Some(id) = row_i64(&row, "id") {
+            let has_password = row_has_nonempty_str(&row, "password");
             logins.insert(
                 id,
                 LoginDisplay {
-                    username: row
-                        .values
-                        .get("username")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    url: row
-                        .values
-                        .get("url")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
+                    username: row_str_or_empty(&row, "username"),
+                    url: row_opt_str(&row, "url"),
                     has_password,
                 },
             );
@@ -573,88 +453,38 @@ fn build_account_row_with_quotes(
     quotes: &QuoteIndex,
     as_of: Date,
 ) -> Result<AccountRow, BookError> {
-    let id = acc
-        .values
-        .get("id")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| BookError::Other("account.id missing".to_string()))?;
-    let name = acc
-        .values
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let kind = acc
-        .values
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let subtype = acc
-        .values
-        .get("subtype")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let currency = acc
-        .values
-        .get("currency")
-        .and_then(Value::as_str)
-        .unwrap_or("USD")
-        .to_string();
+    let id = row_req_i64(acc, "account", "id")?;
+    let name = row_str_or_empty(acc, "name");
+    let kind = row_str_or_empty(acc, "kind");
+    let subtype = row_opt_str(acc, "subtype");
+    let currency = row_str(acc, "currency").unwrap_or("USD").to_string();
     let currency_scale = ctx.scales.get(&currency).copied().unwrap_or(2);
-    let bucket_str = acc
-        .values
-        .get("bucket")
-        .and_then(Value::as_str)
-        .unwrap_or("cash");
+    let bucket_str = row_str(acc, "bucket").unwrap_or("cash");
     let bucket = Bucket::from_str_name(bucket_str)
         .ok_or_else(|| BookError::Other(format!("invalid bucket: {bucket_str}")))?;
-    let business = acc
-        .values
-        .get("business")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let business = row_bool(acc, "business");
     let counts_toward_net_worth = if is_debt_kind(&kind) {
         true
     } else {
-        acc.values
-            .get("counts_toward_net_worth")
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
+        row_bool_or(acc, "counts_toward_net_worth", true)
     };
     let opened_on = parse_row_date(acc, "opened_on")?;
     let closed_on = parse_row_date(acc, "closed_on")?;
     let last_checked = parse_row_date(acc, "last_checked")?;
-    let version = acc
-        .values
-        .get("version")
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    let last4 = acc
-        .values
-        .get("last4")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let credit_limit = acc.values.get("credit_limit").and_then(Value::as_i64);
-    let pending_amount = acc.values.get("pending_amount").and_then(Value::as_i64);
-    let annual_fee = acc.values.get("annual_fee").and_then(Value::as_i64);
-    let due_day = acc.values.get("due_day").and_then(Value::as_i64);
-    let statement_close_day = acc.values.get("statement_close_day").and_then(Value::as_i64);
-    let login_id = acc.values.get("login_id").and_then(Value::as_i64);
+    let version = row_i64(acc, "version").unwrap_or(1);
+    let last4 = row_opt_str(acc, "last4");
+    let credit_limit = row_i64(acc, "credit_limit");
+    let pending_amount = row_i64(acc, "pending_amount");
+    let annual_fee = row_i64(acc, "annual_fee");
+    let due_day = row_i64(acc, "due_day");
+    let statement_close_day = row_i64(acc, "statement_close_day");
+    let login_id = row_i64(acc, "login_id");
     let login_display = login_id.and_then(|lid| ctx.logins.get(&lid));
     let login_username = login_display.map(|l| l.username.clone());
     let login_url = login_display.and_then(|l| l.url.clone());
     let has_login_password = login_display.is_some_and(|l| l.has_password);
-    let notes = acc
-        .values
-        .get("notes")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let has_secret_note = acc
-        .values
-        .get("secret_note")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
+    let notes = row_opt_str(acc, "notes");
+    let has_secret_note = row_has_nonempty_str(acc, "secret_note");
 
     let balance_minor = ctx.observations.latest_balance_as_of(id, as_of);
     let converted_balance_minor = match balance_minor {
@@ -1839,40 +1669,13 @@ impl Book {
             .map_err(map_kit_err)?
             .into_iter()
             .map(|row| PersonRecord {
-                id: row.values.get("id").and_then(Value::as_i64).unwrap_or(0),
-                legal_name: row
-                    .values
-                    .get("legal_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                preferred_name: row
-                    .values
-                    .get("preferred_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                kind: row
-                    .values
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("adult")
-                    .to_string(),
-                color: row
-                    .values
-                    .get("color")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned),
-                relationship: row
-                    .values
-                    .get("relationship")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned),
-                archived: row
-                    .values
-                    .get("archived")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                id: row_i64(&row, "id").unwrap_or(0),
+                legal_name: row_str_or_empty(&row, "legal_name"),
+                preferred_name: row_str_or_empty(&row, "preferred_name"),
+                kind: row_str(&row, "kind").unwrap_or("adult").to_string(),
+                color: row_opt_str(&row, "color"),
+                relationship: row_opt_str(&row, "relationship"),
+                archived: row_bool(&row, "archived"),
             })
             .collect();
         people.sort_by_cached_key(|p| (p.preferred_name.to_lowercase(), p.id));
@@ -2491,11 +2294,7 @@ impl Book {
 }
 
 fn replay_from_row(row: &Row) -> Result<SaveOutcome, BookError> {
-    let raw = row
-        .values
-        .get("result_json")
-        .and_then(Value::as_str)
-        .ok_or_else(|| BookError::Other("idempotency_key.result_json missing".to_string()))?;
+    let raw = row_req_str(row, "idempotency_key", "result_json")?;
     let stored: SaveOutcome =
         serde_json::from_str(raw).map_err(|e| BookError::Other(e.to_string()))?;
     Ok(match stored {
@@ -2605,12 +2404,23 @@ impl FooterAccumulator {
                         .ok_or(MoneyError::Overflow)?;
                     if let Some(pid) = self.person_id {
                         let owners = ctx.owners_map.get(&row.id).expect("filtered owner exists");
-                        let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
-                        let parts = split_joint(converted, &weights)?;
-                        if let Some(idx) = owners.iter().position(|o| o.person_id == pid) {
+                        let share = if owners.len() == 1
+                            && owners[0].person_id == pid
+                            && owners[0].share_weight > 0
+                        {
+                            Some(converted)
+                        } else {
+                            let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
+                            let parts = split_joint(converted, &weights)?;
+                            owners
+                                .iter()
+                                .position(|o| o.person_id == pid)
+                                .map(|idx| parts[idx])
+                        };
+                        if let Some(share) = share {
                             self.person_share_total = self
                                 .person_share_total
-                                .checked_add(parts[idx])
+                                .checked_add(share)
                                 .ok_or(MoneyError::Overflow)?;
                         }
                     }

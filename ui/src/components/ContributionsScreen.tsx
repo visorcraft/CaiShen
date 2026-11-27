@@ -17,6 +17,7 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { localizeKind } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 const CONTRIBUTION_SOURCES: readonly {
   readonly code: ContributionSource;
@@ -412,14 +413,7 @@ export function ContributionsScreen({
         </div>
       )}
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="ctr-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
 
       <div className="tab-row" role="tablist" aria-label={t("ctr-title")}>
         <button

@@ -110,9 +110,10 @@ mod engine_quotes {
         collect_accounts_and_footer_in_txn, load_settings_in_txn, map_kit_err, Book,
     };
     use crate::money::{iso4217_currency_scale, MoneyError, MAX_CURRENCY_SCALE};
+    use crate::row_util::{row_i64, row_parse_date as parse_row_date, row_str};
     use crate::schema::INVESTMENT_KINDS;
     use crate::snapshot::{
-        load_quotes, load_snapshot_in_txn, parse_row_date, replace_snapshot_in_txn_with_balances,
+        load_quotes, load_snapshot_in_txn, replace_snapshot_in_txn_with_balances,
         select_snapshot_by_as_of, SnapshotDetail,
     };
     use crate::time::Date;
@@ -135,13 +136,10 @@ mod engine_quotes {
             Err(_) => return Ok(received),
         };
         for row in rows {
-            let Some(account_id) = row.values.get("account_id").and_then(Value::as_i64) else {
+            let Some(account_id) = row_i64(&row, "account_id") else {
                 continue;
             };
-            let status = row
-                .values
-                .get("status")
-                .and_then(Value::as_str)
+            let status = row_str(&row, "status")
                 .and_then(ExpectedInflowStatus::from_str_name)
                 .unwrap_or(ExpectedInflowStatus::Open);
             if status == ExpectedInflowStatus::Received {

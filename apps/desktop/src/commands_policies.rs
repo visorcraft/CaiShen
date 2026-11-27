@@ -1,15 +1,16 @@
 use caishen_core::{
-    Bucket, Date, NewPolicy, NewVehicle, PolicyBeneficiaryInput, PolicyBeneficiaryRecord,
+    Bucket, NewPolicy, NewVehicle, PolicyBeneficiaryInput, PolicyBeneficiaryRecord,
     PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord, PolicyRow, UpdatePolicy,
     UpdateVehicle, VehicleOdometerInput, VehicleOdometerRecord, VehicleRow, VehicleValueEdit,
     VehicleWarrantyInput, VehicleWarrantyRecord,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use serde_json::json;
+use zeroize::Zeroize;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, parse_optional_minor_str, run_blocking, DesktopService,
-    IpcError, SnapshotDto,
+    desktop_commands, parse_optional_date, parse_optional_minor_str, parse_required_date,
+    DesktopService, IpcError, SnapshotDto,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,6 +270,14 @@ pub struct CreatePolicyReq {
     pub notes: Option<String>,
 }
 
+impl Drop for CreatePolicyReq {
+    fn drop(&mut self) {
+        if let Some(ref mut v) = self.policy_number {
+            v.zeroize();
+        }
+    }
+}
+
 impl std::fmt::Debug for CreatePolicyReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CreatePolicyReq")
@@ -339,6 +348,14 @@ pub struct UpdatePolicyReq {
     pub business: bool,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl Drop for UpdatePolicyReq {
+    fn drop(&mut self) {
+        if let Some(ref mut v) = self.policy_number {
+            v.zeroize();
+        }
+    }
 }
 
 impl std::fmt::Debug for UpdatePolicyReq {
@@ -627,20 +644,16 @@ impl DesktopService {
         &self,
         filter: Option<PolicyVehicleFilterDto>,
     ) -> Result<Vec<PolicyRowDto>, IpcError> {
-        if let Some(res) = self.try_hosted("list_policies", serde_json::json!({ "filter": &filter })) {
+        if let Some(res) = self.try_hosted_with("list_policies", || json!({ "filter": &filter })) {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let rows = book
-            .list_policies(f.person_id, f.include_entities)
-            .map_err(map_book_error)?;
+        let rows = self.with_book_read(|book| book.list_policies(f.person_id, f.include_entities))?;
         Ok(rows.into_iter().map(PolicyRowDto::from).collect())
     }
 
-    pub fn create_policy(&self, req: CreatePolicyReq) -> Result<PolicyRowDto, IpcError> {
-        if let Some(res) = self.try_hosted("create_policy", serde_json::json!({ "req": &req })) {
+    pub fn create_policy(&self, mut req: CreatePolicyReq) -> Result<PolicyRowDto, IpcError> {
+        if let Some(res) = self.try_hosted_with("create_policy", || json!({ "req": &req })) {
             return res;
         }
         let cash_value_bucket = match req.cash_value_bucket.as_deref() {
@@ -649,103 +662,111 @@ impl DesktopService {
                 Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
             ),
         };
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let created = book
-            .create_policy(NewPolicy {
-                policy_type: req.policy_type,
-                carrier_name: req.carrier_name,
-                policy_number: req.policy_number,
-                last4: req.last4,
+        let term_start = parse_optional_date(req.term_start.as_deref())?;
+        let term_end = parse_optional_date(req.term_end.as_deref())?;
+        let renewal_date = parse_optional_date(req.renewal_date.as_deref())?;
+        let premium_amount = parse_optional_minor_str(req.premium_amount_minor.as_deref())?;
+        let next_premium_on = parse_optional_date(req.next_premium_on.as_deref())?;
+        let death_benefit = parse_optional_minor_str(req.death_benefit_minor.as_deref())?;
+        let created = self.with_book_write(|book| {
+            book.create_policy(NewPolicy {
+                policy_type: std::mem::take(&mut req.policy_type),
+                carrier_name: std::mem::take(&mut req.carrier_name),
+                policy_number: req.policy_number.take(),
+                last4: req.last4.take(),
                 primary_owner_id: req.primary_owner_id,
-                additional_owner_ids: req.additional_owner_ids,
-                term_start: parse_optional_date(req.term_start.as_deref())?,
-                term_end: parse_optional_date(req.term_end.as_deref())?,
-                renewal_date: parse_optional_date(req.renewal_date.as_deref())?,
-                premium_amount: parse_optional_minor_str(req.premium_amount_minor.as_deref())?,
-                premium_cadence: req.premium_cadence,
-                next_premium_on: parse_optional_date(req.next_premium_on.as_deref())?,
+                additional_owner_ids: std::mem::take(&mut req.additional_owner_ids),
+                term_start,
+                term_end,
+                renewal_date,
+                premium_amount,
+                premium_cadence: req.premium_cadence.take(),
+                next_premium_on,
                 autopay: req.autopay,
                 pay_from_account_id: req.pay_from_account_id,
-                agent_name: req.agent_name,
-                agent_email: req.agent_email,
-                agent_phone: req.agent_phone,
-                agent_company: req.agent_company,
-                login_url: req.login_url,
-                login_username: req.login_username,
+                agent_name: req.agent_name.take(),
+                agent_email: req.agent_email.take(),
+                agent_phone: req.agent_phone.take(),
+                agent_company: req.agent_company.take(),
+                login_url: req.login_url.take(),
+                login_username: req.login_username.take(),
                 linked_property_id: req.linked_property_id,
-                linked_vehicle_ids: req.linked_vehicle_ids,
-                death_benefit: parse_optional_minor_str(req.death_benefit_minor.as_deref())?,
+                linked_vehicle_ids: std::mem::take(&mut req.linked_vehicle_ids),
+                death_benefit,
                 cash_value_bucket,
                 cash_value_counts_toward_net_worth: req.cash_value_counts_toward_net_worth,
                 no_autopay_warning: req.no_autopay_warning,
                 business: req.business,
-                notes: req.notes,
+                notes: req.notes.take(),
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(PolicyRowDto::from(created))
     }
 
-    pub fn update_policy(&self, req: UpdatePolicyReq) -> Result<PolicyRowDto, IpcError> {
-        if let Some(res) = self.try_hosted("update_policy", serde_json::json!({ "req": &req })) {
+    pub fn update_policy(&self, mut req: UpdatePolicyReq) -> Result<PolicyRowDto, IpcError> {
+        if let Some(res) = self.try_hosted_with("update_policy", || json!({ "req": &req })) {
             return res;
         }
         let cash_value_bucket = Bucket::from_str_name(&req.cash_value_bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let updated = book
-            .update_policy(UpdatePolicy {
+        let term_start = parse_optional_date(req.term_start.as_deref())?;
+        let term_end = parse_optional_date(req.term_end.as_deref())?;
+        let renewal_date = parse_optional_date(req.renewal_date.as_deref())?;
+        let premium_amount = parse_optional_minor_str(req.premium_amount_minor.as_deref())?;
+        let next_premium_on = parse_optional_date(req.next_premium_on.as_deref())?;
+        let death_benefit = parse_optional_minor_str(req.death_benefit_minor.as_deref())?;
+        let updated = self.with_book_write(|book| {
+            book.update_policy(UpdatePolicy {
                 id: req.id,
                 expected_version: req.expected_version,
-                policy_type: req.policy_type,
-                carrier_name: req.carrier_name,
-                policy_number: req.policy_number,
+                policy_type: std::mem::take(&mut req.policy_type),
+                carrier_name: std::mem::take(&mut req.carrier_name),
+                policy_number: req.policy_number.take(),
                 clear_policy_number: req.clear_policy_number,
-                last4: req.last4,
+                last4: req.last4.take(),
                 primary_owner_id: req.primary_owner_id,
-                additional_owner_ids: req.additional_owner_ids,
-                term_start: parse_optional_date(req.term_start.as_deref())?,
-                term_end: parse_optional_date(req.term_end.as_deref())?,
-                renewal_date: parse_optional_date(req.renewal_date.as_deref())?,
-                premium_amount: parse_optional_minor_str(req.premium_amount_minor.as_deref())?,
-                premium_cadence: req.premium_cadence,
-                next_premium_on: parse_optional_date(req.next_premium_on.as_deref())?,
+                additional_owner_ids: std::mem::take(&mut req.additional_owner_ids),
+                term_start,
+                term_end,
+                renewal_date,
+                premium_amount,
+                premium_cadence: req.premium_cadence.take(),
+                next_premium_on,
                 autopay: req.autopay,
                 pay_from_account_id: req.pay_from_account_id,
-                agent_name: req.agent_name,
-                agent_email: req.agent_email,
-                agent_phone: req.agent_phone,
-                agent_company: req.agent_company,
-                login_url: req.login_url,
-                login_username: req.login_username,
+                agent_name: req.agent_name.take(),
+                agent_email: req.agent_email.take(),
+                agent_phone: req.agent_phone.take(),
+                agent_company: req.agent_company.take(),
+                login_url: req.login_url.take(),
+                login_username: req.login_username.take(),
                 linked_property_id: req.linked_property_id,
-                linked_vehicle_ids: req.linked_vehicle_ids,
-                death_benefit: parse_optional_minor_str(req.death_benefit_minor.as_deref())?,
+                linked_vehicle_ids: std::mem::take(&mut req.linked_vehicle_ids),
+                death_benefit,
                 cash_value_bucket,
                 cash_value_counts_toward_net_worth: req.cash_value_counts_toward_net_worth,
                 no_autopay_warning: req.no_autopay_warning,
                 business: req.business,
-                notes: req.notes,
+                notes: req.notes.take(),
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(PolicyRowDto::from(updated))
     }
 
     pub fn delete_policy(&self, policy_id: i64) -> Result<(), IpcError> {
-        if let Some(res) = self.try_hosted("delete_policy", serde_json::json!({ "policy_id": &policy_id })) {
+        if let Some(res) =
+            self.try_hosted_with("delete_policy", || json!({ "policy_id": &policy_id }))
+        {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        book.delete_policy(policy_id).map_err(map_book_error)
+        self.with_book_write(|book| book.delete_policy(policy_id))
     }
 
     pub fn set_policy_coverages(
         &self,
         req: SetPolicyCoveragesReq,
     ) -> Result<Vec<PolicyCoverageDto>, IpcError> {
-        if let Some(res) = self.try_hosted("set_policy_coverages", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("set_policy_coverages", || json!({ "req": &req })) {
             return res;
         }
         let mut inputs = Vec::with_capacity(req.coverages.len());
@@ -760,11 +781,8 @@ impl DesktopService {
                 vehicle_id: c.vehicle_id,
             });
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .set_policy_coverages(req.policy_id, inputs)
-            .map_err(map_book_error)?;
+        let saved =
+            self.with_book_write(|book| book.set_policy_coverages(req.policy_id, inputs))?;
         Ok(saved.into_iter().map(PolicyCoverageDto::from).collect())
     }
 
@@ -772,7 +790,9 @@ impl DesktopService {
         &self,
         req: SetPolicyBeneficiariesReq,
     ) -> Result<Vec<PolicyBeneficiaryDto>, IpcError> {
-        if let Some(res) = self.try_hosted("set_policy_beneficiaries", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("set_policy_beneficiaries", || json!({ "req": &req }))
+        {
             return res;
         }
         let inputs = req
@@ -783,11 +803,8 @@ impl DesktopService {
                 percent_bps: b.percent_bps,
             })
             .collect();
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .set_policy_beneficiaries(req.policy_id, inputs)
-            .map_err(map_book_error)?;
+        let saved =
+            self.with_book_write(|book| book.set_policy_beneficiaries(req.policy_id, inputs))?;
         Ok(saved.into_iter().map(PolicyBeneficiaryDto::from).collect())
     }
 
@@ -795,30 +812,27 @@ impl DesktopService {
         &self,
         req: SavePolicyCashValueReq,
     ) -> Result<SavePolicyCashValueResponseDto, IpcError> {
-        if let Some(res) = self.try_hosted("save_policy_cash_value", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("save_policy_cash_value", || json!({ "req": &req }))
+        {
             return res;
         }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
-        let as_of =
-            Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let row = book
-            .save_policy_cash_value(PolicyCashValueEdit {
+        let as_of = parse_required_date(&req.as_of)?;
+        let (row, snapshot) = self.with_book_write(|book| {
+            let today = book.today()?;
+            let row = book.save_policy_cash_value(PolicyCashValueEdit {
                 policy_id: req.policy_id,
                 expected_version: req.expected_version,
                 amount,
                 as_of,
-            })
-            .map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+            })?;
+            let snapshot = book.snapshot_on(today)?;
+            Ok((row, snapshot))
+        })?;
         Ok(SavePolicyCashValueResponseDto {
             row: PolicyRowDto::from(row),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -826,20 +840,16 @@ impl DesktopService {
         &self,
         filter: Option<PolicyVehicleFilterDto>,
     ) -> Result<Vec<VehicleRowDto>, IpcError> {
-        if let Some(res) = self.try_hosted("list_vehicles", serde_json::json!({ "filter": &filter })) {
+        if let Some(res) = self.try_hosted_with("list_vehicles", || json!({ "filter": &filter })) {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let rows = book
-            .list_vehicles(f.person_id, f.include_entities)
-            .map_err(map_book_error)?;
+        let rows = self.with_book_read(|book| book.list_vehicles(f.person_id, f.include_entities))?;
         Ok(rows.into_iter().map(VehicleRowDto::from).collect())
     }
 
     pub fn create_vehicle(&self, req: CreateVehicleReq) -> Result<VehicleRowDto, IpcError> {
-        if let Some(res) = self.try_hosted("create_vehicle", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("create_vehicle", || json!({ "req": &req })) {
             return res;
         }
         let bucket = match req.bucket.as_deref() {
@@ -848,10 +858,8 @@ impl DesktopService {
                 Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
             ),
         };
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let created = book
-            .create_vehicle(NewVehicle {
+        let created = self.with_book_write(|book| {
+            book.create_vehicle(NewVehicle {
                 nickname: req.nickname,
                 year: req.year,
                 make: req.make,
@@ -866,20 +874,18 @@ impl DesktopService {
                 business: req.business,
                 notes: req.notes,
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(VehicleRowDto::from(created))
     }
 
     pub fn update_vehicle(&self, req: UpdateVehicleReq) -> Result<VehicleRowDto, IpcError> {
-        if let Some(res) = self.try_hosted("update_vehicle", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("update_vehicle", || json!({ "req": &req })) {
             return res;
         }
         let bucket = Bucket::from_str_name(&req.bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let updated = book
-            .update_vehicle(UpdateVehicle {
+        let updated = self.with_book_write(|book| {
+            book.update_vehicle(UpdateVehicle {
                 id: req.id,
                 expected_version: req.expected_version,
                 nickname: req.nickname,
@@ -897,37 +903,34 @@ impl DesktopService {
                 business: req.business,
                 notes: req.notes,
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(VehicleRowDto::from(updated))
     }
 
     pub fn delete_vehicle(&self, vehicle_id: i64) -> Result<(), IpcError> {
-        if let Some(res) = self.try_hosted("delete_vehicle", serde_json::json!({ "vehicle_id": &vehicle_id })) {
+        if let Some(res) =
+            self.try_hosted_with("delete_vehicle", || json!({ "vehicle_id": &vehicle_id }))
+        {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        book.delete_vehicle(vehicle_id).map_err(map_book_error)
+        self.with_book_write(|book| book.delete_vehicle(vehicle_id))
     }
 
     pub fn add_vehicle_odometer(
         &self,
         req: AddVehicleOdometerReq,
     ) -> Result<VehicleOdometerDto, IpcError> {
-        if let Some(res) = self.try_hosted("add_vehicle_odometer", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("add_vehicle_odometer", || json!({ "req": &req })) {
             return res;
         }
-        let as_of =
-            Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let rec = book
-            .add_vehicle_odometer(VehicleOdometerInput {
+        let as_of = parse_required_date(&req.as_of)?;
+        let rec = self.with_book_write(|book| {
+            book.add_vehicle_odometer(VehicleOdometerInput {
                 vehicle_id: req.vehicle_id,
                 miles: req.miles,
                 as_of,
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(VehicleOdometerDto::from(rec))
     }
 
@@ -935,30 +938,25 @@ impl DesktopService {
         &self,
         req: SaveVehicleValueReq,
     ) -> Result<SaveVehicleValueResponseDto, IpcError> {
-        if let Some(res) = self.try_hosted("save_vehicle_value", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("save_vehicle_value", || json!({ "req": &req })) {
             return res;
         }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
-        let as_of =
-            Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let row = book
-            .save_vehicle_value(VehicleValueEdit {
+        let as_of = parse_required_date(&req.as_of)?;
+        let (row, snapshot) = self.with_book_write(|book| {
+            let today = book.today()?;
+            let row = book.save_vehicle_value(VehicleValueEdit {
                 vehicle_id: req.vehicle_id,
                 expected_version: req.expected_version,
                 amount,
                 as_of,
-            })
-            .map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+            })?;
+            let snapshot = book.snapshot_on(today)?;
+            Ok((row, snapshot))
+        })?;
         Ok(SaveVehicleValueResponseDto {
             row: VehicleRowDto::from(row),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -966,7 +964,9 @@ impl DesktopService {
         &self,
         req: SetVehicleWarrantiesReq,
     ) -> Result<Vec<VehicleWarrantyDto>, IpcError> {
-        if let Some(res) = self.try_hosted("set_vehicle_warranties", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("set_vehicle_warranties", || json!({ "req": &req }))
+        {
             return res;
         }
         let mut inputs = Vec::with_capacity(req.warranties.len());
@@ -978,123 +978,25 @@ impl DesktopService {
                 notes: w.notes,
             });
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .set_vehicle_warranties(req.vehicle_id, inputs)
-            .map_err(map_book_error)?;
+        let saved =
+            self.with_book_write(|book| book.set_vehicle_warranties(req.vehicle_id, inputs))?;
         Ok(saved.into_iter().map(VehicleWarrantyDto::from).collect())
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_policies(
-    state: State<'_, DesktopService>,
-    filter: Option<PolicyVehicleFilterDto>,
-) -> Result<Vec<PolicyRowDto>, IpcError> {
-    run_blocking(state, move |svc| svc.list_policies(filter)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn create_policy(
-    state: State<'_, DesktopService>,
-    req: CreatePolicyReq,
-) -> Result<PolicyRowDto, IpcError> {
-    run_blocking(state, move |svc| svc.create_policy(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn update_policy(
-    state: State<'_, DesktopService>,
-    req: UpdatePolicyReq,
-) -> Result<PolicyRowDto, IpcError> {
-    run_blocking(state, move |svc| svc.update_policy(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn delete_policy(
-    state: State<'_, DesktopService>,
-    policy_id: i64,
-) -> Result<(), IpcError> {
-    run_blocking(state, move |svc| svc.delete_policy(policy_id)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_policy_coverages(
-    state: State<'_, DesktopService>,
-    req: SetPolicyCoveragesReq,
-) -> Result<Vec<PolicyCoverageDto>, IpcError> {
-    run_blocking(state, move |svc| svc.set_policy_coverages(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_policy_beneficiaries(
-    state: State<'_, DesktopService>,
-    req: SetPolicyBeneficiariesReq,
-) -> Result<Vec<PolicyBeneficiaryDto>, IpcError> {
-    run_blocking(state, move |svc| svc.set_policy_beneficiaries(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn save_policy_cash_value(
-    state: State<'_, DesktopService>,
-    req: SavePolicyCashValueReq,
-) -> Result<SavePolicyCashValueResponseDto, IpcError> {
-    run_blocking(state, move |svc| svc.save_policy_cash_value(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_vehicles(
-    state: State<'_, DesktopService>,
-    filter: Option<PolicyVehicleFilterDto>,
-) -> Result<Vec<VehicleRowDto>, IpcError> {
-    run_blocking(state, move |svc| svc.list_vehicles(filter)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn create_vehicle(
-    state: State<'_, DesktopService>,
-    req: CreateVehicleReq,
-) -> Result<VehicleRowDto, IpcError> {
-    run_blocking(state, move |svc| svc.create_vehicle(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn update_vehicle(
-    state: State<'_, DesktopService>,
-    req: UpdateVehicleReq,
-) -> Result<VehicleRowDto, IpcError> {
-    run_blocking(state, move |svc| svc.update_vehicle(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn delete_vehicle(
-    state: State<'_, DesktopService>,
-    vehicle_id: i64,
-) -> Result<(), IpcError> {
-    run_blocking(state, move |svc| svc.delete_vehicle(vehicle_id)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn add_vehicle_odometer(
-    state: State<'_, DesktopService>,
-    req: AddVehicleOdometerReq,
-) -> Result<VehicleOdometerDto, IpcError> {
-    run_blocking(state, move |svc| svc.add_vehicle_odometer(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn save_vehicle_value(
-    state: State<'_, DesktopService>,
-    req: SaveVehicleValueReq,
-) -> Result<SaveVehicleValueResponseDto, IpcError> {
-    run_blocking(state, move |svc| svc.save_vehicle_value(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_vehicle_warranties(
-    state: State<'_, DesktopService>,
-    req: SetVehicleWarrantiesReq,
-) -> Result<Vec<VehicleWarrantyDto>, IpcError> {
-    run_blocking(state, move |svc| svc.set_vehicle_warranties(req)).await
+desktop_commands! {
+    list_policies(filter: Option<PolicyVehicleFilterDto>) -> Vec<PolicyRowDto>;
+    create_policy(req: CreatePolicyReq) -> PolicyRowDto;
+    update_policy(req: UpdatePolicyReq) -> PolicyRowDto;
+    delete_policy(policy_id: i64) -> ();
+    set_policy_coverages(req: SetPolicyCoveragesReq) -> Vec<PolicyCoverageDto>;
+    set_policy_beneficiaries(req: SetPolicyBeneficiariesReq) -> Vec<PolicyBeneficiaryDto>;
+    save_policy_cash_value(req: SavePolicyCashValueReq) -> SavePolicyCashValueResponseDto;
+    list_vehicles(filter: Option<PolicyVehicleFilterDto>) -> Vec<VehicleRowDto>;
+    create_vehicle(req: CreateVehicleReq) -> VehicleRowDto;
+    update_vehicle(req: UpdateVehicleReq) -> VehicleRowDto;
+    delete_vehicle(vehicle_id: i64) -> ();
+    add_vehicle_odometer(req: AddVehicleOdometerReq) -> VehicleOdometerDto;
+    save_vehicle_value(req: SaveVehicleValueReq) -> SaveVehicleValueResponseDto;
+    set_vehicle_warranties(req: SetVehicleWarrantiesReq) -> Vec<VehicleWarrantyDto>;
 }

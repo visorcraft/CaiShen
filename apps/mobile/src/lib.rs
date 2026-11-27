@@ -7,16 +7,19 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use caishen_core::{
-    about_info, passphrase_accepted, AgendaItem, AgendaKind, PassphraseReject, Session,
+use caishen_core::{about_info, passphrase_accepted, PassphraseReject, Session};
+use caishen_remote::gateway::{
+    self, format_agenda_notification_text, map_remote_error, RemoteIpcError,
 };
-use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
-use caishen_remote::{Certificate, Client, RemoteError, SchemaMismatchInfo, SecretString};
+use caishen_remote::{
+    validate_external_url as validate_external_url_shared, Certificate, Client, RemoteError,
+    SchemaMismatchInfo, SecretString,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::keychain::{platform_keychain, KeychainBackend, KeychainEntry, KeychainError};
 use crate::platform::{
@@ -52,6 +55,12 @@ pub struct ConnectHostedReq {
     pub trusted_cert_pem: String,
     #[serde(default)]
     pub save_to_keychain: Option<bool>,
+}
+
+impl Drop for ConnectHostedReq {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
 }
 
 impl fmt::Debug for ConnectHostedReq {
@@ -99,68 +108,6 @@ struct MobileState {
     host_url: Option<String>,
     disconnected: bool,
     session_gen: u64,
-}
-
-fn format_mobile_notification_text(
-    item: &AgendaItem,
-    labels: Option<&HashMap<String, String>>,
-) -> (String, String) {
-    if let Some(map) = labels {
-        let title_key = format!("item_title:{}", item.item_key);
-        let body_key = format!("item_body:{}", item.item_key);
-        if let (Some(t), Some(b)) = (map.get(&title_key), map.get(&body_key)) {
-            return (t.clone(), b.clone());
-        }
-    }
-    let default_label = match item.kind {
-        AgendaKind::DocumentExpiration => "Document expiration",
-        AgendaKind::PolicyRenewal => "Policy renewal",
-        AgendaKind::WarrantyDate => "Warranty expiration",
-        AgendaKind::WarrantyMileage => "Warranty mileage",
-        AgendaKind::PromoRateEnd => "Promo rate ending",
-        AgendaKind::SignupBonusDeadline => "Signup bonus deadline",
-        AgendaKind::AnnualFeeDue => "Annual fee due",
-        AgendaKind::TaxInstallmentDue => "Estimated tax due",
-        AgendaKind::RateLockEnd => "Utility rate lock ending",
-        AgendaKind::ManualPremiumDue => "Manual premium due",
-        AgendaKind::ContributionRoom90 => "Contribution room at 90%",
-        AgendaKind::ContributionRoom100 => "Contribution room at 100%",
-    };
-    let label = labels
-        .and_then(|m| m.get(item.kind.as_str()).map(String::as_str))
-        .unwrap_or(default_label);
-    let due_prefix = labels
-        .and_then(|m| m.get("due_prefix").map(String::as_str))
-        .unwrap_or("Due");
-    let miles_suffix = labels
-        .and_then(|m| m.get("miles_remaining").map(String::as_str))
-        .unwrap_or("mi remaining");
-    let percent_suffix = labels
-        .and_then(|m| m.get("percent_used").map(String::as_str))
-        .unwrap_or("% used");
-
-    let title = format!("{label}: {}", item.title);
-    let mut parts = Vec::new();
-    if let Some(sub) = item.subtitle.as_deref() {
-        parts.push(sub.to_string());
-    }
-    if let Some(due) = item.due_on {
-        parts.push(format!("{due_prefix} {due}"));
-    }
-    if let Some(miles) = item.remaining_miles {
-        if item.kind == AgendaKind::WarrantyMileage {
-            parts.push(format!("{miles} {miles_suffix}"));
-        }
-    }
-    if let Some(bps) = item.percent_used_bps {
-        parts.push(format!("{}{percent_suffix}", bps / 100));
-    }
-    let body = if parts.is_empty() {
-        item.title.clone()
-    } else {
-        parts.join(" · ")
-    };
-    (title, body)
 }
 
 struct MobileServiceInner {
@@ -300,14 +247,14 @@ impl MobileService {
 
     /// Connects to a hosted `caishen host` endpoint using bearer token + pinned certificate.
     /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
-    pub fn connect_hosted(&self, req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
+    pub fn connect_hosted(&self, mut req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
         let started_gen = self
             .inner
             .state
             .lock()
             .expect("mobile state lock poisoned")
             .session_gen;
-        let token = SecretString::new(req.token);
+        let token = SecretString::new(std::mem::take(&mut req.token));
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
         let res = Client::connect(&req.url, token.clone(), &cert);
 
@@ -323,7 +270,7 @@ impl MobileService {
                         let entry = KeychainEntry {
                             url: client.url().to_string(),
                             token,
-                            trusted_cert_pem: req.trusted_cert_pem,
+                            trusted_cert_pem: std::mem::take(&mut req.trusted_cert_pem),
                         };
                         self.inner.keychain.store(&entry).map_err(map_keychain_error)?;
                     }
@@ -584,7 +531,7 @@ impl MobileService {
                 }
                 keys.0
             };
-            let (title, body) = format_mobile_notification_text(item, labels.as_ref());
+            let (title, body) = format_agenda_notification_text(item, labels.as_ref());
             // ZERO locks held during OS notification dispatch.
             match self.inner.notifier.send(&item.item_key, &title, &body) {
                 Ok(()) => {
@@ -692,23 +639,7 @@ fn map_keychain_error(err: KeychainError) -> RemoteIpcError {
 }
 
 fn validate_external_url(url: &str) -> Result<String, RemoteIpcError> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
-        return Err(RemoteIpcError::new("invalid_url"));
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let rest = if let Some(r) = lower.strip_prefix("https://") {
-        r
-    } else if let Some(r) = lower.strip_prefix("http://") {
-        r
-    } else {
-        return Err(RemoteIpcError::new("invalid_url"));
-    };
-    let host = rest.split('/').next().unwrap_or("");
-    if host.is_empty() || host.chars().any(char::is_whitespace) {
-        return Err(RemoteIpcError::new("invalid_url"));
-    }
-    Ok(trimmed.to_string())
+    validate_external_url_shared(url).map_err(RemoteIpcError::new)
 }
 
 // ---- Tauri 2 Mobile Commands (all async + off main UI thread) ----
@@ -744,6 +675,8 @@ async fn save_device_settings(
 
 #[tauri::command(rename_all = "snake_case")]
 async fn validate_passphrase(first: String, second: String) -> Value {
+    let first = Zeroizing::new(first);
+    let second = Zeroizing::new(second);
     match passphrase_accepted(&first, &second) {
         Ok(()) => json!({ "ok": true }),
         Err(PassphraseReject::Empty) => json!({ "ok": false, "error": "empty" }),

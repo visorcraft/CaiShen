@@ -9,6 +9,39 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
 
+/**
+ * Tracks currently open modal/drawer containers in stacking order so that
+ * when nested dialogs overlap (e.g. AttachmentsDrawer over RowDetailDrawer),
+ * only the topmost dialog handles Escape and Tab focus trapping.
+ */
+const openDialogStack: HTMLElement[] = [];
+
+function pushDialog(el: HTMLElement): void {
+  const existing = openDialogStack.indexOf(el);
+  if (existing !== -1) {
+    openDialogStack.splice(existing, 1);
+  }
+  openDialogStack.push(el);
+}
+
+function removeDialog(el: HTMLElement | null): void {
+  if (!el) return;
+  const idx = openDialogStack.indexOf(el);
+  if (idx !== -1) {
+    openDialogStack.splice(idx, 1);
+  }
+}
+
+function isTopmostDialog(el: HTMLElement): boolean {
+  // Prune any detached nodes defensively.
+  for (let i = openDialogStack.length - 1; i >= 0; i -= 1) {
+    if (!openDialogStack[i]!.isConnected) {
+      openDialogStack.splice(i, 1);
+    }
+  }
+  return openDialogStack.length === 0 || openDialogStack[openDialogStack.length - 1] === el;
+}
+
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
     if (el.hasAttribute("disabled") || el.getAttribute("aria-hidden") === "true") {
@@ -32,6 +65,7 @@ export interface UseDialogA11yOptions {
  * Reusable modal/drawer accessibility hook:
  * - Captures the invoking trigger element on open
  * - Moves initial focus inside the dialog/drawer
+ * - Tracks stacking order so only the topmost open dialog intercepts Escape & Tab
  * - Traps Tab / Shift+Tab focus within the dialog/drawer
  * - Closes on Escape (when `allowEscape` is true)
  * - Restores focus to the invoking trigger element on close/unmount
@@ -43,6 +77,7 @@ export function useDialogA11y({
   allowEscape = true,
 }: UseDialogA11yOptions): void {
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const registeredElRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -57,16 +92,22 @@ export function useDialogA11y({
       previousFocusRef.current = active;
 
       const container = containerRef.current;
-      if (container && (!active || !container.contains(active))) {
-        const focusables = getFocusableElements(container);
-        if (focusables.length > 0) {
-          focusables[0]!.focus();
-        } else {
-          container.focus();
+      if (container) {
+        registeredElRef.current = container;
+        pushDialog(container);
+        if (!active || !container.contains(active)) {
+          const focusables = getFocusableElements(container);
+          if (focusables.length > 0) {
+            focusables[0]!.focus();
+          } else {
+            container.focus();
+          }
         }
       }
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
+      removeDialog(registeredElRef.current);
+      registeredElRef.current = null;
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && prev.isConnected) {
@@ -75,9 +116,11 @@ export function useDialogA11y({
     }
   }, [open, containerRef]);
 
-  // Restore focus if the dialog component itself unmounts while open.
+  // Restore focus & clean stack if the dialog component itself unmounts while open.
   useEffect(() => {
     return () => {
+      removeDialog(registeredElRef.current);
+      registeredElRef.current = null;
       if (wasOpenRef.current) {
         wasOpenRef.current = false;
         const prev = previousFocusRef.current;
@@ -96,7 +139,7 @@ export function useDialogA11y({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const container = containerRef.current;
-      if (!container) {
+      if (!container || !isTopmostDialog(container)) {
         return;
       }
 

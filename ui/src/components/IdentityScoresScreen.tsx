@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -7,6 +7,10 @@ import type {
   IdentityDocumentDto,
   PersonDto,
 } from "@/ipc/types";
+import { PersonFilterBar } from "./PersonFilterBar";
+import { SecretFieldControl } from "./SecretFieldControl";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_DOC_TYPES: readonly {
   readonly code: string;
@@ -47,28 +51,16 @@ export function IdentityScoresScreen({
   const { t, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
-  const mountedRef = useRef(true);
-  const lockEpochRef = useRef(lockEpoch);
-  const revealBusyRef = useRef<Set<string>>(new Set());
-  const copyBusyRef = useRef<Set<string>>(new Set());
-  if (lockEpochRef.current !== lockEpoch) {
-    lockEpochRef.current = lockEpoch;
-    revealBusyRef.current.clear();
-    copyBusyRef.current.clear();
-  }
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const [tab, setTab] = useState<"documents" | "scores">("documents");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
-  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
 
   // Identity document form state
   const [editingDocId, setEditingDocId] = useState<number | null>(null);
@@ -97,11 +89,6 @@ export function IdentityScoresScreen({
   const [scoreRecordedOn, setScoreRecordedOn] = useState(today || "");
   const [scoreNotes, setScoreNotes] = useState("");
   const [scoreBusy, setScoreBusy] = useState(false);
-
-  // Wipe revealed document secrets immediately on lock
-  useEffect(() => {
-    setRevealedSecrets({});
-  }, [lockEpoch]);
 
   useEffect(() => {
     if (activePeople.length > 0) {
@@ -203,10 +190,10 @@ export function IdentityScoresScreen({
           clear_document_number: docClearNumber,
           ...payload,
         });
-        setRevealedSecrets((prev) => {
-          const next = { ...prev };
-          delete next[`identity_document:${editingDocId}:document_number`];
-          return next;
+        secretActions.hide({
+          entity: "identity_document",
+          id: editingDocId,
+          field: "document_number",
         });
         resetDocForm();
         await onDataUpdated();
@@ -236,84 +223,6 @@ export function IdentityScoresScreen({
       handleError(err);
     } finally {
       setDocBusy(false);
-    }
-  };
-
-  const handleToggleDocSecret = async (docId: number) => {
-    const key = `identity_document:${docId}:document_number`;
-    if (key in revealedSecrets) {
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    if (revealBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    revealBusyRef.current.add(key);
-    try {
-      const res = await client.revealSecret({
-        entity: "identity_document",
-        id: docId,
-        field: "document_number",
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        revealBusyRef.current.delete(key);
-      }
-    }
-  };
-
-  const handleCopyDocSecret = async (docId: number) => {
-    const key = `identity_document:${docId}:document_number`;
-    if (copyBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    copyBusyRef.current.add(key);
-    try {
-      const res = await client.copySecretToClipboard({
-        entity: "identity_document",
-        id: docId,
-        field: "document_number",
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      if (!res.copied) {
-        setBanner({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setBanner({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setBanner({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        copyBusyRef.current.delete(key);
-      }
     }
   };
 
@@ -422,37 +331,16 @@ export function IdentityScoresScreen({
       </div>
 
       {/* Person filter chips */}
-      <div className="chip-group" role="group" aria-label={t("id-doc-person")} data-testid="id-person-chips">
-        <button
-          type="button"
-          className="chip-btn"
-          aria-pressed={filterPersonId === null}
-          onClick={() => setFilterPersonId(null)}
-        >
-          {t("id-filter-person-all")}
-        </button>
-        {activePeople.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className="chip-btn"
-            aria-pressed={filterPersonId === p.id}
-            onClick={() => setFilterPersonId(p.id)}
-          >
-            <span className="owner-dot" style={{ background: p.color }} aria-hidden="true" />
-            <span>{p.preferred_name}</span>
-          </button>
-        ))}
-      </div>
+      <PersonFilterBar
+        people={activePeople}
+        selectedPersonId={filterPersonId}
+        allLabel={t("id-filter-person-all")}
+        ariaLabel={t("id-doc-person")}
+        testId="id-person-chips"
+        onSelectPerson={setFilterPersonId}
+      />
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="id-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="id-banner" />
 
       <div className="nw-scroll">
         {tab === "documents" && (
@@ -620,8 +508,11 @@ export function IdentityScoresScreen({
               visibleDocs.map((doc) => {
                 const accent = ownerColor(doc.person_id);
                 const cardStyle = { "--row-owner-accent": accent } as CSSProperties;
-                const secretKey = `identity_document:${doc.id}:document_number`;
-                const isRevealed = secretKey in revealedSecrets;
+                const secretReq = {
+                  entity: "identity_document" as const,
+                  id: doc.id,
+                  field: "document_number",
+                };
 
                 return (
                   <article
@@ -698,39 +589,20 @@ export function IdentityScoresScreen({
                       )}
                     </div>
 
-                    <div className="secret-box">
-                      <div className="secret-row">
-                        <span>
-                          <strong>{t("id-doc-number")}:</strong>{" "}
-                          <span className="secret-value" data-testid={`id-doc-secret-${doc.id}`}>
-                            {isRevealed
-                              ? (revealedSecrets[secretKey] ?? t("detail-notes-empty"))
-                              : doc.has_document_number
-                                ? t("secret-masked")
-                                : t("detail-notes-empty")}
-                          </span>
-                        </span>
-                        {doc.has_document_number && (
-                          <div style={{ display: "flex", gap: "6px" }}>
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              data-testid={`reveal-id-doc-${doc.id}`}
-                              onClick={() => void handleToggleDocSecret(doc.id)}
-                            >
-                              {isRevealed ? t("secret-hide") : t("secret-reveal")}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              onClick={() => void handleCopyDocSecret(doc.id)}
-                            >
-                              {t("secret-copy")}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    <SecretFieldControl
+                      boxed={true}
+                      layout="inline"
+                      label={t("id-doc-number")}
+                      hasSecret={doc.has_document_number}
+                      isRevealed={secretActions.isRevealed(secretReq)}
+                      revealedValue={secretActions.getValue(secretReq)}
+                      valueTestId={`id-doc-secret-${doc.id}`}
+                      revealTestId={`reveal-id-doc-${doc.id}`}
+                      revealBusy={secretActions.isRevealBusy(secretReq)}
+                      copyBusy={secretActions.isCopyBusy(secretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
+                      onCopy={() => void secretActions.copySecret(secretReq)}
+                    />
                   </article>
                 );
               })

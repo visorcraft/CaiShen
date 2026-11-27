@@ -16,7 +16,10 @@ import type {
   PropertyRowDto,
   VehicleRowDto,
 } from "@/ipc/types";
+import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeBucket } from "./StalenessBadge";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_POLICY_TYPES = ["home", "auto", "umbrella", "life", "renters", "other"] as const;
 
@@ -204,27 +207,14 @@ export function InsuranceVehiclesScreen({
 }: InsuranceVehiclesScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const mountedRef = useRef(true);
-  const lockEpochRef = useRef(lockEpoch);
-  const revealBusyRef = useRef<Set<string>>(new Set());
-  const copyBusyRef = useRef<Set<string>>(new Set());
-  if (lockEpochRef.current !== lockEpoch) {
-    lockEpochRef.current = lockEpoch;
-    revealBusyRef.current.clear();
-    copyBusyRef.current.clear();
-  }
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const [tab, setTab] = useState<"policies" | "vehicles">("policies");
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
-  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
 
   // Inline drafts for policy cash values, coverages, beneficiaries
   const [cashValueDrafts, setCashValueDrafts] = useState<Record<number, string>>(() =>
@@ -308,11 +298,6 @@ export function InsuranceVehiclesScreen({
   const [vehNotes, setVehNotes] = useState("");
   const [vehFormBusy, setVehFormBusy] = useState(false);
 
-  // Wipe revealed secrets on lock
-  useEffect(() => {
-    setRevealedSecrets({});
-  }, [lockEpoch]);
-
   useEffect(() => {
     if (activePeople.length > 0) {
       if (!activePeople.some((p) => p.id === polOwnerId)) setPolOwnerId(activePeople[0]!.id);
@@ -373,94 +358,6 @@ export function InsuranceVehiclesScreen({
       throw new IpcClientError("invalid_money");
     }
     return parsed.minorUnits;
-  };
-
-  const handleToggleReveal = async (
-    entity: "policy" | "vehicle",
-    id: number,
-    field: "policy_number" | "vin",
-  ) => {
-    const key = `${entity}:${id}:${field}`;
-    if (key in revealedSecrets) {
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    if (revealBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    revealBusyRef.current.add(key);
-    try {
-      const res = await client.revealSecret({ entity, id, field });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        revealBusyRef.current.delete(key);
-      }
-    }
-  };
-
-  const handleCopySecret = async (
-    entity: "policy" | "vehicle",
-    id: number,
-    field: "policy_number" | "vin",
-  ) => {
-    const key = `${entity}:${id}:${field}`;
-    if (copyBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    copyBusyRef.current.add(key);
-    try {
-      const res = await client.copySecretToClipboard({ entity, id, field });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      if (!res.copied) {
-        setBanner({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setBanner({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setBanner({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        copyBusyRef.current.delete(key);
-      }
-    }
   };
 
   const resetPolicyForm = () => {
@@ -987,14 +884,7 @@ export function InsuranceVehiclesScreen({
         </div>
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="iv-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
       {tab === "policies" ? (
         <div className="investments-layout">
@@ -1008,7 +898,11 @@ export function InsuranceVehiclesScreen({
                   ? "var(--color-joint-accent)"
                   : p.primary_owner_color || "var(--accent)";
                 const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-                const secretKey = `policy:${p.id}:policy_number`;
+                const policySecretReq = {
+                  entity: "policy" as const,
+                  id: p.id,
+                  field: "policy_number",
+                };
                 const isBusy = busyPolicyId === p.id;
                 const covDrafts = coverageDrafts[p.id] ?? [];
                 const benDrafts = beneficiaryDrafts[p.id] ?? [];
@@ -1100,41 +994,21 @@ export function InsuranceVehiclesScreen({
                     </div>
 
                     {/* Secret Policy Number */}
-                    <div className="secret-row" style={{ paddingTop: "6px", borderTop: "1px solid var(--separator)" }}>
-                      <div>
-                        <span className="field-label">{t("iv-policy-number")}</span>
-                        {p.last4 && (
-                          <span className="field-hint" style={{ marginLeft: "8px" }}>
-                            ({t("col-last4")}: {p.last4})
-                          </span>
-                        )}
-                        <div className="secret-value" data-testid={`policy-secret-${p.id}`}>
-                          {!p.has_policy_number
-                            ? t("balance-unknown-dash")
-                            : secretKey in revealedSecrets
-                              ? (revealedSecrets[secretKey] ?? t("balance-unknown-dash"))
-                              : t("secret-masked")}
-                        </div>
-                      </div>
-                      {p.has_policy_number && (
-                        <div style={{ display: "flex", gap: "6px" }}>
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            onClick={() => void handleToggleReveal("policy", p.id, "policy_number")}
-                          >
-                            {secretKey in revealedSecrets ? t("secret-hide") : t("secret-reveal")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            onClick={() => void handleCopySecret("policy", p.id, "policy_number")}
-                          >
-                            {t("secret-copy")}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    <SecretFieldControl
+                      layout="stacked"
+                      borderedTop={true}
+                      label={t("iv-policy-number")}
+                      metaHint={p.last4 ? `(${t("col-last4")}: ${p.last4})` : undefined}
+                      hasSecret={p.has_policy_number}
+                      isRevealed={secretActions.isRevealed(policySecretReq)}
+                      revealedValue={secretActions.getValue(policySecretReq)}
+                      emptyText={t("balance-unknown-dash")}
+                      valueTestId={`policy-secret-${p.id}`}
+                      revealBusy={secretActions.isRevealBusy(policySecretReq)}
+                      copyBusy={secretActions.isCopyBusy(policySecretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(policySecretReq)}
+                      onCopy={() => void secretActions.copySecret(policySecretReq)}
+                    />
 
                     {/* Cash Value entry */}
                     <div className="inv-detail-editor">
@@ -1617,7 +1491,7 @@ export function InsuranceVehiclesScreen({
                 const cardStyle = {
                   "--row-owner-accent": v.owner_color || "var(--accent)",
                 } as CSSProperties;
-                const vinKey = `vehicle:${v.id}:vin`;
+                const vinSecretReq = { entity: "vehicle" as const, id: v.id, field: "vin" };
                 const isBusy = busyVehicleId === v.id;
                 const warDrafts = warrantyDrafts[v.id] ?? [];
 
@@ -1703,41 +1577,21 @@ export function InsuranceVehiclesScreen({
                     </div>
 
                     {/* Secret VIN */}
-                    <div className="secret-row" style={{ paddingTop: "6px", borderTop: "1px solid var(--separator)" }}>
-                      <div>
-                        <span className="field-label">{t("iv-vehicle-vin")}</span>
-                        {v.vin_last && (
-                          <span className="field-hint" style={{ marginLeft: "8px" }}>
-                            ({v.vin_last})
-                          </span>
-                        )}
-                        <div className="secret-value" data-testid={`vehicle-vin-${v.id}`}>
-                          {!v.has_vin
-                            ? t("balance-unknown-dash")
-                            : vinKey in revealedSecrets
-                              ? (revealedSecrets[vinKey] ?? t("balance-unknown-dash"))
-                              : t("secret-masked")}
-                        </div>
-                      </div>
-                      {v.has_vin && (
-                        <div style={{ display: "flex", gap: "6px" }}>
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            onClick={() => void handleToggleReveal("vehicle", v.id, "vin")}
-                          >
-                            {vinKey in revealedSecrets ? t("secret-hide") : t("secret-reveal")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            onClick={() => void handleCopySecret("vehicle", v.id, "vin")}
-                          >
-                            {t("secret-copy")}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    <SecretFieldControl
+                      layout="stacked"
+                      borderedTop={true}
+                      label={t("iv-vehicle-vin")}
+                      metaHint={v.vin_last ? `(${v.vin_last})` : undefined}
+                      hasSecret={v.has_vin}
+                      isRevealed={secretActions.isRevealed(vinSecretReq)}
+                      revealedValue={secretActions.getValue(vinSecretReq)}
+                      emptyText={t("balance-unknown-dash")}
+                      valueTestId={`vehicle-vin-${v.id}`}
+                      revealBusy={secretActions.isRevealBusy(vinSecretReq)}
+                      copyBusy={secretActions.isCopyBusy(vinSecretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(vinSecretReq)}
+                      onCopy={() => void secretActions.copySecret(vinSecretReq)}
+                    />
 
                     {/* Odometer + Value quick actions */}
                     <div className="inv-detail-editor">

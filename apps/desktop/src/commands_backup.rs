@@ -1,11 +1,17 @@
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use caishen_core::{about_info, AboutInfo};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tauri::State;
 
-use crate::commands::{map_book_error, run_blocking, DesktopService, IpcError};
+use crate::commands::{desktop_commands, map_book_error, DesktopService, IpcError};
+
+static EXPORT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AboutInfoDto {
@@ -75,6 +81,71 @@ fn book_display_name(book_path: Option<&PathBuf>) -> String {
         .unwrap_or_else(|| "caishen".to_string())
 }
 
+/// Atomically writes a plaintext CSV export to `path` with `0o600` permissions on Unix,
+/// refusing directory or symlink targets so financial records and opt-in secret exports
+/// are never left world-readable or redirected through a symlink.
+fn write_csv_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err(IpcError::new("invalid_constraint"));
+        }
+    }
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            fs::create_dir_all(p).map_err(|_| IpcError::new("internal"))?;
+            p
+        }
+        _ => Path::new("."),
+    };
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = EXPORT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(
+        ".caishen-export.{}.{}.{}.tmp",
+        std::process::id(),
+        stamp,
+        seq
+    ));
+
+    let write_res = (|| -> Result<(), IpcError> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|_| IpcError::new("internal"))?;
+        file.write_all(bytes)
+            .map_err(|_| IpcError::new("internal"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(IpcError::new("internal"));
+        }
+    }
+
+    fs::rename(&tmp_path, path).map_err(|_| {
+        let _ = fs::remove_file(&tmp_path);
+        IpcError::new("internal")
+    })
+}
+
 impl DesktopService {
     pub fn get_about_info(&self) -> AboutInfoDto {
         AboutInfoDto::from(about_info())
@@ -100,7 +171,7 @@ impl DesktopService {
     }
 
     pub fn list_exportable_registers(&self) -> Result<ExportableRegistersDto, IpcError> {
-        if let Some(res) = self.try_hosted("list_exportable_registers", serde_json::Value::Null) {
+        if let Some(res) = self.try_hosted_null("list_exportable_registers") {
             return res;
         }
         let guard = self.state().read().expect("desktop state lock poisoned");
@@ -117,10 +188,7 @@ impl DesktopService {
         &self,
         req: ExportRegisterCsvReq,
     ) -> Result<ExportRegisterCsvDto, IpcError> {
-        if let Some(res) = self.try_hosted(
-            "export_register_csv",
-            serde_json::json!({ "req": req }),
-        ) {
+        if let Some(res) = self.try_hosted_with("export_register_csv", || json!({ "req": &req })) {
             return res;
         }
         let guard = self.state().read().expect("desktop state lock poisoned");
@@ -147,17 +215,7 @@ impl DesktopService {
             .filter(|s| !s.is_empty())
         {
             Some(raw_path) => {
-                let path = PathBuf::from(raw_path);
-                if path.is_dir() {
-                    return Err(IpcError::new("invalid_constraint"));
-                }
-                if let Some(parent) = path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent)
-                            .map_err(|_| IpcError::new("internal"))?;
-                    }
-                }
-                fs::write(&path, csv.as_bytes()).map_err(|_| IpcError::new("internal"))?;
+                write_csv_atomic_0600(Path::new(raw_path), csv.as_bytes())?;
                 Some(raw_path.to_string())
             }
             None => None,
@@ -177,25 +235,41 @@ pub async fn get_about_info(state: State<'_, DesktopService>) -> Result<AboutInf
     Ok(state.get_about_info())
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn backup_book(
-    state: State<'_, DesktopService>,
-    dest_path: String,
-) -> Result<BackupResultDto, IpcError> {
-    run_blocking(state, move |svc| svc.backup_book(dest_path)).await
+desktop_commands! {
+    backup_book(dest_path: String) -> BackupResultDto;
+    list_exportable_registers() -> ExportableRegistersDto;
+    export_register_csv(req: ExportRegisterCsvReq) -> ExportRegisterCsvDto;
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_exportable_registers(
-    state: State<'_, DesktopService>,
-) -> Result<ExportableRegistersDto, IpcError> {
-    run_blocking(state, |svc| svc.list_exportable_registers()).await
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn export_register_csv(
-    state: State<'_, DesktopService>,
-    req: ExportRegisterCsvReq,
-) -> Result<ExportRegisterCsvDto, IpcError> {
-    run_blocking(state, move |svc| svc.export_register_csv(req)).await
+    #[test]
+    fn csv_atomic_export_sets_0600_and_refuses_symlinks_and_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("export.csv");
+        write_csv_atomic_0600(&out, b"a,b\n1,2\n").unwrap();
+        assert_eq!(fs::read_to_string(&out).unwrap(), "a,b\n1,2\n");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let mode = fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+
+            let link = tmp.path().join("link.csv");
+            symlink(&out, &link).unwrap();
+            assert_eq!(
+                write_csv_atomic_0600(&link, b"overwritten").unwrap_err().code,
+                "invalid_constraint"
+            );
+            assert_eq!(fs::read_to_string(&out).unwrap(), "a,b\n1,2\n");
+        }
+
+        assert_eq!(
+            write_csv_atomic_0600(tmp.path(), b"dir").unwrap_err().code,
+            "invalid_constraint"
+        );
+    }
 }

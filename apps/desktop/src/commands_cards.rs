@@ -1,14 +1,15 @@
 use caishen_core::{
     is_card_kind, is_cash_kind, CardAuthorizedUserRecord, CardExtrasInput, CardPriorProductInput,
     CardPriorProductRecord, CardRewardRuleInput, CardRewardRuleRecord, CardRow, CashAccountRow,
-    CashExtrasInput, Date, RegisterFilter, CARD_KINDS, CASH_KINDS,
+    CashExtrasInput, RegisterFilter, CARD_KINDS, CASH_KINDS,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use serde_json::json;
+use zeroize::Zeroize;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, parse_optional_minor_str, run_blocking, AccountRowDto,
-    DesktopService, FooterDto, IpcError, RegisterFilterDto, SnapshotDto,
+    desktop_commands, parse_optional_date, parse_optional_minor_str, parse_required_date,
+    AccountRowDto, DesktopService, FooterDto, IpcError, RegisterFilterDto, SnapshotDto,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +265,23 @@ pub struct SetCardExtrasReq {
     pub debit_draws_from_account_id: Option<i64>,
 }
 
+impl Drop for SetCardExtrasReq {
+    fn drop(&mut self) {
+        if let Some(ref mut v) = self.full_number {
+            v.zeroize();
+        }
+        if let Some(ref mut v) = self.expiration {
+            v.zeroize();
+        }
+        if let Some(ref mut v) = self.cvv {
+            v.zeroize();
+        }
+        if let Some(ref mut v) = self.pin {
+            v.zeroize();
+        }
+    }
+}
+
 impl std::fmt::Debug for SetCardExtrasReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SetCardExtrasReq")
@@ -385,6 +403,17 @@ pub struct SetCashAccountExtrasReq {
     pub atm_rebate: Option<String>,
 }
 
+impl Drop for SetCashAccountExtrasReq {
+    fn drop(&mut self) {
+        if let Some(ref mut v) = self.account_number {
+            v.zeroize();
+        }
+        if let Some(ref mut v) = self.member_number {
+            v.zeroize();
+        }
+    }
+}
+
 impl std::fmt::Debug for SetCashAccountExtrasReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SetCashAccountExtrasReq")
@@ -404,7 +433,7 @@ impl std::fmt::Debug for SetCashAccountExtrasReq {
 
 impl DesktopService {
     pub fn list_cards(&self, filter: Option<RegisterFilterDto>) -> Result<CardsViewDto, IpcError> {
-        if let Some(res) = self.try_hosted("list_cards", serde_json::json!({ "filter": &filter })) {
+        if let Some(res) = self.try_hosted_with("list_cards", || json!({ "filter": &filter })) {
             return res;
         }
         let mut core_filter = match filter {
@@ -417,11 +446,8 @@ impl DesktopService {
         };
         core_filter.kinds = Some(effective_kinds);
 
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let (rows, footer, snapshot) = book
-            .cards_view_snapshot(core_filter)
-            .map_err(map_book_error)?;
+        let (rows, footer, snapshot) =
+            self.with_book_read(|book| book.cards_view_snapshot(core_filter))?;
         Ok(CardsViewDto {
             rows: rows.into_iter().map(CardRowDto::from).collect(),
             footer: FooterDto::from(footer),
@@ -429,48 +455,50 @@ impl DesktopService {
         })
     }
 
-    pub fn set_card_extras(&self, req: SetCardExtrasReq) -> Result<CardRowDto, IpcError> {
-        if let Some(res) = self.try_hosted("set_card_extras", serde_json::json!({ "req": &req })) {
+    pub fn set_card_extras(&self, mut req: SetCardExtrasReq) -> Result<CardRowDto, IpcError> {
+        if let Some(res) = self.try_hosted_with("set_card_extras", || json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let updated = book
-            .set_card_extras(CardExtrasInput {
+        let annual_fee_due_on = parse_optional_date(req.annual_fee_due_on.as_deref())?;
+        let promo_apr_ends_on = parse_optional_date(req.promo_apr_ends_on.as_deref())?;
+        let payoff_payment_amount =
+            parse_optional_minor_str(req.payoff_payment_amount_minor.as_deref())?;
+        let payoff_target_date = parse_optional_date(req.payoff_target_date.as_deref())?;
+        let signup_bonus_spend_required =
+            parse_optional_minor_str(req.signup_bonus_spend_required_minor.as_deref())?;
+        let signup_bonus_spend_so_far =
+            parse_optional_minor_str(req.signup_bonus_spend_so_far_minor.as_deref())?;
+        let signup_bonus_deadline = parse_optional_date(req.signup_bonus_deadline.as_deref())?;
+        let updated = self.with_book_write(|book| {
+            book.set_card_extras(CardExtrasInput {
                 account_id: req.account_id,
-                full_number: req.full_number,
+                full_number: req.full_number.take(),
                 clear_full_number: req.clear_full_number,
-                expiration: req.expiration,
+                expiration: req.expiration.take(),
                 clear_expiration: req.clear_expiration,
-                cvv: req.cvv,
+                cvv: req.cvv.take(),
                 clear_cvv: req.clear_cvv,
-                pin: req.pin,
+                pin: req.pin.take(),
                 clear_pin: req.clear_pin,
-                last4: req.last4,
-                network: req.network,
-                product: req.product,
-                annual_fee_due_on: parse_optional_date(req.annual_fee_due_on.as_deref())?,
-                promo_apr_ends_on: parse_optional_date(req.promo_apr_ends_on.as_deref())?,
-                payoff_payment_amount: parse_optional_minor_str(
-                    req.payoff_payment_amount_minor.as_deref(),
-                )?,
-                payoff_cadence: req.payoff_cadence,
-                payoff_target_date: parse_optional_date(req.payoff_target_date.as_deref())?,
-                signup_bonus_status: req.signup_bonus_status,
-                signup_bonus_spend_required: parse_optional_minor_str(
-                    req.signup_bonus_spend_required_minor.as_deref(),
-                )?,
-                signup_bonus_spend_so_far: parse_optional_minor_str(
-                    req.signup_bonus_spend_so_far_minor.as_deref(),
-                )?,
-                signup_bonus_deadline: parse_optional_date(req.signup_bonus_deadline.as_deref())?,
-                signup_bonus_reward_text: req.signup_bonus_reward_text,
-                autopay_kind: req.autopay_kind,
+                last4: req.last4.take(),
+                network: req.network.take(),
+                product: req.product.take(),
+                annual_fee_due_on,
+                promo_apr_ends_on,
+                payoff_payment_amount,
+                payoff_cadence: req.payoff_cadence.take(),
+                payoff_target_date,
+                signup_bonus_status: std::mem::take(&mut req.signup_bonus_status),
+                signup_bonus_spend_required,
+                signup_bonus_spend_so_far,
+                signup_bonus_deadline,
+                signup_bonus_reward_text: req.signup_bonus_reward_text.take(),
+                autopay_kind: req.autopay_kind.take(),
                 autopay_day: req.autopay_day,
                 pay_from_account_id: req.pay_from_account_id,
                 debit_draws_from_account_id: req.debit_draws_from_account_id,
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(CardRowDto::from(updated))
     }
 
@@ -478,23 +506,21 @@ impl DesktopService {
         &self,
         req: SetCardPriorProductsReq,
     ) -> Result<Vec<CardPriorProductDto>, IpcError> {
-        if let Some(res) = self.try_hosted("set_card_prior_products", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("set_card_prior_products", || json!({ "req": &req }))
+        {
             return res;
         }
         let mut items = Vec::with_capacity(req.items.len());
         for item in req.items {
-            let changed_on = Date::parse_iso(&item.changed_on)
-                .ok_or_else(|| IpcError::new("invalid_constraint"))?;
+            let changed_on = parse_required_date(&item.changed_on)?;
             items.push(CardPriorProductInput {
                 changed_on,
                 prior_name: item.prior_name,
             });
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .set_card_prior_products(req.account_id, items)
-            .map_err(map_book_error)?;
+        let saved =
+            self.with_book_write(|book| book.set_card_prior_products(req.account_id, items))?;
         Ok(saved.into_iter().map(CardPriorProductDto::from).collect())
     }
 
@@ -502,14 +528,13 @@ impl DesktopService {
         &self,
         req: SetCardAuthorizedUsersReq,
     ) -> Result<Vec<CardAuthorizedUserDto>, IpcError> {
-        if let Some(res) = self.try_hosted("set_card_authorized_users", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("set_card_authorized_users", || json!({ "req": &req }))
+        {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .set_card_authorized_users(req.account_id, req.person_ids)
-            .map_err(map_book_error)?;
+        let saved = self
+            .with_book_write(|book| book.set_card_authorized_users(req.account_id, req.person_ids))?;
         Ok(saved.into_iter().map(CardAuthorizedUserDto::from).collect())
     }
 
@@ -517,7 +542,8 @@ impl DesktopService {
         &self,
         req: SetCardRewardRulesReq,
     ) -> Result<Vec<CardRewardRuleDto>, IpcError> {
-        if let Some(res) = self.try_hosted("set_card_reward_rules", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("set_card_reward_rules", || json!({ "req": &req }))
+        {
             return res;
         }
         let mut rules = Vec::with_capacity(req.rules.len());
@@ -529,11 +555,8 @@ impl DesktopService {
                 ends_on: parse_optional_date(r.ends_on.as_deref())?,
             });
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .set_card_reward_rules(req.account_id, rules)
-            .map_err(map_book_error)?;
+        let saved =
+            self.with_book_write(|book| book.set_card_reward_rules(req.account_id, rules))?;
         Ok(saved.into_iter().map(CardRewardRuleDto::from).collect())
     }
 
@@ -541,7 +564,9 @@ impl DesktopService {
         &self,
         filter: Option<RegisterFilterDto>,
     ) -> Result<CashAccountsViewDto, IpcError> {
-        if let Some(res) = self.try_hosted("list_cash_accounts", serde_json::json!({ "filter": &filter })) {
+        if let Some(res) =
+            self.try_hosted_with("list_cash_accounts", || json!({ "filter": &filter }))
+        {
             return res;
         }
         let mut core_filter = match filter {
@@ -554,11 +579,8 @@ impl DesktopService {
         };
         core_filter.kinds = Some(effective_kinds);
 
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let (rows, footer, snapshot) = book
-            .cash_accounts_view_snapshot(core_filter)
-            .map_err(map_book_error)?;
+        let (rows, footer, snapshot) =
+            self.with_book_read(|book| book.cash_accounts_view_snapshot(core_filter))?;
         Ok(CashAccountsViewDto {
             rows: rows.into_iter().map(CashAccountRowDto::from).collect(),
             footer: FooterDto::from(footer),
@@ -568,91 +590,48 @@ impl DesktopService {
 
     pub fn set_cash_account_extras(
         &self,
-        req: SetCashAccountExtrasReq,
+        mut req: SetCashAccountExtrasReq,
     ) -> Result<CashAccountRowDto, IpcError> {
-        if let Some(res) = self.try_hosted("set_cash_account_extras", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("set_cash_account_extras", || json!({ "req": &req }))
+        {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let updated = book
-            .set_cash_account_extras(CashExtrasInput {
+        let min_balance_waive_fee =
+            parse_optional_minor_str(req.min_balance_waive_fee_minor.as_deref())?;
+        let monthly_fee = parse_optional_minor_str(req.monthly_fee_minor.as_deref())?;
+        let overdraft_limit = parse_optional_minor_str(req.overdraft_limit_minor.as_deref())?;
+        let promo_ends_on = parse_optional_date(req.promo_ends_on.as_deref())?;
+        let updated = self.with_book_write(|book| {
+            book.set_cash_account_extras(CashExtrasInput {
                 account_id: req.account_id,
                 apy_bps: req.apy_bps,
-                account_number: req.account_number,
+                account_number: req.account_number.take(),
                 clear_account_number: req.clear_account_number,
-                last4: req.last4,
-                routing_number: req.routing_number,
-                member_number: req.member_number,
+                last4: req.last4.take(),
+                routing_number: req.routing_number.take(),
+                member_number: req.member_number.take(),
                 clear_member_number: req.clear_member_number,
-                min_balance_waive_fee: parse_optional_minor_str(
-                    req.min_balance_waive_fee_minor.as_deref(),
-                )?,
-                monthly_fee: parse_optional_minor_str(req.monthly_fee_minor.as_deref())?,
-                fee_waived_when: req.fee_waived_when,
-                direct_deposit_req: req.direct_deposit_req,
-                overdraft_limit: parse_optional_minor_str(req.overdraft_limit_minor.as_deref())?,
-                promo_text: req.promo_text,
-                promo_ends_on: parse_optional_date(req.promo_ends_on.as_deref())?,
-                atm_rebate: req.atm_rebate,
+                min_balance_waive_fee,
+                monthly_fee,
+                fee_waived_when: req.fee_waived_when.take(),
+                direct_deposit_req: req.direct_deposit_req.take(),
+                overdraft_limit,
+                promo_text: req.promo_text.take(),
+                promo_ends_on,
+                atm_rebate: req.atm_rebate.take(),
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(CashAccountRowDto::from(updated))
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_cards(
-    state: State<'_, DesktopService>,
-    filter: Option<RegisterFilterDto>,
-) -> Result<CardsViewDto, IpcError> {
-    run_blocking(state, move |svc| svc.list_cards(filter)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_card_extras(
-    state: State<'_, DesktopService>,
-    req: SetCardExtrasReq,
-) -> Result<CardRowDto, IpcError> {
-    run_blocking(state, move |svc| svc.set_card_extras(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_card_prior_products(
-    state: State<'_, DesktopService>,
-    req: SetCardPriorProductsReq,
-) -> Result<Vec<CardPriorProductDto>, IpcError> {
-    run_blocking(state, move |svc| svc.set_card_prior_products(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_card_authorized_users(
-    state: State<'_, DesktopService>,
-    req: SetCardAuthorizedUsersReq,
-) -> Result<Vec<CardAuthorizedUserDto>, IpcError> {
-    run_blocking(state, move |svc| svc.set_card_authorized_users(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_card_reward_rules(
-    state: State<'_, DesktopService>,
-    req: SetCardRewardRulesReq,
-) -> Result<Vec<CardRewardRuleDto>, IpcError> {
-    run_blocking(state, move |svc| svc.set_card_reward_rules(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_cash_accounts(
-    state: State<'_, DesktopService>,
-    filter: Option<RegisterFilterDto>,
-) -> Result<CashAccountsViewDto, IpcError> {
-    run_blocking(state, move |svc| svc.list_cash_accounts(filter)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn set_cash_account_extras(
-    state: State<'_, DesktopService>,
-    req: SetCashAccountExtrasReq,
-) -> Result<CashAccountRowDto, IpcError> {
-    run_blocking(state, move |svc| svc.set_cash_account_extras(req)).await
+desktop_commands! {
+    list_cards(filter: Option<RegisterFilterDto>) -> CardsViewDto;
+    set_card_extras(req: SetCardExtrasReq) -> CardRowDto;
+    set_card_prior_products(req: SetCardPriorProductsReq) -> Vec<CardPriorProductDto>;
+    set_card_authorized_users(req: SetCardAuthorizedUsersReq) -> Vec<CardAuthorizedUserDto>;
+    set_card_reward_rules(req: SetCardRewardRulesReq) -> Vec<CardRewardRuleDto>;
+    list_cash_accounts(filter: Option<RegisterFilterDto>) -> CashAccountsViewDto;
+    set_cash_account_extras(req: SetCashAccountExtrasReq) -> CashAccountRowDto;
 }

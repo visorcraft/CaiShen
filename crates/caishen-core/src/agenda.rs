@@ -155,8 +155,12 @@ mod engine_agenda {
     use crate::accounts::{is_card_kind, is_cash_kind, is_retirement_or_education_kind};
     use crate::book::{load_settings_in_txn, map_kit_err};
     use crate::contributions::{compute_agenda_contribution_rooms_in_txn, KnownAccountForContrib};
+    use crate::money::MoneyError;
     use crate::policies::warranty_remaining_miles;
-    use crate::snapshot::parse_row_date;
+    use crate::row_util::{
+        load_people_names, row_i64 as get_i64, row_opt_bool as get_bool, row_opt_date as get_date,
+        row_opt_str as get_str, row_parse_date as parse_row_date,
+    };
     use crate::tax::compute_agenda_tax_installments_in_txn;
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -165,28 +169,6 @@ mod engine_agenda {
         next_annual_fee_anniversary, AgendaItem, AgendaKind, AgendaSettings, AgendaView,
         UpdateAgendaSettings,
     };
-
-    fn get_i64(row: &Row, col: &str) -> Option<i64> {
-        row.values.get(col).and_then(Value::as_i64)
-    }
-
-    fn get_bool(row: &Row, col: &str) -> Option<bool> {
-        row.values.get(col).and_then(Value::as_bool)
-    }
-
-    fn get_str(row: &Row, col: &str) -> Option<String> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-    }
-
-    fn get_date(row: &Row, col: &str) -> Option<Date> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .and_then(Date::parse_iso)
-    }
 
     struct AgendaCardAccount {
         id: i64,
@@ -331,7 +313,10 @@ mod engine_agenda {
                 "notifications_enabled".to_string(),
                 Value::from(input.notifications_enabled),
             );
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            let next_version = current_version
+                .checked_add(1)
+                .ok_or(BookError::Money(MoneyError::Overflow))?;
+            patch.insert("version".to_string(), Value::from(next_version));
 
             let updated = tx
                 .update("agenda_settings", &Value::from(1), patch)
@@ -365,12 +350,7 @@ mod engine_agenda {
             let reporting_currency = book_settings.reporting_currency;
 
             // Load people once for every agenda section.
-            let mut people: HashMap<i64, String> = HashMap::new();
-            for row in tx.all_rows("person").map_err(map_kit_err)? {
-                if let Some(id) = get_i64(&row, "id") {
-                    people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-                }
-            }
+            let people = load_people_names(&tx)?;
 
             let mut items = Vec::new();
 

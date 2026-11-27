@@ -66,7 +66,9 @@ import type {
   IdentityDocumentDto,
   IncomeLineDto,
   InvestmentsViewDto,
+  IpcErrorCode,
   IpcErrorPayload,
+  KnownIpcErrorCode,
   LoanRowDto,
   LoansViewDto,
   LoyaltyActivityDto,
@@ -156,11 +158,89 @@ import type {
   VehicleWarrantyDto,
 } from "./types";
 
+export const KNOWN_IPC_ERROR_CODES: ReadonlySet<KnownIpcErrorCode> = new Set<KnownIpcErrorCode>([
+  "empty",
+  "too_short",
+  "mismatch",
+  "loss_not_acknowledged",
+  "wrong_passphrase",
+  "locked",
+  "book_busy",
+  "conflict",
+  "person_in_use",
+  "secret_field_not_filterable",
+  "invalid_constraint",
+  "invalid_money",
+  "money_overflow",
+  "bad_ratio",
+  "invalid_url",
+  "not_found",
+  "migration",
+  "internal",
+  "secrets_export_confirmation_required",
+  "insecure_scheme",
+  "redirect_rejected",
+  "certificate_rejected",
+  "unauthorized",
+  "disconnected",
+  "schema_mismatch",
+  "keychain_unlock_required",
+  "hosted_mode_unsupported",
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isKnownIpcErrorCode(value: string): value is KnownIpcErrorCode {
+  return KNOWN_IPC_ERROR_CODES.has(value as KnownIpcErrorCode);
+}
+
+function extractIpcPayload(value: unknown): IpcErrorPayload | null {
+  if (!isPlainRecord(value)) {
+    return null;
+  }
+  if (typeof value.code === "string") {
+    const trimmedCode = value.code.trim();
+    if (!trimmedCode) {
+      return null;
+    }
+    const details = isPlainRecord(value.details) ? value.details : undefined;
+    return { code: trimmedCode, details };
+  }
+  if ("error" in value && isPlainRecord(value.error)) {
+    return extractIpcPayload(value.error);
+  }
+  return null;
+}
+
+function parseIpcErrorString(raw: string): IpcClientError | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      const payload = extractIpcPayload(parsed);
+      if (payload) {
+        return new IpcClientError(payload.code, payload.details);
+      }
+    } catch {
+      // Fall through to raw code check.
+    }
+  }
+  if (isKnownIpcErrorCode(trimmed)) {
+    return new IpcClientError(trimmed);
+  }
+  return null;
+}
+
 export class IpcClientError extends Error {
-  readonly code: string;
+  readonly code: IpcErrorCode;
   readonly details?: Record<string, unknown>;
 
-  constructor(code: string, details?: Record<string, unknown>) {
+  constructor(code: IpcErrorCode, details?: Record<string, unknown>) {
     super(code);
     this.name = "IpcClientError";
     this.code = code;
@@ -168,27 +248,30 @@ export class IpcClientError extends Error {
   }
 }
 
+export function isIpcClientError(err: unknown): err is IpcClientError {
+  return err instanceof IpcClientError;
+}
+
+export function hasIpcErrorCode(err: unknown, code: IpcErrorCode): boolean {
+  return normalizeIpcError(err).code === code;
+}
+
 export function normalizeIpcError(err: unknown): IpcClientError {
   if (err instanceof IpcClientError) {
     return err;
   }
-  if (err && typeof err === "object" && "code" in err && typeof err.code === "string") {
-    const payload = err as IpcErrorPayload;
-    return new IpcClientError(payload.code, payload.details);
+  const directPayload = extractIpcPayload(err);
+  if (directPayload) {
+    return new IpcClientError(directPayload.code, directPayload.details);
   }
   if (typeof err === "string") {
-    try {
-      const parsed = JSON.parse(err) as unknown;
-      if (parsed && typeof parsed === "object" && "code" in parsed && typeof parsed.code === "string") {
-        const payload = parsed as IpcErrorPayload;
-        return new IpcClientError(payload.code, payload.details);
-      }
-    } catch {
-      // Fall through to raw string code check.
-    }
-    return new IpcClientError("internal", { message: err });
+    return parseIpcErrorString(err) ?? new IpcClientError("internal", { message: err });
   }
   if (err instanceof Error) {
+    const fromMessage = parseIpcErrorString(err.message);
+    if (fromMessage) {
+      return fromMessage;
+    }
     return new IpcClientError("internal", { message: err.message });
   }
   return new IpcClientError("internal");

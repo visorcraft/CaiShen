@@ -16,6 +16,7 @@ import type {
 } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 export interface InvestmentsQuotesScreenProps {
   client: CaiShenClient;
@@ -310,14 +311,7 @@ export function InvestmentsQuotesScreen({
         </span>
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="inv-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="inv-banner" />
 
       <div className="investments-layout">
         {/* Left/Top: Investment Rows */}

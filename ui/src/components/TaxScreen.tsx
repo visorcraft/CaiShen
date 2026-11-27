@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   minorUnitsToEditableString,
@@ -14,6 +14,9 @@ import type {
   TaxPaymentDto,
   TaxYearDto,
 } from "@/ipc/types";
+import { SecretFieldControl } from "./SecretFieldControl";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useSecretActions } from "./useSecretActions";
 
 const PAYMENT_METHOD_KINDS = new Set([
   "checking",
@@ -58,28 +61,15 @@ export function TaxScreen({
     () => accounts.filter((a) => !a.closed_on && PAYMENT_METHOD_KINDS.has(a.kind)),
     [accounts],
   );
-  const mountedRef = useRef(true);
-  const lockEpochRef = useRef(lockEpoch);
-  const revealBusyRef = useRef<Set<string>>(new Set());
-  const copyBusyRef = useRef<Set<string>>(new Set());
-  if (lockEpochRef.current !== lockEpoch) {
-    lockEpochRef.current = lockEpoch;
-    revealBusyRef.current.clear();
-    copyBusyRef.current.clear();
-  }
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const [selectedYearId, setSelectedYearId] = useState<number | null>(taxYears[0]?.id ?? null);
   const [tab, setTab] = useState<"installments" | "payments" | "links">("installments");
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
-  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
 
   // Create tax year form
   const defaultYear = Number(today.slice(0, 4)) || new Date().getUTCFullYear();
@@ -125,11 +115,6 @@ export function TaxScreen({
   const [linkAttachYear, setLinkAttachYear] = useState(true);
   const [linkNotes, setLinkNotes] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
-
-  // Wipe revealed secrets on lock
-  useEffect(() => {
-    setRevealedSecrets({});
-  }, [lockEpoch]);
 
   useEffect(() => {
     if (taxYears.length === 0) {
@@ -348,12 +333,10 @@ export function TaxScreen({
           clear_eft_number: payClearEft,
           notes: payNotes.trim() || null,
         });
-        setRevealedSecrets((prev) => {
-          const next = { ...prev };
-          delete next[`tax_payment:${editingPayId}:confirmation_number`];
-          delete next[`tax_payment:${editingPayId}:eft_number`];
-          return next;
-        });
+        secretActions.hide(
+          { entity: "tax_payment", id: editingPayId, field: "confirmation_number" },
+          { entity: "tax_payment", id: editingPayId, field: "eft_number" },
+        );
         resetPayForm();
         await onDataUpdated();
         setBanner({ kind: "success", text: t("tax-pay-updated") });
@@ -398,80 +381,6 @@ export function TaxScreen({
       handleError(err);
     } finally {
       setPayBusy(false);
-    }
-  };
-
-  const handleToggleSecret = async (paymentId: number, field: "confirmation_number" | "eft_number") => {
-    const key = `tax_payment:${paymentId}:${field}`;
-    if (key in revealedSecrets) {
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    if (revealBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    revealBusyRef.current.add(key);
-    try {
-      const res = await client.revealSecret({ entity: "tax_payment", id: paymentId, field });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        revealBusyRef.current.delete(key);
-      }
-    }
-  };
-
-  const handleCopySecret = async (paymentId: number, field: "confirmation_number" | "eft_number") => {
-    const key = `tax_payment:${paymentId}:${field}`;
-    if (copyBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    copyBusyRef.current.add(key);
-    try {
-      const res = await client.copySecretToClipboard({
-        entity: "tax_payment",
-        id: paymentId,
-        field,
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      if (!res.copied) {
-        setBanner({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setBanner({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setBanner({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        copyBusyRef.current.delete(key);
-      }
     }
   };
 
@@ -601,14 +510,7 @@ export function TaxScreen({
         )}
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="tax-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="tax-banner" />
 
       {/* Create tax year panel */}
       <form
@@ -1090,10 +992,16 @@ export function TaxScreen({
                   <div className="empty-state">{t("tax-pay-empty")}</div>
                 ) : (
                   selectedYear.payments.map((p) => {
-                    const confKey = `tax_payment:${p.id}:confirmation_number`;
-                    const eftKey = `tax_payment:${p.id}:eft_number`;
-                    const confRevealed = confKey in revealedSecrets;
-                    const eftRevealed = eftKey in revealedSecrets;
+                    const confReq = {
+                      entity: "tax_payment" as const,
+                      id: p.id,
+                      field: "confirmation_number",
+                    };
+                    const eftReq = {
+                      entity: "tax_payment" as const,
+                      id: p.id,
+                      field: "eft_number",
+                    };
                     return (
                       <article
                         key={p.id}
@@ -1171,73 +1079,32 @@ export function TaxScreen({
                         </div>
 
                         <div className="secret-box">
-                          <div className="secret-row">
-                            <span>
-                              <strong>{t("tax-pay-conf")}:</strong>{" "}
-                              <span className="secret-value" data-testid={`tax-pay-conf-${p.id}`}>
-                                {confRevealed
-                                  ? (revealedSecrets[confKey] ?? t("detail-notes-empty"))
-                                  : p.has_confirmation_number
-                                    ? t("secret-masked")
-                                    : t("detail-notes-empty")}
-                              </span>
-                            </span>
-                            {p.has_confirmation_number && (
-                              <div style={{ display: "flex", gap: "6px" }}>
-                                <button
-                                  type="button"
-                                  className="btn-sm"
-                                  data-testid={`reveal-tax-conf-${p.id}`}
-                                  onClick={() =>
-                                    void handleToggleSecret(p.id, "confirmation_number")
-                                  }
-                                >
-                                  {confRevealed ? t("secret-hide") : t("secret-reveal")}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-sm"
-                                  onClick={() =>
-                                    void handleCopySecret(p.id, "confirmation_number")
-                                  }
-                                >
-                                  {t("secret-copy")}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="secret-row">
-                            <span>
-                              <strong>{t("tax-pay-eft")}:</strong>{" "}
-                              <span className="secret-value" data-testid={`tax-pay-eft-${p.id}`}>
-                                {eftRevealed
-                                  ? (revealedSecrets[eftKey] ?? t("detail-notes-empty"))
-                                  : p.has_eft_number
-                                    ? t("secret-masked")
-                                    : t("detail-notes-empty")}
-                              </span>
-                            </span>
-                            {p.has_eft_number && (
-                              <div style={{ display: "flex", gap: "6px" }}>
-                                <button
-                                  type="button"
-                                  className="btn-sm"
-                                  data-testid={`reveal-tax-eft-${p.id}`}
-                                  onClick={() => void handleToggleSecret(p.id, "eft_number")}
-                                >
-                                  {eftRevealed ? t("secret-hide") : t("secret-reveal")}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-sm"
-                                  onClick={() => void handleCopySecret(p.id, "eft_number")}
-                                >
-                                  {t("secret-copy")}
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                          <SecretFieldControl
+                            layout="inline"
+                            label={t("tax-pay-conf")}
+                            hasSecret={p.has_confirmation_number}
+                            isRevealed={secretActions.isRevealed(confReq)}
+                            revealedValue={secretActions.getValue(confReq)}
+                            valueTestId={`tax-pay-conf-${p.id}`}
+                            revealTestId={`reveal-tax-conf-${p.id}`}
+                            revealBusy={secretActions.isRevealBusy(confReq)}
+                            copyBusy={secretActions.isCopyBusy(confReq)}
+                            onToggleReveal={() => void secretActions.toggleReveal(confReq)}
+                            onCopy={() => void secretActions.copySecret(confReq)}
+                          />
+                          <SecretFieldControl
+                            layout="inline"
+                            label={t("tax-pay-eft")}
+                            hasSecret={p.has_eft_number}
+                            isRevealed={secretActions.isRevealed(eftReq)}
+                            revealedValue={secretActions.getValue(eftReq)}
+                            valueTestId={`tax-pay-eft-${p.id}`}
+                            revealTestId={`reveal-tax-eft-${p.id}`}
+                            revealBusy={secretActions.isRevealBusy(eftReq)}
+                            copyBusy={secretActions.isCopyBusy(eftReq)}
+                            onToggleReveal={() => void secretActions.toggleReveal(eftReq)}
+                            onCopy={() => void secretActions.copySecret(eftReq)}
+                          />
                         </div>
                       </article>
                     );

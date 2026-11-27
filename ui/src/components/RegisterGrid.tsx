@@ -40,7 +40,9 @@ import type {
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 const SECRET_COLUMN_BLOCKLIST = new Set([
   "dob",
@@ -2406,38 +2408,15 @@ export function RegisterGrid({
 
         {/* Person chip filters */}
         <div className="register-toolbar-row">
-          <div className="chip-group" role="group" aria-label={t("nav-people")}>
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={filter.person_id == null}
-              onClick={() => onFilterChange({ ...filter, person_id: null })}
-            >
-              {t("register-person-all")}
-            </button>
-            {activePeople.map((person) => (
-              <button
-                key={person.id}
-                type="button"
-                className="chip"
-                aria-pressed={filter.person_id === person.id}
-                data-person-chip={person.id}
-                onClick={() =>
-                  onFilterChange({
-                    ...filter,
-                    person_id: filter.person_id === person.id ? null : person.id,
-                  })
-                }
-              >
-                <span
-                  className="owner-dot"
-                  style={{ background: person.color }}
-                  aria-hidden="true"
-                />
-                <span>{person.preferred_name}</span>
-              </button>
-            ))}
-          </div>
+          <PersonFilterBar
+            people={activePeople}
+            selectedPersonId={filter.person_id ?? null}
+            allLabel={t("register-person-all")}
+            ariaLabel={t("nav-people")}
+            toggleOffOnReselect={true}
+            chipDataAttr="person"
+            onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
+          />
 
           <select
             aria-label={t("register-filter-field")}
@@ -2631,14 +2610,12 @@ export function RegisterGrid({
         </div>
       )}
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="alert" data-testid="register-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner
+        banner={banner}
+        onDismiss={() => setBanner(null)}
+        testId="register-banner"
+        role="alert"
+      />
 
       <div
         ref={gridRef}

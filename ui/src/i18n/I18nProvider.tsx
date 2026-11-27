@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { FluentBundle, FluentResource, type FluentVariable } from "@fluent/bundle";
+import { BoundedLruCache } from "./cache";
 import type { MessageArgs, MessageId } from "./keys";
 import {
   formatCivilDate,
@@ -69,9 +70,17 @@ function loadLocaleSpecs(): {
 
 const { codes: DISCOVERED_LOCALE_CODES, specs: LOCALE_SPECS } = loadLocaleSpecs();
 
+const MAX_CACHED_LOCALES = 8;
+const MAX_CACHED_KEYS_PER_LOCALE = 2048;
+const MAX_DISPLAY_NAMES_CACHE = 32;
+
 const BUNDLES: Partial<Record<string, FluentBundle>> = {};
-const staticTranslationCache = new Map<string, Map<string, string>>();
-const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
+const staticTranslationCache = new BoundedLruCache<string, BoundedLruCache<string, string>>(
+  MAX_CACHED_LOCALES,
+);
+const displayNamesCache = new BoundedLruCache<string, Intl.DisplayNames | null>(
+  MAX_DISPLAY_NAMES_CACHE,
+);
 
 function getBundle(code: string): FluentBundle | undefined {
   const existing = BUNDLES[code];
@@ -209,7 +218,7 @@ export function translateMessage<K extends MessageId>(
   if (vars === undefined) {
     let localeCache = staticTranslationCache.get(locale);
     if (!localeCache) {
-      localeCache = new Map<string, string>();
+      localeCache = new BoundedLruCache<string, string>(MAX_CACHED_KEYS_PER_LOCALE);
       staticTranslationCache.set(locale, localeCache);
     }
     const cached = localeCache.get(id);

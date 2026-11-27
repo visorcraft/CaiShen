@@ -279,6 +279,59 @@ fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, Json(json!({ "code": "unauthorized" }))).into_response()
 }
 
+impl IntoResponse for RpcError {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, Json(self.to_json())).into_response()
+    }
+}
+
+fn internal_error_response() -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "code": "internal" })),
+    )
+        .into_response()
+}
+
+fn blocking_response<T, F>(
+    res: Result<Result<T, RpcError>, tokio::task::JoinError>,
+    on_ok: F,
+) -> Response
+where
+    F: FnOnce(T) -> Response,
+{
+    match res {
+        Ok(Ok(val)) => on_ok(val),
+        Ok(Err(rpc)) => rpc.into_response(),
+        Err(_) => internal_error_response(),
+    }
+}
+
+/// Middleware applying defense-in-depth HTTP security headers to every host API response so
+/// balances and revealed secrets are never cached by intermediaries or MIME-sniffed.
+async fn security_headers_mw(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        axum::http::header::PRAGMA,
+        HeaderValue::from_static("no-cache"),
+    );
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    resp
+}
+
 /// Middleware enforcing bearer authentication BEFORE any request body extraction or buffering.
 async fn require_bearer_auth(
     State(state): State<Arc<HostState>>,
@@ -379,17 +432,17 @@ async fn handle_status(State(state): State<Arc<HostState>>) -> Response {
     let book_lock = Arc::clone(&state.book);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
-        let settings = book.settings()?;
-        let today = book.today()?;
-        Ok::<_, caishen_core::BookError>((settings, today))
+        let settings = book.settings().map_err(RpcError::from_book)?;
+        let today = book.today().map_err(RpcError::from_book)?;
+        Ok::<_, RpcError>((settings, today))
     })
     .await;
 
     let env_secrets_cleared =
         std::env::var(ENV_PASSPHRASE).is_err() && std::env::var(ENV_TOKEN).is_err();
 
-    match res {
-        Ok(Ok((settings, today))) => (
+    blocking_response(res, |(settings, today)| {
+        (
             StatusCode::OK,
             Json(json!({
                 "schema_version": SCHEMA_VERSION,
@@ -399,18 +452,8 @@ async fn handle_status(State(state): State<Arc<HostState>>) -> Response {
                 "today": today.to_string(),
             })),
         )
-            .into_response(),
-        Ok(Err(err)) => {
-            let rpc = RpcError::from_book(err);
-            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            (status, Json(rpc.to_json())).into_response()
-        }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "code": "internal" })),
-        )
-            .into_response(),
-    }
+            .into_response()
+    })
 }
 
 async fn handle_save_balance(
@@ -427,27 +470,15 @@ async fn handle_save_balance(
     let undo_ledger = Arc::clone(&state.undo_ledger);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
-        save_balance_and_record_undo(&book, &undo_ledger, cmd)
+        save_balance_and_record_undo(&book, &undo_ledger, cmd).map_err(RpcError::from_book)
     })
     .await;
 
-    match res {
-        Ok(Ok((outcome, undo_token))) => {
-            let mut resp = (StatusCode::OK, Json(outcome)).into_response();
-            attach_undo_token(&mut resp, undo_token);
-            resp
-        }
-        Ok(Err(err)) => {
-            let rpc = RpcError::from_book(err);
-            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            (status, Json(rpc.to_json())).into_response()
-        }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "code": "internal" })),
-        )
-            .into_response(),
-    }
+    blocking_response(res, |(outcome, undo_token)| {
+        let mut resp = (StatusCode::OK, Json(outcome)).into_response();
+        attach_undo_token(&mut resp, undo_token);
+        resp
+    })
 }
 
 async fn handle_backup(
@@ -489,10 +520,7 @@ async fn handle_backup(
     let backup_name = format!("backup-{ts_ms}-{seq}");
     let dest = match validate_backup_root_and_dest(backup_root, &backup_name) {
         Ok(path) => path,
-        Err(rpc) => {
-            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            return (status, Json(rpc.to_json())).into_response();
-        }
+        Err(rpc) => return rpc.into_response(),
     };
 
     let book_lock = Arc::clone(&state.book);
@@ -500,11 +528,12 @@ async fn handle_backup(
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
         book.backup_to_shared(&dest_clone)
+            .map_err(RpcError::from_book)
     })
     .await;
 
-    match res {
-        Ok(Ok(report)) => (
+    blocking_response(res, |report| {
+        (
             StatusCode::OK,
             Json(json!({
                 "backup_name": backup_name,
@@ -513,45 +542,25 @@ async fn handle_backup(
                 "bytes_copied": report.bytes_copied,
             })),
         )
-            .into_response(),
-        Ok(Err(err)) => {
-            let rpc = RpcError::from_book(err);
-            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            (status, Json(rpc.to_json())).into_response()
-        }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "code": "internal" })),
-        )
-            .into_response(),
-    }
+            .into_response()
+    })
 }
 
 async fn handle_compact(State(state): State<Arc<HostState>>) -> Response {
     let book_lock = Arc::clone(&state.book);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
-        book.compact_for_maintenance()
+        book.compact_for_maintenance().map_err(RpcError::from_book)
     })
     .await;
 
-    match res {
-        Ok(Ok((compacted, skipped))) => (
+    blocking_response(res, |(compacted, skipped)| {
+        (
             StatusCode::OK,
             Json(json!({ "compacted": compacted, "skipped": skipped })),
         )
-            .into_response(),
-        Ok(Err(err)) => {
-            let rpc = RpcError::from_book(err);
-            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            (status, Json(rpc.to_json())).into_response()
-        }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "code": "internal" })),
-        )
-            .into_response(),
-    }
+            .into_response()
+    })
 }
 
 async fn handle_rpc_inner(
@@ -581,22 +590,11 @@ async fn handle_rpc_inner(
     })
     .await;
 
-    match res {
-        Ok(Ok((val, undo_token))) => {
-            let mut resp = (StatusCode::OK, Json(val)).into_response();
-            attach_undo_token(&mut resp, undo_token);
-            resp
-        }
-        Ok(Err(rpc)) => {
-            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            (status, Json(rpc.to_json())).into_response()
-        }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "code": "internal" })),
-        )
-            .into_response(),
-    }
+    blocking_response(res, |(val, undo_token)| {
+        let mut resp = (StatusCode::OK, Json(val)).into_response();
+        attach_undo_token(&mut resp, undo_token);
+        resp
+    })
 }
 
 async fn handle_add_attachment_rpc(
@@ -660,6 +658,7 @@ pub fn build_router(state: Arc<HostState>) -> Router {
             get(handle_health).layer(DefaultBodyLimit::max(4 * 1024)),
         )
         .merge(authed_router)
+        .layer(middleware::from_fn(security_headers_mw))
         .with_state(state)
 }
 
@@ -797,5 +796,59 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[tokio::test]
+    async fn host_sets_no_store_and_nosniff_security_headers_on_all_responses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = HostConfig {
+            book_dir: tmp.path().join("book"),
+            backup_dir: None,
+            bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            time_zone: "UTC".to_string(),
+            fail_migrate_for_test: false,
+        };
+        let handle = run_host_for_test(cfg, "qa-verify-pass-1234", "qa-verify-tok-5678", None)
+            .await
+            .unwrap();
+        let client = reqwest::Client::new();
+
+        for (url, expected_status) in [
+            (format!("http://{}/api/v1/health", handle.addr()), 200),
+            (format!("http://{}/api/v1/status", handle.addr()), 401),
+        ] {
+            let resp = client.get(&url).send().await.unwrap();
+            assert_eq!(resp.status().as_u16(), expected_status);
+            assert_eq!(
+                resp.headers()
+                    .get("cache-control")
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-store")
+            );
+            assert_eq!(
+                resp.headers().get("pragma").and_then(|v| v.to_str().ok()),
+                Some("no-cache")
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("x-content-type-options")
+                    .and_then(|v| v.to_str().ok()),
+                Some("nosniff")
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("referrer-policy")
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-referrer")
+            );
+        }
+
+        handle.shutdown().await;
     }
 }

@@ -19,6 +19,7 @@ import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/i
 import type { AccountRowDto, NeedsReviewDto, SaveBalanceResponseDto } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
+import { StatusBanner } from "./StatusBanner";
 
 interface ReviewDraft {
   value: string;
@@ -56,6 +57,7 @@ interface NeedsReviewRowCardProps {
   isBusy: boolean;
   readOnly: boolean;
   onDraftChange: (row: AccountRowDto, nextVal: string) => void;
+  onRevertDraft: (row: AccountRowDto) => void;
   onPaste: (row: AccountRowDto, e: ClipboardEvent<HTMLInputElement>) => void;
   onSave: (row: AccountRowDto, forceClear?: boolean) => void;
   onConfirmUnchanged: (row: AccountRowDto) => void;
@@ -70,6 +72,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   isBusy,
   readOnly,
   onDraftChange,
+  onRevertDraft,
   onPaste,
   onSave,
   onConfirmUnchanged,
@@ -133,6 +136,9 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
               if (e.key === "Enter" && !readOnly) {
                 e.preventDefault();
                 onSave(row, false);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onRevertDraft(row);
               }
             }}
           />
@@ -429,6 +435,26 @@ export function NeedsReviewScreen({
     }
   }, []);
 
+  const handleRevertDraft = useCallback((row: AccountRowDto) => {
+    const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+    setDrafts((prev) => ({
+      ...prev,
+      [row.id]: {
+        value: minorUnitsToEditableString(row.balance_minor, scale),
+        baseVersion: row.version,
+        dirty: false,
+      },
+    }));
+    if (rowErrorsRef.current[row.id]) {
+      setRowErrors((prev) => {
+        if (!(row.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[row.id];
+        return next;
+      });
+    }
+  }, []);
+
   const handlePaste = useCallback(
     (row: AccountRowDto, e: ClipboardEvent<HTMLInputElement>) => {
       const pasted = e.clipboardData.getData("text");
@@ -523,14 +549,7 @@ export function NeedsReviewScreen({
         </span>
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 
       <div className="review-list-scroll">
         {data.rows.length === 0 ? (
@@ -550,6 +569,7 @@ export function NeedsReviewScreen({
                 isBusy={busyRowId === row.id}
                 readOnly={readOnly}
                 onDraftChange={handleDraftChange}
+                onRevertDraft={handleRevertDraft}
                 onPaste={handlePaste}
                 onSave={handleSaveCard}
                 onConfirmUnchanged={handleConfirmCard}

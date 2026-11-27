@@ -11,7 +11,10 @@ import type {
   RetirementEducationViewDto,
 } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useSecretActions } from "./useSecretActions";
 
 function formatBpsPercent(bps: number | null | undefined): string {
   if (bps === null || bps === undefined) {
@@ -136,32 +139,19 @@ export function RetirementEducationScreen({
 }: RetirementEducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const mountedRef = useRef(true);
-  const lockEpochRef = useRef(lockEpoch);
-  const revealBusyRef = useRef<Set<number>>(new Set());
-  const copyBusyRef = useRef<Set<number>>(new Set());
-  if (lockEpochRef.current !== lockEpoch) {
-    lockEpochRef.current = lockEpoch;
-    revealBusyRef.current.clear();
-    copyBusyRef.current.clear();
-  }
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
   const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>(() =>
     buildRetirementDetailDrafts(view.rows),
   );
   const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraftRow[]>>(
     () => buildRetirementBeneficiaryDrafts(view.rows),
   );
-  const [revealedNumbers, setRevealedNumbers] = useState<Record<number, string | null>>({});
   const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
   const prevRowsRef = useRef(view.rows);
 
@@ -181,11 +171,6 @@ export function RetirementEducationScreen({
   const [benefitNotes, setBenefitNotes] = useState("");
   const [benefitBusy, setBenefitBusy] = useState(false);
 
-  // Clear all revealed secrets on lock.
-  useEffect(() => {
-    setRevealedNumbers({});
-  }, [lockEpoch]);
-
   useEffect(() => {
     if (activePeople.length > 0 && !activePeople.some((p) => p.id === benefitPersonId)) {
       setBenefitPersonId(activePeople[0]!.id);
@@ -200,92 +185,6 @@ export function RetirementEducationScreen({
     setDetailDrafts((prev) => buildRetirementDetailDrafts(view.rows, prev));
     setBeneficiaryDrafts((prev) => buildRetirementBeneficiaryDrafts(view.rows, prev));
   }, [view.rows]);
-
-  const handleToggleRevealAcctNumber = async (accountId: number) => {
-    if (accountId in revealedNumbers) {
-      setRevealedNumbers((prev) => {
-        const next = { ...prev };
-        delete next[accountId];
-        return next;
-      });
-      return;
-    }
-    if (revealBusyRef.current.has(accountId)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    revealBusyRef.current.add(accountId);
-    try {
-      const res = await client.revealSecret({
-        entity: "retirement_education_detail",
-        id: accountId,
-        field: "account_number",
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      setRevealedNumbers((prev) => ({ ...prev, [accountId]: res.value }));
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        revealBusyRef.current.delete(accountId);
-      }
-    }
-  };
-
-  const handleCopyAcctNumber = async (accountId: number) => {
-    if (copyBusyRef.current.has(accountId)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    copyBusyRef.current.add(accountId);
-    try {
-      const res = await client.copySecretToClipboard({
-        entity: "retirement_education_detail",
-        id: accountId,
-        field: "account_number",
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      if (!res.copied) {
-        setBanner({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setBanner({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setBanner({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
-      }
-      setBanner({ kind: "error", text: formatError(ipcErr.code) });
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        copyBusyRef.current.delete(accountId);
-      }
-    }
-  };
 
   const handleSaveDetail = async (row: RetirementEducationRowDto) => {
     const draft = detailDrafts[row.account.id];
@@ -306,10 +205,10 @@ export function RetirementEducationScreen({
         delete next[row.account.id];
         return next;
       });
-      setRevealedNumbers((prev) => {
-        const next = { ...prev };
-        delete next[row.account.id];
-        return next;
+      secretActions.hide({
+        entity: "retirement_education_detail",
+        id: row.account.id,
+        field: "account_number",
       });
       setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
       await onDataUpdated();
@@ -494,14 +393,7 @@ export function RetirementEducationScreen({
         {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="ret-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />
 
       <div className="investments-layout">
         {/* Left: Retirement & Education Accounts */}
@@ -632,41 +524,49 @@ export function RetirementEducationScreen({
                   </div>
 
                   {/* Secret Account Number reveal / copy */}
-                  <div className="secret-row" style={{ paddingTop: "4px", borderTop: "1px solid var(--separator)" }}>
-                    <div>
-                      <span className="field-label">{t("ret-account-number")}</span>
-                      {acct.last4 && (
-                        <span className="field-hint" style={{ marginLeft: "8px" }}>
-                          ({t("col-last4")}: {acct.last4})
-                        </span>
-                      )}
-                      <div className="secret-value" data-testid={`ret-acct-number-${acct.id}`}>
-                        {!row.has_account_number
-                          ? t("balance-unknown-dash")
-                          : acct.id in revealedNumbers
-                            ? (revealedNumbers[acct.id] ?? t("balance-unknown-dash"))
-                            : t("secret-masked")}
-                      </div>
-                    </div>
-                    {row.has_account_number && (
-                      <div style={{ display: "flex", gap: "6px" }}>
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          onClick={() => void handleToggleRevealAcctNumber(acct.id)}
-                        >
-                          {acct.id in revealedNumbers ? t("secret-hide") : t("secret-reveal")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          onClick={() => void handleCopyAcctNumber(acct.id)}
-                        >
-                          {t("secret-copy")}
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  <SecretFieldControl
+                    layout="stacked"
+                    borderedTop={true}
+                    label={t("ret-account-number")}
+                    metaHint={acct.last4 ? `(${t("col-last4")}: ${acct.last4})` : undefined}
+                    hasSecret={row.has_account_number}
+                    isRevealed={secretActions.isRevealed({
+                      entity: "retirement_education_detail",
+                      id: acct.id,
+                      field: "account_number",
+                    })}
+                    revealedValue={secretActions.getValue({
+                      entity: "retirement_education_detail",
+                      id: acct.id,
+                      field: "account_number",
+                    })}
+                    emptyText={t("balance-unknown-dash")}
+                    valueTestId={`ret-acct-number-${acct.id}`}
+                    revealBusy={secretActions.isRevealBusy({
+                      entity: "retirement_education_detail",
+                      id: acct.id,
+                      field: "account_number",
+                    })}
+                    copyBusy={secretActions.isCopyBusy({
+                      entity: "retirement_education_detail",
+                      id: acct.id,
+                      field: "account_number",
+                    })}
+                    onToggleReveal={() =>
+                      void secretActions.toggleReveal({
+                        entity: "retirement_education_detail",
+                        id: acct.id,
+                        field: "account_number",
+                      })
+                    }
+                    onCopy={() =>
+                      void secretActions.copySecret({
+                        entity: "retirement_education_detail",
+                        id: acct.id,
+                        field: "account_number",
+                      })
+                    }
+                  />
 
                   {/* Detail Editor */}
                   {detailDraft && (

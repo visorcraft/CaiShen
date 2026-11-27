@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { PersonDto, PersonKind } from "@/ipc/types";
@@ -31,6 +31,12 @@ export function AddPersonDialog({
   const [color, setColor] = useState<string>(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setErrorText(null);
+    }
+  }, [open]);
 
   if (!open) {
     return null;
@@ -76,6 +82,11 @@ export function AddPersonDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-person-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div className="modal-card">
         <div className="modal-header">

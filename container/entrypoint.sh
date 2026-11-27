@@ -1,5 +1,5 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
 
 check_secret() (
     file_var="$1"
@@ -27,6 +27,21 @@ check_secret() (
         exit 1
     fi
 )
+
+probe_host_health() {
+    local status_line=""
+    exec 3<>/dev/tcp/127.0.0.1/8080 || return 1
+    printf 'GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n' >&3 || {
+        exec 3>&- 3<&-
+        return 1
+    }
+    IFS= read -r status_line <&3 || true
+    exec 3>&- 3<&-
+    case "$status_line" in
+        "HTTP/1."*" 200 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 # Fail closed before starting caishen host or nginx if either secret is missing or empty.
 check_secret CAISHEN_PASSPHRASE_FILE CAISHEN_PASSPHRASE passphrase
@@ -82,7 +97,7 @@ HOST_PID="$!"
 # neither PID 1 nor nginx retains CAISHEN_PASSPHRASE or CAISHEN_TOKEN.
 unset CAISHEN_PASSPHRASE CAISHEN_TOKEN CAISHEN_PASSPHRASE_FILE CAISHEN_TOKEN_FILE
 
-# Wait briefly for caishen host to finish migrations and bind 127.0.0.1:8080,
+# Wait briefly for caishen host to finish migrations and pass /api/v1/health on 127.0.0.1:8080,
 # exiting nonzero immediately on startup error or readiness timeout.
 READY=0
 i=0
@@ -95,7 +110,7 @@ while [ "$i" -lt 300 ]; do
         fi
         exit "$STATUS"
     fi
-    if (echo > /dev/tcp/127.0.0.1/8080) 2>/dev/null; then
+    if probe_host_health 2>/dev/null; then
         READY=1
         break
     fi
@@ -104,7 +119,7 @@ while [ "$i" -lt 300 ]; do
 done
 
 if [ "$READY" -ne 1 ]; then
-    echo "caishen entrypoint error: caishen host did not become ready on 127.0.0.1:8080 within 30s" >&2
+    echo "caishen entrypoint error: caishen host did not pass /api/v1/health on 127.0.0.1:8080 within 30s" >&2
     exit 1
 fi
 
@@ -116,6 +131,9 @@ if ! kill -0 "$HOST_PID" 2>/dev/null; then
     fi
     exit "$STATUS"
 fi
+
+# Validate nginx configuration and TLS files before launching the proxy.
+nginx -t -c /etc/caishen/nginx.conf -e /dev/stderr
 
 nginx -c /etc/caishen/nginx.conf -e /dev/stderr -g "daemon off;" &
 NGINX_PID="$!"

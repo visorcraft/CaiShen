@@ -1,4 +1,5 @@
 import type { MinorUnitsString } from "@/ipc/types";
+import { BoundedLruCache } from "./cache";
 
 const ISO_CURRENCY_SCALES: Record<string, number> = {
   USD: 2,
@@ -25,13 +26,17 @@ const I64_MAX = 9223372036854775807n;
 const MAX_MONEY_INPUT_LENGTH = 128;
 export const MAX_INVALID_PASTE_DISPLAY_LENGTH = 256;
 
-const isoCurrencyCache = new Map<string, boolean>();
-const numberFormatCache = new Map<string, Intl.NumberFormat>();
-const integerFormatCache = new Map<string, Intl.NumberFormat>();
-const dateFormatCache = new Map<string, Intl.DateTimeFormat>();
-const percentFormatCache = new Map<string, Intl.NumberFormat>();
-const decimalSepCache = new Map<string, string>();
-const collatorCache = new Map<string, Intl.Collator>();
+const isoCurrencyCache = new BoundedLruCache<string, boolean>(256);
+const numberFormatCache = new BoundedLruCache<string, Intl.NumberFormat>(128);
+const integerFormatCache = new BoundedLruCache<string, Intl.NumberFormat>(32);
+const dateFormatCache = new BoundedLruCache<string, Intl.DateTimeFormat>(32);
+const percentFormatCache = new BoundedLruCache<string, Intl.NumberFormat>(32);
+const decimalSepCache = new BoundedLruCache<string, string>(64);
+const collatorCache = new BoundedLruCache<string, Intl.Collator>(32);
+
+function isStringNumericLiteral(value: string): value is Intl.StringNumericLiteral {
+  return /^[+-]?\d+(?:\.\d+)?$/.test(value);
+}
 
 export function getCachedCollator(locale: string): Intl.Collator {
   let collator = collatorCache.get(locale);
@@ -162,17 +167,30 @@ export function formatMoneyExact(
     return unknownFallback;
   }
 
-  const decimalStr = minorUnitsToDecimalString(minorUnits, scale);
   const upperCode = currencyCode.trim().toUpperCase();
+  const safeScale =
+    Number.isInteger(scale) && scale >= 0 && scale <= MAX_CURRENCY_SCALE
+      ? scale
+      : defaultCurrencyScale(upperCode);
 
-  const currencyFormatter = getCurrencyFormatter(locale, upperCode, scale);
-  if (currencyFormatter) {
-    // ES2023 StringNumericLiteral overload preserves arbitrary BigInt decimal precision.
-    return currencyFormatter.format(decimalStr as unknown as number);
+  let decimalStr: string;
+  try {
+    decimalStr = minorUnitsToDecimalString(minorUnits, safeScale);
+  } catch {
+    return unknownFallback;
+  }
+  if (!isStringNumericLiteral(decimalStr)) {
+    return unknownFallback;
   }
 
-  const decimalFormatter = getDecimalFormatter(locale, scale);
-  return `${decimalFormatter.format(decimalStr as unknown as number)} ${upperCode}`;
+  const currencyFormatter = getCurrencyFormatter(locale, upperCode, safeScale);
+  if (currencyFormatter) {
+    // ES2023 StringNumericLiteral overload preserves arbitrary BigInt decimal precision.
+    return currencyFormatter.format(decimalStr);
+  }
+
+  const decimalFormatter = getDecimalFormatter(locale, safeScale);
+  return `${decimalFormatter.format(decimalStr)} ${upperCode}`;
 }
 
 /**
@@ -523,6 +541,13 @@ export function formatCivilDate(
   const month = Number(match[2]);
   const day = Number(match[3]);
   const utcDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
+  ) {
+    return isoDate;
+  }
   try {
     let formatter = dateFormatCache.get(locale);
     if (!formatter) {
@@ -563,10 +588,10 @@ export function formatUtilization(
   }
   if (typeof utilization === "string") {
     const trimmed = utilization.trim();
-    if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    if (!isStringNumericLiteral(trimmed)) {
       return emptyFallback;
     }
-    return formatter.format(trimmed as unknown as number);
+    return formatter.format(trimmed);
   }
   if (!Number.isFinite(utilization)) {
     return emptyFallback;
@@ -701,10 +726,13 @@ export function formatRationalRate(numerator: string, denominator: string): stri
     }
     const scale = Math.max(twos, fives);
     const mult = (2n ** BigInt(scale - twos)) * (5n ** BigInt(scale - fives));
-    const scaled = (rNum * mult).toString().padStart(scale + 1, "0");
+    const negative = rNum < 0n;
+    const absNum = negative ? -rNum : rNum;
+    const scaled = (absNum * mult).toString().padStart(scale + 1, "0");
     const whole = scaled.slice(0, scaled.length - scale);
     const frac = scaled.slice(scaled.length - scale).replace(/0+$/, "");
-    return frac ? `${whole}.${frac}` : whole;
+    const prefix = negative && absNum !== 0n ? "-" : "";
+    return frac ? `${prefix}${whole}.${frac}` : `${prefix}${whole}`;
   } catch {
     return `${numerator}/${denominator}`;
   }

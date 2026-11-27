@@ -280,19 +280,21 @@ export interface SearchHitDto {
   label: string;
 }
 
+export type SecretEntity =
+  | "account"
+  | "login"
+  | "person"
+  | "retirement_education_detail"
+  | "policy"
+  | "vehicle"
+  | "card_extras"
+  | "cash_account_extras"
+  | "service"
+  | "tax_payment"
+  | "identity_document";
+
 export interface SecretFieldReq {
-  entity:
-    | "account"
-    | "login"
-    | "person"
-    | "retirement_education_detail"
-    | "policy"
-    | "vehicle"
-    | "card_extras"
-    | "cash_account_extras"
-    | "service"
-    | "tax_payment"
-    | "identity_document";
+  entity: SecretEntity;
   id: number;
   field: string;
 }
@@ -307,8 +309,39 @@ export interface CopySecretDto {
   clear_after_seconds: number;
 }
 
+export type KnownIpcErrorCode =
+  | "empty"
+  | "too_short"
+  | "mismatch"
+  | "loss_not_acknowledged"
+  | "wrong_passphrase"
+  | "locked"
+  | "book_busy"
+  | "conflict"
+  | "person_in_use"
+  | "secret_field_not_filterable"
+  | "invalid_constraint"
+  | "invalid_money"
+  | "money_overflow"
+  | "bad_ratio"
+  | "invalid_url"
+  | "not_found"
+  | "migration"
+  | "internal"
+  | "secrets_export_confirmation_required"
+  | "insecure_scheme"
+  | "redirect_rejected"
+  | "certificate_rejected"
+  | "unauthorized"
+  | "disconnected"
+  | "schema_mismatch"
+  | "keychain_unlock_required"
+  | "hosted_mode_unsupported";
+
+export type IpcErrorCode = KnownIpcErrorCode | (string & {});
+
 export interface IpcErrorPayload {
-  code: string;
+  code: IpcErrorCode;
   details?: Record<string, unknown>;
 }
 

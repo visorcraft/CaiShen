@@ -470,7 +470,12 @@ mod engine_budget {
 
     use crate::accounts::{is_card_kind, is_cash_kind, is_retirement_or_education_kind};
     use crate::book::map_kit_err;
-    use crate::money::{round_half_away, MoneyError};
+    use crate::money::round_half_away;
+    use crate::row_util::{
+        checked_i64, clean_opt, derive_last4, load_people_names, put_opt_date, put_opt_i64,
+        put_opt_str, row_bool as get_bool, row_has_nonempty_str, row_i64 as get_i64,
+        row_opt_date as get_date, row_opt_str as get_str, upsert_institution_by_name,
+    };
     use crate::schema::{
         BUDGET_AMOUNT_KINDS, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS,
         PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
@@ -486,89 +491,6 @@ mod engine_budget {
         UpdateIncomeLine, UpdateService,
     };
 
-    fn checked_i64(val: i128) -> Result<i64, BookError> {
-        i64::try_from(val).map_err(|_| BookError::Money(MoneyError::Overflow))
-    }
-
-    fn clean_opt(value: Option<String>) -> Option<String> {
-        value.and_then(|s| {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    }
-
-    fn derive_last4(secret: &str) -> Option<String> {
-        let trimmed = secret.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let chars: Vec<char> = trimmed.chars().collect();
-        let start = chars.len().saturating_sub(4);
-        Some(chars[start..].iter().collect())
-    }
-
-    fn get_str(row: &Row, col: &str) -> Option<String> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-    }
-
-    fn get_i64(row: &Row, col: &str) -> Option<i64> {
-        row.values.get(col).and_then(Value::as_i64)
-    }
-
-    fn get_bool(row: &Row, col: &str) -> bool {
-        row.values
-            .get(col)
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    }
-
-    fn get_date(row: &Row, col: &str) -> Option<Date> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .and_then(Date::parse_iso)
-    }
-
-    fn put_opt_str(map: &mut Map<String, Value>, key: &str, value: Option<String>) {
-        match clean_opt(value) {
-            Some(v) => {
-                map.insert(key.to_string(), Value::from(v));
-            }
-            None => {
-                map.insert(key.to_string(), Value::Null);
-            }
-        }
-    }
-
-    fn put_opt_i64(map: &mut Map<String, Value>, key: &str, value: Option<i64>) {
-        match value {
-            Some(v) => {
-                map.insert(key.to_string(), Value::from(v));
-            }
-            None => {
-                map.insert(key.to_string(), Value::Null);
-            }
-        }
-    }
-
-    fn put_opt_date(map: &mut Map<String, Value>, key: &str, value: Option<Date>) {
-        match value {
-            Some(d) => {
-                map.insert(key.to_string(), Value::from(d.to_string()));
-            }
-            None => {
-                map.insert(key.to_string(), Value::Null);
-            }
-        }
-    }
-
     fn later_date(a: Option<Date>, b: Option<Date>) -> Option<Date> {
         match (a, b) {
             (Some(x), Some(y)) => Some(if x >= y { x } else { y }),
@@ -576,21 +498,6 @@ mod engine_budget {
             (None, Some(y)) => Some(y),
             (None, None) => None,
         }
-    }
-
-    fn upsert_institution_by_name(tx: &mut Transaction<'_>, name: &str) -> Result<i64, BookError> {
-        let needle = name.trim().to_lowercase();
-        for row in tx.all_rows("institution").map_err(map_kit_err)? {
-            if let Some(existing) = get_str(&row, "name") {
-                if existing.trim().to_lowercase() == needle {
-                    return Ok(get_i64(&row, "id").unwrap_or(0));
-                }
-            }
-        }
-        let mut rec = Map::new();
-        rec.insert("name".to_string(), Value::from(name.trim()));
-        let inserted = tx.insert("institution", rec).map_err(map_kit_err)?;
-        get_i64(&inserted, "id").ok_or_else(|| BookError::Other("institution id missing".into()))
     }
 
     fn default_person_id_for_service(
@@ -734,7 +641,7 @@ mod engine_budget {
         accounts: &HashMap<i64, AccountInfo>,
     ) -> ServiceRow {
         let id = get_i64(row, "id").unwrap_or(0);
-        let has_account_number = get_str(row, "account_number").is_some_and(|s| !s.is_empty());
+        let has_account_number = row_has_nonempty_str(row, "account_number");
         let login_id = get_i64(row, "login_id");
         let (login_username, login_url) = login_id
             .and_then(|lid| logins.get(&lid))
@@ -786,12 +693,7 @@ mod engine_budget {
     }
 
     fn load_budget_context(tx: &Transaction<'_>) -> Result<BudgetContext, BookError> {
-        let mut people = HashMap::new();
-        for row in tx.all_rows("person").map_err(map_kit_err)? {
-            if let Some(id) = get_i64(&row, "id") {
-                people.insert(id, get_str(&row, "preferred_name").unwrap_or_default());
-            }
-        }
+        let people = load_people_names(tx)?;
 
         let mut accounts = HashMap::new();
         for row in tx.all_rows("account").map_err(map_kit_err)? {

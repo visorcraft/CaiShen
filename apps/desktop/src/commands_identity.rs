@@ -1,17 +1,14 @@
 use caishen_core::{
-    CreditScoreRow, Date, IdentityDocumentRow, NewCreditScore, NewIdentityDocument,
-    UpdateCreditScore, UpdateIdentityDocument,
+    CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument, UpdateCreditScore,
+    UpdateIdentityDocument,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use serde_json::json;
+use zeroize::Zeroize;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, run_blocking, DesktopService, IpcError,
+    desktop_commands, parse_optional_date, parse_required_date, DesktopService, IpcError,
 };
-
-fn parse_required_date(value: &str) -> Result<Date, IpcError> {
-    Date::parse_iso(value.trim()).ok_or_else(|| IpcError::new("invalid_constraint"))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityDocumentDto {
@@ -92,6 +89,14 @@ pub struct CreateIdentityDocumentReq {
     pub notes: Option<String>,
 }
 
+impl Drop for CreateIdentityDocumentReq {
+    fn drop(&mut self) {
+        if let Some(ref mut num) = self.document_number {
+            num.zeroize();
+        }
+    }
+}
+
 impl std::fmt::Debug for CreateIdentityDocumentReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CreateIdentityDocumentReq")
@@ -134,6 +139,14 @@ pub struct UpdateIdentityDocumentReq {
     pub name_on_document: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl Drop for UpdateIdentityDocumentReq {
+    fn drop(&mut self) {
+        if let Some(ref mut num) = self.document_number {
+            num.zeroize();
+        }
+    }
 }
 
 impl std::fmt::Debug for UpdateIdentityDocumentReq {
@@ -207,99 +220,97 @@ impl DesktopService {
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<IdentityDocumentDto>, IpcError> {
-        if let Some(res) = self.try_hosted("list_identity_documents", serde_json::json!({ "person_id": &person_id })) {
+        if let Some(res) = self.try_hosted_with("list_identity_documents", || {
+            json!({ "person_id": &person_id })
+        }) {
             return res;
         }
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let rows = book
-            .list_identity_documents(person_id)
-            .map_err(map_book_error)?;
+        let rows = self.with_book_read(|book| book.list_identity_documents(person_id))?;
         Ok(rows.into_iter().map(IdentityDocumentDto::from).collect())
     }
 
     pub fn create_identity_document(
         &self,
-        req: CreateIdentityDocumentReq,
+        mut req: CreateIdentityDocumentReq,
     ) -> Result<IdentityDocumentDto, IpcError> {
-        if let Some(res) = self.try_hosted("create_identity_document", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("create_identity_document", || json!({ "req": &req }))
+        {
             return res;
         }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .create_identity_document(NewIdentityDocument {
+        let saved = self.with_book_write(|book| {
+            book.create_identity_document(NewIdentityDocument {
                 person_id: req.person_id,
-                doc_type: req.doc_type,
-                issuing_region: req.issuing_region,
-                document_number: req.document_number,
-                last4: req.last4,
-                license_class: req.license_class,
-                endorsements: req.endorsements,
-                restrictions: req.restrictions,
+                doc_type: std::mem::take(&mut req.doc_type),
+                issuing_region: req.issuing_region.take(),
+                document_number: req.document_number.take(),
+                last4: req.last4.take(),
+                license_class: req.license_class.take(),
+                endorsements: req.endorsements.take(),
+                restrictions: req.restrictions.take(),
                 issued_on,
                 expires_on,
-                name_on_document: req.name_on_document,
-                notes: req.notes,
+                name_on_document: req.name_on_document.take(),
+                notes: req.notes.take(),
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(IdentityDocumentDto::from(saved))
     }
 
     pub fn update_identity_document(
         &self,
-        req: UpdateIdentityDocumentReq,
+        mut req: UpdateIdentityDocumentReq,
     ) -> Result<IdentityDocumentDto, IpcError> {
-        if let Some(res) = self.try_hosted("update_identity_document", serde_json::json!({ "req": &req })) {
+        if let Some(res) =
+            self.try_hosted_with("update_identity_document", || json!({ "req": &req }))
+        {
             return res;
         }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .update_identity_document(UpdateIdentityDocument {
+        let saved = self.with_book_write(|book| {
+            book.update_identity_document(UpdateIdentityDocument {
                 id: req.id,
                 expected_version: req.expected_version,
                 person_id: req.person_id,
-                doc_type: req.doc_type,
-                issuing_region: req.issuing_region,
-                document_number: req.document_number,
+                doc_type: std::mem::take(&mut req.doc_type),
+                issuing_region: req.issuing_region.take(),
+                document_number: req.document_number.take(),
                 clear_document_number: req.clear_document_number,
-                last4: req.last4,
-                license_class: req.license_class,
-                endorsements: req.endorsements,
-                restrictions: req.restrictions,
+                last4: req.last4.take(),
+                license_class: req.license_class.take(),
+                endorsements: req.endorsements.take(),
+                restrictions: req.restrictions.take(),
                 issued_on,
                 expires_on,
-                name_on_document: req.name_on_document,
-                notes: req.notes,
+                name_on_document: req.name_on_document.take(),
+                notes: req.notes.take(),
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(IdentityDocumentDto::from(saved))
     }
 
     pub fn delete_identity_document(&self, id: i64) -> Result<(), IpcError> {
-        if let Some(res) = self.try_hosted("delete_identity_document", serde_json::json!({ "id": &id })) {
+        if let Some(res) =
+            self.try_hosted_with("delete_identity_document", || json!({ "id": &id }))
+        {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        book.delete_identity_document(id).map_err(map_book_error)
+        self.with_book_write(|book| book.delete_identity_document(id))
     }
 
     pub fn list_credit_scores(
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<CreditScoreDto>, IpcError> {
-        if let Some(res) = self.try_hosted("list_credit_scores", serde_json::json!({ "person_id": &person_id })) {
+        if let Some(res) =
+            self.try_hosted_with("list_credit_scores", || json!({ "person_id": &person_id }))
+        {
             return res;
         }
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let rows = book.list_credit_scores(person_id).map_err(map_book_error)?;
+        let rows = self.with_book_read(|book| book.list_credit_scores(person_id))?;
         Ok(rows.into_iter().map(CreditScoreDto::from).collect())
     }
 
@@ -307,33 +318,29 @@ impl DesktopService {
         &self,
         person_id: Option<i64>,
     ) -> Result<Vec<CreditScoreDto>, IpcError> {
-        if let Some(res) = self.try_hosted("list_latest_credit_scores", serde_json::json!({ "person_id": &person_id })) {
+        if let Some(res) = self.try_hosted_with("list_latest_credit_scores", || {
+            json!({ "person_id": &person_id })
+        }) {
             return res;
         }
-        let guard = self.state().read().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let rows = book
-            .list_latest_credit_scores(person_id)
-            .map_err(map_book_error)?;
+        let rows = self.with_book_read(|book| book.list_latest_credit_scores(person_id))?;
         Ok(rows.into_iter().map(CreditScoreDto::from).collect())
     }
 
     pub fn add_credit_score(&self, req: AddCreditScoreReq) -> Result<CreditScoreDto, IpcError> {
-        if let Some(res) = self.try_hosted("add_credit_score", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("add_credit_score", || json!({ "req": &req })) {
             return res;
         }
         let recorded_on = parse_required_date(&req.recorded_on)?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .add_credit_score(NewCreditScore {
+        let saved = self.with_book_write(|book| {
+            book.add_credit_score(NewCreditScore {
                 person_id: req.person_id,
                 bureau: req.bureau,
                 score: req.score,
                 recorded_on,
                 notes: req.notes,
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(CreditScoreDto::from(saved))
     }
 
@@ -341,14 +348,12 @@ impl DesktopService {
         &self,
         req: UpdateCreditScoreReq,
     ) -> Result<CreditScoreDto, IpcError> {
-        if let Some(res) = self.try_hosted("update_credit_score", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted_with("update_credit_score", || json!({ "req": &req })) {
             return res;
         }
         let recorded_on = parse_required_date(&req.recorded_on)?;
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .update_credit_score(UpdateCreditScore {
+        let saved = self.with_book_write(|book| {
+            book.update_credit_score(UpdateCreditScore {
                 id: req.id,
                 expected_version: req.expected_version,
                 person_id: req.person_id,
@@ -357,88 +362,26 @@ impl DesktopService {
                 recorded_on,
                 notes: req.notes,
             })
-            .map_err(map_book_error)?;
+        })?;
         Ok(CreditScoreDto::from(saved))
     }
 
     pub fn delete_credit_score(&self, id: i64) -> Result<(), IpcError> {
-        if let Some(res) = self.try_hosted("delete_credit_score", serde_json::json!({ "id": &id })) {
+        if let Some(res) = self.try_hosted_with("delete_credit_score", || json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state().write().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        book.delete_credit_score(id).map_err(map_book_error)
+        self.with_book_write(|book| book.delete_credit_score(id))
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_identity_documents(
-    state: State<'_, DesktopService>,
-    person_id: Option<i64>,
-) -> Result<Vec<IdentityDocumentDto>, IpcError> {
-    run_blocking(state, move |svc| svc.list_identity_documents(person_id)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn create_identity_document(
-    state: State<'_, DesktopService>,
-    req: CreateIdentityDocumentReq,
-) -> Result<IdentityDocumentDto, IpcError> {
-    run_blocking(state, move |svc| svc.create_identity_document(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn update_identity_document(
-    state: State<'_, DesktopService>,
-    req: UpdateIdentityDocumentReq,
-) -> Result<IdentityDocumentDto, IpcError> {
-    run_blocking(state, move |svc| svc.update_identity_document(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn delete_identity_document(
-    state: State<'_, DesktopService>,
-    id: i64,
-) -> Result<(), IpcError> {
-    run_blocking(state, move |svc| svc.delete_identity_document(id)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_credit_scores(
-    state: State<'_, DesktopService>,
-    person_id: Option<i64>,
-) -> Result<Vec<CreditScoreDto>, IpcError> {
-    run_blocking(state, move |svc| svc.list_credit_scores(person_id)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_latest_credit_scores(
-    state: State<'_, DesktopService>,
-    person_id: Option<i64>,
-) -> Result<Vec<CreditScoreDto>, IpcError> {
-    run_blocking(state, move |svc| svc.list_latest_credit_scores(person_id)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn add_credit_score(
-    state: State<'_, DesktopService>,
-    req: AddCreditScoreReq,
-) -> Result<CreditScoreDto, IpcError> {
-    run_blocking(state, move |svc| svc.add_credit_score(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn update_credit_score(
-    state: State<'_, DesktopService>,
-    req: UpdateCreditScoreReq,
-) -> Result<CreditScoreDto, IpcError> {
-    run_blocking(state, move |svc| svc.update_credit_score(req)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn delete_credit_score(
-    state: State<'_, DesktopService>,
-    id: i64,
-) -> Result<(), IpcError> {
-    run_blocking(state, move |svc| svc.delete_credit_score(id)).await
+desktop_commands! {
+    list_identity_documents(person_id: Option<i64>) -> Vec<IdentityDocumentDto>;
+    create_identity_document(req: CreateIdentityDocumentReq) -> IdentityDocumentDto;
+    update_identity_document(req: UpdateIdentityDocumentReq) -> IdentityDocumentDto;
+    delete_identity_document(id: i64) -> ();
+    list_credit_scores(person_id: Option<i64>) -> Vec<CreditScoreDto>;
+    list_latest_credit_scores(person_id: Option<i64>) -> Vec<CreditScoreDto>;
+    add_credit_score(req: AddCreditScoreReq) -> CreditScoreDto;
+    update_credit_score(req: UpdateCreditScoreReq) -> CreditScoreDto;
+    delete_credit_score(id: i64) -> ();
 }

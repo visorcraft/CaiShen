@@ -190,63 +190,85 @@ pub fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-/// Standard RFC 4648 base64 decoder (ignores ASCII whitespace, validates length and padding).
-pub fn decode_base64(input: &str) -> Result<Vec<u8>, BookError> {
-    let cleaned: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if cleaned.is_empty() {
-        return Ok(Vec::new());
+#[inline]
+fn decode_base64_byte(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
     }
-    if !cleaned.len().is_multiple_of(4) {
-        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-    }
+}
 
-    let decode_val = |b: u8| -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
+/// Streaming RFC 4648 base64 decoder that appends directly into `out` without allocating an
+/// intermediate whitespace-stripped buffer.
+fn decode_base64_into(input: &str, out: &mut Vec<u8>) -> Result<(), BookError> {
+    let mut quartet = [0u8; 4];
+    let mut len = 0usize;
+    let mut saw_pad = false;
+
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
         }
-    };
-
-    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    for (idx, chunk) in cleaned.as_chunks::<4>().0.iter().enumerate() {
-        let is_last = (idx + 1) * 4 == cleaned.len();
-        let pad1 = chunk[2] == b'=';
-        let pad2 = chunk[3] == b'=';
-        if (pad1 && !pad2) || ((pad1 || pad2) && !is_last) {
+        if saw_pad {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
-        let v0 = decode_val(chunk[0])
-            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32;
-        let v1 = decode_val(chunk[1])
-            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32;
-        let v2 = if pad1 {
-            0
-        } else {
-            decode_val(chunk[2])
-                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32
-        };
-        let v3 = if pad2 {
-            0
-        } else {
-            decode_val(chunk[3])
-                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))? as u32
-        };
-        let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
-        out.push(((triple >> 16) & 0xFF) as u8);
-        if !pad1 {
-            out.push(((triple >> 8) & 0xFF) as u8);
-        }
-        if !pad2 {
-            out.push((triple & 0xFF) as u8);
+        quartet[len] = b;
+        len += 1;
+        if len == 4 {
+            let pad1 = quartet[2] == b'=';
+            let pad2 = quartet[3] == b'=';
+            if pad1 && !pad2 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let v0 = decode_base64_byte(quartet[0])
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?
+                as u32;
+            let v1 = decode_base64_byte(quartet[1])
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?
+                as u32;
+            let v2 = if pad1 {
+                0
+            } else {
+                decode_base64_byte(quartet[2])
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?
+                    as u32
+            };
+            let v3 = if pad2 {
+                0
+            } else {
+                decode_base64_byte(quartet[3])
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?
+                    as u32
+            };
+            let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+            out.push(((triple >> 16) & 0xFF) as u8);
+            if !pad1 {
+                out.push(((triple >> 8) & 0xFF) as u8);
+            }
+            if !pad2 {
+                out.push((triple & 0xFF) as u8);
+            }
+            if pad1 || pad2 {
+                saw_pad = true;
+            }
+            len = 0;
         }
     }
+
+    if len != 0 {
+        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+    }
+    Ok(())
+}
+
+/// Standard RFC 4648 base64 decoder (ignores ASCII whitespace, validates length and padding).
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, BookError> {
+    let mut out = Vec::with_capacity((input.len() / 4) * 3);
+    decode_base64_into(input, &mut out)?;
     Ok(out)
 }
 
@@ -254,23 +276,33 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, BookError> {
 mod engine_custom {
     use std::collections::HashSet;
     use std::sync::atomic::Ordering;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use mongreldb_kit::{Expr, Literal, Query, Row, Select, Transaction};
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
+    use crate::money::MoneyError;
+    use crate::row_util::{
+        clean_opt, now_unix_secs, row_i64 as get_i64, row_opt_str as get_str,
+    };
     use crate::{Book, BookError, ConstraintKind, CustomColumnSessionEdit, Session};
 
     use super::{
-        decode_base64, encode_base64, validate_custom_column_type, validate_custom_column_value,
-        validate_register_name, AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow,
-        CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
-        SetCustomColumnValueChecked, UpdateCustomColumnDef,
+        decode_base64_into, encode_base64, validate_custom_column_type,
+        validate_custom_column_value, validate_register_name, AttachmentMetaRow, AttachmentPayload,
+        CustomColumnDefRow, CustomColumnValueRow, NewAttachment, NewCustomColumnDef,
+        SetCustomColumnValue, SetCustomColumnValueChecked, UpdateCustomColumnDef,
     };
 
     /// Number of nullable `Bytes` payload columns (`p0..p31`) per `attachment_chunk` row.
     const CHUNK_COLS: usize = 32;
+    /// Static column names for `attachment_chunk` payload cells, avoiding `format!("p{k}")` heap
+    /// allocations on every chunk read/write.
+    const CHUNK_COL_NAMES: [&str; CHUNK_COLS] = [
+        "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13",
+        "p14", "p15", "p16", "p17", "p18", "p19", "p20", "p21", "p22", "p23", "p24", "p25", "p26",
+        "p27", "p28", "p29", "p30", "p31",
+    ];
     /// Maximum raw payload bytes encoded into one `p{k}` cell (512 B raw -> 684 B base64).
     /// Across MongrelDB's 65,536-row columnar page, each column stays <= 45 MiB (< 64 MiB limit)
     /// regardless of total attachment volume.
@@ -281,35 +313,6 @@ mod engine_custom {
     /// immediate WAL checkpoint in `add_attachment` (keeps WAL < 256 KiB for large attachments
     /// while skipping synchronous checkpoints on small attachments until `lock`/`close`/`backup`).
     const ATTACHMENT_WAL_CHECKPOINT_THRESHOLD_BYTES: usize = 128 * 1024;
-
-    fn clean_opt(value: Option<String>) -> Option<String> {
-        value.and_then(|s| {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        })
-    }
-
-    fn get_str(row: &Row, col: &str) -> Option<String> {
-        row.values
-            .get(col)
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-    }
-
-    fn get_i64(row: &Row, col: &str) -> Option<i64> {
-        row.values.get(col).and_then(Value::as_i64)
-    }
-
-    fn now_unix_secs() -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs().min(i64::MAX as u64) as i64)
-            .unwrap_or(0)
-    }
 
     fn build_def_row(row: &Row) -> CustomColumnDefRow {
         CustomColumnDefRow {
@@ -361,14 +364,14 @@ mod engine_custom {
         Ok(out)
     }
 
-    fn decode_chunk_cell(value: &Value) -> Result<Vec<u8>, BookError> {
+    fn decode_chunk_cell_into(value: &Value, out: &mut Vec<u8>) -> Result<(), BookError> {
         if let Some(s) = value.as_str() {
-            return decode_base64(s);
+            return decode_base64_into(s, out);
         }
         let raw_ascii = json_value_to_bytes(value)?;
         let text = std::str::from_utf8(&raw_ascii)
             .map_err(|_| BookError::Other("attachment_chunk payload is not valid UTF-8".into()))?;
-        decode_base64(text)
+        decode_base64_into(text, out)
     }
 
     fn select_filtered_query(table: &str, filter: Option<Expr>, limit: Option<usize>) -> Query {
@@ -517,7 +520,10 @@ mod engine_custom {
                 if let Some(prev) = existing {
                     let prev_id = get_i64(&prev, "id")
                         .ok_or_else(|| BookError::Other("custom_column_value.id missing".into()))?;
-                    let next_ver = get_i64(&prev, "version").unwrap_or(1) + 1;
+                    let next_ver = get_i64(&prev, "version")
+                        .unwrap_or(1)
+                        .checked_add(1)
+                        .ok_or(BookError::Money(MoneyError::Overflow))?;
                     let mut patch = Map::new();
                     patch.insert("value_text".to_string(), Value::from(val));
                     patch.insert("version".to_string(), Value::from(next_ver));
@@ -536,6 +542,65 @@ mod engine_custom {
         Ok(())
     }
 
+    /// Lists custom column definitions inside an open read transaction.
+    pub(crate) fn list_custom_column_defs_in_txn(
+        tx: &Transaction<'_>,
+        filter_reg: Option<&str>,
+    ) -> Result<Vec<CustomColumnDefRow>, BookError> {
+        let rows = match filter_reg {
+            Some(reg) => tx
+                .select(&select_filtered_query(
+                    "custom_column_def",
+                    Some(eq_text("register", reg)),
+                    None,
+                ))
+                .map_err(map_kit_err)?,
+            None => tx.all_rows("custom_column_def").map_err(map_kit_err)?,
+        };
+        let mut out: Vec<CustomColumnDefRow> = rows.iter().map(build_def_row).collect();
+        out.sort_by(|a, b| {
+            (&a.register, a.sort_order, &a.name, a.id).cmp(&(
+                &b.register,
+                b.sort_order,
+                &b.name,
+                b.id,
+            ))
+        });
+        Ok(out)
+    }
+
+    /// Lists custom column values for an already-resolved set of definition IDs inside an open
+    /// read transaction.
+    pub(crate) fn list_custom_column_values_for_defs_in_txn(
+        tx: &Transaction<'_>,
+        def_ids: &HashSet<i64>,
+        record_id: Option<i64>,
+    ) -> Result<Vec<CustomColumnValueRow>, BookError> {
+        if def_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let val_rows = match record_id {
+            Some(rid) => tx
+                .select(&select_filtered_query(
+                    "custom_column_value",
+                    Some(eq_int("record_id", rid)),
+                    None,
+                ))
+                .map_err(map_kit_err)?,
+            None => tx.all_rows("custom_column_value").map_err(map_kit_err)?,
+        };
+        let mut out = Vec::new();
+        for row in val_rows {
+            let val = build_val_row(&row);
+            if !def_ids.contains(&val.column_def_id) {
+                continue;
+            }
+            out.push(val);
+        }
+        out.sort_by_key(|v| (v.record_id, v.column_def_id, v.id));
+        Ok(out)
+    }
+
     impl Book {
         /// Lists custom column definitions, optionally filtered by `register`.
         pub fn list_custom_column_defs(
@@ -548,26 +613,7 @@ mod engine_custom {
             };
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let rows = match filter_reg {
-                Some(ref reg) => tx
-                    .select(&select_filtered_query(
-                        "custom_column_def",
-                        Some(eq_text("register", reg)),
-                        None,
-                    ))
-                    .map_err(map_kit_err)?,
-                None => tx.all_rows("custom_column_def").map_err(map_kit_err)?,
-            };
-            let mut out: Vec<CustomColumnDefRow> = rows.iter().map(build_def_row).collect();
-            out.sort_by(|a, b| {
-                (&a.register, a.sort_order, &a.name, a.id).cmp(&(
-                    &b.register,
-                    b.sort_order,
-                    &b.name,
-                    b.id,
-                ))
-            });
-            Ok(out)
+            list_custom_column_defs_in_txn(&tx, filter_reg.as_deref())
         }
 
         /// Creates a new custom column definition on a register without altering any register table.
@@ -619,10 +665,13 @@ mod engine_custom {
                 return Err(BookError::Conflict);
             }
 
+            let next_ver = current_version
+                .checked_add(1)
+                .ok_or(BookError::Money(MoneyError::Overflow))?;
             let mut patch = Map::new();
             patch.insert("name".to_string(), Value::from(name));
             patch.insert("sort_order".to_string(), Value::from(input.sort_order));
-            patch.insert("version".to_string(), Value::from(current_version + 1));
+            patch.insert("version".to_string(), Value::from(next_ver));
 
             let updated = tx
                 .update("custom_column_def", &Value::from(input.id), patch)
@@ -674,30 +723,7 @@ mod engine_custom {
                 .into_iter()
                 .filter_map(|r| get_i64(&r, "id"))
                 .collect();
-            if def_ids.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            let val_rows = match record_id {
-                Some(rid) => tx
-                    .select(&select_filtered_query(
-                        "custom_column_value",
-                        Some(eq_int("record_id", rid)),
-                        None,
-                    ))
-                    .map_err(map_kit_err)?,
-                None => tx.all_rows("custom_column_value").map_err(map_kit_err)?,
-            };
-            let mut out = Vec::new();
-            for row in val_rows {
-                let val = build_val_row(&row);
-                if !def_ids.contains(&val.column_def_id) {
-                    continue;
-                }
-                out.push(val);
-            }
-            out.sort_by_key(|v| (v.record_id, v.column_def_id, v.id));
-            Ok(out)
+            list_custom_column_values_for_defs_in_txn(&tx, &def_ids, record_id)
         }
 
         /// Sets or clears a typed custom column value cell.
@@ -782,7 +808,10 @@ mod engine_custom {
                     let prev_id = get_i64(&prev, "id").ok_or_else(|| {
                         BookError::Other("custom_column_value.id missing".into())
                     })?;
-                    let next_ver = get_i64(&prev, "version").unwrap_or(1) + 1;
+                    let next_ver = get_i64(&prev, "version")
+                        .unwrap_or(1)
+                        .checked_add(1)
+                        .ok_or(BookError::Money(MoneyError::Overflow))?;
                     let mut patch = Map::new();
                     patch.insert("value_text".to_string(), Value::from(canonical));
                     patch.insert("version".to_string(), Value::from(next_ver));
@@ -948,7 +977,7 @@ mod engine_custom {
                     chunk_rec.insert("chunk_index".to_string(), Value::from(chunk_idx as i64));
                     for (col_idx, cell_slice) in row_slice.chunks(CHUNK_CELL_RAW_BYTES).enumerate() {
                         chunk_rec.insert(
-                            format!("p{col_idx}"),
+                            CHUNK_COL_NAMES[col_idx].to_string(),
                             Value::String(encode_base64(cell_slice)),
                         );
                     }
@@ -1024,14 +1053,10 @@ mod engine_custom {
 
             let mut bytes = Vec::with_capacity(expected_len);
             for row in &chunk_rows {
-                for col_idx in 0..CHUNK_COLS {
-                    let key = format!("p{col_idx}");
-                    match row.values.get(&key) {
+                for &key in &CHUNK_COL_NAMES {
+                    match row.values.get(key) {
                         Some(Value::Null) | None => break,
-                        Some(val) => {
-                            let part = decode_chunk_cell(val)?;
-                            bytes.extend_from_slice(&part);
-                        }
+                        Some(val) => decode_chunk_cell_into(val, &mut bytes)?,
                     }
                 }
             }
@@ -1077,4 +1102,7 @@ mod engine_custom {
 }
 
 #[cfg(feature = "engine")]
-pub(crate) use engine_custom::{delete_record_sidecars_in_txn, restore_custom_column_value_in_txn};
+pub(crate) use engine_custom::{
+    delete_record_sidecars_in_txn, list_custom_column_defs_in_txn,
+    list_custom_column_values_for_defs_in_txn, restore_custom_column_value_in_txn,
+};

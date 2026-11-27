@@ -25,6 +25,9 @@ import type {
   PropertyRowDto,
   ServiceDto,
 } from "@/ipc/types";
+import { SecretFieldControl } from "./SecretFieldControl";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useSecretActions } from "./useSecretActions";
 
 const BUDGET_CADENCES: readonly { readonly code: BudgetCadence; readonly labelKey: StaticMessageId }[] = [
   { code: "weekly", labelKey: "cadence-weekly" },
@@ -191,21 +194,6 @@ export function BudgetScreen({
       ),
     [openAccounts],
   );
-  const mountedRef = useRef(true);
-  const lockEpochRef = useRef(lockEpoch);
-  const revealBusyRef = useRef<Set<string>>(new Set());
-  const copyBusyRef = useRef<Set<string>>(new Set());
-  if (lockEpochRef.current !== lockEpoch) {
-    lockEpochRef.current = lockEpoch;
-    revealBusyRef.current.clear();
-    copyBusyRef.current.clear();
-  }
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
   const linkableAccountsForKind = (kind: string): AccountRowDto[] => {
     if (kind === "card_payoff") {
       return openAccounts.filter((a) => a.kind === "credit_card" || a.kind === "debit_card");
@@ -220,10 +208,13 @@ export function BudgetScreen({
   };
 
   const [tab, setTab] = useState<"bills" | "income" | "services" | "facts">("bills");
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
-  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
 
   // Stated annual after-tax income draft
   const [statedIncomeInput, setStatedIncomeInput] = useState(() =>
@@ -333,10 +324,6 @@ export function BudgetScreen({
   const [svcUrl, setSvcUrl] = useState("");
   const [svcNotes, setSvcNotes] = useState("");
   const [svcBusy, setSvcBusy] = useState(false);
-
-  useEffect(() => {
-    setRevealedSecrets({});
-  }, [lockEpoch]);
 
   useEffect(() => {
     if (
@@ -960,10 +947,10 @@ export function BudgetScreen({
           clear_account_number: svcClearAcctNum,
           ...payload,
         });
-        setRevealedSecrets((prev) => {
-          const next = { ...prev };
-          delete next[`service:${editingSvcId}:account_number`];
-          return next;
+        secretActions.hide({
+          entity: "service",
+          id: editingSvcId,
+          field: "account_number",
         });
         await onDataUpdated();
         resetSvcForm();
@@ -993,84 +980,6 @@ export function BudgetScreen({
       handleError(err);
     } finally {
       setSvcBusy(false);
-    }
-  };
-
-  const handleToggleServiceSecret = async (svcId: number) => {
-    const key = `service:${svcId}:account_number`;
-    if (key in revealedSecrets) {
-      setRevealedSecrets((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    if (revealBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    revealBusyRef.current.add(key);
-    try {
-      const res = await client.revealSecret({
-        entity: "service",
-        id: svcId,
-        field: "account_number",
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        revealBusyRef.current.delete(key);
-      }
-    }
-  };
-
-  const handleCopyServiceSecret = async (svcId: number) => {
-    const key = `service:${svcId}:account_number`;
-    if (copyBusyRef.current.has(key)) {
-      return;
-    }
-    const epoch = lockEpochRef.current;
-    copyBusyRef.current.add(key);
-    try {
-      const res = await client.copySecretToClipboard({
-        entity: "service",
-        id: svcId,
-        field: "account_number",
-      });
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      if (!res.copied) {
-        setBanner({ kind: "error", text: t("secret-copy-failed") });
-      } else if (res.auto_clear_supported) {
-        setBanner({
-          kind: "success",
-          text: t("secret-copied-auto-clear", { seconds: res.clear_after_seconds }),
-        });
-      } else {
-        setBanner({
-          kind: "warning",
-          text: t("secret-copied-manual-clear", { seconds: res.clear_after_seconds }),
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epoch) {
-        return;
-      }
-      handleError(err);
-    } finally {
-      if (lockEpochRef.current === epoch) {
-        copyBusyRef.current.delete(key);
-      }
     }
   };
 
@@ -1147,14 +1056,7 @@ export function BudgetScreen({
         </div>
       </div>
 
-      {banner && (
-        <div className={`banner banner--${banner.kind}`} role="status" data-testid="budget-banner">
-          <span>{banner.text}</span>
-          <button type="button" className="btn-sm btn-subtle" onClick={() => setBanner(null)}>
-            {t("settings-close")}
-          </button>
-        </div>
-      )}
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="budget-banner" />
 
       {/* Headline figures + Annualized view alongside Stated annual after-tax income */}
       <div className="nw-chart-card" data-testid="budget-headlines">
@@ -2539,8 +2441,11 @@ export function BudgetScreen({
               <div className="empty-state">{t("bgt-svc-empty")}</div>
             ) : (
               view.services.map((svc) => {
-                const secretKey = `service:${svc.id}:account_number`;
-                const isRevealed = secretKey in revealedSecrets;
+                const secretReq = {
+                  entity: "service" as const,
+                  id: svc.id,
+                  field: "account_number",
+                };
                 return (
                   <article
                     key={svc.id}
@@ -2579,39 +2484,20 @@ export function BudgetScreen({
                       </div>
                     </div>
 
-                    <div className="secret-box">
-                      <div className="secret-row">
-                        <span>
-                          <strong>{t("bgt-svc-account-number")}:</strong>{" "}
-                          <span className="secret-value" data-testid={`svc-secret-${svc.id}`}>
-                            {isRevealed
-                              ? (revealedSecrets[secretKey] ?? t("detail-notes-empty"))
-                              : svc.has_account_number
-                                ? t("secret-masked")
-                                : t("detail-notes-empty")}
-                          </span>
-                        </span>
-                        {svc.has_account_number && (
-                          <div style={{ display: "flex", gap: "6px" }}>
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              data-testid={`reveal-svc-secret-${svc.id}`}
-                              onClick={() => void handleToggleServiceSecret(svc.id)}
-                            >
-                              {isRevealed ? t("secret-hide") : t("secret-reveal")}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              onClick={() => void handleCopyServiceSecret(svc.id)}
-                            >
-                              {t("secret-copy")}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    <SecretFieldControl
+                      boxed={true}
+                      layout="inline"
+                      label={t("bgt-svc-account-number")}
+                      hasSecret={svc.has_account_number}
+                      isRevealed={secretActions.isRevealed(secretReq)}
+                      revealedValue={secretActions.getValue(secretReq)}
+                      valueTestId={`svc-secret-${svc.id}`}
+                      revealTestId={`reveal-svc-secret-${svc.id}`}
+                      revealBusy={secretActions.isRevealBusy(secretReq)}
+                      copyBusy={secretActions.isCopyBusy(secretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
+                      onCopy={() => void secretActions.copySecret(secretReq)}
+                    />
                   </article>
                 );
               })
