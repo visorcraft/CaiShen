@@ -930,3 +930,460 @@ fn scoped_card_cash_and_benefits_mutations_match_full_listings() {
         .unwrap();
     assert_eq!(book.list_benefits_records(Some(alice)).unwrap(), vec![ben_a]);
 }
+
+#[test]
+fn include_closed_filtering_and_footer_invariants_across_all_registers() {
+    // Verify RegisterFilter serde defaults include_closed to false when omitted or null.
+    let f_empty: RegisterFilter = serde_json::from_str("{}").unwrap();
+    assert!(!f_empty.include_closed);
+    let f_null: RegisterFilter = serde_json::from_str(r#"{"include_closed": null}"#).unwrap();
+    assert!(!f_null.include_closed);
+    let f_true: RegisterFilter = serde_json::from_str(r#"{"include_closed": true}"#).unwrap();
+    assert!(f_true.include_closed);
+    assert!(serde_json::from_str::<RegisterFilter>(r#"{"include_closed": "yes"}"#).is_err());
+
+    let today = Date::from_ymd(2026, 6, 15);
+    let closed_date = today;
+    let future_close_date = Date::from_ymd(2026, 8, 1);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = add_person(&mut book, "qa-verify-status-owner", "adult");
+
+    #[allow(clippy::too_many_arguments)]
+    fn mk_account(
+        book: &mut Book,
+        p1: i64,
+        name: &str,
+        kind: &str,
+        subtype: Option<&str>,
+        credit_limit: Option<i64>,
+        annual_fee: Option<i64>,
+        balance: Option<i64>,
+    ) -> (i64, i64) {
+        let acc = book
+            .create_account(NewAccount {
+                name: name.to_string(),
+                kind: kind.to_string(),
+                subtype: subtype.map(str::to_string),
+                primary_owner_id: p1,
+                additional_owner_ids: vec![],
+                currency: "USD".to_string(),
+                bucket: None,
+                credit_limit,
+                annual_fee,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        let mut ver = acc.version;
+        if let Some(amt) = balance {
+            let outcome = book
+                .save_balance(SaveBalance {
+                    account_id: acc.id,
+                    expected_version: ver,
+                    idempotency_key: Uuid::new_v4(),
+                    edit: BalanceEdit::Set {
+                        amount: Some(amt),
+                        as_of: Date::from_ymd(2026, 4, 15),
+                    },
+                })
+                .unwrap();
+            if let SaveOutcome::Applied(obs) = outcome {
+                ver = obs.version;
+            }
+        }
+        (acc.id, ver)
+    }
+
+    // Credit cards: 1 open, 1 closed ($0 balance), 1 closed (non-zero owed).
+    let (open_card_id, open_card_ver) = mk_account(
+        &mut book,
+        p1,
+        "Open Travel Card",
+        "credit_card",
+        None,
+        Some(500_000),
+        Some(9_500),
+        Some(100_000),
+    );
+    let _ = book
+        .update_account(
+            open_card_id,
+            UpdateAccount {
+                expected_version: open_card_ver,
+                pending_amount: Patch::Set(10_000),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let (closed_zero_card_id, closed_zero_card_ver) = mk_account(
+        &mut book,
+        p1,
+        "Closed Zero Card",
+        "credit_card",
+        None,
+        Some(2_000_000),
+        Some(55_000),
+        Some(0),
+    );
+    let closed_zero_card_ver = book
+        .update_account(
+            closed_zero_card_id,
+            UpdateAccount {
+                expected_version: closed_zero_card_ver,
+                pending_amount: Patch::Set(25_000),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .version;
+    book.close_account(closed_zero_card_id, closed_date, closed_zero_card_ver)
+        .unwrap();
+
+    let (closed_owed_card_id, closed_owed_card_ver) = mk_account(
+        &mut book,
+        p1,
+        "Closed Owed Card",
+        "credit_card",
+        None,
+        Some(800_000),
+        Some(15_000),
+        Some(30_000),
+    );
+    let closed_owed_card_ver = book
+        .update_account(
+            closed_owed_card_id,
+            UpdateAccount {
+                expected_version: closed_owed_card_ver,
+                pending_amount: Patch::Set(5_000),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .version;
+    book.close_account(closed_owed_card_id, closed_date, closed_owed_card_ver)
+        .unwrap();
+
+    // Cash accounts: 1 open checking, 1 future-closing savings (still open today), 1 closed savings.
+    let (_open_cash_id, _) = mk_account(
+        &mut book,
+        p1,
+        "Open Checking",
+        "checking",
+        None,
+        None,
+        None,
+        Some(400_000),
+    );
+    let (future_cash_id, future_cash_ver) = mk_account(
+        &mut book,
+        p1,
+        "Future Closing Savings",
+        "savings",
+        None,
+        None,
+        None,
+        Some(50_000),
+    );
+    book.close_account(future_cash_id, future_close_date, future_cash_ver)
+        .unwrap();
+    let (closed_cash_id, closed_cash_ver) = mk_account(
+        &mut book,
+        p1,
+        "Closed Savings",
+        "savings",
+        None,
+        None,
+        None,
+        Some(999_900),
+    );
+    book.close_account(closed_cash_id, closed_date, closed_cash_ver)
+        .unwrap();
+
+    // Investments: 1 open brokerage, 1 closed brokerage.
+    let (_open_inv_id, _) = mk_account(
+        &mut book,
+        p1,
+        "Open Brokerage",
+        "brokerage",
+        None,
+        None,
+        None,
+        Some(2_500_000),
+    );
+    let (closed_inv_id, closed_inv_ver) = mk_account(
+        &mut book,
+        p1,
+        "Closed Brokerage",
+        "brokerage",
+        None,
+        None,
+        None,
+        Some(1_200_000),
+    );
+    book.close_account(closed_inv_id, closed_date, closed_inv_ver)
+        .unwrap();
+
+    // Retirement & Education: 1 open 401k, 1 closed IRA.
+    let (_open_ret_id, _) = mk_account(
+        &mut book,
+        p1,
+        "Open 401k",
+        "retirement",
+        Some("401k"),
+        None,
+        None,
+        Some(5_000_000),
+    );
+    let (closed_ret_id, closed_ret_ver) = mk_account(
+        &mut book,
+        p1,
+        "Closed IRA",
+        "retirement",
+        Some("traditional_ira"),
+        None,
+        None,
+        Some(1_800_000),
+    );
+    book.close_account(closed_ret_id, closed_date, closed_ret_ver)
+        .unwrap();
+
+    // Loans: 1 open mortgage, 1 closed paid-off auto loan.
+    let (open_loan_id, _) = mk_account(
+        &mut book,
+        p1,
+        "Open Mortgage",
+        "loan",
+        Some("mortgage"),
+        None,
+        None,
+        Some(20_000_000),
+    );
+    let (closed_loan_id, closed_loan_ver) = mk_account(
+        &mut book,
+        p1,
+        "Closed Auto Loan",
+        "loan",
+        Some("auto"),
+        None,
+        None,
+        Some(0),
+    );
+    book.close_account(closed_loan_id, closed_date, closed_loan_ver)
+        .unwrap();
+
+    // Properties: 1 open primary residence, 1 closed sold rental.
+    let open_prop = book
+        .create_property(NewProperty {
+            nickname: "Open Home".to_string(),
+            kind: "primary_residence".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p1,
+            additional_owner_ids: vec![],
+            acquired_on: Some(Date::from_ymd(2020, 1, 1)),
+            closed_on: None,
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: Some(open_loan_id),
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    book.save_property_value(PropertyValueEdit {
+        property_id: open_prop.id,
+        expected_version: open_prop.version,
+        amount: Some(50_000_000),
+        as_of: today,
+    })
+    .unwrap();
+
+    let closed_prop = book
+        .create_property(NewProperty {
+            nickname: "Sold Rental".to_string(),
+            kind: "rental".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p1,
+            additional_owner_ids: vec![],
+            acquired_on: Some(Date::from_ymd(2019, 1, 1)),
+            closed_on: Some(closed_date),
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    book.save_property_value(PropertyValueEdit {
+        property_id: closed_prop.id,
+        expected_version: closed_prop.version,
+        amount: Some(30_000_000),
+        as_of: Date::from_ymd(2026, 4, 1),
+    })
+    .unwrap();
+
+    let f_open = RegisterFilter::default();
+    let f_all = RegisterFilter {
+        include_closed: true,
+        ..Default::default()
+    };
+
+    // 1. Cards: default returns open only; include_closed returns all 3 with closed_on populated;
+    //    open-card credit limit / balance / pending / annual fee stay 100% invariant!
+    let (cards_open, cards_ftr_open, _) = book.cards_view_snapshot(f_open.clone()).unwrap();
+    let (cards_all, cards_ftr_all, _) = book.cards_view_snapshot(f_all.clone()).unwrap();
+    assert_eq!(cards_open.len(), 1);
+    assert_eq!(cards_open[0].account.name, "Open Travel Card");
+    assert_eq!(cards_open[0].account.closed_on, None);
+    assert_eq!(book.list_cards(f_open.clone()).unwrap().len(), 1);
+
+    assert_eq!(cards_all.len(), 3);
+    assert_eq!(book.list_cards(f_all.clone()).unwrap().len(), 3);
+    let closed_cards: Vec<_> = cards_all
+        .iter()
+        .filter(|r| r.account.closed_on.is_some())
+        .collect();
+    assert_eq!(closed_cards.len(), 2);
+    assert!(closed_cards
+        .iter()
+        .all(|r| r.account.closed_on == Some(closed_date)));
+
+    // Open-card utilization numerator & denominator MUST exclude BOTH closed cards!
+    assert_eq!(cards_ftr_open.credit_limit_total_minor, 500_000);
+    assert_eq!(cards_ftr_open.open_card_balance_total_minor, 100_000);
+    assert_eq!(cards_ftr_open.pending_total_minor, 10_000);
+    assert_eq!(cards_ftr_open.annual_fee_total_minor, 9_500);
+    assert_eq!(cards_ftr_all.credit_limit_total_minor, 500_000);
+    assert_eq!(cards_ftr_all.open_card_balance_total_minor, 100_000);
+    assert_eq!(cards_ftr_all.pending_total_minor, 10_000);
+    assert_eq!(cards_ftr_all.annual_fee_total_minor, 9_500);
+    // Household total counts open ($1,000) + closed owed ($300) = $1,300, excluding closed $0 card.
+    assert_eq!(cards_ftr_open.household_total_minor, 130_000);
+    assert_eq!(cards_ftr_all.household_total_minor, 130_000);
+    assert_eq!(cards_ftr_open.visible_total_minor, 100_000);
+    assert_eq!(cards_ftr_all.visible_total_minor, 130_000);
+
+    // 2. Cash: default returns open + future-closing (2 rows); include_closed adds closed savings (3 rows)
+    //    with closed_on populated while footer totals stay 100% invariant ($4,500).
+    let (cash_open, cash_ftr_open, _) = book.cash_accounts_view_snapshot(f_open.clone()).unwrap();
+    let (cash_all, cash_ftr_all, _) = book.cash_accounts_view_snapshot(f_all.clone()).unwrap();
+    assert_eq!(cash_open.len(), 2);
+    assert_eq!(cash_all.len(), 3);
+    assert_eq!(book.list_cash_accounts(f_open.clone()).unwrap().len(), 2);
+    assert_eq!(book.list_cash_accounts(f_all.clone()).unwrap().len(), 3);
+    assert!(cash_all
+        .iter()
+        .any(|r| r.account.name == "Closed Savings" && r.account.closed_on == Some(closed_date)));
+    assert_eq!(cash_ftr_open.visible_total_minor, 450_000);
+    assert_eq!(cash_ftr_all.visible_total_minor, 450_000);
+    assert_eq!(cash_ftr_open.household_total_minor, 450_000);
+    assert_eq!(cash_ftr_all.household_total_minor, 450_000);
+
+    // 3. Investments: closed brokerage excluded by default, included with closed_on when requested,
+    //    never enters footer totals.
+    let (inv_open, inv_ftr_open, _) = book.investments_view_snapshot(f_open.clone()).unwrap();
+    let (inv_all, inv_ftr_all, _) = book.investments_view_snapshot(f_all.clone()).unwrap();
+    assert_eq!(inv_open.len(), 1);
+    assert_eq!(inv_all.len(), 2);
+    assert_eq!(book.list_investments(f_open.clone()).unwrap().len(), 1);
+    assert_eq!(book.list_investments(f_all.clone()).unwrap().len(), 2);
+    assert!(inv_all
+        .iter()
+        .any(|r| r.account.name == "Closed Brokerage" && r.account.closed_on == Some(closed_date)));
+    assert_eq!(inv_ftr_open.visible_total_minor, 2_500_000);
+    assert_eq!(inv_ftr_all.visible_total_minor, 2_500_000);
+    assert_eq!(inv_ftr_open.household_total_minor, 2_500_000);
+    assert_eq!(inv_ftr_all.household_total_minor, 2_500_000);
+
+    // 4. Retirement & Education: closed IRA excluded by default, included with closed_on when requested,
+    //    never enters footer totals.
+    let (ret_open, ret_ftr_open, _) = book
+        .retirement_and_education_view_snapshot(f_open.clone())
+        .unwrap();
+    let (ret_all, ret_ftr_all, _) = book
+        .retirement_and_education_view_snapshot(f_all.clone())
+        .unwrap();
+    assert_eq!(ret_open.len(), 1);
+    assert_eq!(ret_all.len(), 2);
+    assert_eq!(
+        book.list_retirement_and_education(f_open.clone()).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        book.list_retirement_and_education(f_all.clone()).unwrap().len(),
+        2
+    );
+    assert!(ret_all
+        .iter()
+        .any(|r| r.account.name == "Closed IRA" && r.account.closed_on == Some(closed_date)));
+    assert_eq!(ret_ftr_open.visible_total_minor, 5_000_000);
+    assert_eq!(ret_ftr_all.visible_total_minor, 5_000_000);
+    assert_eq!(ret_ftr_open.household_total_minor, 5_000_000);
+    assert_eq!(ret_ftr_all.household_total_minor, 5_000_000);
+
+    // 5. Loans: closed $0 auto loan excluded by default, included with closed_on when requested,
+    //    never pollutes footer totals.
+    let (loans_open, loans_ftr_open, _) = book.loans_view_snapshot(f_open.clone()).unwrap();
+    let (loans_all, loans_ftr_all, _) = book.loans_view_snapshot(f_all.clone()).unwrap();
+    assert_eq!(loans_open.len(), 1);
+    assert_eq!(loans_all.len(), 2);
+    assert_eq!(book.list_loans(f_open.clone()).unwrap().len(), 1);
+    assert_eq!(book.list_loans(f_all.clone()).unwrap().len(), 2);
+    assert!(loans_all
+        .iter()
+        .any(|r| r.account.name == "Closed Auto Loan" && r.account.closed_on == Some(closed_date)));
+    assert_eq!(loans_ftr_open.visible_total_minor, 20_000_000);
+    assert_eq!(loans_ftr_all.visible_total_minor, 20_000_000);
+    assert_eq!(loans_ftr_open.household_total_minor, 20_000_000);
+    assert_eq!(loans_ftr_all.household_total_minor, 20_000_000);
+
+    // 6. Properties: closed rental excluded by default, included with closed_on when requested,
+    //    while all 6 PropertyFooter fields stay 100% invariant.
+    let (props_open, props_ftr_open, _) = book.properties_view_snapshot(None, false, None).unwrap();
+    let (props_all, props_ftr_all, _) = book.properties_view_snapshot(None, true, None).unwrap();
+    assert_eq!(props_open.len(), 1);
+    assert_eq!(props_all.len(), 2);
+    assert!(props_all
+        .iter()
+        .any(|r| r.nickname == "Sold Rental" && r.closed_on == Some(closed_date)));
+    assert_eq!(props_ftr_open, props_ftr_all);
+    assert_eq!(props_ftr_open.visible_value_total_minor, 50_000_000);
+    assert_eq!(props_ftr_open.visible_linked_loan_total_minor, 20_000_000);
+    assert_eq!(props_ftr_open.visible_equity_total_minor, 30_000_000);
+
+    // 7. All-accounts register view: open = 6, all = 12, open-card limit/balance invariant.
+    let (acc_open, acc_ftr_open, _) = book.accounts_view_snapshot(f_open).unwrap();
+    let (acc_all, acc_ftr_all, _) = book.accounts_view_snapshot(f_all).unwrap();
+    assert_eq!(acc_open.len(), 6);
+    assert_eq!(acc_all.len(), 12);
+    assert_eq!(acc_ftr_open.credit_limit_total_minor, 500_000);
+    assert_eq!(acc_ftr_all.credit_limit_total_minor, 500_000);
+    assert_eq!(acc_ftr_open.open_card_balance_total_minor, 100_000);
+    assert_eq!(acc_ftr_all.open_card_balance_total_minor, 100_000);
+    assert_eq!(acc_ftr_open.household_total_minor, acc_ftr_all.household_total_minor);
+}

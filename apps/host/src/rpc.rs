@@ -297,7 +297,7 @@ fn parse_filter(params: &Value) -> Result<RegisterFilter, RpcError> {
     if params.is_null() {
         Ok(RegisterFilter::default())
     } else {
-        parse_normalized_value(params)
+        parse_wrapped_or_flat(params, "filter")
     }
 }
 
@@ -1225,17 +1225,25 @@ fn dispatch_rpc_inner(
             write_parsed::<LoanDetailInput, _, _>(book_lock, params, Book::set_loan_detail)
         }
         "list_properties" => {
-            let person_id = opt_i64(params, "person_id");
-            let include_closed = opt_bool(params, "include_closed").unwrap_or(false);
-            let include_entities = opt_bool(params, "include_entities");
+            let f = params
+                .get("filter")
+                .filter(|v| v.is_object())
+                .unwrap_or(params);
+            let person_id = opt_i64(f, "person_id");
+            let include_closed = opt_bool(f, "include_closed").unwrap_or(false);
+            let include_entities = opt_bool(f, "include_entities");
             with_read(book_lock, |book| {
                 book.list_properties(person_id, include_closed, include_entities)
             })
         }
         "properties_view" => {
-            let person_id = opt_i64(params, "person_id");
-            let include_closed = opt_bool(params, "include_closed").unwrap_or(false);
-            let include_entities = opt_bool(params, "include_entities");
+            let f = params
+                .get("filter")
+                .filter(|v| v.is_object())
+                .unwrap_or(params);
+            let person_id = opt_i64(f, "person_id");
+            let include_closed = opt_bool(f, "include_closed").unwrap_or(false);
+            let include_entities = opt_bool(f, "include_entities");
             let book = book_lock.read().expect("book lock poisoned");
             let (rows, footer, snapshot) = book
                 .properties_view_snapshot(person_id, include_closed, include_entities)
@@ -1343,9 +1351,18 @@ fn dispatch_rpc_inner(
                     .or_else(|| item.get(0))
                     .ok_or_else(|| RpcError::bad_request("invalid_params", "missing component bucket"))?;
                 let bucket: Bucket = if let Some(s) = bucket_val.as_str() {
-                    Bucket::from_str_name(s.trim()).ok_or_else(|| {
-                        RpcError::bad_request("invalid_constraint", format!("invalid bucket '{s}'"))
-                    })?
+                    let trimmed = s.trim();
+                    Bucket::from_str_name(trimmed)
+                        .or_else(|| {
+                            serde_json::from_value::<Bucket>(Value::String(trimmed.to_string()))
+                                .ok()
+                        })
+                        .ok_or_else(|| {
+                            RpcError::bad_request(
+                                "invalid_constraint",
+                                format!("invalid bucket '{s}'"),
+                            )
+                        })?
                 } else {
                     serde_json::from_value(bucket_val.clone()).map_err(|_| {
                         RpcError::bad_request("invalid_constraint", "invalid bucket value")
@@ -2299,5 +2316,265 @@ mod tests {
             assert_eq!(secrets[key], json!(""), "expected {key} zeroized");
         }
         assert_eq!(secrets["safe"], json!("visible"));
+    }
+
+    #[test]
+    fn host_rpc_include_closed_defaults_false_and_preserves_footer_invariants() {
+        let tmp = tempfile::tempdir().unwrap();
+        let today = Date::from_ymd(2026, 6, 15);
+        let closed_on = today;
+        let mut book = Book::create(
+            tmp.path(),
+            &book_schema(),
+            "test-passphrase-1234",
+            "test-passphrase-1234",
+            true,
+            "UTC",
+        )
+        .unwrap();
+        book.migrate().unwrap();
+        book.set_today_override(Some(today));
+
+        let p1 = book
+            .create_person(NewPerson {
+                legal_name: "RPC Owner".to_string(),
+                preferred_name: "Owner".to_string(),
+                kind: "adult".to_string(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap()
+            .id;
+
+        let mut add = |name: &str, kind: &str, limit: Option<i64>, bal: i64, closed: bool| {
+            let acc = book
+                .create_account(NewAccount {
+                    name: name.to_string(),
+                    kind: kind.to_string(),
+                    subtype: None,
+                    primary_owner_id: p1,
+                    additional_owner_ids: vec![],
+                    currency: "USD".to_string(),
+                    bucket: None,
+                    credit_limit: limit,
+                    annual_fee: None,
+                    due_day: None,
+                    statement_close_day: None,
+                    login_url: None,
+                    login_username: None,
+                    notes: None,
+                    secret_note: None,
+                    last4: None,
+                    business: Some(false),
+                })
+                .unwrap();
+            let outcome = book
+                .save_balance(SaveBalance {
+                    account_id: acc.id,
+                    expected_version: acc.version,
+                    idempotency_key: Uuid::new_v4(),
+                    edit: caishen_core::BalanceEdit::Set {
+                        amount: Some(bal),
+                        as_of: Date::from_ymd(2026, 6, 1),
+                    },
+                })
+                .unwrap();
+            let ver = match outcome {
+                caishen_core::SaveOutcome::Applied(obs) => obs.version,
+                _ => acc.version,
+            };
+            if closed {
+                book.close_account(acc.id, closed_on, ver).unwrap();
+            }
+        };
+
+        add("Open Card", "credit_card", Some(500_000), 100_000, false);
+        add("Closed Card", "credit_card", Some(1_000_000), 0, true);
+        add("Open Cash", "checking", None, 200_000, false);
+        add("Closed Cash", "savings", None, 900_000, true);
+        add("Open Inv", "brokerage", None, 300_000, false);
+        add("Closed Inv", "brokerage", None, 400_000, true);
+        add("Open Ret", "retirement", None, 600_000, false);
+        add("Closed Ret", "retirement", None, 700_000, true);
+        add("Open Loan", "loan", None, 1_000_000, false);
+        add("Closed Loan", "loan", None, 0, true);
+
+        let open_p = book
+            .create_property(NewProperty {
+                nickname: "Open Home".to_string(),
+                kind: "primary_residence".to_string(),
+                street: None,
+                locality: None,
+                region: None,
+                postal_code: None,
+                country: None,
+                primary_owner_id: p1,
+                additional_owner_ids: vec![],
+                acquired_on: None,
+                closed_on: None,
+                value_basis: None,
+                hoa_amount: None,
+                hoa_cadence: None,
+                property_tax_amount: None,
+                property_tax_cadence: None,
+                linked_loan_id: None,
+                linked_policy_id: None,
+                bucket: None,
+                counts_toward_net_worth: Some(true),
+                business: Some(false),
+                notes: None,
+            })
+            .unwrap();
+        book.save_property_value(PropertyValueEdit {
+            property_id: open_p.id,
+            expected_version: open_p.version,
+            amount: Some(50_000_000),
+            as_of: today,
+        })
+        .unwrap();
+        let closed_p = book
+            .create_property(NewProperty {
+                nickname: "Closed Lot".to_string(),
+                kind: "land".to_string(),
+                street: None,
+                locality: None,
+                region: None,
+                postal_code: None,
+                country: None,
+                primary_owner_id: p1,
+                additional_owner_ids: vec![],
+                acquired_on: None,
+                closed_on: Some(closed_on),
+                value_basis: None,
+                hoa_amount: None,
+                hoa_cadence: None,
+                property_tax_amount: None,
+                property_tax_cadence: None,
+                linked_loan_id: None,
+                linked_policy_id: None,
+                bucket: None,
+                counts_toward_net_worth: Some(true),
+                business: Some(false),
+                notes: None,
+            })
+            .unwrap();
+        book.save_property_value(PropertyValueEdit {
+            property_id: closed_p.id,
+            expected_version: closed_p.version,
+            amount: Some(15_000_000),
+            as_of: Date::from_ymd(2026, 4, 1),
+        })
+        .unwrap();
+
+        let book_lock = Arc::new(RwLock::new(book));
+        let ledger = UndoLedger::new();
+
+        // All view endpoints accept {}, null, {include_closed: null}, {include_closed: false} -> open only,
+        // and {include_closed: true} or {filter: {include_closed: true}} -> open + closed!
+        for (method, open_n, all_n) in [
+            ("accounts_view", 5usize, 10usize),
+            ("cards_view", 1, 2),
+            ("cash_accounts_view", 1, 2),
+            ("investments_view", 1, 2),
+            ("retirement_education_view", 1, 2),
+            ("loans_view", 1, 2),
+            ("properties_view", 1, 2),
+        ] {
+            for default_params in [
+                Value::Null,
+                json!({}),
+                json!({ "include_closed": null }),
+                json!({ "include_closed": false }),
+            ] {
+                let (v, _) = dispatch_rpc(&book_lock, &ledger, method, default_params).unwrap();
+                assert_eq!(
+                    v["rows"].as_array().unwrap().len(),
+                    open_n,
+                    "{method} default must return open-only rows"
+                );
+            }
+            for all_params in [
+                json!({ "include_closed": true }),
+                json!({ "filter": { "include_closed": true } }),
+            ] {
+                let (v, _) = dispatch_rpc(&book_lock, &ledger, method, all_params).unwrap();
+                assert_eq!(
+                    v["rows"].as_array().unwrap().len(),
+                    all_n,
+                    "{method} with include_closed=true must return open + closed rows"
+                );
+            }
+        }
+
+        // Direct list_* RPCs also default include_closed=false on {} and return closed rows on true.
+        for (method, open_n, all_n) in [
+            ("list_cards", 1usize, 2usize),
+            ("list_cash_accounts", 1, 2),
+            ("list_investments", 1, 2),
+            ("list_retirement_and_education", 1, 2),
+            ("list_loans", 1, 2),
+        ] {
+            let (v_def, _) = dispatch_rpc(&book_lock, &ledger, method, json!({})).unwrap();
+            let (v_all, _) =
+                dispatch_rpc(&book_lock, &ledger, method, json!({ "include_closed": true }))
+                    .unwrap();
+            assert_eq!(v_def.as_array().unwrap().len(), open_n, "{method} default");
+            assert_eq!(v_all.as_array().unwrap().len(), all_n, "{method} include_closed=true");
+        }
+
+        // Cards footer invariants via RPC: credit limit & open card balance exclude Closed Card!
+        let (cards_open, _) = dispatch_rpc(&book_lock, &ledger, "cards_view", json!({})).unwrap();
+        let (cards_all, _) =
+            dispatch_rpc(&book_lock, &ledger, "cards_view", json!({ "include_closed": true }))
+                .unwrap();
+        assert_eq!(cards_open["footer"]["credit_limit_total_minor"], json!(500_000));
+        assert_eq!(cards_all["footer"]["credit_limit_total_minor"], json!(500_000));
+        assert_eq!(cards_open["footer"]["open_card_balance_total_minor"], json!(100_000));
+        assert_eq!(cards_all["footer"]["open_card_balance_total_minor"], json!(100_000));
+
+        // Properties footer invariants via RPC: closed property excluded from totals!
+        let (props_open, _) =
+            dispatch_rpc(&book_lock, &ledger, "properties_view", json!({})).unwrap();
+        let (props_all, _) = dispatch_rpc(
+            &book_lock,
+            &ledger,
+            "properties_view",
+            json!({ "include_closed": true }),
+        )
+        .unwrap();
+        assert_eq!(props_open["footer"], props_all["footer"]);
+        assert_eq!(props_all["footer"]["visible_value_total_minor"], json!(50_000_000));
+
+        // insert_imported_snapshot accepts both snake_case and PascalCase bucket names (MCP parity).
+        let (imp_snap, _) = dispatch_rpc(
+            &book_lock,
+            &ledger,
+            "insert_imported_snapshot",
+            json!({
+                "as_of": "2026-01-31",
+                "include_entities": false,
+                "recorded_total": 1_500_000,
+                "components": [
+                    { "bucket": "cash", "amount_minor": 400_000 },
+                    { "bucket": "Invested", "amount_minor": 600_000 },
+                    { "bucket": "RealEstate", "amount_minor": 500_000 }
+                ]
+            }),
+        )
+        .unwrap();
+        assert_eq!(imp_snap["total_minor"], json!(1_500_000));
+        let bad_bucket = dispatch_rpc(
+            &book_lock,
+            &ledger,
+            "insert_imported_snapshot",
+            json!({
+                "as_of": "2026-02-28",
+                "recorded_total": 100,
+                "components": [{ "bucket": "not_a_bucket", "amount_minor": 100 }]
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(bad_bucket.status, 400);
+        assert_eq!(bad_bucket.code, "invalid_constraint");
     }
 }

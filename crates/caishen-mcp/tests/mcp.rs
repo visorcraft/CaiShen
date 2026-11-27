@@ -1286,3 +1286,215 @@ fn stdio_transport_framing_list_changed_and_secret_zeroization() {
     assert_eq!(secret_payload["nested"]["cvv"], json!(""));
     assert_eq!(secret_payload["nested"]["token"], json!(""));
 }
+
+#[test]
+fn mcp_include_closed_schema_and_filtering_across_all_register_tools() {
+    let (_tmp, server) =
+        setup_mcp_server_with(ToolsetProfile::Core, McpPermissions::full_access());
+
+    // 1. Verify tools/list inputSchema exposes `include_closed` on all 5 register tools!
+    let listed = rpc(&server, 1, "tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for tool_name in [
+        "manage_accounts",
+        "manage_cards_cash",
+        "manage_investments_quotes",
+        "manage_retirement_benefits",
+        "manage_loans_properties",
+    ] {
+        let def = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(tool_name))
+            .unwrap_or_else(|| panic!("missing tool {tool_name}"));
+        assert_eq!(
+            def["inputSchema"]["properties"]["include_closed"]["type"].as_str(),
+            Some("boolean"),
+            "{tool_name} must advertise include_closed boolean property"
+        );
+    }
+
+    // 2. Create 1 open + 1 closed record in every register category.
+    let person = call_tool(
+        &server,
+        2,
+        "manage_people",
+        json!({
+            "action": "create",
+            "legal_name": "MCP Status Owner",
+            "preferred_name": "Owner",
+            "kind": "adult"
+        }),
+    );
+    let pid = person["id"].as_i64().unwrap();
+
+    let mut next_id = 10;
+    let mut create_and_maybe_close = |name: &str,
+                                      kind: &str,
+                                      credit_limit: Option<i64>,
+                                      bal_minor: i64,
+                                      close: bool| {
+        let mut args = json!({
+            "action": "create",
+            "name": name,
+            "kind": kind,
+            "primary_owner_id": pid,
+            "currency": "USD"
+        });
+        if let Some(lim) = credit_limit {
+            args["credit_limit"] = json!(lim);
+        }
+        let acc = call_tool(&server, next_id, "manage_accounts", args);
+        next_id += 1;
+        let aid = acc["id"].as_i64().unwrap();
+        call_tool(
+            &server,
+            next_id,
+            "set_account_balance",
+            json!({ "account_id": aid, "amount_minor": bal_minor, "as_of": "2026-06-01" }),
+        );
+        next_id += 1;
+        if close {
+            call_tool(
+                &server,
+                next_id,
+                "manage_accounts",
+                json!({ "action": "close", "account_id": aid, "closed_on": "2026-06-15" }),
+            );
+            next_id += 1;
+        }
+        aid
+    };
+
+    create_and_maybe_close("Open Card", "credit_card", Some(500_000), 100_000, false);
+    create_and_maybe_close("Closed Card", "credit_card", Some(2_000_000), 0, true);
+    create_and_maybe_close("Open Checking", "checking", None, 250_000, false);
+    create_and_maybe_close("Closed Savings", "savings", None, 900_000, true);
+    create_and_maybe_close("Open Brokerage", "brokerage", None, 1_500_000, false);
+    create_and_maybe_close("Closed Brokerage", "brokerage", None, 700_000, true);
+    create_and_maybe_close("Open 401k", "retirement", None, 4_000_000, false);
+    create_and_maybe_close("Closed IRA", "retirement", None, 800_000, true);
+    create_and_maybe_close("Open Mortgage", "loan", None, 10_000_000, false);
+    create_and_maybe_close("Closed Auto Loan", "loan", None, 0, true);
+
+    let open_prop = call_tool(
+        &server,
+        next_id,
+        "manage_loans_properties",
+        json!({
+            "action": "create_property",
+            "nickname": "Open House",
+            "kind": "primary_residence",
+            "primary_owner_id": pid
+        }),
+    );
+    next_id += 1;
+    call_tool(
+        &server,
+        next_id,
+        "manage_loans_properties",
+        json!({
+            "action": "save_property_value",
+            "property_id": open_prop["id"],
+            "amount": 45_000_000,
+            "as_of": "2026-06-01"
+        }),
+    );
+    next_id += 1;
+    let closed_prop = call_tool(
+        &server,
+        next_id,
+        "manage_loans_properties",
+        json!({
+            "action": "create_property",
+            "nickname": "Sold House",
+            "kind": "rental",
+            "primary_owner_id": pid,
+            "closed_on": "2026-05-01"
+        }),
+    );
+    next_id += 1;
+    call_tool(
+        &server,
+        next_id,
+        "manage_loans_properties",
+        json!({
+            "action": "save_property_value",
+            "property_id": closed_prop["id"],
+            "amount": 30_000_000,
+            "as_of": "2026-04-01"
+        }),
+    );
+    next_id += 1;
+
+    // 3. Exercise every register tool with omitted, null, false, and true `include_closed`!
+    for (tool, action, open_n, all_n) in [
+        ("manage_accounts", "list", 5usize, 10usize),
+        ("manage_cards_cash", "list_cards", 1, 2),
+        ("manage_cards_cash", "list_cash", 1, 2),
+        ("manage_investments_quotes", "list_investments", 1, 2),
+        ("manage_retirement_benefits", "list_accounts", 1, 2),
+        ("manage_loans_properties", "list_loans", 1, 2),
+        ("manage_loans_properties", "list_properties", 1, 2),
+    ] {
+        let def = call_tool(&server, next_id, tool, json!({ "action": action }));
+        next_id += 1;
+        let null_arg = call_tool(
+            &server,
+            next_id,
+            tool,
+            json!({ "action": action, "include_closed": null }),
+        );
+        next_id += 1;
+        let only_open = call_tool(
+            &server,
+            next_id,
+            tool,
+            json!({ "action": action, "include_closed": false }),
+        );
+        next_id += 1;
+        let with_closed = call_tool(
+            &server,
+            next_id,
+            tool,
+            json!({ "action": action, "include_closed": true }),
+        );
+        next_id += 1;
+
+        assert_eq!(def["rows"].as_array().unwrap().len(), open_n, "{tool}:{action} omitted");
+        assert_eq!(null_arg["rows"].as_array().unwrap().len(), open_n, "{tool}:{action} null");
+        assert_eq!(only_open["rows"].as_array().unwrap().len(), open_n, "{tool}:{action} false");
+        assert_eq!(with_closed["rows"].as_array().unwrap().len(), all_n, "{tool}:{action} true");
+        assert_eq!(def["footer"], with_closed["footer"], "{tool}:{action} footer must be invariant");
+    }
+
+    // Confirm closed credit card never inflates open-card credit limit or utilization!
+    let cards_all = call_tool(
+        &server,
+        next_id,
+        "manage_cards_cash",
+        json!({ "action": "list_cards", "include_closed": true }),
+    );
+    assert_eq!(cards_all["footer"]["credit_limit_total_minor"], json!(500_000));
+    assert_eq!(cards_all["footer"]["open_card_balance_total_minor"], json!(100_000));
+
+    // 4. Verify manage_snapshots(action: "insert_imported") accepts snake_case & PascalCase buckets
+    //    after MCP bucket normalization!
+    let imported = call_tool(
+        &server,
+        next_id + 1,
+        "manage_snapshots",
+        json!({
+            "action": "insert_imported",
+            "as_of": "2026-01-31",
+            "include_entities": false,
+            "recorded_total": 2_500_000,
+            "components": [
+                { "bucket": "cash", "amount_minor": 500_000 },
+                { "bucket": "invested", "amount_minor": 1_000_000 },
+                { "bucket": "RealEstate", "amount_minor": 1_000_000 }
+            ]
+        }),
+    );
+    assert_eq!(imported["total_minor"], json!(2_500_000));
+    assert_eq!(imported["origin"], json!("Imported"));
+}

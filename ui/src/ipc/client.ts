@@ -780,7 +780,8 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     listQuotes: () => call<QuoteDto[]>("list_quotes"),
     addQuote: (req) => call<QuoteDto>("add_quote", { req }),
     deleteQuote: (quoteId) => call<void>("delete_quote", { quote_id: quoteId }),
-    listInvestments: (filter) => call<InvestmentsViewDto>("list_investments", { filter }),
+    listInvestments: (filter) =>
+      call<InvestmentsViewDto>("list_investments", { filter: filter ?? null }),
     setReceivableDetail: (req) => call<ReceivableDetailDto>("set_receivable_detail", { req }),
     setExpectedInflowDetail: (req) =>
       call<ExpectedInflowUpdateDto>("set_expected_inflow_detail", { req }),
@@ -790,7 +791,9 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       }),
     addAccountSubtype: (req) => call<AccountSubtypeDto>("add_account_subtype", { req }),
     listRetirementAndEducation: (filter) =>
-      call<RetirementEducationViewDto>("list_retirement_and_education", { filter }),
+      call<RetirementEducationViewDto>("list_retirement_and_education", {
+        filter: filter ?? null,
+      }),
     setRetirementEducationDetail: (req) =>
       call<RetirementEducationDetailDto>("set_retirement_education_detail", { req }),
     setAccountBeneficiaries: (req) =>
@@ -802,9 +805,10 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createBenefitsRecord: (req) => call<BenefitsRecordDto>("create_benefits_record", { req }),
     updateBenefitsRecord: (req) => call<BenefitsRecordDto>("update_benefits_record", { req }),
     deleteBenefitsRecord: (id) => call<void>("delete_benefits_record", { id }),
-    listLoans: (filter) => call<LoansViewDto>("list_loans", { filter }),
+    listLoans: (filter) => call<LoansViewDto>("list_loans", { filter: filter ?? null }),
     setLoanDetail: (req) => call<LoanRowDto>("set_loan_detail", { req }),
-    listProperties: (filter) => call<PropertiesViewDto>("list_properties", { filter }),
+    listProperties: (filter) =>
+      call<PropertiesViewDto>("list_properties", { filter: filter ?? null }),
     createProperty: (req) => call<PropertyRowDto>("create_property", { req }),
     updateProperty: (req) => call<PropertyRowDto>("update_property", { req }),
     savePropertyValue: (req) =>
@@ -833,7 +837,7 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<SaveVehicleValueResponseDto>("save_vehicle_value", { req }),
     setVehicleWarranties: (req) =>
       call<VehicleWarrantyDto[]>("set_vehicle_warranties", { req }),
-    listCards: (filter) => call<CardsViewDto>("list_cards", { filter }),
+    listCards: (filter) => call<CardsViewDto>("list_cards", { filter: filter ?? null }),
     setCardExtras: (req) => call<CardRowDto>("set_card_extras", { req }),
     setCardPriorProducts: (req) =>
       call<CardPriorProductDto[]>("set_card_prior_products", { req }),
@@ -841,7 +845,8 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<CardAuthorizedUserDto[]>("set_card_authorized_users", { req }),
     setCardRewardRules: (req) =>
       call<CardRewardRuleDto[]>("set_card_reward_rules", { req }),
-    listCashAccounts: (filter) => call<CashAccountsViewDto>("list_cash_accounts", { filter }),
+    listCashAccounts: (filter) =>
+      call<CashAccountsViewDto>("list_cash_accounts", { filter: filter ?? null }),
     setCashAccountExtras: (req) =>
       call<CashAccountRowDto>("set_cash_account_extras", { req }),
     getBudgetView: (year, month) => call<BudgetViewDto>("get_budget_view", { year, month }),

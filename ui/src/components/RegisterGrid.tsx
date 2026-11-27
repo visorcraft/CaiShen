@@ -46,6 +46,14 @@ import { ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  filterNeedsClosedRows,
+  isClosedOnDate,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { useScreenActions } from "./useScreenActions";
 
@@ -664,7 +672,13 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                 {row.is_joint && (
                   <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                 )}
-                {row.closed_on && <span className="tag-badge">{t("badge-closed")}</span>}
+                {row.closed_on && (
+                  <ClosedBadge
+                    closedOn={row.closed_on}
+                    compact={true}
+                    testId={`row-closed-badge-${row.id}`}
+                  />
+                )}
                 <div style={{ marginLeft: "auto", display: "inline-flex", gap: "4px" }}>
                   {onOpenAttachments && (
                     <button
@@ -905,6 +919,8 @@ export interface RegisterGridProps {
   people: PersonDto[];
   filter: RegisterFilterDto;
   onFilterChange: (next: RegisterFilterDto) => void;
+  statusFilter?: AccountStatusFilter;
+  onStatusFilterChange?: (next: AccountStatusFilter) => void;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -945,6 +961,8 @@ export const RegisterGrid = memo(function RegisterGrid({
   people,
   filter,
   onFilterChange,
+  statusFilter,
+  onStatusFilterChange,
   today,
   reportingCurrency,
   reportingScale,
@@ -983,6 +1001,24 @@ export const RegisterGrid = memo(function RegisterGrid({
   const undoInFlightRef = useRef(false);
 
   const [headerHeight, setHeaderHeight] = useState(36);
+  const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>(() =>
+    filter.include_closed ? "all" : "open",
+  );
+  const effectiveStatusFilter: AccountStatusFilter = statusFilter ?? localStatusFilter;
+  const handleStatusFilterChange = useCallback(
+    (next: AccountStatusFilter) => {
+      if (onStatusFilterChange) {
+        onStatusFilterChange(next);
+      } else {
+        setLocalStatusFilter(next);
+        onFilterChange({
+          ...filterRef.current,
+          include_closed: filterNeedsClosedRows(next),
+        });
+      }
+    },
+    [onFilterChange, onStatusFilterChange],
+  );
   const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
   const filterRef = useRef(filter);
   const filterDebounceTimerRef = useRef<number | null>(null);
@@ -1170,7 +1206,9 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
 
   const sortedRows = useMemo(() => {
-    let rows = [...view.rows];
+    let rows = view.rows.filter((row) =>
+      matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter),
+    );
     if (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) {
       const needle = customFilter.query.trim().toLowerCase();
       rows = rows.filter((row) => {
@@ -1211,6 +1249,8 @@ export const RegisterGrid = memo(function RegisterGrid({
     return rows.sort((a, b) => compareByField(a, b, sortField, desc, collator));
   }, [
     view.rows,
+    today,
+    effectiveStatusFilter,
     activeCustomFilterDef,
     customFilter,
     activeCustomSortDef,
@@ -1432,12 +1472,13 @@ export const RegisterGrid = memo(function RegisterGrid({
       (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
       hasActiveCustomFilter ||
       (filter.kinds && filter.kinds.length > 0) ||
+      effectiveStatusFilter !== "open" ||
       filter.include_closed ||
       filter.include_entities === false,
   );
 
   const effectiveFooter = useMemo<FooterDto>(() => {
-    if (!hasActiveCustomFilter) {
+    if (!hasActiveCustomFilter && effectiveStatusFilter !== "closed") {
       return view.footer;
     }
     return computeFilteredFooter(
@@ -1447,7 +1488,15 @@ export const RegisterGrid = memo(function RegisterGrid({
       reportingCurrency,
       today,
     );
-  }, [hasActiveCustomFilter, sortedRows, view.footer, filter.person_id, reportingCurrency, today]);
+  }, [
+    hasActiveCustomFilter,
+    effectiveStatusFilter,
+    sortedRows,
+    view.footer,
+    filter.person_id,
+    reportingCurrency,
+    today,
+  ]);
 
   const updateLayout = useCallback(
     (next: RegisterLayoutDto) => {
@@ -2570,14 +2619,11 @@ export const RegisterGrid = memo(function RegisterGrid({
             />
           ) : null}
 
-          <label className="checkbox-field checkbox-field--center">
-            <input
-              type="checkbox"
-              checked={Boolean(filter.include_closed)}
-              onChange={(e) => onFilterChange({ ...filter, include_closed: e.target.checked })}
-            />
-            <span>{t("register-show-closed")}</span>
-          </label>
+          <StatusFilterBar
+            value={effectiveStatusFilter}
+            onChange={handleStatusFilterChange}
+            testId="register-status-filter"
+          />
 
           <label className="checkbox-field checkbox-field--center">
             <input
@@ -2600,6 +2646,8 @@ export const RegisterGrid = memo(function RegisterGrid({
                 setFilterValueInput("");
                 lastPropFilterValueRef.current = "";
                 setCustomFilter(null);
+                setLocalStatusFilter("open");
+                onStatusFilterChange?.("open");
                 onFilterChange({
                   ...filter,
                   person_id: null,
@@ -2699,7 +2747,11 @@ export const RegisterGrid = memo(function RegisterGrid({
 
             {/* Virtualized body */}
             {sortedRows.length === 0 ? (
-              <div style={{ padding: "24px", color: "var(--text-muted)" }}>{t("register-empty")}</div>
+              <div style={{ padding: "24px", color: "var(--text-muted)" }}>
+                {effectiveStatusFilter === "closed"
+                  ? t("status-filter-empty-closed")
+                  : t("register-empty")}
+              </div>
             ) : (
               <div
                 style={{

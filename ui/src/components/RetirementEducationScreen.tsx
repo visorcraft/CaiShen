@@ -17,11 +17,19 @@ import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEd
 import { EducationCoursesSection } from "./EducationCoursesSection";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  isClosedOnDate,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import {
   bpsToEditablePercent,
@@ -48,6 +56,8 @@ export interface RetirementEducationScreenProps {
   benefits: BenefitsRecordDto[];
   educationOverview?: EducationOverviewDto;
   signupBonuses?: readonly SignupBonusViewDto[];
+  statusFilter?: AccountStatusFilter;
+  onStatusFilterChange?: (next: AccountStatusFilter) => void;
   today?: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -104,6 +114,8 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   benefits,
   educationOverview = EMPTY_EDUCATION_OVERVIEW,
   signupBonuses = [],
+  statusFilter,
+  onStatusFilterChange,
   today = "",
   lockEpoch,
   reportingCurrency,
@@ -115,6 +127,9 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"accounts" | "school">("accounts");
+  const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
+  const effectiveStatusFilter = statusFilter ?? localStatusFilter;
+  const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -322,7 +337,21 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     }
   };
 
-  const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
+  const displayedRows = useMemo(
+    () =>
+      view.rows.filter((row) =>
+        matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter),
+      ),
+    [view.rows, effectiveStatusFilter, today],
+  );
+  const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
+  const effectiveFooter = useMemo(
+    () =>
+      effectiveStatusFilter === "closed"
+        ? computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today)
+        : view.footer,
+    [accountRows, effectiveStatusFilter, reportingCurrency, today, view.footer],
+  );
   const schoolCount =
     educationOverview.profiles.length +
     educationOverview.courses.length +
@@ -342,7 +371,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                 {
                   id: "accounts" as const,
                   label: t("ret-tab-accounts-benefits"),
-                  count: view.rows.length,
+                  count: displayedRows.length,
                   testId: "ret-tab-accounts",
                 },
                 {
@@ -355,7 +384,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
               onSelect={setTab}
             />
             <span className="tag-badge" data-testid="ret-row-count">
-              {t("register-row-count", { count: view.rows.length })}
+              {t("register-row-count", { count: displayedRows.length })}
             </span>
           </div>
         }
@@ -379,8 +408,15 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         />
       ) : (
         <>
-          <div className="field-hint">
-            {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={effectiveStatusFilter}
+              onChange={handleStatusFilterChange}
+              testId="retirement-status-filter"
+            />
+            <div className="field-hint">
+              {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
+            </div>
           </div>
 
           <div className="investments-layout">
@@ -390,11 +426,18 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
           aria-label={t("ret-title")}
           data-testid="retirement-list"
         >
-          {view.rows.length === 0 ? (
-            <EmptyState message={t("ret-empty")} />
+          {displayedRows.length === 0 ? (
+            <EmptyState
+              message={
+                effectiveStatusFilter === "closed"
+                  ? t("status-filter-empty-closed")
+                  : t("ret-empty")
+              }
+            />
           ) : (
-            view.rows.map((row) => {
+            displayedRows.map((row) => {
               const acct = row.account;
+              const isClosed = isClosedOnDate(acct.closed_on, today);
               const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
               const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
               const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
@@ -405,7 +448,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
               return (
                 <article
                   key={acct.id}
-                  className="inv-card"
+                  className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                   style={cardStyle}
                   data-testid={`ret-row-${acct.id}`}
                 >
@@ -420,6 +463,12 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       )}
                       <strong>{acct.name}</strong>
                       <span className="tag-badge">{localizeKind(acct.kind, t)}</span>
+                      {isClosed && (
+                        <ClosedBadge
+                          closedOn={acct.closed_on}
+                          testId={`ret-closed-badge-${acct.id}`}
+                        />
+                      )}
                       {(row.subtype_label || acct.subtype) && (
                         <span className="tag-badge" data-testid={`ret-subtype-${acct.id}`}>
                           {row.subtype_label ?? acct.subtype}
@@ -929,12 +978,13 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       </div>
 
       <FooterAndSnapshot
-        footer={view.footer}
+        footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={accountRows}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         isFiltered={true}
+        today={today}
       />
         </>
       )}

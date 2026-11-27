@@ -18,11 +18,19 @@ import type {
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { computeFilteredFooter } from "./RegisterGrid";
 import { ownerAccentColor, parseOptionalInt } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  isClosedOnDate,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
 import { useScreenActions } from "./useScreenActions";
 
 export interface InvestmentsQuotesScreenProps {
@@ -31,6 +39,8 @@ export interface InvestmentsQuotesScreenProps {
   currencies: CurrencyDto[];
   quotes: QuoteDto[];
   signupBonuses?: readonly SignupBonusViewDto[];
+  statusFilter?: AccountStatusFilter;
+  onStatusFilterChange?: (next: AccountStatusFilter) => void;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -89,6 +99,8 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   currencies,
   quotes,
   signupBonuses = [],
+  statusFilter,
+  onStatusFilterChange,
   today,
   reportingCurrency,
   reportingScale,
@@ -97,6 +109,9 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   onSelectRow,
 }: InvestmentsQuotesScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
+  const effectiveStatusFilter = statusFilter ?? localStatusFilter;
+  const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
 
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
@@ -280,7 +295,21 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
     }
   };
 
-  const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
+  const displayedRows = useMemo(
+    () =>
+      view.rows.filter((item) =>
+        matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveStatusFilter),
+      ),
+    [view.rows, effectiveStatusFilter, today],
+  );
+  const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
+  const effectiveFooter = useMemo(
+    () =>
+      effectiveStatusFilter === "closed"
+        ? computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today)
+        : view.footer,
+    [accountRows, effectiveStatusFilter, reportingCurrency, today, view.footer],
+  );
 
   return (
     <section className="screen-shell screen-shell--fixed">
@@ -288,9 +317,16 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
         title={t("inv-title")}
         subtitle={t("inv-subtitle")}
         actions={
-          <span className="tag-badge" data-testid="inv-row-count">
-            {t("register-row-count", { count: view.rows.length })}
-          </span>
+          <div className="row-wrap">
+            <StatusFilterBar
+              value={effectiveStatusFilter}
+              onChange={handleStatusFilterChange}
+              testId="investments-status-filter"
+            />
+            <span className="tag-badge" data-testid="inv-row-count">
+              {t("register-row-count", { count: displayedRows.length })}
+            </span>
+          </div>
         }
       />
 
@@ -299,11 +335,18 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
       <div className="investments-layout">
         {/* Left/Top: Investment Rows */}
         <section className="investments-list" aria-label={t("inv-title")} data-testid="investments-list">
-          {view.rows.length === 0 ? (
-            <EmptyState message={t("inv-empty")} />
+          {displayedRows.length === 0 ? (
+            <EmptyState
+              message={
+                effectiveStatusFilter === "closed"
+                  ? t("status-filter-empty-closed")
+                  : t("inv-empty")
+              }
+            />
           ) : (
-            view.rows.map((item) => {
+            displayedRows.map((item) => {
               const acct = item.account;
+              const isClosed = isClosedOnDate(acct.closed_on, today);
               const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
               const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
               const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
@@ -313,7 +356,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               return (
                 <article
                   key={acct.id}
-                  className="inv-card"
+                  className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                   style={cardStyle}
                   data-testid={`inv-row-${acct.id}`}
                 >
@@ -328,6 +371,12 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       )}
                       <strong>{acct.name}</strong>
                       <span className="tag-badge">{localizeKind(acct.kind, t)}</span>
+                      {isClosed && (
+                        <ClosedBadge
+                          closedOn={acct.closed_on}
+                          testId={`inv-closed-badge-${acct.id}`}
+                        />
+                      )}
                       <StalenessBadge staleness={acct.staleness} />
                       {acct.is_joint && (
                         <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
@@ -707,12 +756,13 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
       </div>
 
       <FooterAndSnapshot
-        footer={view.footer}
+        footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={accountRows}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         isFiltered={true}
+        today={today}
       />
     </section>
   );

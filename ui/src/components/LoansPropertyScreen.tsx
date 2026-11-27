@@ -22,9 +22,17 @@ import type {
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
+import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeBucket } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  isClosedOnDate,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import {
   STANDARD_CADENCES,
@@ -76,6 +84,10 @@ export interface LoansPropertyScreenProps {
   propertiesView: PropertiesViewDto;
   people: PersonDto[];
   policies?: PolicyRowDto[];
+  loansStatusFilter?: AccountStatusFilter;
+  onLoansStatusFilterChange?: (next: AccountStatusFilter) => void;
+  propertiesStatusFilter?: AccountStatusFilter;
+  onPropertiesStatusFilterChange?: (next: AccountStatusFilter) => void;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -149,6 +161,10 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   propertiesView,
   people,
   policies = [],
+  loansStatusFilter,
+  onLoansStatusFilterChange,
+  propertiesStatusFilter,
+  onPropertiesStatusFilterChange,
   today,
   reportingCurrency,
   reportingScale,
@@ -158,7 +174,35 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 }: LoansPropertyScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const loanAccountRows = useMemo(() => loansView.rows.map((r) => r.account), [loansView.rows]);
+  const [localLoansStatus, setLocalLoansStatus] = useState<AccountStatusFilter>("open");
+  const [localPropertiesStatus, setLocalPropertiesStatus] = useState<AccountStatusFilter>("open");
+  const effectiveLoansStatus = loansStatusFilter ?? localLoansStatus;
+  const effectivePropertiesStatus = propertiesStatusFilter ?? localPropertiesStatus;
+  const handleLoansStatusChange = onLoansStatusFilterChange ?? setLocalLoansStatus;
+  const handlePropertiesStatusChange = onPropertiesStatusFilterChange ?? setLocalPropertiesStatus;
+
+  const displayedLoans = useMemo(
+    () =>
+      loansView.rows.filter((item) =>
+        matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveLoansStatus),
+      ),
+    [loansView.rows, effectiveLoansStatus, today],
+  );
+  const loanAccountRows = useMemo(() => displayedLoans.map((r) => r.account), [displayedLoans]);
+  const effectiveLoansFooter = useMemo(
+    () =>
+      effectiveLoansStatus === "closed"
+        ? computeFilteredFooter(loanAccountRows, loansView.footer, null, reportingCurrency, today)
+        : loansView.footer,
+    [effectiveLoansStatus, loanAccountRows, loansView.footer, reportingCurrency, today],
+  );
+  const displayedProperties = useMemo(
+    () =>
+      propertiesView.rows.filter((prop) =>
+        matchesStatusFilter(isClosedOnDate(prop.closed_on, today), effectivePropertiesStatus),
+      ),
+    [propertiesView.rows, effectivePropertiesStatus, today],
+  );
 
   const [tab, setTab] = useState<"loans" | "property">("property");
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
@@ -523,7 +567,17 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     }
   };
 
-  const propFooter = propertiesView.footer;
+  const propFooter =
+    effectivePropertiesStatus === "closed"
+      ? {
+          visible_value_total_minor: "0",
+          visible_linked_loan_total_minor: "0",
+          visible_equity_total_minor: "0",
+          household_value_total_minor: propertiesView.footer.household_value_total_minor,
+          visible_excluded_count: 0,
+          household_excluded_count: propertiesView.footer.household_excluded_count,
+        }
+      : propertiesView.footer;
   const propSnapshot = propertiesView.snapshot;
 
   return (
@@ -537,8 +591,12 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             ariaLabel={t("lp-title")}
             activeTab={tab}
             tabs={[
-              { id: "property" as const, label: t("lp-tab-property"), count: propertiesView.rows.length },
-              { id: "loans" as const, label: t("lp-tab-loans"), count: loansView.rows.length },
+              {
+                id: "property" as const,
+                label: t("lp-tab-property"),
+                count: displayedProperties.length,
+              },
+              { id: "loans" as const, label: t("lp-tab-loans"), count: displayedLoans.length },
             ]}
             onSelect={setTab}
           />
@@ -551,12 +609,30 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 
       {tab === "loans" ? (
         <>
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={effectiveLoansStatus}
+              onChange={handleLoansStatusChange}
+              testId="loans-status-filter"
+            />
+            <span className="tag-badge" data-testid="loans-row-count">
+              {t("register-row-count", { count: displayedLoans.length })}
+            </span>
+          </div>
+
           <section className="review-list-scroll" aria-label={t("lp-tab-loans")} data-testid="loans-list">
-            {loansView.rows.length === 0 ? (
-              <EmptyState message={t("lp-loans-empty")} />
+            {displayedLoans.length === 0 ? (
+              <EmptyState
+                message={
+                  effectiveLoansStatus === "closed"
+                    ? t("status-filter-empty-closed")
+                    : t("lp-loans-empty")
+                }
+              />
             ) : (
-              loansView.rows.map((item) => {
+              displayedLoans.map((item) => {
                 const acct = item.account;
+                const isClosed = isClosedOnDate(acct.closed_on, today);
                 const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
                 const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
                 const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
@@ -567,7 +643,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 return (
                   <article
                     key={acct.id}
-                    className="inv-card"
+                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`loan-row-${acct.id}`}
                   >
@@ -583,6 +659,12 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         <strong>{acct.name}</strong>
                         {subtypeKey && <span className="tag-badge">{t(subtypeKey)}</span>}
                         <span className="tag-badge">{localizeBucket(acct.bucket, t)}</span>
+                        {isClosed && (
+                          <ClosedBadge
+                            closedOn={acct.closed_on}
+                            testId={`loan-closed-badge-${acct.id}`}
+                          />
+                        )}
                         <StalenessBadge staleness={acct.staleness} />
                         {acct.is_joint && (
                           <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
@@ -826,16 +908,28 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
           </section>
 
           <FooterAndSnapshot
-            footer={loansView.footer}
+            footer={effectiveLoansFooter}
             snapshot={loansView.snapshot}
             rows={loanAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             isFiltered={true}
+            today={today}
           />
         </>
       ) : (
         <>
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={effectivePropertiesStatus}
+              onChange={handlePropertiesStatusChange}
+              testId="properties-status-filter"
+            />
+            <span className="tag-badge" data-testid="properties-row-count">
+              {t("register-row-count", { count: displayedProperties.length })}
+            </span>
+          </div>
+
           <div className="investments-layout">
             {/* Property Cards */}
             <section
@@ -843,10 +937,17 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
               aria-label={t("lp-tab-property")}
               data-testid="property-list"
             >
-              {propertiesView.rows.length === 0 ? (
-                <EmptyState message={t("lp-prop-empty")} />
+              {displayedProperties.length === 0 ? (
+                <EmptyState
+                  message={
+                    effectivePropertiesStatus === "closed"
+                      ? t("status-filter-empty-closed-properties")
+                      : t("lp-prop-empty")
+                  }
+                />
               ) : (
-                propertiesView.rows.map((prop) => {
+                displayedProperties.map((prop) => {
+                  const isClosed = isClosedOnDate(prop.closed_on, today);
                   const accentColor = prop.is_joint
                     ? "var(--color-joint-accent)"
                     : prop.primary_owner_color || "var(--accent)";
@@ -863,7 +964,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                   return (
                     <article
                       key={prop.id}
-                      className="inv-card"
+                      className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                       style={cardStyle}
                       data-testid={`property-row-${prop.id}`}
                     >
@@ -883,7 +984,12 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                             <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                           )}
                           {prop.business && <span className="tag-badge">{t("badge-business")}</span>}
-                          {prop.closed_on && <span className="tag-badge">{t("badge-closed")}</span>}
+                          {isClosed && (
+                            <ClosedBadge
+                              closedOn={prop.closed_on}
+                              testId={`property-closed-badge-${prop.id}`}
+                            />
+                          )}
                         </div>
 
                         <button

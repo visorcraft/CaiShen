@@ -178,6 +178,15 @@ fn opt_i64(args: &Value, keys: &[&str]) -> Option<i64> {
     None
 }
 
+fn ensure_include_closed_default(body: &mut Map<String, Value>) {
+    match body.get("include_closed") {
+        None | Some(Value::Null) => {
+            body.insert("include_closed".to_string(), Value::Bool(false));
+        }
+        _ => {}
+    }
+}
+
 fn opt_str<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
     for k in keys {
         if let Some(s) = args.get(*k).and_then(Value::as_str) {
@@ -1174,7 +1183,7 @@ fn dispatch_accounts<B: McpBackend>(
     let (value, undo_token) = match action {
         "list" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "accounts_view", Value::Object(body))?
         }
         "get" => {
@@ -1370,7 +1379,7 @@ fn dispatch_accounts<B: McpBackend>(
         }
         "footer" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "footer", Value::Object(body))?
         }
         _ => unreachable!(),
@@ -1724,7 +1733,7 @@ fn dispatch_cards_cash<B: McpBackend>(
     let (value, undo_token) = match action {
         "list_cards" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "cards_view", Value::Object(body))?
         }
         "set_card_extras" => {
@@ -1794,7 +1803,7 @@ fn dispatch_cards_cash<B: McpBackend>(
         )?,
         "list_cash" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "cash_accounts_view", Value::Object(body))?
         }
         "set_cash_extras" => {
@@ -1837,7 +1846,7 @@ fn dispatch_investments_quotes<B: McpBackend>(
     let (value, undo_token) = match action {
         "list_investments" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "investments_view", Value::Object(body))?
         }
         "set_receivable" => call_normalized(
@@ -1890,7 +1899,7 @@ fn dispatch_retirement_benefits<B: McpBackend>(
     let (value, undo_token) = match action {
         "list_accounts" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "retirement_education_view", Value::Object(body))?
         }
         "list_subtypes" => call_normalized(
@@ -1985,7 +1994,7 @@ fn dispatch_loans_properties<B: McpBackend>(
     let (value, undo_token) = match action {
         "list_loans" => {
             let mut body = strip_keys(args, &["action"]);
-            body.entry("include_closed").or_insert(Value::Bool(false));
+            ensure_include_closed_default(&mut body);
             call_normalized(backend, "loans_view", Value::Object(body))?
         }
         "set_loan_detail" => {
@@ -2005,11 +2014,11 @@ fn dispatch_loans_properties<B: McpBackend>(
             }
             call_normalized(backend, "set_loan_detail", Value::Object(body))?
         }
-        "list_properties" => call_normalized(
-            backend,
-            "properties_view",
-            Value::Object(strip_keys(args, &["action"])),
-        )?,
+        "list_properties" => {
+            let mut body = strip_keys(args, &["action"]);
+            ensure_include_closed_default(&mut body);
+            call_normalized(backend, "properties_view", Value::Object(body))?
+        }
         "create_property" => {
             let mut body = strip_keys(args, &["action"]);
             body.entry("additional_owner_ids")

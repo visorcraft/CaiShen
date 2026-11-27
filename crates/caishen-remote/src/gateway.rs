@@ -1227,7 +1227,7 @@ pub fn dispatch(
             Ok(person_dto(p))
         }
         "list_accounts" => {
-            let filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             let resp: AccountsViewRpc = client
                 .rpc_typed("accounts_view", &filter)
                 .map_err(map_remote_error)?;
@@ -1443,7 +1443,7 @@ pub fn dispatch(
             Ok(Value::Null)
         }
         "list_investments" => {
-            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(&mut filter, INVESTMENT_KINDS, is_investment_kind);
             let resp: InvestmentsViewRpc = client
                 .rpc_typed("investments_view", &filter)
@@ -1524,7 +1524,7 @@ pub fn dispatch(
             to_ipc_value(sub)
         }
         "list_retirement_and_education" => {
-            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(
                 &mut filter,
                 RETIREMENT_EDUCATION_KINDS,
@@ -1617,7 +1617,7 @@ pub fn dispatch(
             Ok(Value::Null)
         }
         "list_loans" => {
-            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             filter.kinds = Some(vec!["loan".to_string()]);
             let resp: LoansViewRpc = client
                 .rpc_typed("loans_view", &filter)
@@ -1649,7 +1649,7 @@ pub fn dispatch(
             Ok(loan_row_dto(res))
         }
         "list_properties" => {
-            let f = args.get("filter").unwrap_or(&Value::Null);
+            let f = args.get("filter").unwrap_or(&args);
             let rpc_params = json!({
                 "person_id": opt_i64(f, "person_id"),
                 "include_closed": opt_bool(f, "include_closed").unwrap_or(false),
@@ -2090,7 +2090,7 @@ pub fn dispatch(
             ))
         }
         "list_cards" => {
-            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(&mut filter, CARD_KINDS, is_card_kind);
             let resp: CardsViewRpc = client
                 .rpc_typed("cards_view", &filter)
@@ -2204,7 +2204,7 @@ pub fn dispatch(
             Ok(Value::Array(res.into_iter().map(card_rule_dto).collect()))
         }
         "list_cash_accounts" => {
-            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
+            let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(&mut filter, CASH_KINDS, is_cash_kind);
             let resp: CashAccountsViewRpc = client
                 .rpc_typed("cash_accounts_view", &filter)

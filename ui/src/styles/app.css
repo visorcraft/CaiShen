@@ -436,6 +436,16 @@ input[type="checkbox"] {
   color: var(--color-joint-badge-text);
 }
 
+.tag-badge--closed {
+  color: var(--status-unknown-text);
+  background: var(--status-unknown-bg);
+  border-color: var(--status-unknown-border);
+}
+
+.inv-card--closed {
+  border-style: dashed;
+}
+
 .owner-dot {
   display: inline-block;
   width: 9px;
@@ -1276,6 +1286,97 @@ input[type="checkbox"] {
   background: var(--accent-pressed);
   color: var(--color-on-accent);
   border-color: var(--accent-pressed);
+}
+
+/* ---- Segmented Status Filter Bar (Open / Closed / All) ---- */
+.status-filter-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-input);
+  border: 1px solid var(--separator-strong);
+  flex-shrink: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.status-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 11px;
+  min-height: 26px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--duration-snap) var(--easing-standard),
+    color var(--duration-snap) var(--easing-standard),
+    border-color var(--duration-snap) var(--easing-standard);
+}
+
+.status-filter-btn:hover:not(:disabled):not(.status-filter-btn--active) {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+.status-filter-btn[aria-pressed="true"],
+.status-filter-btn--active {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.status-filter-btn[aria-pressed="true"]:hover:not(:disabled),
+.status-filter-btn--active:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--color-on-accent);
+  border-color: var(--accent-hover);
+}
+
+.status-filter-btn[aria-pressed="true"]:active:not(:disabled),
+.status-filter-btn--active:active:not(:disabled) {
+  background: var(--accent-pressed);
+  color: var(--color-on-accent);
+  border-color: var(--accent-pressed);
+}
+
+.status-filter-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  position: relative;
+  z-index: 1;
+}
+
+.status-filter-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.screen-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .status-filter-btn {
+    padding: 4px 9px;
+    font-size: 12px;
+  }
 }
 
 /* ---- Secondary Screen Shells, Tabs, Panels & Tables ---- */
@@ -3495,6 +3596,22 @@ input[type="checkbox"] {
   .sub-progress-fill--done {
     background: Highlight;
     forced-color-adjust: none;
+  }
+
+  .status-filter-bar {
+    border: 1px solid CanvasText;
+  }
+
+  .status-filter-btn[aria-pressed="true"],
+  .status-filter-btn--active {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .tag-badge--closed {
+    border: 1px solid CanvasText;
   }
 }
 

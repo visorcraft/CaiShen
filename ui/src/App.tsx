@@ -577,6 +577,8 @@ function AppInner({
                 currencies={session.currencies}
                 quotes={session.quotes}
                 signupBonuses={session.signupBonuses}
+                statusFilter={session.investmentsStatusFilter}
+                onStatusFilterChange={session.setInvestmentsStatusFilter}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -594,6 +596,8 @@ function AppInner({
                 benefits={session.benefits}
                 educationOverview={session.educationOverview}
                 signupBonuses={session.signupBonuses}
+                statusFilter={session.retirementStatusFilter}
+                onStatusFilterChange={session.setRetirementStatusFilter}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -609,6 +613,10 @@ function AppInner({
                 propertiesView={session.propertiesView}
                 people={session.people}
                 policies={session.policies}
+                loansStatusFilter={session.loansStatusFilter}
+                onLoansStatusFilterChange={session.setLoansStatusFilter}
+                propertiesStatusFilter={session.propertiesStatusFilter}
+                onPropertiesStatusFilterChange={session.setPropertiesStatusFilter}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -639,6 +647,10 @@ function AppInner({
                 allAccounts={session.accountsView.rows}
                 signupBonuses={session.signupBonuses}
                 people={session.people}
+                cardsStatusFilter={session.cardsStatusFilter}
+                onCardsStatusFilterChange={session.setCardsStatusFilter}
+                cashStatusFilter={session.cashStatusFilter}
+                onCashStatusFilterChange={session.setCashStatusFilter}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -736,6 +748,8 @@ function AppInner({
                 people={session.people}
                 filter={session.filter}
                 onFilterChange={session.setFilter}
+                statusFilter={session.registerStatusFilter}
+                onStatusFilterChange={session.setRegisterStatusFilter}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}

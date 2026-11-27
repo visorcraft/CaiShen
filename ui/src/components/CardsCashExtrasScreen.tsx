@@ -22,11 +22,19 @@ import type {
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { localizeKind, StalenessBadge } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  isClosedOnDate,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import {
   STANDARD_CADENCES,
@@ -190,6 +198,10 @@ export interface CardsCashExtrasScreenProps {
   allAccounts: AccountRowDto[];
   signupBonuses?: readonly SignupBonusViewDto[];
   people: PersonDto[];
+  cardsStatusFilter?: AccountStatusFilter;
+  onCardsStatusFilterChange?: (next: AccountStatusFilter) => void;
+  cashStatusFilter?: AccountStatusFilter;
+  onCashStatusFilterChange?: (next: AccountStatusFilter) => void;
   today: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -290,6 +302,10 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   allAccounts,
   signupBonuses = [],
   people,
+  cardsStatusFilter,
+  onCardsStatusFilterChange,
+  cashStatusFilter,
+  onCashStatusFilterChange,
   today,
   lockEpoch,
   reportingCurrency,
@@ -300,9 +316,47 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 }: CardsCashExtrasScreenProps) {
   const { locale, t, formatMoney, formatDate, formatPercent, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const openAccounts = useMemo(() => allAccounts.filter((a) => !a.closed_on), [allAccounts]);
-  const cardAccountRows = useMemo(() => cardsView.rows.map((r) => r.account), [cardsView.rows]);
-  const cashAccountRows = useMemo(() => cashView.rows.map((r) => r.account), [cashView.rows]);
+  const openAccounts = useMemo(
+    () => allAccounts.filter((a) => !isClosedOnDate(a.closed_on, today)),
+    [allAccounts, today],
+  );
+  const [localCardsStatus, setLocalCardsStatus] = useState<AccountStatusFilter>("open");
+  const [localCashStatus, setLocalCashStatus] = useState<AccountStatusFilter>("open");
+  const effectiveCardsStatus = cardsStatusFilter ?? localCardsStatus;
+  const effectiveCashStatus = cashStatusFilter ?? localCashStatus;
+  const handleCardsStatusChange = onCardsStatusFilterChange ?? setLocalCardsStatus;
+  const handleCashStatusChange = onCashStatusFilterChange ?? setLocalCashStatus;
+
+  const displayedCards = useMemo(
+    () =>
+      cardsView.rows.filter((r) =>
+        matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCardsStatus),
+      ),
+    [cardsView.rows, effectiveCardsStatus, today],
+  );
+  const displayedCash = useMemo(
+    () =>
+      cashView.rows.filter((r) =>
+        matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCashStatus),
+      ),
+    [cashView.rows, effectiveCashStatus, today],
+  );
+  const cardAccountRows = useMemo(() => displayedCards.map((r) => r.account), [displayedCards]);
+  const cashAccountRows = useMemo(() => displayedCash.map((r) => r.account), [displayedCash]);
+  const effectiveCardsFooter = useMemo(
+    () =>
+      effectiveCardsStatus === "closed"
+        ? computeFilteredFooter(cardAccountRows, cardsView.footer, null, reportingCurrency, today)
+        : cardsView.footer,
+    [cardAccountRows, cardsView.footer, effectiveCardsStatus, reportingCurrency, today],
+  );
+  const effectiveCashFooter = useMemo(
+    () =>
+      effectiveCashStatus === "closed"
+        ? computeFilteredFooter(cashAccountRows, cashView.footer, null, reportingCurrency, today)
+        : cashView.footer,
+    [cashAccountRows, cashView.footer, effectiveCashStatus, reportingCurrency, today],
+  );
 
   const [tab, setTab] = useState<"cards" | "cash">("cards");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
@@ -693,8 +747,8 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             ariaLabel={t("cc-title")}
             activeTab={tab}
             tabs={[
-              { id: "cards" as const, label: t("cc-tab-cards"), count: cardsView.rows.length },
-              { id: "cash" as const, label: t("cc-tab-cash"), count: cashView.rows.length },
+              { id: "cards" as const, label: t("cc-tab-cards"), count: displayedCards.length },
+              { id: "cash" as const, label: t("cc-tab-cash"), count: displayedCash.length },
             ]}
             onSelect={setTab}
           />
@@ -705,12 +759,30 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
       {tab === "cards" ? (
         <>
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={effectiveCardsStatus}
+              onChange={handleCardsStatusChange}
+              testId="cards-status-filter"
+            />
+            <span className="tag-badge" data-testid="cards-row-count">
+              {t("register-row-count", { count: displayedCards.length })}
+            </span>
+          </div>
+
           <div className="nw-scroll" data-testid="cards-list">
-            {cardsView.rows.length === 0 ? (
-              <EmptyState message={t("cc-cards-empty")} />
+            {displayedCards.length === 0 ? (
+              <EmptyState
+                message={
+                  effectiveCardsStatus === "closed"
+                    ? t("status-filter-empty-closed")
+                    : t("cc-cards-empty")
+                }
+              />
             ) : (
-              cardsView.rows.map((row) => {
+              displayedCards.map((row) => {
                 const acc = row.account;
+                const isClosed = isClosedOnDate(acc.closed_on, today);
                 const accScale = acc.currency_scale ?? defaultCurrencyScale(acc.currency);
                 const cardUtilization =
                   acc.utilization ??
@@ -729,7 +801,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 return (
                   <article
                     key={acc.id}
-                    className="inv-card"
+                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`card-row-${acc.id}`}
                     data-signup-bonus-urgent={row.signup_bonus_urgent ? "true" : "false"}
@@ -743,6 +815,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         />
                         <strong>{acc.name}</strong>
                         <span className="tag-badge">{localizeKind(acc.kind, t)}</span>
+                        {isClosed && (
+                          <ClosedBadge
+                            closedOn={acc.closed_on}
+                            testId={`card-closed-badge-${acc.id}`}
+                          />
+                        )}
                         {row.network && <span className="tag-badge">{row.network}</span>}
                         {row.product && <span className="tag-badge">{row.product}</span>}
                         {acc.last4 && (
@@ -1587,24 +1665,42 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           </div>
 
           <FooterAndSnapshot
-            footer={cardsView.footer}
+            footer={effectiveCardsFooter}
             snapshot={cardsView.snapshot}
             rows={cardAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
-            isFiltered={false}
+            isFiltered={effectiveCardsStatus !== "open"}
             showCardTotals={true}
             today={today}
           />
         </>
       ) : (
         <>
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={effectiveCashStatus}
+              onChange={handleCashStatusChange}
+              testId="cash-status-filter"
+            />
+            <span className="tag-badge" data-testid="cash-row-count">
+              {t("register-row-count", { count: displayedCash.length })}
+            </span>
+          </div>
+
           <div className="nw-scroll" data-testid="cash-list">
-            {cashView.rows.length === 0 ? (
-              <EmptyState message={t("cc-cash-empty")} />
+            {displayedCash.length === 0 ? (
+              <EmptyState
+                message={
+                  effectiveCashStatus === "closed"
+                    ? t("status-filter-empty-closed")
+                    : t("cc-cash-empty")
+                }
+              />
             ) : (
-              cashView.rows.map((row) => {
+              displayedCash.map((row) => {
                 const acc = row.account;
+                const isClosed = isClosedOnDate(acc.closed_on, today);
                 const draft = cashDrafts[acc.id] ?? cashRowToDraft(row);
                 const busy = busyCashId === acc.id;
                 const accent = acc.is_joint
@@ -1615,7 +1711,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 return (
                   <article
                     key={acc.id}
-                    className="inv-card"
+                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`cash-row-${acc.id}`}
                   >
@@ -1628,6 +1724,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         />
                         <strong>{acc.name}</strong>
                         <span className="tag-badge">{localizeKind(acc.kind, t)}</span>
+                        {isClosed && (
+                          <ClosedBadge
+                            closedOn={acc.closed_on}
+                            testId={`cash-closed-badge-${acc.id}`}
+                          />
+                        )}
                         {acc.last4 && (
                           <span className="tag-badge mono-num">
                             {t("col-last4")}: •••• {acc.last4}
@@ -1924,12 +2026,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           </div>
 
           <FooterAndSnapshot
-            footer={cashView.footer}
+            footer={effectiveCashFooter}
             snapshot={cashView.snapshot}
             rows={cashAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
-            isFiltered={false}
+            isFiltered={effectiveCashStatus !== "open"}
             showCardTotals={false}
             today={today}
           />

@@ -18,6 +18,13 @@ import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeBucket } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  isPolicyInactive,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import {
   STANDARD_CADENCES,
@@ -179,6 +186,14 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"policies" | "vehicles">("policies");
+  const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
+  const displayedPolicies = useMemo(
+    () =>
+      policies.filter((p) =>
+        matchesStatusFilter(isPolicyInactive(p.term_end, today), policiesStatusFilter),
+      ),
+    [policies, policiesStatusFilter, today],
+  );
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -777,7 +792,11 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
             ariaLabel={t("iv-title")}
             activeTab={tab}
             tabs={[
-              { id: "policies" as const, label: t("iv-tab-policies"), count: policies.length },
+              {
+                id: "policies" as const,
+                label: t("iv-tab-policies"),
+                count: displayedPolicies.length,
+              },
               { id: "vehicles" as const, label: t("iv-tab-vehicles"), count: vehicles.length },
             ]}
             onSelect={setTab}
@@ -788,13 +807,36 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
       {tab === "policies" ? (
-        <div className="investments-layout">
+        <>
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={policiesStatusFilter}
+              onChange={setPoliciesStatusFilter}
+              openLabel={t("status-filter-active")}
+              closedLabel={t("status-filter-inactive")}
+              allLabel={t("status-filter-all")}
+              ariaLabel={t("status-filter-policies-aria")}
+              testId="policies-status-filter"
+            />
+            <span className="tag-badge" data-testid="policies-row-count">
+              {t("register-row-count", { count: displayedPolicies.length })}
+            </span>
+          </div>
+
+          <div className="investments-layout">
           {/* Policies list */}
           <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
-            {policies.length === 0 ? (
-              <EmptyState message={t("iv-policies-empty")} />
+            {displayedPolicies.length === 0 ? (
+              <EmptyState
+                message={
+                  policiesStatusFilter === "closed"
+                    ? t("status-filter-empty-inactive-policies")
+                    : t("iv-policies-empty")
+                }
+              />
             ) : (
-              policies.map((p) => {
+              displayedPolicies.map((p) => {
+                const isInactive = isPolicyInactive(p.term_end, today);
                 const accentColor = ownerAccentColor(p.is_joint, p.primary_owner_color);
                 const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
                 const policySecretReq = {
@@ -809,7 +851,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                 return (
                   <article
                     key={p.id}
-                    className="inv-card"
+                    className={isInactive ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`policy-row-${p.id}`}
                   >
@@ -824,6 +866,17 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         )}
                         <strong>{p.carrier_name}</strong>
                         <span className="tag-badge">{p.policy_type}</span>
+                        {isInactive && (
+                          <ClosedBadge
+                            closedOn={p.term_end}
+                            testId={`policy-inactive-badge-${p.id}`}
+                            label={
+                              p.term_end
+                                ? t("badge-inactive-ended", { date: formatDate(p.term_end) })
+                                : t("status-filter-inactive")
+                            }
+                          />
+                        )}
                         {p.is_joint && (
                           <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                         )}
@@ -1204,6 +1257,31 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 
                   <div className="form-grid-2">
                     <label className="field">
+                      <span className="field-label">{t("iv-policy-term-start")}</span>
+                      <input
+                        type="text"
+                        className="mono-num"
+                        placeholder="YYYY-MM-DD"
+                        aria-label={t("iv-policy-term-start")}
+                        value={polTermStart}
+                        onChange={(e) => setPolTermStart(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("iv-policy-term-end")}</span>
+                      <input
+                        type="text"
+                        className="mono-num"
+                        placeholder="YYYY-MM-DD"
+                        aria-label={t("iv-policy-term-end")}
+                        value={polTermEnd}
+                        onChange={(e) => setPolTermEnd(e.target.value)}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="form-grid-2">
+                    <label className="field">
                       <span className="field-label">{t("iv-policy-renewal")}</span>
                       <input
                         type="text"
@@ -1335,6 +1413,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
             </section>
           </aside>
         </div>
+        </>
       ) : (
         <div className="investments-layout">
           {/* Vehicles list */}

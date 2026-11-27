@@ -12,6 +12,10 @@ import {
 } from "react";
 import type { AttachmentTarget } from "@/components/AttachmentsDrawer";
 import { REGISTER_TABS, type RegisterTabId } from "@/components/RegisterGrid";
+import {
+  filterNeedsClosedRows,
+  type AccountStatusFilter,
+} from "@/components/StatusFilterBar";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -88,6 +92,20 @@ export interface UseBookSessionResult {
   screen: ActiveScreen;
   registerTab: RegisterTabId;
   setRegisterTab: Dispatch<SetStateAction<RegisterTabId>>;
+  registerStatusFilter: AccountStatusFilter;
+  setRegisterStatusFilter: (next: AccountStatusFilter) => void;
+  cardsStatusFilter: AccountStatusFilter;
+  setCardsStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  cashStatusFilter: AccountStatusFilter;
+  setCashStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  investmentsStatusFilter: AccountStatusFilter;
+  setInvestmentsStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  retirementStatusFilter: AccountStatusFilter;
+  setRetirementStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  loansStatusFilter: AccountStatusFilter;
+  setLoansStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  propertiesStatusFilter: AccountStatusFilter;
+  setPropertiesStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   filter: RegisterFilterDto;
   setFilter: Dispatch<SetStateAction<RegisterFilterDto>>;
   coreLoaded: boolean;
@@ -210,10 +228,32 @@ export function useBookSession({
   screenRef.current = screen;
 
   const [registerTab, setRegisterTab] = useState<RegisterTabId>("all");
+  const [registerStatusFilter, setRegisterStatusFilterState] =
+    useState<AccountStatusFilter>("open");
+  const [cardsStatusFilter, setCardsStatusFilter] = useState<AccountStatusFilter>("open");
+  const [cashStatusFilter, setCashStatusFilter] = useState<AccountStatusFilter>("open");
+  const [investmentsStatusFilter, setInvestmentsStatusFilter] =
+    useState<AccountStatusFilter>("open");
+  const [retirementStatusFilter, setRetirementStatusFilter] =
+    useState<AccountStatusFilter>("open");
+  const [loansStatusFilter, setLoansStatusFilter] = useState<AccountStatusFilter>("open");
+  const [propertiesStatusFilter, setPropertiesStatusFilter] =
+    useState<AccountStatusFilter>("open");
   const [filter, setFilter] = useState<RegisterFilterDto>(INITIAL_REGISTER_FILTER);
   const [netWorthFilter, setNetWorthFilter] = useState<NetWorthFilterDto>({});
   const [budgetMonth, setBudgetMonth] = useState<{ year: number; month: number } | null>(null);
   const [contributionTaxYear, setContributionTaxYear] = useState<number | null>(null);
+
+  const setRegisterStatusFilter = useCallback((next: AccountStatusFilter) => {
+    setRegisterStatusFilterState(next);
+    const nextIncludeClosed = filterNeedsClosedRows(next);
+    setFilter((prev) => {
+      if (Boolean(prev.include_closed) === nextIncludeClosed) {
+        return prev;
+      }
+      return { ...prev, include_closed: nextIncludeClosed };
+    });
+  }, []);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
@@ -236,11 +276,13 @@ export function useBookSession({
 
   // Backend filter for listAccounts intentionally excludes `sort_by`/`sort_desc`
   // because RegisterGrid sorts client-side with a cached Intl.Collator.
+  const registerIncludeClosed =
+    filterNeedsClosedRows(registerStatusFilter) || Boolean(filter.include_closed);
   const accountsBackendFilter = useMemo<RegisterFilterDto>(() => {
     const tabSpec = REGISTER_TABS.find((tb) => tb.id === registerTab);
     return {
       person_id: filter.person_id ?? null,
-      include_closed: Boolean(filter.include_closed),
+      include_closed: registerIncludeClosed,
       include_entities: filter.include_entities !== false,
       kinds: tabSpec?.kinds ? [...tabSpec.kinds] : null,
       bucket: filter.bucket ?? null,
@@ -251,7 +293,7 @@ export function useBookSession({
   }, [
     registerTab,
     filter.person_id,
-    filter.include_closed,
+    registerIncludeClosed,
     filter.include_entities,
     filter.bucket,
     filter.as_of,
@@ -264,6 +306,30 @@ export function useBookSession({
     () => serializeAccountsBackendFilter(accountsBackendFilter),
     [accountsBackendFilter],
   );
+
+  const cardsIncludeClosed = filterNeedsClosedRows(cardsStatusFilter);
+  const cardsIncludeClosedRef = useRef(cardsIncludeClosed);
+  cardsIncludeClosedRef.current = cardsIncludeClosed;
+
+  const cashIncludeClosed = filterNeedsClosedRows(cashStatusFilter);
+  const cashIncludeClosedRef = useRef(cashIncludeClosed);
+  cashIncludeClosedRef.current = cashIncludeClosed;
+
+  const investmentsIncludeClosed = filterNeedsClosedRows(investmentsStatusFilter);
+  const investmentsIncludeClosedRef = useRef(investmentsIncludeClosed);
+  investmentsIncludeClosedRef.current = investmentsIncludeClosed;
+
+  const retirementIncludeClosed = filterNeedsClosedRows(retirementStatusFilter);
+  const retirementIncludeClosedRef = useRef(retirementIncludeClosed);
+  retirementIncludeClosedRef.current = retirementIncludeClosed;
+
+  const loansIncludeClosed = filterNeedsClosedRows(loansStatusFilter);
+  const loansIncludeClosedRef = useRef(loansIncludeClosed);
+  loansIncludeClosedRef.current = loansIncludeClosed;
+
+  const propertiesIncludeClosed = filterNeedsClosedRows(propertiesStatusFilter);
+  const propertiesIncludeClosedRef = useRef(propertiesIncludeClosed);
+  propertiesIncludeClosedRef.current = propertiesIncludeClosed;
 
   const netWorthFilterRef = useRef(netWorthFilter);
   netWorthFilterRef.current = netWorthFilter;
@@ -290,6 +356,7 @@ export function useBookSession({
   const isRegisterFilteredRef = useRef(false);
   isRegisterFilteredRef.current = Boolean(
     registerTab !== "all" ||
+      registerStatusFilter !== "open" ||
       filter.person_id != null ||
       (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
       filter.include_closed ||
@@ -308,6 +375,14 @@ export function useBookSession({
   const purgeBookMemory = useCallback(() => {
     resetFetchTrackingRef.current();
     dispatchData({ type: "PURGE_ALL" });
+    setRegisterStatusFilterState("open");
+    setCardsStatusFilter("open");
+    setCashStatusFilter("open");
+    setInvestmentsStatusFilter("open");
+    setRetirementStatusFilter("open");
+    setLoansStatusFilter("open");
+    setPropertiesStatusFilter("open");
+    setFilter(INITIAL_REGISTER_FILTER);
     setNetWorthFilter({});
     setBudgetMonth(null);
     setContributionTaxYear(null);
@@ -423,6 +498,12 @@ export function useBookSession({
     sessionGenRef,
     accountsBackendFilterRef,
     netWorthFilterRef,
+    cardsIncludeClosedRef,
+    cashIncludeClosedRef,
+    investmentsIncludeClosedRef,
+    retirementIncludeClosedRef,
+    loansIncludeClosedRef,
+    propertiesIncludeClosedRef,
     effectiveBudgetYmRef,
     effectiveContributionYearRef,
     tRef,
@@ -436,6 +517,12 @@ export function useBookSession({
   const {
     lastFetchedAccountsFilterKeyRef,
     lastFetchedNetWorthKeyRef,
+    lastFetchedCardsClosedRef,
+    lastFetchedCashClosedRef,
+    lastFetchedInvestmentsClosedRef,
+    lastFetchedRetirementClosedRef,
+    lastFetchedLoansClosedRef,
+    lastFetchedPropertiesClosedRef,
     lastFetchedBudgetKeyRef,
     lastFetchedContribYearRef,
     resetFetchTracking,
@@ -447,6 +534,12 @@ export function useBookSession({
     refreshRegisterMeta,
     refreshAgenda,
     refreshNetWorth,
+    refreshCardsOnly,
+    refreshCashOnly,
+    refreshInvestmentsOnly,
+    refreshRetirementOnly,
+    refreshLoansOnly,
+    refreshPropertiesOnly,
     refreshBudget,
     refreshContributions,
     refreshBackupExport,
@@ -612,6 +705,102 @@ export function useBookSession({
     }
     void refreshNetWorth(netWorthFilterRef.current);
   }, [bookStatus.unlocked, screen, netWorthFilterKey, lastFetchedNetWorthKeyRef, refreshNetWorth]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "cards-cash") {
+      return;
+    }
+    if (lastFetchedCardsClosedRef.current === cardsIncludeClosed) {
+      return;
+    }
+    void refreshCardsOnly(cardsIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    cardsIncludeClosed,
+    lastFetchedCardsClosedRef,
+    refreshCardsOnly,
+  ]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "cards-cash") {
+      return;
+    }
+    if (lastFetchedCashClosedRef.current === cashIncludeClosed) {
+      return;
+    }
+    void refreshCashOnly(cashIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    cashIncludeClosed,
+    lastFetchedCashClosedRef,
+    refreshCashOnly,
+  ]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "investments") {
+      return;
+    }
+    if (lastFetchedInvestmentsClosedRef.current === investmentsIncludeClosed) {
+      return;
+    }
+    void refreshInvestmentsOnly(investmentsIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    investmentsIncludeClosed,
+    lastFetchedInvestmentsClosedRef,
+    refreshInvestmentsOnly,
+  ]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "retirement") {
+      return;
+    }
+    if (lastFetchedRetirementClosedRef.current === retirementIncludeClosed) {
+      return;
+    }
+    void refreshRetirementOnly(retirementIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    retirementIncludeClosed,
+    lastFetchedRetirementClosedRef,
+    refreshRetirementOnly,
+  ]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "loans-property") {
+      return;
+    }
+    if (lastFetchedLoansClosedRef.current === loansIncludeClosed) {
+      return;
+    }
+    void refreshLoansOnly(loansIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    loansIncludeClosed,
+    lastFetchedLoansClosedRef,
+    refreshLoansOnly,
+  ]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "loans-property") {
+      return;
+    }
+    if (lastFetchedPropertiesClosedRef.current === propertiesIncludeClosed) {
+      return;
+    }
+    void refreshPropertiesOnly(propertiesIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    propertiesIncludeClosed,
+    lastFetchedPropertiesClosedRef,
+    refreshPropertiesOnly,
+  ]);
 
   useEffect(() => {
     if (!bookStatus.unlocked || screen !== "budget") {
@@ -841,6 +1030,20 @@ export function useBookSession({
     screen,
     registerTab,
     setRegisterTab,
+    registerStatusFilter,
+    setRegisterStatusFilter,
+    cardsStatusFilter,
+    setCardsStatusFilter,
+    cashStatusFilter,
+    setCashStatusFilter,
+    investmentsStatusFilter,
+    setInvestmentsStatusFilter,
+    retirementStatusFilter,
+    setRetirementStatusFilter,
+    loansStatusFilter,
+    setLoansStatusFilter,
+    propertiesStatusFilter,
+    setPropertiesStatusFilter,
     filter,
     setFilter,
     coreLoaded: data.coreLoaded,

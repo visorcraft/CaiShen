@@ -99,8 +99,20 @@ export interface MessageVariableMap {
   "balance-unknown-dash": undefined;
   "badge-joint": undefined;
   "badge-closed": undefined;
+  "badge-closed-on": { date: string };
+  "badge-inactive-ended": { date: string };
   "badge-business": undefined;
   "badge-debt": undefined;
+  "status-filter-aria": undefined;
+  "status-filter-policies-aria": undefined;
+  "status-filter-open": undefined;
+  "status-filter-closed": undefined;
+  "status-filter-all": undefined;
+  "status-filter-active": undefined;
+  "status-filter-inactive": undefined;
+  "status-filter-empty-closed": undefined;
+  "status-filter-empty-closed-properties": undefined;
+  "status-filter-empty-inactive-policies": undefined;
 
   "review-title": undefined;
   "review-subtitle": { today: string };
@@ -125,7 +137,6 @@ export interface MessageVariableMap {
   "register-investments": undefined;
   "register-retirement": undefined;
   "register-loans": undefined;
-  "register-show-closed": undefined;
   "register-include-entities": undefined;
   "register-person-all": undefined;
   "register-filter-field": undefined;

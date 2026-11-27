@@ -330,17 +330,33 @@ pub enum SortDirection {
     Desc,
 }
 
+fn deserialize_bool_default_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
+}
+
 /// Filter and sort options for register footers and views.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterFilter {
+    #[serde(default)]
     pub person_id: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_bool_default_false")]
     pub include_closed: bool,
+    #[serde(default)]
     pub include_entities: Option<bool>,
+    #[serde(default)]
     pub kinds: Option<Vec<String>>,
+    #[serde(default)]
     pub bucket: Option<Bucket>,
+    #[serde(default)]
     pub as_of: Option<Date>,
+    #[serde(default)]
     pub filter_field: Option<String>,
+    #[serde(default)]
     pub filter_value: Option<String>,
+    #[serde(default)]
     pub sort_by: Option<String>,
     #[serde(default)]
     pub sort_dir: SortDirection,

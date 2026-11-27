@@ -1,6 +1,8 @@
 use caishen_core::{AuditLogFilter, Date, Patch, UpdateBookSettings};
 use caishen_desktop::commands::{
-    CreateAccountReq, CreateBookReq, CreatePersonReq, DesktopService, RevealSecretReq,
+    BalanceEditDto, CreateAccountReq, CreateBookReq, CreatePersonReq, CreatePropertyReq,
+    DesktopService, PropertyFilterDto, RegisterFilterDto, RevealSecretReq, SaveBalanceReq,
+    SavePropertyValueReq,
 };
 use caishen_desktop::commands_accounts_people::{
     MinorIntArg, UpdateAccountPatch, UpdatePersonPatch,
@@ -722,4 +724,237 @@ fn desktop_people_account_lifecycle_book_settings_audit_and_health() {
         mcp_info.oauth_discovery_path,
         "/.well-known/oauth-protected-resource"
     );
+}
+
+#[test]
+fn desktop_include_closed_filtering_and_footer_invariants_across_all_registers() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, svc) = create_test_service(today);
+
+    let owner = svc
+        .create_person(CreatePersonReq {
+            legal_name: "QA Verify Status Owner".to_string(),
+            preferred_name: "Owner".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+
+    let mk_acc = |name: &str,
+                  kind: &str,
+                  subtype: Option<&str>,
+                  credit_limit_minor: Option<&str>,
+                  annual_fee_minor: Option<&str>,
+                  bal_minor: &str,
+                  close_on: Option<&str>| {
+        let acc = svc
+            .create_account(CreateAccountReq {
+                name: name.to_string(),
+                kind: kind.to_string(),
+                subtype: subtype.map(str::to_string),
+                primary_owner_id: owner.id,
+                additional_owner_ids: vec![],
+                currency: "USD".to_string(),
+                bucket: None,
+                credit_limit_minor: credit_limit_minor.map(str::to_string),
+                annual_fee_minor: annual_fee_minor.map(str::to_string),
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        let saved = svc
+            .save_balance(SaveBalanceReq {
+                account_id: acc.id,
+                expected_version: acc.version,
+                idempotency_key: uuid::Uuid::new_v4().to_string(),
+                edit: BalanceEditDto::Set {
+                    amount_minor: Some(bal_minor.to_string()),
+                    as_of: "2026-06-01".to_string(),
+                },
+            })
+            .unwrap();
+        if let Some(d) = close_on {
+            svc.close_account(acc.id, d.to_string(), saved.row.version)
+                .unwrap();
+        }
+        acc.id
+    };
+
+    mk_acc("Open Card", "credit_card", None, Some("500000"), Some("9500"), "100000", None);
+    mk_acc(
+        "Closed Card",
+        "credit_card",
+        None,
+        Some("1500000"),
+        Some("45000"),
+        "0",
+        Some("2026-06-15"),
+    );
+    mk_acc("Open Cash", "checking", None, None, None, "250000", None);
+    mk_acc("Closed Cash", "savings", None, None, None, "800000", Some("2026-06-15"));
+    mk_acc("Open Inv", "brokerage", None, None, None, "1000000", None);
+    mk_acc("Closed Inv", "brokerage", None, None, None, "900000", Some("2026-06-15"));
+    mk_acc("Open 401k", "retirement", Some("401k"), None, None, "3000000", None);
+    mk_acc("Closed IRA", "retirement", Some("roth_ira"), None, None, "750000", Some("2026-06-15"));
+    mk_acc("Open Loan", "loan", Some("mortgage"), None, None, "15000000", None);
+    mk_acc("Closed Loan", "loan", Some("auto"), None, None, "0", Some("2026-06-15"));
+
+    let open_prop = svc
+        .create_property(CreatePropertyReq {
+            nickname: "Open Residence".to_string(),
+            kind: "primary_residence".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            acquired_on: Some("2021-01-01".to_string()),
+            closed_on: None,
+            value_basis: None,
+            hoa_amount_minor: None,
+            hoa_cadence: None,
+            property_tax_amount_minor: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    svc.save_property_value(SavePropertyValueReq {
+        property_id: open_prop.id,
+        expected_version: open_prop.version,
+        amount_minor: Some("40000000".to_string()),
+        as_of: "2026-06-01".to_string(),
+    })
+    .unwrap();
+    let closed_prop = svc
+        .create_property(CreatePropertyReq {
+            nickname: "Closed Condo".to_string(),
+            kind: "rental".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            acquired_on: Some("2018-01-01".to_string()),
+            closed_on: Some("2026-05-01".to_string()),
+            value_basis: None,
+            hoa_amount_minor: None,
+            hoa_cadence: None,
+            property_tax_amount_minor: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    svc.save_property_value(SavePropertyValueReq {
+        property_id: closed_prop.id,
+        expected_version: closed_prop.version,
+        amount_minor: Some("25000000".to_string()),
+        as_of: "2026-04-01".to_string(),
+    })
+    .unwrap();
+
+    let f_closed_false = Some(RegisterFilterDto {
+        include_closed: Some(false),
+        ..Default::default()
+    });
+    let f_closed_true = Some(RegisterFilterDto {
+        include_closed: Some(true),
+        ..Default::default()
+    });
+
+    // Cards
+    let cards_def = svc.list_cards(None).unwrap();
+    let cards_open = svc.list_cards(f_closed_false.clone()).unwrap();
+    let cards_all = svc.list_cards(f_closed_true.clone()).unwrap();
+    assert_eq!(cards_def.rows.len(), 1);
+    assert_eq!(cards_open.rows.len(), 1);
+    assert_eq!(cards_all.rows.len(), 2);
+    assert!(cards_all
+        .rows
+        .iter()
+        .any(|r| r.account.name == "Closed Card" && r.account.closed_on.as_deref() == Some("2026-06-15")));
+    assert_eq!(cards_def.footer.credit_limit_total_minor, "500000");
+    assert_eq!(cards_all.footer.credit_limit_total_minor, "500000");
+    assert_eq!(cards_def.footer.open_card_balance_total_minor, "100000");
+    assert_eq!(cards_all.footer.open_card_balance_total_minor, "100000");
+    assert_eq!(cards_def.footer.annual_fee_total_minor, "9500");
+    assert_eq!(cards_all.footer.annual_fee_total_minor, "9500");
+
+    // Cash
+    let cash_def = svc.list_cash_accounts(None).unwrap();
+    let cash_all = svc.list_cash_accounts(f_closed_true.clone()).unwrap();
+    assert_eq!(cash_def.rows.len(), 1);
+    assert_eq!(cash_all.rows.len(), 2);
+    assert_eq!(cash_def.footer.visible_total_minor, "250000");
+    assert_eq!(cash_all.footer.visible_total_minor, "250000");
+
+    // Investments
+    let inv_def = svc.list_investments(None).unwrap();
+    let inv_all = svc.list_investments(f_closed_true.clone()).unwrap();
+    assert_eq!(inv_def.rows.len(), 1);
+    assert_eq!(inv_all.rows.len(), 2);
+    assert_eq!(inv_def.footer.visible_total_minor, "1000000");
+    assert_eq!(inv_all.footer.visible_total_minor, "1000000");
+
+    // Retirement & Education
+    let ret_def = svc.list_retirement_and_education(None).unwrap();
+    let ret_all = svc.list_retirement_and_education(f_closed_true.clone()).unwrap();
+    assert_eq!(ret_def.rows.len(), 1);
+    assert_eq!(ret_all.rows.len(), 2);
+    assert_eq!(ret_def.footer.visible_total_minor, "3000000");
+    assert_eq!(ret_all.footer.visible_total_minor, "3000000");
+
+    // Loans
+    let loans_def = svc.list_loans(None).unwrap();
+    let loans_all = svc.list_loans(f_closed_true.clone()).unwrap();
+    assert_eq!(loans_def.rows.len(), 1);
+    assert_eq!(loans_all.rows.len(), 2);
+    assert_eq!(loans_def.footer.visible_total_minor, "15000000");
+    assert_eq!(loans_all.footer.visible_total_minor, "15000000");
+
+    // Properties
+    let props_def = svc.list_properties(None).unwrap();
+    let props_all = svc
+        .list_properties(Some(PropertyFilterDto {
+            include_closed: Some(true),
+            ..Default::default()
+        }))
+        .unwrap();
+    assert_eq!(props_def.rows.len(), 1);
+    assert_eq!(props_all.rows.len(), 2);
+    assert!(props_all
+        .rows
+        .iter()
+        .any(|r| r.nickname == "Closed Condo" && r.closed_on.as_deref() == Some("2026-05-01")));
+    assert_eq!(props_def.footer.visible_value_total_minor, "40000000");
+    assert_eq!(props_all.footer.visible_value_total_minor, "40000000");
+
+    // Register (all accounts)
+    let acc_def = svc.list_accounts(None).unwrap();
+    let acc_all = svc.list_accounts(f_closed_true).unwrap();
+    assert_eq!(acc_def.rows.len(), 5);
+    assert_eq!(acc_all.rows.len(), 10);
+    assert_eq!(acc_def.footer.visible_total_minor, acc_all.footer.visible_total_minor);
+    assert_eq!(acc_def.footer.credit_limit_total_minor, "500000");
+    assert_eq!(acc_all.footer.credit_limit_total_minor, "500000");
 }

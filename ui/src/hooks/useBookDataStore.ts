@@ -163,6 +163,7 @@ export type BookDataAction =
       quotes: QuoteDto[];
       signupBonuses?: SignupBonusViewDto[];
     }
+  | { type: "SET_INVESTMENTS_VIEW"; investmentsView: InvestmentsViewDto }
   | {
       type: "SET_RETIREMENT";
       retirementView: RetirementEducationViewDto;
@@ -172,12 +173,15 @@ export type BookDataAction =
       signupBonuses?: SignupBonusViewDto[];
       accountsView?: AccountsViewDto;
     }
+  | { type: "SET_RETIREMENT_VIEW"; retirementView: RetirementEducationViewDto }
   | {
       type: "SET_LOANS_PROPERTY";
       loansView: LoansViewDto;
       propertiesView?: PropertiesViewDto;
       policies?: PolicyRowDto[];
     }
+  | { type: "SET_LOANS_ONLY"; loansView: LoansViewDto }
+  | { type: "SET_PROPERTIES_ONLY"; propertiesView: PropertiesViewDto }
   | {
       type: "SET_INSURANCE_VEHICLES";
       vehicles: VehicleRowDto[];
@@ -192,6 +196,8 @@ export type BookDataAction =
       signupBonuses?: SignupBonusViewDto[];
       accountsView?: AccountsViewDto;
     }
+  | { type: "SET_CARDS_ONLY"; cardsView: CardsViewDto }
+  | { type: "SET_CASH_ONLY"; cashView: CashAccountsViewDto }
   | {
       type: "SET_BUDGET";
       budgetView: BudgetViewDto;
@@ -279,6 +285,8 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         quotes: action.quotes,
         ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
       };
+    case "SET_INVESTMENTS_VIEW":
+      return { ...state, investmentsView: action.investmentsView };
     case "SET_RETIREMENT":
       return {
         ...state,
@@ -291,6 +299,8 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
         ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
       };
+    case "SET_RETIREMENT_VIEW":
+      return { ...state, retirementView: action.retirementView };
     case "SET_LOANS_PROPERTY":
       return {
         ...state,
@@ -298,6 +308,10 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         ...(action.propertiesView !== undefined ? { propertiesView: action.propertiesView } : {}),
         ...(action.policies !== undefined ? { policies: action.policies } : {}),
       };
+    case "SET_LOANS_ONLY":
+      return { ...state, loansView: action.loansView };
+    case "SET_PROPERTIES_ONLY":
+      return { ...state, propertiesView: action.propertiesView };
     case "SET_INSURANCE_VEHICLES":
       return {
         ...state,
@@ -314,6 +328,10 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
         ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
       };
+    case "SET_CARDS_ONLY":
+      return { ...state, cardsView: action.cardsView };
+    case "SET_CASH_ONLY":
+      return { ...state, cashView: action.cashView };
     case "SET_BUDGET":
       return {
         ...state,

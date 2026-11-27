@@ -109,6 +109,7 @@ import type {
   PolicyCoverageDto,
   PolicyRowDto,
   PropertiesViewDto,
+  PropertyFilterDto,
   PropertyFooterDto,
   PropertyRowDto,
   QuoteDto,
@@ -2314,6 +2315,30 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     };
   }
 
+  function isClosedRow(closedOn: string | null | undefined): boolean {
+    if (!closedOn) return false;
+    const trimmed = closedOn.trim();
+    if (!trimmed) return false;
+    return trimmed <= today;
+  }
+
+  function applyCommonRegisterFilters(
+    source: AccountRowDto[],
+    filter: RegisterFilterDto | null | undefined,
+  ): AccountRowDto[] {
+    let rows = [...source];
+    if (!filter?.include_closed) {
+      rows = rows.filter((r) => !isClosedRow(r.closed_on));
+    }
+    if (filter?.include_entities === false) {
+      rows = rows.filter((r) => !r.business);
+    }
+    if (filter?.person_id != null) {
+      rows = rows.filter((r) => r.owner_ids.includes(filter.person_id!));
+    }
+    return rows;
+  }
+
   function computePropertyFooter(rows: PropertyRowDto[]): PropertyFooterDto {
     const sumSubset = (sub: PropertyRowDto[]) => {
       let valTotal = 0n;
@@ -2321,6 +2346,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       let eqTotal = 0n;
       let excluded = 0;
       for (const raw of sub) {
+        if (isClosedRow(raw.closed_on)) {
+          continue;
+        }
         const p = enrichProperty(raw);
         if (p.value_minor == null) {
           excluded += 1;
@@ -2335,7 +2363,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       return { valTotal, loanTotal, eqTotal, excluded };
     };
     const vis = sumSubset(rows);
-    const all = sumSubset(properties.filter((p) => !p.closed_on));
+    const all = sumSubset(properties.filter((p) => !isClosedRow(p.closed_on)));
     return {
       visible_value_total_minor: vis.valTotal.toString(),
       visible_linked_loan_total_minor: vis.loanTotal.toString(),
@@ -2400,11 +2428,18 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       let openCardBalance = 0n;
       let sawOpenCardBalance = false;
       for (const r of subset) {
-        if (r.kind === "credit_card" && !r.closed_on) {
-          if (r.credit_limit_minor) cardLimit += BigInt(r.credit_limit_minor);
+        const closed = isClosedRow(r.closed_on);
+        const isDebt = r.kind === "credit_card" || r.kind === "loan";
+        if (r.kind === "credit_card" && !closed) {
+          const limitVal = r.credit_limit_minor ? BigInt(r.credit_limit_minor) : 0n;
+          if (limitVal > 0n) cardLimit += limitVal;
           if (r.pending_amount_minor) pending += BigInt(r.pending_amount_minor);
           if (r.annual_fee_minor) fee += BigInt(r.annual_fee_minor);
-          if (r.converted_balance_minor != null && r.converted_balance_minor.trim() !== "") {
+          if (
+            limitVal > 0n &&
+            r.converted_balance_minor != null &&
+            r.converted_balance_minor.trim() !== ""
+          ) {
             openCardBalance += BigInt(r.converted_balance_minor);
             sawOpenCardBalance = true;
           }
@@ -2412,7 +2447,14 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         if (isReceivedInflow(r)) {
           continue;
         }
-        if (r.balance_minor === null || r.balance_minor === undefined) {
+        const nativeBal =
+          r.balance_minor !== null && r.balance_minor !== undefined
+            ? BigInt(r.balance_minor)
+            : null;
+        if (closed && (!isDebt || nativeBal === 0n)) {
+          continue;
+        }
+        if (nativeBal === null) {
           excluded += 1;
           continue;
         }
@@ -2428,14 +2470,18 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     };
 
     const vis = computeSum(rows);
-    const all = computeSum(accounts.filter((a) => !a.closed_on));
+    const all = computeSum(accounts);
 
     let personShare: string | null = null;
     if (personId !== null && personId !== undefined) {
       let shareSum = 0n;
       for (const r of rows) {
-        if (!r.owner_ids.includes(personId) || !r.balance_minor) continue;
-        const amt = BigInt(r.balance_minor);
+        const closed = isClosedRow(r.closed_on);
+        const isDebt = r.kind === "credit_card" || r.kind === "loan";
+        const nativeBal = r.balance_minor ? BigInt(r.balance_minor) : null;
+        if (closed && (!isDebt || nativeBal === 0n)) continue;
+        if (!r.owner_ids.includes(personId) || nativeBal === null) continue;
+        const amt = nativeBal;
         const signed = r.bucket === "liability" ? -amt : amt;
         const count = BigInt(Math.max(1, r.owner_ids.length));
         const base = signed / count;
@@ -2448,10 +2494,19 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     const bucketTotals = new Map<string, bigint>();
     const gaps: SnapshotDto["gaps"] = [];
     for (const r of accounts) {
+      const closed = isClosedRow(r.closed_on);
+      const isDebt = r.kind === "credit_card" || r.kind === "loan";
       if (isReceivedInflow(r)) {
         continue;
       }
-      if (r.balance_minor === null || r.balance_minor === undefined) {
+      const nativeBal =
+        r.balance_minor !== null && r.balance_minor !== undefined
+          ? BigInt(r.balance_minor)
+          : null;
+      if (closed && (!isDebt || nativeBal === 0n)) {
+        continue;
+      }
+      if (nativeBal === null) {
         gaps.push({ account_id: r.id, property_id: null, reason: "unknown_balance" });
         continue;
       }
@@ -2752,16 +2807,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         case "list_accounts": {
           ensureUnlocked();
           const filter = (args?.filter ?? {}) as RegisterFilterDto;
-          let rows = [...accounts];
-          if (!filter.include_closed) {
-            rows = rows.filter((r) => !r.closed_on);
-          }
-          if (filter.include_entities === false) {
-            rows = rows.filter((r) => !r.business);
-          }
-          if (filter.person_id != null) {
-            rows = rows.filter((r) => r.owner_ids.includes(filter.person_id!));
-          }
+          let rows = applyCommonRegisterFilters(accounts, filter);
           if (filter.kinds && filter.kinds.length > 0) {
             rows = rows.filter((r) => filter.kinds!.includes(r.kind));
           }
@@ -3009,8 +3055,10 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "list_investments": {
           ensureUnlocked();
-          const invAccounts = accounts.filter(
-            (a) => !a.closed_on && INVESTMENT_KIND_SET.has(a.kind),
+          const filter = (args?.filter ?? {}) as RegisterFilterDto;
+          const invAccounts = applyCommonRegisterFilters(
+            accounts.filter((a) => INVESTMENT_KIND_SET.has(a.kind)),
+            filter,
           );
           const rows: InvestmentRowDto[] = invAccounts.map((a) => {
             const { converted, missingQuote } = resolveConvertedMinor(a);
@@ -3086,8 +3134,10 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "list_retirement_and_education": {
           ensureUnlocked();
-          const retAccounts = accounts.filter(
-            (a) => !a.closed_on && (a.kind === "retirement" || a.kind === "education"),
+          const filter = (args?.filter ?? {}) as RegisterFilterDto;
+          const retAccounts = applyCommonRegisterFilters(
+            accounts.filter((a) => a.kind === "retirement" || a.kind === "education"),
+            filter,
           );
           const rows: RetirementEducationRowDto[] = retAccounts.map((a) => {
             const det = retirementDetails[a.id];
@@ -3238,7 +3288,11 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "list_loans": {
           ensureUnlocked();
-          const loanAccounts = accounts.filter((a) => !a.closed_on && a.kind === "loan");
+          const filter = (args?.filter ?? {}) as RegisterFilterDto;
+          const loanAccounts = applyCommonRegisterFilters(
+            accounts.filter((a) => a.kind === "loan"),
+            filter,
+          );
           const rows: LoanRowDto[] = loanAccounts.map((a) => {
             const det = loanDetails[a.id];
             const prop =
@@ -3293,7 +3347,17 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "list_properties": {
           ensureUnlocked();
-          const visible = properties.filter((p) => !p.closed_on);
+          const filter = (args?.filter ?? {}) as PropertyFilterDto;
+          let visible = [...properties];
+          if (!filter.include_closed) {
+            visible = visible.filter((p) => !isClosedRow(p.closed_on));
+          }
+          if (filter.include_entities === false) {
+            visible = visible.filter((p) => !p.business);
+          }
+          if (filter.person_id != null) {
+            visible = visible.filter((p) => p.owner_ids.includes(filter.person_id!));
+          }
           const rows = visible.map(enrichProperty);
           const footer = computePropertyFooter(visible);
           const { snapshot } = computeFooterAndSnapshot(accounts);
@@ -3732,10 +3796,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "list_cards": {
           ensureUnlocked();
-          const cardAccounts = accounts.filter(
-            (a) => !a.closed_on && (a.kind === "credit_card" || a.kind === "debit_card"),
+          const filter = (args?.filter ?? {}) as RegisterFilterDto;
+          const cardAccounts = applyCommonRegisterFilters(
+            accounts.filter((a) => a.kind === "credit_card" || a.kind === "debit_card"),
+            filter,
           );
-          const { footer, snapshot } = computeFooterAndSnapshot(cardAccounts);
+          const { footer, snapshot } = computeFooterAndSnapshot(cardAccounts, filter.person_id);
           return {
             rows: cardAccounts.map(buildCardRow),
             footer,
@@ -3818,15 +3884,18 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "list_cash_accounts": {
           ensureUnlocked();
-          const cashAccounts = accounts.filter(
-            (a) =>
-              !a.closed_on &&
-              (a.kind === "checking" ||
+          const filter = (args?.filter ?? {}) as RegisterFilterDto;
+          const cashAccounts = applyCommonRegisterFilters(
+            accounts.filter(
+              (a) =>
+                a.kind === "checking" ||
                 a.kind === "savings" ||
                 a.kind === "cash" ||
-                a.kind === "gift_card"),
+                a.kind === "gift_card",
+            ),
+            filter,
           );
-          const { footer, snapshot } = computeFooterAndSnapshot(cashAccounts);
+          const { footer, snapshot } = computeFooterAndSnapshot(cashAccounts, filter.person_id);
           return {
             rows: cashAccounts.map(buildCashRow),
             footer,

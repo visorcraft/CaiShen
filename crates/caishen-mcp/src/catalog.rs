@@ -500,6 +500,7 @@ fn build_catalog() -> Vec<McpToolDef> {
             json!({
                 "account_id": { "type": "integer" },
                 "person_id": { "type": ["integer", "null"] },
+                "include_closed": { "type": "boolean" },
                 "prior_products": { "type": "array" },
                 "person_ids": { "type": "array" },
                 "rules": { "type": "array" }
@@ -515,6 +516,8 @@ fn build_catalog() -> Vec<McpToolDef> {
             json!({
                 "id": { "type": "integer" },
                 "account_id": { "type": "integer" },
+                "person_id": { "type": ["integer", "null"] },
+                "include_closed": { "type": "boolean" },
                 "code": { "type": "string" },
                 "scale": { "type": "integer" },
                 "from_currency": { "type": "string" },
@@ -532,6 +535,7 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "id": { "type": "integer" },
                 "account_id": { "type": "integer" },
                 "person_id": { "type": ["integer", "null"] },
+                "include_closed": { "type": "boolean" },
                 "account_kind": { "type": "string" },
                 "beneficiaries": { "type": "array" }
             }),
@@ -547,6 +551,8 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "id": { "type": "integer" },
                 "account_id": { "type": "integer" },
                 "property_id": { "type": "integer" },
+                "person_id": { "type": ["integer", "null"] },
+                "include_closed": { "type": "boolean" },
                 "nickname": { "type": "string" },
                 "amount": { "type": ["integer", "null"] },
                 "amount_input": { "type": "string" },
