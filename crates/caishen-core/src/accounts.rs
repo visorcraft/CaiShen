@@ -569,6 +569,74 @@ mod engine_accounts {
             })
         }
 
+        /// Renames the display label of an existing retirement or education subtype.
+        pub fn update_account_subtype(
+            &mut self,
+            id: i64,
+            label: &str,
+        ) -> Result<AccountSubtypeRecord, BookError> {
+            let clean_label = label.trim();
+            if clean_label.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let _write_guard = self.backup_gate.enter_write();
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let existing = tx
+                .get_by_pk("account_subtype", &Value::from(id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("account_subtype {id} not found")))?;
+            let account_kind = row_str_or_empty(&existing, "account_kind");
+            let code = row_str_or_empty(&existing, "code");
+            let seeded = row_bool(&existing, "seeded");
+
+            let mut patch = Map::new();
+            patch.insert("label".to_string(), Value::from(clean_label));
+            tx.update("account_subtype", &Value::from(id), patch)
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)?;
+
+            Ok(AccountSubtypeRecord {
+                id,
+                account_kind,
+                code,
+                label: clean_label.to_string(),
+                seeded,
+            })
+        }
+
+        /// Deletes a user-added retirement or education subtype if it is not seeded and not
+        /// referenced by any account or contribution limit.
+        pub fn delete_account_subtype(&mut self, id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let existing = tx
+                .get_by_pk("account_subtype", &Value::from(id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("account_subtype {id} not found")))?;
+            if row_bool(&existing, "seeded") {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+            }
+            let account_kind = row_str(&existing, "account_kind").unwrap_or_default();
+            let code = row_str(&existing, "code").unwrap_or_default();
+            for row in tx.all_rows("contribution_limit").map_err(map_kit_err)? {
+                if row_i64(&row, "subtype_id") == Some(id) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+            for acc in tx.all_rows("account").map_err(map_kit_err)? {
+                if row_str(&acc, "kind") == Some(account_kind)
+                    && row_str(&acc, "subtype") == Some(code)
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+            tx.delete("account_subtype", &Value::from(id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
+        }
+
         /// Sets or updates retirement/education detail fields (`account_number` encrypted,
         /// `custodian_person_id`, `accepts_employer_contributions`, and optional `account.last4`).
         pub fn set_retirement_education_detail(

@@ -1,15 +1,26 @@
 # CaiShen Household Server Container
 
-Runs `caishen host` inside a container with a TLS reverse proxy listening on `0.0.0.0:8443` and forwarding to `caishen host` on loopback (`127.0.0.1:8080`).
+Runs `caishen host` inside a container with a hardened TLS reverse proxy listening on `0.0.0.0:8443` and forwarding to `caishen host` on loopback (`127.0.0.1:8080`).
 
 - **Podman** is the primary documented runtime.
-- **Docker** runs the exact same `container/Containerfile` and `container/compose.yaml` unchanged (`docker compose -f container/compose.yaml up`).
+- **Docker** runs the exact same `container/Containerfile` and `container/compose*.yaml` files unchanged (`docker compose ...`).
 - The image contains **no book**, **no passphrase**, **no bearer token**, and **no TLS keys**.
 - The book persists on the named volume `caishen_book`, which survives container removal.
 
-## Quick start (Podman)
+## Deployment modes overview
 
-1. Prepare secret files, a TLS certificate/key, and a host backup directory outside version control:
+| Mode | Compose files | Public CA TLS | Inbound router ports | Best for |
+|---|---|---|---|---|
+| 1. Self-signed nginx TLS | `compose.yaml` | Self-signed (pin `server.crt`) | None (LAN / VPN) | Home LAN, WireGuard, desktop/mobile sync |
+| 2. Caddy Let's Encrypt ACME | `compose.yaml` + `compose.caddy.yaml` | Automatic Let's Encrypt | `80`, `443` | Own domain + hosted remote MCP connectors |
+| 3. Tailscale Serve / Funnel | `compose.yaml` + `compose.tailscale.yaml` | Automatic `*.ts.net` Let's Encrypt | None | Private tailnet HTTPS or opt-in public Funnel |
+| 4. Cloudflare Tunnel | `compose.yaml` + `compose.cloudflared.yaml` | Automatic Cloudflare edge TLS | None | Public domain behind NAT/CGNAT + Zero Trust Access |
+
+All four modes preserve end-to-end TLS, zero secret/query-string logging, and unbuffered SSE streaming for `/mcp` and `/books/{alias}/mcp`.
+
+## Prerequisite: prepare secrets, TLS cert, and backup directory
+
+Run this once outside version control (all three directories are git-ignored):
 
 ```bash
 mkdir -p container/secrets container/certs container/backups
@@ -21,7 +32,7 @@ printf '%s\n' 'replace-with-strong-passphrase' > container/secrets/passphrase
 openssl rand -hex 32 > container/secrets/token
 chmod 600 container/secrets/passphrase container/secrets/token
 
-# Self-signed TLS certificate for LAN / Tailscale / WireGuard use
+# Self-signed TLS certificate for LAN use and internal upstream pinning
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
   -keyout container/certs/server.key -out container/certs/server.crt \
   -days 365 -nodes -subj "/CN=caishen.local" \
@@ -29,15 +40,17 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
 chmod 600 container/certs/server.key
 ```
 
-2. Build and start with Podman Compose:
+## Mode 1: Self-signed nginx TLS (LAN / VPN)
+
+1. Build and start with Podman Compose:
 
 ```bash
-podman compose -f container/compose.yaml up --build
+podman compose -f container/compose.yaml up --build -d
 ```
 
-(Under Docker, run `docker compose -f container/compose.yaml up --build`.)
+(Under Docker, substitute `docker compose` for `podman compose`.)
 
-3. Verify TLS and authentication:
+2. Verify TLS and authentication:
 
 ```bash
 curl --cacert container/certs/server.crt https://127.0.0.1:8443/api/v1/health
@@ -46,15 +59,156 @@ curl --cacert container/certs/server.crt \
   https://127.0.0.1:8443/api/v1/status
 ```
 
-Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with no HTTP fallback.
+Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with HTTP `400` and no redirect fallback. `container/nginx.conf` enforces per-IP `limit_req_zone` rate limits (`caishen_oauth`, `caishen_mcp`, `caishen_api`) returning HTTP `429` without writing tokens or query strings to stdout or stderr.
 
-## Model Context Protocol (MCP) for AI assistants
+## Mode 2: Caddy automatic Let's Encrypt ACME (public domain)
 
-`caishen host` exposes a full Model Context Protocol (MCP) Streamable HTTP endpoint at `/mcp` over TLS on port `8443` (`POST /mcp`, `GET /mcp`, `DELETE /mcp`), protected by the exact same constant-time Bearer token middleware as `/api/v1/*`. Clients never send the book passphrase.
+Remote AI connectors that require a publicly trusted TLS certificate can connect directly to a domain fronted by Caddy (`container/compose.caddy.yaml` + `container/Caddyfile`).
 
-### Remote HTTPS MCP (LAN, Tailscale, WireGuard, or internet reverse proxy)
+1. Point DNS (`A`/`AAAA`) for your domain (for example `ledger.example.com`) at your host and allow inbound TCP `80`, TCP `443`, and UDP `443`. Block inbound WAN traffic to host port `8443` in your firewall.
+2. Start the stack:
 
-Verify `/mcp` over TLS with your Bearer token:
+```bash
+CAISHEN_DOMAIN=ledger.example.com \
+  podman compose -f container/compose.yaml -f container/compose.caddy.yaml up --build -d
+```
+
+3. Verify public TLS and OAuth metadata resolution:
+
+```bash
+curl -fsS https://ledger.example.com/api/v1/health
+curl -fsS https://ledger.example.com/.well-known/oauth-protected-resource
+```
+
+Caddy automatically obtains and renews Let's Encrypt certificates, pins upstream TLS to `container/certs/server.crt` (zero skip-verify), flushes SSE streams immediately (`flush_interval -1`), forwards `X-Forwarded-Host` and `X-Forwarded-Proto`, and scrubs `Authorization`, `Cookie`, and query strings from access logs.
+
+## Mode 3: Tailscale Serve and optional Funnel (`*.ts.net`)
+
+Tailscale Serve provides automatic public-CA Let's Encrypt certificates for `https://<node>.<tailnet>.ts.net` with zero inbound router ports and zero kernel privileges (`TS_USERSPACE=true`).
+
+1. In the Tailscale Admin Console, enable **HTTPS Certificates** for your tailnet and generate a reusable auth key. Save it to a secret file:
+
+```bash
+printf '%s\n' 'tskey-auth-replace-me' > container/secrets/tailscale_authkey
+chmod 600 container/secrets/tailscale_authkey
+```
+
+2. Start in **private tailnet-only Serve mode** (`AllowFunnel` is `false` by default in `container/tailscale-serve.json`):
+
+```bash
+TS_HOSTNAME=caishen \
+  podman compose -f container/compose.yaml -f container/compose.tailscale.yaml up --build -d
+```
+
+3. **Optional Funnel (public internet HTTPS)**: Only if you want hosted remote MCP clients outside your tailnet to reach `https://caishen.<tailnet>.ts.net`:
+   - Enable Funnel in your tailnet ACL policy.
+   - Change `"AllowFunnel": { "${TS_CERT_DOMAIN}:443": true }` in `container/tailscale-serve.json`.
+   - Restart the sidecar (`podman compose -f container/compose.yaml -f container/compose.tailscale.yaml restart tailscale`).
+   - Pair Funnel with scoped tokens or OAuth 2.1 consent and `--allowed-origins` on `caishen host`.
+
+Block inbound WAN traffic to host port `8443` in your firewall.
+
+## Mode 4: Cloudflare Tunnel (`cloudflared`)
+
+Cloudflare Tunnel establishes outbound-only tunnels from your host to Cloudflare's edge so no router ports ever need opening (works behind NAT and CGNAT).
+
+1. In the **Cloudflare Zero Trust Dashboard** (`Networks -> Tunnels`), create a tunnel and save its token to a secret file readable by the unprivileged `cloudflared` UID (`65532`):
+
+```bash
+printf '%s' 'replace-with-cloudflared-tunnel-token' > container/secrets/cloudflared_token
+chmod 600 container/secrets/cloudflared_token
+# On Docker (rootful), grant read access to UID 65532:
+# sudo chown 65532:65532 container/secrets/cloudflared_token
+```
+
+2. Under the tunnel's **Public Hostname** tab, add a route for your domain (for example `ledger.example.com`):
+   - **Service**: `https://caishen:8443`
+   - **Additional application settings -> TLS -> Origin Server Name**: `caishen.local` (matching your `server.crt` SAN)
+   - **Additional application settings -> TLS -> CA Pool**: `/etc/cloudflared/upstream-ca.crt` (verifies `server.crt` without disabling TLS verification)
+3. Start the overlay:
+
+```bash
+podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml up --build -d
+```
+
+4. **Cloudflare Zero Trust Access guidance**:
+   - For household desktop/mobile apps or private scripts, attach a Cloudflare Access policy (IdP login or Access Service Token headers).
+   - For hosted remote MCP connectors using OAuth 2.1 + PKCE, either create a Bypass rule for `/.well-known/*`, `/oauth/*`, `/mcp`, and `/books/*/mcp` (relying on CaiShen's own OAuth 2.1 + PKCE consent, Origin allowlist, and rate limiting) or configure Access Service Token headers in your MCP client.
+   - Block inbound WAN traffic to host port `8443` in your firewall.
+
+## Scoped tokens (`CAISHEN_TOKENS_FILE`)
+
+Instead of a single all-access `CAISHEN_TOKEN_FILE`, `caishen host` supports `CAISHEN_TOKENS_FILE` for multiple named clients with hashed tokens, least-privilege scopes, and per-token toolset limits (reloaded on `SIGHUP` without restarting).
+
+Available scopes:
+
+| Scope | Grants | Recommended default for AI clients |
+|---|---|---|
+| `ledger:read` | Read accounts, balances, net worth, budget, reports, search | Enabled |
+| `ledger:write` | Update balances, create/edit records, confirm unchanged | Enabled |
+| `ledger:delete` | Destructive record deletions | **Off by default** (opt-in) |
+| `ledger:secrets` | Plaintext secret reveal (`reveal_secret`) | **Off by default** (opt-in) |
+| `ledger:admin` | Backups, compaction, book settings, audit log inspection | **Off by default** (opt-in) |
+
+Example `container/secrets/tokens.json` (generate SHA-256 hex digests with `printf '%s' "$RAW_TOKEN" | sha256sum`; never store plaintext tokens in the file):
+
+```json
+{
+  "tokens": [
+    {
+      "id": "ai-assistant-daily",
+      "sha256": "<64-hex-sha256-of-ai-token>",
+      "scopes": ["ledger:read", "ledger:write"],
+      "allowed_toolsets": ["core", "daily", "readonly"]
+    },
+    {
+      "id": "ai-readonly-auditor",
+      "sha256": "<64-hex-sha256-of-readonly-token>",
+      "scopes": ["ledger:read"],
+      "allowed_toolsets": ["readonly"]
+    },
+    {
+      "id": "household-admin-device",
+      "sha256": "<64-hex-sha256-of-admin-token>",
+      "scopes": [
+        "ledger:read",
+        "ledger:write",
+        "ledger:delete",
+        "ledger:secrets",
+        "ledger:admin"
+      ],
+      "allowed_toolsets": ["core", "daily", "readonly", "full"]
+    }
+  ]
+}
+```
+
+Mount `container/secrets/tokens.json` read-only (`chmod 600`) at `/run/secrets/tokens.json` and set `CAISHEN_TOKENS_FILE=/run/secrets/tokens.json`. Scopes and `allowed_toolsets` are enforced at both `tools/list` and `tools/call` so unauthorized tools are neither advertised nor callable.
+
+## Model Context Protocol (MCP) and OAuth 2.1 remote connectors
+
+`caishen host` exposes MCP Streamable HTTP (`POST`, `GET` SSE stream, `DELETE` session teardown) at `/mcp` and multi-book alias routes at `/books/{alias}/mcp`. Clients never send the book passphrase.
+
+### OAuth 2.1 + PKCE connector setup
+
+For remote AI connectors that authenticate via OAuth 2.1 + PKCE instead of static headers:
+
+1. Deploy using Mode 2 (Caddy), Mode 3 (Tailscale Serve/Funnel), or Mode 4 (Cloudflare Tunnel) so your endpoint serves a publicly trusted HTTPS certificate.
+2. Configure `caishen host` with your allowed connector origins (`--allowed-origins`) and public base URL if not inferred from `X-Forwarded-Host` / `X-Forwarded-Proto`.
+3. Register the MCP server URL in your remote connector:
+   - Single book: `https://ledger.example.com/mcp`
+   - Multi-book alias: `https://ledger.example.com/books/household/mcp`
+4. The connector discovers metadata automatically via:
+   - `GET /.well-known/oauth-protected-resource` (RFC 9728, including path-scoped suffixes)
+   - `GET /.well-known/oauth-authorization-server` (RFC 8414)
+   - `POST /oauth/register` (RFC 7591 Dynamic Client Registration)
+   - `GET/POST /oauth/authorize` and `POST /oauth/token` (OAuth 2.1 + PKCE consent flow issuing scoped short-lived tokens; `ledger:secrets` and `ledger:delete` stay opt-in).
+
+`container/nginx.conf` and `container/Caddyfile` pass through `Origin`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Last-Event-ID`, `X-Caishen-Toolsets`, `X-Forwarded-Proto`, and `X-Forwarded-Host` with unbuffered SSE streaming (`proxy_buffering off`, `proxy_read_timeout 3600s` in nginx; `flush_interval -1`, `read_timeout 3600s` in Caddy).
+
+### Direct Bearer token MCP client configuration
+
+Verify `/mcp` over TLS with a scoped Bearer token and toolset profile:
 
 ```bash
 curl --cacert container/certs/server.crt \
@@ -62,6 +216,7 @@ curl --cacert container/certs/server.crt \
   -H "Authorization: Bearer $(cat container/secrets/token)" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
+  -H "X-Caishen-Toolsets: core" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
 ```
 
@@ -71,52 +226,77 @@ Remote MCP client configuration (Streamable HTTP over HTTPS):
 {
   "mcpServers": {
     "caishen": {
-      "url": "https://your-caishen-host:8443/mcp",
+      "url": "https://ledger.example.com/mcp",
       "headers": {
-        "Authorization": "Bearer YOUR_CAISHEN_BEARER_TOKEN"
+        "Authorization": "Bearer YOUR_CAISHEN_SCOPED_TOKEN",
+        "X-Caishen-Toolsets": "core"
       }
     }
   }
 }
 ```
 
+### Multi-book routing (`--books-config`)
+
+To serve multiple separate encrypted books from one host (for example personal household vs business entity), define a `books.json` config and pass `--books-config /etc/caishen/books.json` (each passphrase stays in its own mounted `0600` file, never inline in JSON or CLI flags):
+
+```json
+{
+  "default": "household",
+  "books": {
+    "household": {
+      "book_dir": "/data/books/household",
+      "backup_dir": "/data/backups/household",
+      "passphrase_file": "/run/secrets/passphrase_household",
+      "time_zone": "America/New_York"
+    },
+    "business": {
+      "book_dir": "/data/books/business",
+      "backup_dir": "/data/backups/business",
+      "passphrase_file": "/run/secrets/passphrase_business",
+      "time_zone": "America/New_York"
+    }
+  }
+}
+```
+
+Each alias is routed by `container/nginx.conf` and `container/Caddyfile` to `/books/{alias}/mcp` (for example `/books/household/mcp` and `/books/business/mcp`), while `/mcp` targets the configured `"default"` book.
+
 ### Local stdio MCP (`caishen mcp`)
 
-For local AI assistants / MCP clients that launch a stdio subprocess, use `caishen mcp` with secret files or environment variables (never pass `--passphrase` or `--token` in command-line arguments):
+For local AI assistants and MCP clients that launch a stdio subprocess, use `caishen mcp` with secret files or environment variables (never pass `--passphrase` or `--token` in command-line arguments):
 
 - Local encrypted book directly:
   ```bash
-  CAISHEN_PASSPHRASE_FILE=/path/to/passphrase caishen mcp --book /path/to/book
+  CAISHEN_PASSPHRASE_FILE=/path/to/passphrase caishen mcp --book /path/to/book --toolsets core
   ```
 - Remote TLS bridge over stdio (with optional pinned cert `CAISHEN_CERT_FILE` for self-signed certificates):
   ```bash
   CAISHEN_TOKEN_FILE=/path/to/token CAISHEN_CERT_FILE=container/certs/server.crt \
-    caishen mcp --url https://your-caishen-host:8443
+    caishen mcp --url https://your-caishen-host:8443 --toolsets core
   ```
-
-The nginx proxy forwards `/mcp` with `proxy_buffering off`, `proxy_http_version 1.1`, and `proxy_read_timeout 300s` for Streamable HTTP / SSE while logging zero request bodies, response bodies, or `Authorization` headers.
 
 ## Security guarantees
 
 - **Fail-closed startup and healthchecks**: If either the passphrase or bearer token is missing, empty, non-regular (for example, an accidental bind-mount directory), or larger than 64 KiB, both the container entrypoint and `caishen host` exit nonzero before opening or creating any book directory. Container healthchecks verify both `caishen host` (`GET /api/v1/health` HTTP 200 on loopback) and a live `nginx` proxy PID.
-- **Hardened runtime posture**: Both `caishen host` and `nginx` run as unprivileged UID/GID `10001:10001`. `container/compose.yaml` enforces a read-only root filesystem (`read_only: true`), drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, and limits writable storage to `/data/book`, `/data/backups`, and small `tmpfs` mounts.
-- **TLS and response hardening**: The reverse proxy accepts only TLS 1.2 and TLS 1.3 with AEAD cipher suites, disables TLS session tickets, omits server version banners, and emits `Strict-Transport-Security: max-age=31536000`, `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` headers alongside `caishen host` API security headers.
-- **No secrets in argv or logs**: Secrets are read once from mounted files or environment variables (bounded to 64 KiB) and cleared from the process environment. The nginx access log records only remote address, timestamp, method, URI path, status, and response byte count - never request bodies, response bodies, query strings, or `Authorization` headers.
+- **Hardened runtime posture**: Both `caishen host` and `nginx` run as unprivileged UID/GID `10001:10001`. `container/compose.yaml` enforces a read-only root filesystem (`read_only: true`), drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, and limits writable storage to `/data/book`, `/data/backups`, and small `tmpfs` mounts. All three internet overlays likewise run `read_only: true`, drop capabilities, enable `no-new-privileges:true`, and avoid hardcoded secrets.
+- **TLS, rate limiting, and response hardening**: Reverse proxies accept only TLS 1.2 and TLS 1.3 with AEAD cipher suites, disable TLS session tickets, omit server version banners, enforce `limit_req_zone` throttling (`429` with `Retry-After`), and emit `Strict-Transport-Security: max-age=31536000`, `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` headers alongside `caishen host` API security headers.
+- **No secrets in argv or logs**: Secrets are read once from mounted files or environment variables (bounded to 64 KiB) and cleared from the process environment. Access logs record only remote address, timestamp, method, normalized URI path, status, and response byte count - never request bodies, response bodies, query strings, cookies, or `Authorization` headers.
 - **Hosted backups**: `POST /api/v1/commands/backup` accepts no destination path from clients. Backups run through `Book::backup_to` on the server's open handle into `/data/backups` (mapped to `CAISHEN_HOST_BACKUP_DIR`), draining in-flight writes, checkpointing, and holding the write/compaction gate until the encrypted copy finishes. The passphrase is never written beside the backup.
 
 ## Reference-book timings
 
 Measured in `--release` against the exact `SPEC.md` section 5 reference book:
 
-- **Dataset**: 15 people, 200 accounts, 100,000 balance observations, 500 net-worth snapshots, 80 budget lines, and 200 MiB (50 × 4 MiB) of encrypted attachments stored in `attachment_chunk` (unread during launch and register paint). Plus a separate 2,000-row register book with an unread 4 MiB attachment.
+- **Dataset**: 15 people, 200 accounts, 100,000 balance observations, 500 net-worth snapshots, 80 budget lines, and 200 MiB (50 x 4 MiB) of encrypted attachments stored in `attachment_chunk` (unread during launch and register paint). Plus a separate 2,000-row register book with an unread 4 MiB attachment.
 - **Measurement host**: `Intel(R) Core(TM) Ultra 9 386H` (16 cores), 62 GiB RAM, `Linux 7.4.0-rc3-2-cachyos-rc x86_64`, Rust `--release` (`rustc 1.95`).
 - **Commands**:
   - Embedded: `cargo test --release -p caishen-core --features engine --test perf -- --nocapture`
   - Hosted / phone over TLS (`caishen host` behind TLS reverse proxy + `caishen_remote::Client`): `cargo test --release -p caishen-remote --test perf -- --nocapture`
 
-| Benchmark | `SPEC.md` §5 target | Measured (`--release`) | Attachment blob reads | Result |
+| Benchmark | `SPEC.md` section 5 target | Measured (`--release`) | Attachment blob reads | Result |
 |---|---:|---:|---:|---|
-| Embedded: cold unlock → interactive register (`Book::open` + `needs_review` + `list_accounts` + `footer`) | `< 1,000 ms` | **858 ms** (`open` 694 ms, `review` 160 ms, `list` 1 ms, `footer` 1 ms) | `0` | PASS |
+| Embedded: cold unlock -> interactive register (`Book::open` + `needs_review` + `list_accounts` + `footer`) | `< 1,000 ms` | **858 ms** (`open` 694 ms, `review` 160 ms, `list` 1 ms, `footer` 1 ms) | `0` | PASS |
 | Embedded: balance edit updating row + footer + today's snapshot (5 sequential edits) | `< 100 ms` | **39 ms** median / **92 ms** max (`[92, 37, 40, 39, 39] ms`) | `0` | PASS |
 | Embedded: 2,000-row register load + footer (virtualized in UI) | smooth, 0 attachment reads | **20 ms** | `0` | PASS |
 | Hosted / phone over TLS: first register interactive (`status` + `needs_review` + `list_accounts`) | `< 1,000 ms` | **212 ms** | `0` | PASS |

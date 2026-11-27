@@ -53,6 +53,10 @@ const FIELD_LABEL_MAP: Record<string, StaticMessageId> = {
   login_username: "detail-login-username",
   url: "detail-login-url",
   login_url: "detail-login-url",
+  category: "bgt-line-category",
+  employer_name: "bgt-emp-employer",
+  job_title: "bgt-emp-job-title",
+  label: "tax-link-label",
 };
 
 const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
@@ -65,6 +69,11 @@ const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
   policy: "ccol-reg-policy",
   vehicle: "ccol-reg-vehicle",
   service: "ccol-reg-service",
+  budget_line: "ccol-reg-budget-line",
+  income_line: "bk-reg-income-line",
+  employment: "ccol-reg-employment",
+  pinned_link: "bk-reg-pinned-link",
+  tax_year: "ccol-reg-tax-year",
   loyalty_program: "ccol-reg-loyalty-program",
   identity_document: "ccol-reg-identity-document",
 };

@@ -1724,6 +1724,16 @@ mod engine_snapshot {
             include_entities: bool,
         ) -> Result<LiveNetWorth, BookError> {
             let as_of = self.today()?;
+            self.live_net_worth_as_of(as_of, person_id, include_entities)
+        }
+
+        /// Computes the live net-worth breakdown as of a specific civil date `as_of`.
+        pub fn live_net_worth_as_of(
+            &self,
+            as_of: Date,
+            person_id: Option<i64>,
+            include_entities: bool,
+        ) -> Result<LiveNetWorth, BookError> {
             let (tx, observations) = self.begin_read_with_obs_cache()?;
             let settings = load_settings_in_txn(&tx)?;
             let scales = self.cached_currency_scales_in_txn(&tx)?;

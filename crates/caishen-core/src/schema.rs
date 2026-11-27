@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -214,6 +214,20 @@ pub const SEEDED_CREDIT_BUREAUS: &[&str] = &["Experian", "Equifax", "TransUnion"
 
 /// Custom column value types (`SPEC.md` section 6).
 pub const CUSTOM_COLUMN_TYPES: &[&str] = &["text", "money", "date", "url", "boolean"];
+
+/// Allowed audit log action names (`v17` encrypted audit trail).
+pub const AUDIT_ACTIONS: &[&str] = &[
+    "create",
+    "update",
+    "delete",
+    "reveal_secret",
+    "import",
+    "backup",
+    "compact",
+    "settings",
+    "batch",
+    "undo",
+];
 
 /// Product registers exposed by migrations (excludes `__kit_*`, `proof_note`, `idempotency_key`,
 /// and internal settings/join tables).
@@ -663,6 +677,17 @@ pub fn filterable_columns(table: &str) -> &'static [&'static str] {
             "version",
         ],
         "credit_score" => &["id", "person_id", "bureau", "score", "recorded_on", "notes", "version"],
+        "audit_log" => &[
+            "id",
+            "recorded_at",
+            "actor_token_id",
+            "mcp_session_id",
+            "tool_name",
+            "entity_table",
+            "record_id",
+            "action",
+            "summary",
+        ],
         _ => &[],
     }
 }
@@ -702,11 +727,11 @@ mod engine_schema {
     use serde_json::Value;
 
     use super::{
-        ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES,
-        BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES,
-        CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES, LOYALTY_ACTIVITY_KINDS,
-        LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS,
-        PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
+        ACCOUNT_KINDS, AUDIT_ACTIONS, AUTOPAY_KINDS, BUCKET_NAMES, BUDGET_AMOUNT_KINDS,
+        BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS,
+        CADENCE_NAMES, CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES,
+        LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS,
+        PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS, RETIREMENT_EDUCATION_KINDS,
         SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES, SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS,
         TAX_ID_KINDS,
     };
@@ -3086,6 +3111,34 @@ mod engine_schema {
         }
     }
 
+    fn audit_log_table() -> Table {
+        Table {
+            id: 70,
+            name: "audit_log".to_string(),
+            columns: vec![
+                pk_seq_col(1, "id", "audit_log_id"),
+                col(2, "recorded_at", ColumnType::Text),
+                nullable_col(3, "actor_token_id", ColumnType::Text),
+                nullable_col(4, "mcp_session_id", ColumnType::Text),
+                col(5, "tool_name", ColumnType::Text),
+                col(6, "entity_table", ColumnType::Text),
+                nullable_col(7, "record_id", ColumnType::Text),
+                with_enum(col(8, "action", ColumnType::Text), AUDIT_ACTIONS),
+                col(9, "summary", ColumnType::Text),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: vec![
+                check("audit_log_recorded_at_nonempty", "recorded_at != ''"),
+                check("audit_log_tool_name_nonempty", "tool_name != ''"),
+                check("audit_log_entity_table_nonempty", "entity_table != ''"),
+                check("audit_log_summary_nonempty", "summary != ''"),
+            ],
+        }
+    }
+
     /// Builds the full schema in topological parent-before-child order.
     pub fn book_schema() -> KitSchema {
         Schema::new(vec![
@@ -3158,6 +3211,7 @@ mod engine_schema {
             attachment_blob_table(),
             import_report_table(),
             attachment_chunk_table(),
+            audit_log_table(),
         ])
         .expect("valid book schema")
     }
@@ -3186,6 +3240,7 @@ mod engine_schema {
     /// - Version 14: Task 8 Commit 13 custom columns and separated attachment metadata/blob tables.
     /// - Version 15: Task 10 workbook import report table.
     /// - Version 16: Task 13 chunked attachment storage table (`attachment_chunk`) for >64 MiB attachment sets.
+    /// - Version 17: Encrypted audit log table (`audit_log`) for MCP and administrative operations.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3341,6 +3396,11 @@ mod engine_schema {
                 version: 16,
                 name: "attachment_chunks".to_string(),
                 ops: vec![create_op("attachment_chunk")],
+            },
+            Migration {
+                version: 17,
+                name: "audit_log".to_string(),
+                ops: vec![create_op("audit_log")],
             },
         ]
     }

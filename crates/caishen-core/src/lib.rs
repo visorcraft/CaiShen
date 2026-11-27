@@ -8,14 +8,17 @@ pub use uuid::Uuid;
 
 pub mod accounts;
 pub mod agenda;
+pub mod audit;
 pub mod backup;
 #[cfg(feature = "engine")]
 pub mod book;
 pub mod budget;
+pub mod composite;
 pub mod contributions;
 pub mod custom;
 pub mod identity;
 pub mod import;
+pub mod logins;
 pub mod loyalty;
 pub mod money;
 pub mod passphrase;
@@ -44,12 +47,19 @@ pub use agenda::{
     next_annual_fee_anniversary, AgendaItem, AgendaKind, AgendaSettings, AgendaView,
     UpdateAgendaSettings,
 };
+pub use audit::{
+    effective_audit_limit, sanitize_audit_summary, validate_audit_action, AuditLogEntry,
+    AuditLogFilter, NewAuditEvent, DEFAULT_AUDIT_LOG_LIMIT, MAX_AUDIT_LOG_LIMIT,
+    MAX_AUDIT_SUMMARY_CHARS,
+};
+#[cfg(feature = "engine")]
+pub use backup::{list_backups, rekey_book, verify_backup};
 pub use backup::{
-    about_info, escape_csv_field, license_text, AboutInfo, BackupGate, BackupGuard, BackupReport,
-    CompactionGuard, WriteGuard, ABOUT_LICENSE, ABOUT_ORIGIN, ABOUT_PRODUCT_NAME,
-    ABOUT_PRONUNCIATION, ABOUT_TECHNICAL_ID, LICENSE_TEXT, MCP_PROMPT_COUNT,
-    MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH, MCP_RESOURCE_COUNT, MCP_SUPPORTED_PROTOCOL_VERSIONS,
-    MCP_TOOL_COUNT,
+    about_info, escape_csv_field, license_text, AboutInfo, BackupEntry, BackupGate, BackupGuard,
+    BackupReport, BackupVerificationReport, BookHealthReport, CompactionGuard, RekeyReport,
+    WriteGuard, ABOUT_LICENSE, ABOUT_ORIGIN, ABOUT_PRODUCT_NAME, ABOUT_PRONUNCIATION,
+    ABOUT_TECHNICAL_ID, LICENSE_TEXT, MCP_PROMPT_COUNT, MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
+    MCP_RESOURCE_COUNT, MCP_SUPPORTED_PROTOCOL_VERSIONS, MCP_TOOL_COUNT,
 };
 #[cfg(feature = "engine")]
 pub use book::{
@@ -62,6 +72,13 @@ pub use budget::{
     HousingFactRow, IncomeLineRow, NewBudgetLine, NewEmployment, NewIncomeLine, NewService,
     PayrollSplitInput, PayrollSplitRecord, ServiceRow, UpdateBudgetLine, UpdateEmployment,
     UpdateIncomeLine, UpdateService,
+};
+pub use composite::{
+    BatchBalanceItem, BatchBalanceItemOutcome, BatchBalanceResult, BudgetSourceDrift,
+    ContributionRoomBrief, ExpiringItem, HouseholdBriefing, MissingFxQuote,
+    MonthlyReconciliationReport, OnboardAccountInput, OnboardHouseholdRequest,
+    OnboardHouseholdResult, OnboardLoyaltyInput, OnboardPersonInput, OnboardPropertyInput,
+    OnboardVehicleInput, StaleAccountSummary,
 };
 pub use contributions::{
     contribution_source_as_str, contribution_source_from_str, employee_room,
@@ -87,9 +104,14 @@ pub use import::{
     ImportSnapshotPayload, ImportTaxPaymentPayload, ImportUnmappedPayload,
     LoginConflictResolution, SnapshotUnallocatedReport,
 };
+pub use logins::{
+    InstitutionRecord, LoginRecord, LoginSecretRecord, UpsertInstitution, UpsertLogin,
+    UpsertLoginSecret,
+};
 pub use loyalty::{
     LinkedAccountSummary, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit,
-    LoyaltyProgramRow, LoyaltyTransferInput, NewLoyaltyProgram, UpdateLoyaltyProgram,
+    LoyaltyObservationRecord, LoyaltyProgramRow, LoyaltyTransferInput, NewLoyaltyProgram,
+    UpdateLoyaltyProgram,
 };
 pub use money::{
     convert_minor, credit_utilization, format_minor_units, iso4217_currency_scale, minor_ratio,
@@ -99,13 +121,14 @@ pub use money::{
 pub use passphrase::{passphrase_accepted, PassphraseReject, MIN_PASSPHRASE_CHARS};
 pub use policies::{
     warranty_remaining_miles, NewPolicy, NewVehicle, PolicyBeneficiaryInput,
-    PolicyBeneficiaryRecord, PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord,
-    PolicyRow, UpdatePolicy, UpdateVehicle, VehicleOdometerInput, VehicleOdometerRecord,
-    VehicleRow, VehicleValueEdit, VehicleWarrantyInput, VehicleWarrantyRecord,
+    PolicyBeneficiaryRecord, PolicyCashValueEdit, PolicyCashValueRecord, PolicyCoverageInput,
+    PolicyCoverageRecord, PolicyRow, UpdatePolicy, UpdateVehicle, VehicleOdometerInput,
+    VehicleOdometerRecord, VehicleRow, VehicleValueEdit, VehicleValueRecord, VehicleWarrantyInput,
+    VehicleWarrantyRecord,
 };
 pub use property::{
     compute_equity, LoanDetailInput, LoanRow, NewProperty, PropertyFooter, PropertyRow,
-    PropertyValueEdit, UpdateProperty,
+    PropertyValueEdit, PropertyValueRecord, UpdateProperty,
 };
 pub use quotes::{
     expected_inflow_counts, is_investment_kind, CurrencyRecord, ExpectedInflowDetail,
@@ -114,15 +137,14 @@ pub use quotes::{
 #[cfg(feature = "engine")]
 pub use schema::{book_schema, migrations, proof_schema, KitSchema};
 pub use schema::{
-    filterable_columns, is_secret_column, ACCOUNT_KINDS, AUTOPAY_KINDS, BUCKET_NAMES,
-    BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS, BUDGET_LINE_CATEGORIES,
-    BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS,
-    CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES, INVESTMENT_KINDS,
-    LOAN_SUBTYPES,
-    LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS, OBSERVATION_SOURCES,
-    PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE, PROPERTY_KINDS,
-    REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION, SEEDED_CREDIT_BUREAUS,
-    SEEDED_DOCUMENT_TYPES, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES,
+    filterable_columns, is_secret_column, ACCOUNT_KINDS, AUDIT_ACTIONS, AUTOPAY_KINDS,
+    BUCKET_NAMES, BUDGET_AMOUNT_KINDS, BUDGET_CADENCE_NAMES, BUDGET_DUE_RULE_KINDS,
+    BUDGET_LINE_CATEGORIES, BUDGET_LINE_TAGS, BUDGET_LINK_KINDS, CADENCE_NAMES, CARD_KINDS,
+    CASH_KINDS, CONTRIBUTION_SOURCES, CUSTOM_COLUMN_TYPES, EXPECTED_INFLOW_STATUSES,
+    INVESTMENT_KINDS, LOAN_SUBTYPES, LOYALTY_ACTIVITY_KINDS, LOYALTY_PROGRAM_KINDS,
+    OBSERVATION_SOURCES, PAYROLL_SPLIT_KINDS, PAY_BASIS_KINDS, PERSON_KINDS, PROOF_TABLE,
+    PROPERTY_KINDS, REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS, SCHEMA_VERSION,
+    SEEDED_CREDIT_BUREAUS, SEEDED_DOCUMENT_TYPES, SEEDED_EDUCATION_SUBTYPES, SEEDED_POLICY_TYPES,
     SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES, SNAPSHOT_BUCKET_NAMES,
     SNAPSHOT_GAP_REASONS, SNAPSHOT_ORIGINS, TAX_ID_KINDS,
 };
@@ -143,6 +165,7 @@ pub use tax::{
     allocate_unlinked, starter_us_tax_installments, tax_months_left, year_credit, Installment,
     NewPinnedLink, NewTaxInstallment, NewTaxPayment, NewTaxYear, PinnedLinkRow, TaxInstallmentRow,
     TaxPaymentRow, TaxYearRow, UpdatePinnedLink, UpdateTaxInstallment, UpdateTaxPayment,
+    UpdateTaxYear,
 };
 #[cfg(feature = "engine")]
 pub use time::today_in_time_zone;
@@ -150,6 +173,91 @@ pub use time::Date;
 
 /// Maximum number of reversible edits retained per session (`SPEC.md` section 6).
 pub const MAX_UNDO_HISTORY: usize = 50;
+
+/// Tri-state partial-patch field distinguishing omitted (`Keep`), explicit `null` (`Clear`),
+/// and a supplied value (`Set(T)`), following RFC 7396 JSON Merge Patch semantics.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Patch<T> {
+    #[default]
+    Keep,
+    Clear,
+    Set(T),
+}
+
+impl<T> Patch<T> {
+    pub fn is_keep(&self) -> bool {
+        matches!(self, Patch::Keep)
+    }
+
+    pub fn from_opt(value: Option<T>) -> Self {
+        match value {
+            Some(v) => Patch::Set(v),
+            None => Patch::Clear,
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for Patch<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Patch::Keep | Patch::Clear => serializer.serialize_none(),
+            Patch::Set(v) => serializer.serialize_some(v),
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Option::<T>::deserialize(deserializer)? {
+            Some(v) => Ok(Patch::Set(v)),
+            None => Ok(Patch::Clear),
+        }
+    }
+}
+
+/// Match operator for filtering a custom column cell value in [`RegisterFilter`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", content = "value", rename_all = "snake_case")]
+pub enum CustomColumnMatch {
+    /// Case-insensitive substring match against `value_text`.
+    Contains(String),
+    /// Case-insensitive exact match against `value_text`.
+    Exact(String),
+    /// Boolean equality match (`"true"` / `"false"`).
+    Bool(bool),
+    /// Numeric (`i64`) equality match (for `"money"` or integer text cells).
+    Number(i64),
+    /// Inclusive numeric range match (`min..=max`, either bound optional).
+    NumberRange { min: Option<i64>, max: Option<i64> },
+}
+
+/// Filter predicate targeting one custom column definition (`custom_column_def.id`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColumnFilter {
+    pub def_id: i64,
+    pub matcher: CustomColumnMatch,
+}
+
+/// Typed sort target for [`RegisterFilter`], supporting built-in columns and custom columns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "field", rename_all = "snake_case")]
+pub enum SortField {
+    Column(String),
+    CustomColumn(i64),
+}
+
+/// Stored historical balance observation returned by [`Book::list_balance_observations`](crate::Book::list_balance_observations).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalanceObservationRecord {
+    pub id: i64,
+    pub account_id: i64,
+    pub amount_minor: Option<i64>,
+    pub currency_code: String,
+    pub as_of: Date,
+    pub recorded_at: i64,
+    pub source: String,
+    pub correction_of: Option<i64>,
+}
 
 /// Edit operation submitted in [`SaveBalance`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +329,10 @@ pub struct RegisterFilter {
     pub sort_by: Option<String>,
     #[serde(default)]
     pub sort_dir: SortDirection,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_column_filters: Vec<CustomColumnFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_field: Option<SortField>,
 }
 
 impl RegisterFilter {
@@ -254,13 +366,29 @@ impl RegisterFilter {
         Ok(())
     }
 
-    /// Validates any `filter_field` and `sort_by` fields configured on this filter.
+    /// Validates any `filter_field`, `sort_by`, `sort_field`, and `custom_column_filters`
+    /// configured on this filter.
     pub fn validate(&self, register: &str) -> Result<(), BookError> {
         if let Some(ref field) = self.filter_field {
             Self::validate_field(register, field)?;
         }
         if let Some(ref field) = self.sort_by {
             Self::validate_field(register, field)?;
+        }
+        if let Some(ref sf) = self.sort_field {
+            match sf {
+                SortField::Column(col) => Self::validate_field(register, col)?,
+                SortField::CustomColumn(def_id) => {
+                    if *def_id <= 0 {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                }
+            }
+        }
+        for cf in &self.custom_column_filters {
+            if cf.def_id <= 0 {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
         }
         Ok(())
     }
@@ -320,6 +448,168 @@ pub struct NewPerson {
     pub kind: String,
     pub color: Option<String>,
     pub relationship: Option<String>,
+}
+
+/// Full redacted person detail returned by [`Book::get_person`](crate::Book::get_person),
+/// [`Book::update_person`](crate::Book::update_person), and archive/unarchive methods.
+///
+/// Security invariant: NEVER exposes plaintext `dob` or `tax_id`. Use
+/// [`Book::reveal_secret`](crate::Book::reveal_secret) with `("person", id, "dob" | "tax_id")`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonDetail {
+    pub id: i64,
+    pub legal_name: String,
+    pub preferred_name: String,
+    pub kind: String,
+    pub color: Option<String>,
+    pub relationship: Option<String>,
+    pub has_dob: bool,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub has_tax_id: bool,
+    pub tax_id_kind: Option<String>,
+    pub archived: bool,
+}
+
+/// Partial-patch input for updating any of the 12 mutable columns of a `person` row.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePerson {
+    #[serde(default)]
+    pub legal_name: Option<String>,
+    #[serde(default)]
+    pub preferred_name: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub color: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub relationship: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub dob: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub phone: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub email: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub address: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub tax_id: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub tax_id_kind: Patch<String>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+}
+
+impl fmt::Debug for UpdatePerson {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redact_dob = match &self.dob {
+            Patch::Keep => "Keep",
+            Patch::Clear => "Clear",
+            Patch::Set(_) => "Set(\"[REDACTED]\")",
+        };
+        let redact_tax = match &self.tax_id {
+            Patch::Keep => "Keep",
+            Patch::Clear => "Clear",
+            Patch::Set(_) => "Set(\"[REDACTED]\")",
+        };
+        f.debug_struct("UpdatePerson")
+            .field("legal_name", &self.legal_name)
+            .field("preferred_name", &self.preferred_name)
+            .field("kind", &self.kind)
+            .field("color", &self.color)
+            .field("relationship", &self.relationship)
+            .field("dob", &redact_dob)
+            .field("phone", &self.phone)
+            .field("email", &self.email)
+            .field("address", &self.address)
+            .field("tax_id", &redact_tax)
+            .field("tax_id_kind", &self.tax_id_kind)
+            .field("archived", &self.archived)
+            .finish()
+    }
+}
+
+fn default_share_weight() -> i64 {
+    1
+}
+
+/// Ordered account owner specification with positive ownership share weight.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOwnerInput {
+    pub person_id: i64,
+    #[serde(default = "default_share_weight")]
+    pub share_weight: i64,
+}
+
+/// Partial-patch input for updating any non-secret column and/or owners on an `account` row
+/// with optimistic concurrency (`expected_version`).
+///
+/// Use [`Book::set_account_secret_note`](crate::Book::set_account_secret_note) to set, update, or
+/// clear `account.secret_note`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAccount {
+    pub expected_version: i64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub subtype: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub institution_id: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub login_id: Patch<i64>,
+    #[serde(default)]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub opened_on: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub closed_on: Patch<Date>,
+    #[serde(default)]
+    pub counts_toward_net_worth: Option<bool>,
+    #[serde(default)]
+    pub bucket: Option<Bucket>,
+    #[serde(default)]
+    pub business: Option<bool>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub notes: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub last4: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub due_day: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub statement_close_day: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub credit_limit: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub pending_amount: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub annual_fee: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub autopay_kind: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub pay_from_account_id: Patch<i64>,
+    /// Optional full replacement list of owners (position 0 is primary owner; weights must be > 0).
+    #[serde(default)]
+    pub owners: Option<Vec<AccountOwnerInput>>,
+}
+
+/// Partial update input for `book_settings` (`SPEC.md` sections 6 & 19).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateBookSettings {
+    #[serde(default)]
+    pub reporting_currency: Option<String>,
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    #[serde(default)]
+    pub fresh_days: Option<i64>,
+    #[serde(default)]
+    pub aging_days: Option<i64>,
+    #[serde(default)]
+    pub idle_minutes: Option<i64>,
+    #[serde(default)]
+    pub include_entities: Option<bool>,
 }
 
 /// Input for creating an account or card row in a book.

@@ -290,6 +290,7 @@ impl RegisterFilterDto {
             } else {
                 SortDirection::Asc
             },
+            ..Default::default()
         })
     }
 }

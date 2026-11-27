@@ -26,7 +26,7 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
     );
     expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
     expect(within(aboutPage).getByTestId("about-technical-id")).toHaveTextContent("caishen");
-    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("v16");
+    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("v17");
   });
 
   it("defaults CSV export to omitting secrets, blocks include_secrets until typed book name & plaintext confirmation match, runs encrypted backup, and wipes CSV preview on lock", async () => {

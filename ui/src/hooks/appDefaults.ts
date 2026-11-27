@@ -368,6 +368,11 @@ export const SEARCH_TABLE_TO_SCREEN: Readonly<Record<string, ActiveScreen>> = {
   policy: "insurance-vehicles",
   vehicle: "insurance-vehicles",
   service: "budget",
+  budget_line: "budget",
+  income_line: "budget",
+  employment: "budget",
+  pinned_link: "tax",
+  tax_year: "tax",
   loyalty_program: "loyalty",
   identity_document: "identity",
 };

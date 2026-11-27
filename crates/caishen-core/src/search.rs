@@ -51,8 +51,16 @@ mod engine_search {
                         ) {
                             let id = *cached_id
                                 .get_or_insert_with(|| row_i64(&row, "id").unwrap_or(0));
-                            let label = cached_label
-                                .get_or_insert_with(|| row_str_or_empty(&row, label_col));
+                            let label = cached_label.get_or_insert_with(|| {
+                                let raw = row_str_or_empty(&row, label_col);
+                                if raw.is_empty() && table == "tax_year" {
+                                    row_i64(&row, "year")
+                                        .map(|y| y.to_string())
+                                        .unwrap_or_default()
+                                } else {
+                                    raw
+                                }
+                            });
                             self.hits.push(SearchHit {
                                 table: table.to_string(),
                                 record_id: id,
@@ -136,6 +144,15 @@ mod engine_search {
                     "last4",
                 ],
             ),
+            ("budget_line", "name", &["name", "category", "notes", "url"]),
+            ("income_line", "name", &["name", "notes"]),
+            (
+                "employment",
+                "employer_name",
+                &["employer_name", "job_title", "notes"],
+            ),
+            ("pinned_link", "label", &["label", "url", "notes"]),
+            ("tax_year", "label", &["label", "notes"]),
         ];
 
         for &(table, label_col, fields) in optional_tables {

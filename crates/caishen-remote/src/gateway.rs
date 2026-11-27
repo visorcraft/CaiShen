@@ -507,6 +507,7 @@ pub(crate) fn parse_filter_dto(v: &Value) -> Result<RegisterFilter, RemoteIpcErr
         } else {
             SortDirection::Asc
         },
+        ..Default::default()
     })
 }
 

@@ -208,6 +208,50 @@ mod engine_quotes {
             })
         }
 
+        /// Deletes a registered currency if it is not referenced by `book_settings.reporting_currency`,
+        /// any account, or any quote.
+        pub fn delete_currency(&mut self, code: &str) -> Result<(), BookError> {
+            let normalized = code.trim().to_uppercase();
+            if normalized.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let _write_guard = self.backup_gate.enter_write();
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("currency", &Value::from(normalized.as_str()))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("currency {normalized} not found")));
+            }
+            if let Some(settings) = tx
+                .get_by_pk("book_settings", &Value::from(1))
+                .map_err(map_kit_err)?
+            {
+                if row_str(&settings, "reporting_currency") == Some(normalized.as_str()) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+            for acc in tx.all_rows("account").map_err(map_kit_err)? {
+                if row_str(&acc, "currency") == Some(normalized.as_str()) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+            for q in tx.all_rows("quote").map_err(map_kit_err)? {
+                if row_str(&q, "base_code") == Some(normalized.as_str())
+                    || row_str(&q, "quote_currency") == Some(normalized.as_str())
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+            tx.delete("currency", &Value::from(normalized.as_str()))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)?;
+            self.invalidate_currency_scales_cache();
+            Ok(())
+        }
+
         /// Lists all stored quotes, newest `as_of` first, then `base_code` ascending, then `id` descending.
         pub fn list_quotes(&self) -> Result<Vec<QuoteEntry>, BookError> {
             let db = self.db_ref()?;

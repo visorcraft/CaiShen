@@ -122,6 +122,17 @@ pub struct LoyaltyActivityRow {
     pub notes: Option<String>,
 }
 
+/// Stored historical loyalty balance observation (`loyalty_observation`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoyaltyObservationRecord {
+    pub id: i64,
+    pub program_id: i64,
+    pub balance: Option<i64>,
+    pub as_of: Date,
+    pub recorded_at: i64,
+    pub source: String,
+}
+
 #[cfg(feature = "engine")]
 mod engine_loyalty {
     use std::collections::{BTreeSet, HashMap};
@@ -1251,6 +1262,73 @@ mod engine_loyalty {
             }
             out.sort_by(|a, b| b.activity_on.cmp(&a.activity_on).then_with(|| b.id.cmp(&a.id)));
             Ok(out)
+        }
+
+        /// Lists historical loyalty balance observations for `program_id`, newest first.
+        pub fn list_loyalty_observations(
+            &self,
+            program_id: i64,
+            limit: Option<usize>,
+        ) -> Result<Vec<super::LoyaltyObservationRecord>, BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("loyalty_program", &Value::from(program_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!(
+                    "loyalty_program {program_id} not found"
+                )));
+            }
+            if limit == Some(0) {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for row in tx.all_rows("loyalty_observation").map_err(map_kit_err)? {
+                if get_i64(&row, "program_id") != Some(program_id) {
+                    continue;
+                }
+                let Some(as_of) = get_date(&row, "as_of") else {
+                    continue;
+                };
+                out.push(super::LoyaltyObservationRecord {
+                    id: get_i64(&row, "id").unwrap_or(0),
+                    program_id,
+                    balance: get_i64(&row, "balance"),
+                    as_of,
+                    recorded_at: get_i64(&row, "recorded_at").unwrap_or(0),
+                    source: get_str(&row, "source").unwrap_or_else(|| "manual".to_string()),
+                });
+            }
+            out.sort_by(|a, b| {
+                b.as_of
+                    .cmp(&a.as_of)
+                    .then_with(|| b.recorded_at.cmp(&a.recorded_at))
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            if let Some(lim) = limit {
+                out.truncate(lim);
+            }
+            Ok(out)
+        }
+
+        /// Deletes a single loyalty activity entry by id (plus any attached sidecars).
+        pub fn delete_loyalty_activity(&mut self, id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("loyalty_activity", &Value::from(id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("loyalty_activity {id} not found")));
+            }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "loyalty_activity", id)?;
+            tx.delete("loyalty_activity", &Value::from(id))
+                .map_err(map_kit_err)?;
+            tx.commit().map_err(map_kit_err)
         }
     }
 }

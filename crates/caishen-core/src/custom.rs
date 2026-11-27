@@ -1113,6 +1113,59 @@ mod engine_custom {
             self.attachments_dirty_wal.store(true, Ordering::Release);
             Ok(())
         }
+
+        /// Updates an attachment's `filename` and/or `notes` metadata without touching its binary
+        /// payload (`attachment_blob` / `attachment_chunk`).
+        pub fn update_attachment_meta(
+            &mut self,
+            id: i64,
+            filename: Option<String>,
+            notes: crate::Patch<String>,
+        ) -> Result<AttachmentMetaRow, BookError> {
+            let clean_filename = match filename {
+                Some(raw) => {
+                    let trimmed = raw.trim().to_string();
+                    if trimmed.is_empty() {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            let _write_guard = self.backup_gate.enter_write();
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let existing = tx
+                .get_by_pk("attachment_meta", &Value::from(id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("attachment_meta {id} not found")))?;
+            let current_version = get_i64(&existing, "version").unwrap_or(1);
+            let next_ver = next_version(current_version)?;
+
+            let mut patch = Map::new();
+            if let Some(name) = clean_filename {
+                patch.insert("filename".to_string(), Value::from(name));
+            }
+            match notes {
+                crate::Patch::Keep => {}
+                crate::Patch::Clear => {
+                    patch.insert("notes".to_string(), Value::Null);
+                }
+                crate::Patch::Set(val) => {
+                    patch.insert(
+                        "notes".to_string(),
+                        clean_opt(Some(val)).map_or(Value::Null, Value::from),
+                    );
+                }
+            }
+            patch.insert("version".to_string(), Value::from(next_ver));
+            let updated = tx
+                .update("attachment_meta", &Value::from(id), patch)
+                .map_err(map_kit_err)?;
+            let out = build_att_meta_row(&updated);
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
     }
 }
 

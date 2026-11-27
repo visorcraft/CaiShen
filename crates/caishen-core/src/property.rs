@@ -128,6 +128,17 @@ pub struct PropertyValueEdit {
     pub as_of: Date,
 }
 
+/// Stored historical valuation observation for a property (`property_value_observation`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropertyValueRecord {
+    pub id: i64,
+    pub property_id: i64,
+    pub amount_minor: Option<i64>,
+    pub as_of: Date,
+    pub recorded_at: i64,
+    pub source: String,
+}
+
 /// Materialized row for the Property register (`SPEC.md` section 9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PropertyRow {
@@ -205,7 +216,7 @@ mod engine_property {
 
     use super::{
         compute_equity, LoanDetailInput, LoanRow, NewProperty, PropertyFooter, PropertyRow,
-        PropertyValueEdit, UpdateProperty,
+        PropertyValueEdit, PropertyValueRecord, UpdateProperty,
     };
 
     struct LoanBalanceInfo {
@@ -1061,6 +1072,114 @@ mod engine_property {
             )?;
             let snapshot = load_snapshot_in_txn(&tx, today)?;
             Ok((rows, footer, snapshot))
+        }
+
+        /// Lists historical property value observations for `property_id`, newest first.
+        pub fn list_property_values(
+            &self,
+            property_id: i64,
+            limit: Option<usize>,
+        ) -> Result<Vec<PropertyValueRecord>, BookError> {
+            let db = self.db_ref()?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("property", &Value::from(property_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("property {property_id} not found")));
+            }
+            if limit == Some(0) {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for row in tx
+                .all_rows("property_value_observation")
+                .map_err(map_kit_err)?
+            {
+                if row_i64(&row, "property_id") != Some(property_id) {
+                    continue;
+                }
+                let Some(as_of) = parse_row_date(&row, "as_of")? else {
+                    continue;
+                };
+                out.push(PropertyValueRecord {
+                    id: row_i64(&row, "id").unwrap_or(0),
+                    property_id,
+                    amount_minor: row_i64(&row, "amount"),
+                    as_of,
+                    recorded_at: row_i64(&row, "recorded_at").unwrap_or(0),
+                    source: row_str(&row, "source").unwrap_or("manual").to_string(),
+                });
+            }
+            out.sort_by(|a, b| {
+                b.as_of
+                    .cmp(&a.as_of)
+                    .then_with(|| b.recorded_at.cmp(&a.recorded_at))
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            if let Some(lim) = limit {
+                out.truncate(lim);
+            }
+            Ok(out)
+        }
+
+        /// Deletes a property and its owned owners/valuations with optimistic concurrency,
+        /// refusing if referenced by a budget line, loan detail, policy, or service.
+        pub fn delete_property(
+            &mut self,
+            id: i64,
+            expected_version: i64,
+        ) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
+            let today = self.today()?;
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+            let existing = tx
+                .get_by_pk("property", &Value::from(id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("property {id} not found")))?;
+            let current_version = row_i64(&existing, "version").unwrap_or(1);
+            if current_version != expected_version {
+                return Err(BookError::Conflict);
+            }
+
+            // Refuse if referenced by external domain records.
+            for (table, col) in [
+                ("budget_line", "linked_property_id"),
+                ("loan_detail", "linked_property_id"),
+                ("policy", "linked_property_id"),
+                ("service", "property_id"),
+            ] {
+                if tx
+                    .all_rows(table)
+                    .map_err(map_kit_err)?
+                    .iter()
+                    .any(|r| row_i64(r, col) == Some(id))
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+
+            // Delete owned children cleanly.
+            for child_table in ["property_value_observation", "property_owner"] {
+                let ids: Vec<i64> = tx
+                    .all_rows(child_table)
+                    .map_err(map_kit_err)?
+                    .into_iter()
+                    .filter(|r| row_i64(r, "property_id") == Some(id))
+                    .filter_map(|r| row_i64(&r, "id"))
+                    .collect();
+                for cid in ids {
+                    tx.delete(child_table, &Value::from(cid))
+                        .map_err(map_kit_err)?;
+                }
+            }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "property", id)?;
+            tx.delete("property", &Value::from(id))
+                .map_err(map_kit_err)?;
+            self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
+            tx.commit().map_err(map_kit_err)
         }
     }
 

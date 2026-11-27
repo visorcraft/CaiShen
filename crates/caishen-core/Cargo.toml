@@ -102,3 +102,7 @@ required-features = ["engine"]
 [[test]]
 name = "perf_regressions"
 required-features = ["engine"]
+
+[[test]]
+name = "wave_a_core"
+required-features = ["engine"]

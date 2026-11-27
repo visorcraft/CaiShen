@@ -134,6 +134,17 @@ pub struct PolicyCashValueEdit {
     pub as_of: Date,
 }
 
+/// Stored historical cash-value observation for a policy (`policy_cash_value_observation`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyCashValueRecord {
+    pub id: i64,
+    pub policy_id: i64,
+    pub amount_minor: Option<i64>,
+    pub as_of: Date,
+    pub recorded_at: i64,
+    pub source: String,
+}
+
 /// Materialized non-secret row for the Insurance register.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyRow {
@@ -241,6 +252,17 @@ pub struct VehicleValueEdit {
     pub expected_version: i64,
     pub amount: Option<i64>,
     pub as_of: Date,
+}
+
+/// Stored historical valuation observation for a vehicle (`vehicle_value_observation`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VehicleValueRecord {
+    pub id: i64,
+    pub vehicle_id: i64,
+    pub amount_minor: Option<i64>,
+    pub as_of: Date,
+    pub recorded_at: i64,
+    pub source: String,
 }
 
 /// Input entry for a vehicle warranty child row (`SPEC.md` section 12).
@@ -2016,6 +2038,155 @@ mod engine_policies {
                 out.push(build_vehicle_row(&raw, &ctx, today)?);
             }
             out.sort_by_cached_key(|a| (a.nickname.to_lowercase(), a.id));
+            Ok(out)
+        }
+
+        /// Lists historical cash-value observations for `policy_id`, newest first.
+        pub fn list_policy_cash_values(
+            &self,
+            policy_id: i64,
+            limit: Option<usize>,
+        ) -> Result<Vec<super::PolicyCashValueRecord>, BookError> {
+            let db = self.db_ref()?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("policy", &Value::from(policy_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("policy {policy_id} not found")));
+            }
+            if limit == Some(0) {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for row in tx
+                .all_rows("policy_cash_value_observation")
+                .map_err(map_kit_err)?
+            {
+                if row_i64(&row, "policy_id") != Some(policy_id) {
+                    continue;
+                }
+                let Some(as_of) = parse_row_date(&row, "as_of")? else {
+                    continue;
+                };
+                out.push(super::PolicyCashValueRecord {
+                    id: row_i64(&row, "id").unwrap_or(0),
+                    policy_id,
+                    amount_minor: row_i64(&row, "amount"),
+                    as_of,
+                    recorded_at: row_i64(&row, "recorded_at").unwrap_or(0),
+                    source: row_str(&row, "source").unwrap_or("manual").to_string(),
+                });
+            }
+            out.sort_by(|a, b| {
+                b.as_of
+                    .cmp(&a.as_of)
+                    .then_with(|| b.recorded_at.cmp(&a.recorded_at))
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            if let Some(lim) = limit {
+                out.truncate(lim);
+            }
+            Ok(out)
+        }
+
+        /// Lists historical odometer readings for `vehicle_id`, newest first.
+        pub fn list_vehicle_odometers(
+            &self,
+            vehicle_id: i64,
+            limit: Option<usize>,
+        ) -> Result<Vec<VehicleOdometerRecord>, BookError> {
+            let db = self.db_ref()?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("vehicle", &Value::from(vehicle_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("vehicle {vehicle_id} not found")));
+            }
+            if limit == Some(0) {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for row in tx.all_rows("vehicle_odometer").map_err(map_kit_err)? {
+                if row_i64(&row, "vehicle_id") != Some(vehicle_id) {
+                    continue;
+                }
+                let Some(as_of) = parse_row_date(&row, "as_of")? else {
+                    continue;
+                };
+                let Some(miles) = row_i64(&row, "miles") else {
+                    continue;
+                };
+                out.push(VehicleOdometerRecord {
+                    id: row_i64(&row, "id").unwrap_or(0),
+                    vehicle_id,
+                    miles,
+                    as_of,
+                    recorded_at: row_i64(&row, "recorded_at").unwrap_or(0),
+                });
+            }
+            out.sort_by(|a, b| {
+                b.as_of
+                    .cmp(&a.as_of)
+                    .then_with(|| b.recorded_at.cmp(&a.recorded_at))
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            if let Some(lim) = limit {
+                out.truncate(lim);
+            }
+            Ok(out)
+        }
+
+        /// Lists historical valuation observations for `vehicle_id`, newest first.
+        pub fn list_vehicle_values(
+            &self,
+            vehicle_id: i64,
+            limit: Option<usize>,
+        ) -> Result<Vec<super::VehicleValueRecord>, BookError> {
+            let db = self.db_ref()?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            if tx
+                .get_by_pk("vehicle", &Value::from(vehicle_id))
+                .map_err(map_kit_err)?
+                .is_none()
+            {
+                return Err(BookError::Other(format!("vehicle {vehicle_id} not found")));
+            }
+            if limit == Some(0) {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for row in tx
+                .all_rows("vehicle_value_observation")
+                .map_err(map_kit_err)?
+            {
+                if row_i64(&row, "vehicle_id") != Some(vehicle_id) {
+                    continue;
+                }
+                let Some(as_of) = parse_row_date(&row, "as_of")? else {
+                    continue;
+                };
+                out.push(super::VehicleValueRecord {
+                    id: row_i64(&row, "id").unwrap_or(0),
+                    vehicle_id,
+                    amount_minor: row_i64(&row, "amount"),
+                    as_of,
+                    recorded_at: row_i64(&row, "recorded_at").unwrap_or(0),
+                    source: row_str(&row, "source").unwrap_or("manual").to_string(),
+                });
+            }
+            out.sort_by(|a, b| {
+                b.as_of
+                    .cmp(&a.as_of)
+                    .then_with(|| b.recorded_at.cmp(&a.recorded_at))
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            if let Some(lim) = limit {
+                out.truncate(lim);
+            }
             Ok(out)
         }
     }

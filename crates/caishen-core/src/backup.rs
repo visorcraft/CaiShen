@@ -77,6 +77,52 @@ pub struct BackupReport {
     pub bytes_copied: u64,
 }
 
+/// Integrity and diagnostic health report returned by [`Book::health_check`](crate::Book::health_check).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookHealthReport {
+    pub healthy: bool,
+    pub schema_version: i64,
+    pub expected_schema_version: i64,
+    pub applied_migrations: Vec<i64>,
+    pub internal_tables_ok: bool,
+    pub check_issues: Vec<String>,
+    pub dropped_corrupt_runs: Vec<u64>,
+    pub table_row_counts: Vec<(String, usize)>,
+    pub total_rows: usize,
+}
+
+/// Read-only verification report returned by [`verify_backup`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupVerificationReport {
+    pub valid: bool,
+    pub schema_version: i64,
+    pub expected_schema_version: i64,
+    pub applied_migrations: Vec<i64>,
+    pub internal_tables_ok: bool,
+    pub check_issues: Vec<String>,
+    pub table_row_counts: Vec<(String, usize)>,
+    pub total_rows: usize,
+}
+
+/// Metadata for one discovered encrypted book backup directory returned by [`list_backups`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupEntry {
+    pub name: String,
+    pub path: String,
+    pub modified_unix_secs: i64,
+    pub size_bytes: u64,
+    pub file_count: usize,
+}
+
+/// Outcome report returned by [`rekey_book`] after logical passphrase rotation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RekeyReport {
+    pub tables_copied: usize,
+    pub rows_copied: usize,
+    pub schema_version: i64,
+    pub verified: bool,
+}
+
 #[derive(Debug, Default)]
 struct GateState {
     active_writes: usize,
@@ -218,18 +264,25 @@ mod engine_backup {
     use std::fs;
     use std::path::{Component, Path, PathBuf};
     use std::sync::Arc;
+    use std::time::UNIX_EPOCH;
 
+    use mongreldb_kit::{Database, DefaultKind};
     use serde_json::Value;
+    use uuid::Uuid;
 
-    use crate::book::map_kit_err;
+    use crate::book::{map_kit_err, map_open_err};
     use crate::custom::{
         list_custom_column_defs_in_txn, list_custom_column_values_for_defs_in_txn,
     };
+    use crate::passphrase::passphrase_accepted;
     use crate::row_util::row_i64;
-    use crate::schema::{book_schema, is_secret_column, REGISTER_NAMES};
+    use crate::schema::{book_schema, is_secret_column, migrations, REGISTER_NAMES, SCHEMA_VERSION};
     use crate::{Book, BookError, ConstraintKind};
 
-    use super::{push_csv_field, BackupGate, BackupReport};
+    use super::{
+        push_csv_field, BackupEntry, BackupGate, BackupReport, BackupVerificationReport,
+        BookHealthReport, RekeyReport,
+    };
 
     fn normalize_lexical(path: &Path) -> PathBuf {
         let mut out = PathBuf::new();
@@ -642,6 +695,425 @@ mod engine_backup {
 
             Ok(csv)
         }
+
+        /// Runs database integrity checks (`Database::check()` + `Database::doctor()`), verifies
+        /// internal tables and applied migration versions, and summarizes table row counts.
+        pub fn health_check(&self) -> Result<BookHealthReport, BookError> {
+            let _guard = self.backup_gate.enter_compaction();
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let internal_tables_ok = db.check_internal_tables().is_ok();
+            let check_issues = format_check_issues(db.check());
+            let dropped_corrupt_runs = db.doctor().map_err(map_kit_err)?;
+            let mut applied_migrations: Vec<i64> = db
+                .applied_migrations()
+                .map_err(map_kit_err)?
+                .into_iter()
+                .map(|m| m.version)
+                .collect();
+            applied_migrations.sort_unstable();
+            let schema_version = applied_migrations.last().copied().unwrap_or(0);
+            let (table_row_counts, total_rows) = collect_table_row_counts(db)?;
+            let healthy = internal_tables_ok
+                && check_issues.is_empty()
+                && dropped_corrupt_runs.is_empty()
+                && schema_version == SCHEMA_VERSION;
+
+            Ok(BookHealthReport {
+                healthy,
+                schema_version,
+                expected_schema_version: SCHEMA_VERSION,
+                applied_migrations,
+                internal_tables_ok,
+                check_issues,
+                dropped_corrupt_runs,
+                table_row_counts,
+                total_rows,
+            })
+        }
+    }
+
+    fn format_check_issues(raw: Vec<Value>) -> Vec<String> {
+        raw.into_iter()
+            .map(|item| {
+                let table = item
+                    .get("table_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let severity = item
+                    .get("severity")
+                    .and_then(Value::as_str)
+                    .unwrap_or("error");
+                let desc = item
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("integrity issue");
+                format!("{table} [{severity}]: {desc}")
+            })
+            .collect()
+    }
+
+    fn collect_table_row_counts(db: &Database) -> Result<(Vec<(String, usize)>, usize), BookError> {
+        let mut names = db.table_names();
+        names.sort();
+        let tx = db.begin().map_err(map_kit_err)?;
+        let mut counts = Vec::with_capacity(names.len());
+        let mut total_rows = 0usize;
+        for name in names {
+            let n = tx.all_rows(&name).map_err(map_kit_err)?.len();
+            total_rows = total_rows.saturating_add(n);
+            counts.push((name, n));
+        }
+        Ok((counts, total_rows))
+    }
+
+    fn walk_dir_stats(dir: &Path) -> Result<(u64, usize, i64), BookError> {
+        let mut total_bytes = 0u64;
+        let mut total_files = 0usize;
+        let mut max_mtime = fs::symlink_metadata(dir)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs().min(i64::MAX as u64) as i64)
+            .unwrap_or(0);
+
+        let entries = fs::read_dir(dir).map_err(|e| BookError::Other(e.to_string()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| BookError::Other(e.to_string()))?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).map_err(|e| BookError::Other(e.to_string()))?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(UNIX_EPOCH) {
+                    let secs = dur.as_secs().min(i64::MAX as u64) as i64;
+                    if secs > max_mtime {
+                        max_mtime = secs;
+                    }
+                }
+            }
+            if meta.is_dir() {
+                let (b, f, m) = walk_dir_stats(&path)?;
+                total_bytes = total_bytes.saturating_add(b);
+                total_files = total_files.saturating_add(f);
+                if m > max_mtime {
+                    max_mtime = m;
+                }
+            } else if meta.is_file() {
+                total_bytes = total_bytes.saturating_add(meta.len());
+                total_files += 1;
+            }
+        }
+        Ok((total_bytes, total_files, max_mtime))
+    }
+
+    /// Opens an encrypted backup directory read-only, verifies internal tables, checksums,
+    /// schema migration history, and row counts, and closes/drops the handle cleanly without
+    /// mutating the backup.
+    pub fn verify_backup(
+        backup_dir: &Path,
+        passphrase: &str,
+    ) -> Result<BackupVerificationReport, BookError> {
+        if backup_dir.as_os_str().is_empty() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        if passphrase.is_empty() {
+            return Err(BookError::WrongPassphrase);
+        }
+        reject_symlink_in_path(backup_dir)?;
+        let meta = fs::symlink_metadata(backup_dir)
+            .map_err(|e| BookError::Other(format!("backup directory unavailable: {e}")))?;
+        if !meta.is_dir() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+
+        let db = Database::open_encrypted(backup_dir, passphrase).map_err(map_open_err)?;
+        let result = (|| -> Result<BackupVerificationReport, BookError> {
+            let internal_tables_ok = db.check_internal_tables().is_ok();
+            let check_issues = format_check_issues(db.check());
+            let mut applied_migrations: Vec<i64> = db
+                .applied_migrations()
+                .map_err(map_kit_err)?
+                .into_iter()
+                .map(|m| m.version)
+                .collect();
+            applied_migrations.sort_unstable();
+            let schema_version = applied_migrations.last().copied().unwrap_or(0);
+            let (table_row_counts, total_rows) = collect_table_row_counts(&db)?;
+            let valid = internal_tables_ok
+                && check_issues.is_empty()
+                && !applied_migrations.is_empty();
+            Ok(BackupVerificationReport {
+                valid,
+                schema_version,
+                expected_schema_version: SCHEMA_VERSION,
+                applied_migrations,
+                internal_tables_ok,
+                check_issues,
+                table_row_counts,
+                total_rows,
+            })
+        })();
+
+        let _ = db.close();
+        drop(db);
+        result
+    }
+
+    /// Lists valid encrypted book backup directories directly inside `root_dir`, rejecting path
+    /// traversal and symlinks, sorted newest modified first.
+    pub fn list_backups(root_dir: &Path) -> Result<Vec<BackupEntry>, BookError> {
+        if root_dir.as_os_str().is_empty() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        reject_symlink_in_path(root_dir)?;
+        let meta = fs::symlink_metadata(root_dir)
+            .map_err(|_| BookError::InvalidConstraint(ConstraintKind::Validation))?;
+        if !meta.is_dir() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+
+        let canon_root = fs::canonicalize(root_dir).map_err(|e| BookError::Other(e.to_string()))?;
+        let mut entries_out = Vec::new();
+        for entry in fs::read_dir(&canon_root).map_err(|e| BookError::Other(e.to_string()))? {
+            let entry = entry.map_err(|e| BookError::Other(e.to_string()))?;
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let child_meta = match fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if !child_meta.is_dir() || child_meta.file_type().is_symlink() {
+                continue;
+            }
+            // A valid MongrelDB Kit encrypted book backup contains `kit_schema.json`.
+            let schema_marker = path.join("kit_schema.json");
+            let has_schema_marker = fs::symlink_metadata(&schema_marker)
+                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink());
+            if !has_schema_marker {
+                continue;
+            }
+            let (size_bytes, file_count, modified_unix_secs) = walk_dir_stats(&path)?;
+            entries_out.push(BackupEntry {
+                name,
+                path: path.to_string_lossy().into_owned(),
+                modified_unix_secs,
+                size_bytes,
+                file_count,
+            });
+        }
+        entries_out.sort_by(|a, b| {
+            b.modified_unix_secs
+                .cmp(&a.modified_unix_secs)
+                .then_with(|| b.name.cmp(&a.name))
+        });
+        Ok(entries_out)
+    }
+
+    /// Performs a logical passphrase rotation on a closed encrypted book directory at `source_dir`.
+    ///
+    /// 1. Validates `new_passphrase` (>= 8 characters) and opens `source_dir` with `old_passphrase`.
+    /// 2. Creates a sibling staging encrypted book with `new_passphrase` and full current schema.
+    /// 3. Copies every table verbatim inside one atomic transaction in topological FK order,
+    ///    preserving primary keys, versions, encrypted secret columns, attachments, and audit rows,
+    ///    then advances all Kit sequences past copied maximum IDs.
+    /// 4. Closes both handles, verifies the staging book via [`verify_backup`], and atomically
+    ///    swaps staging into `source_dir` using a rollback safety copy on error.
+    pub fn rekey_book(
+        source_dir: &Path,
+        old_passphrase: &str,
+        new_passphrase: &str,
+    ) -> Result<RekeyReport, BookError> {
+        if source_dir.as_os_str().is_empty() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        if old_passphrase.is_empty() {
+            return Err(BookError::WrongPassphrase);
+        }
+        passphrase_accepted(new_passphrase, new_passphrase).map_err(BookError::Passphrase)?;
+        reject_symlink_in_path(source_dir)?;
+        let src_meta = fs::symlink_metadata(source_dir)
+            .map_err(|e| BookError::Other(format!("source book unavailable: {e}")))?;
+        if !src_meta.is_dir() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+
+        let parent_dir = canonicalize_backup_parent(source_dir)?
+            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
+        let suffix = Uuid::new_v4().to_string();
+        let staging_dir = parent_dir.join(format!(".caishen-rekey-staging-{suffix}"));
+        let rollback_dir = parent_dir.join(format!(".caishen-rekey-rollback-{suffix}"));
+
+        let copy_res = (|| -> Result<(usize, usize, HashMap<String, usize>), BookError> {
+            let source_db =
+                Database::open_encrypted(source_dir, old_passphrase).map_err(map_open_err)?;
+            let copy_inner = (|| -> Result<(usize, usize, HashMap<String, usize>), BookError> {
+                source_db.check_internal_tables().map_err(map_kit_err)?;
+                let issues = format_check_issues(source_db.check());
+                if !issues.is_empty() {
+                    return Err(BookError::Other(format!(
+                        "source book failed integrity check before rekey: {}",
+                        issues.join("; ")
+                    )));
+                }
+
+                let schema = book_schema();
+                let mut staging_db =
+                    Database::create_encrypted(&staging_dir, schema.clone(), new_passphrase)
+                        .map_err(map_kit_err)?;
+                let staging_inner =
+                    (|| -> Result<(usize, usize, HashMap<String, usize>), BookError> {
+                        mongreldb_kit::migrate(&mut staging_db, &migrations())
+                            .map_err(map_kit_err)?;
+
+                        let source_tables: HashSet<String> =
+                            source_db.table_names().into_iter().collect();
+                        let src_tx = source_db.begin().map_err(map_kit_err)?;
+                        let mut dst_tx = staging_db.begin().map_err(map_kit_err)?;
+
+                        let mut tables_copied = 0usize;
+                        let mut rows_copied = 0usize;
+                        let mut expected_counts: HashMap<String, usize> = HashMap::new();
+                        let mut max_sequences: HashMap<String, i64> = HashMap::new();
+
+                        for table in &schema.tables {
+                            if !source_tables.contains(&table.name) {
+                                expected_counts.insert(table.name.clone(), 0);
+                                continue;
+                            }
+                            let seq_cols: Vec<(&str, &str)> = table
+                                .columns
+                                .iter()
+                                .filter_map(|col| match &col.default {
+                                    Some(DefaultKind::Sequence(seq_name)) => {
+                                        Some((col.name.as_str(), seq_name.as_str()))
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+
+                            let rows = src_tx.all_rows(&table.name).map_err(map_kit_err)?;
+                            let row_count = rows.len();
+                            for row in rows {
+                                for &(col_name, seq_name) in &seq_cols {
+                                    if let Some(id_val) = row_i64(&row, col_name) {
+                                        let entry =
+                                            max_sequences.entry(seq_name.to_string()).or_insert(0);
+                                        if id_val > *entry {
+                                            *entry = id_val;
+                                        }
+                                    }
+                                }
+                                dst_tx
+                                    .insert(&table.name, row.values)
+                                    .map_err(map_kit_err)?;
+                            }
+                            tables_copied += 1;
+                            rows_copied = rows_copied.saturating_add(row_count);
+                            expected_counts.insert(table.name.clone(), row_count);
+                        }
+
+                        dst_tx.commit().map_err(map_kit_err)?;
+                        drop(src_tx);
+
+                        // Advance all Kit sequences past copied max IDs so future inserts never collide.
+                        for (seq_name, max_id) in max_sequences {
+                            if max_id > 0 {
+                                staging_db
+                                    .allocate_sequence(&seq_name, max_id)
+                                    .map_err(map_kit_err)?;
+                            }
+                        }
+                        staging_db.checkpoint().map_err(map_kit_err)?;
+                        Ok((tables_copied, rows_copied, expected_counts))
+                    })();
+
+                let close_staging = staging_db.close().map_err(map_kit_err);
+                drop(staging_db);
+                let out = staging_inner?;
+                close_staging?;
+                Ok(out)
+            })();
+
+            let close_src = source_db.close().map_err(map_kit_err);
+            drop(source_db);
+            let out = copy_inner?;
+            close_src?;
+            Ok(out)
+        })();
+
+        let (tables_copied, rows_copied, expected_counts) = match copy_res {
+            Ok(v) => v,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(err);
+            }
+        };
+
+        // Verify staging book integrity and row count parity before touching `source_dir`.
+        let verify_res = verify_backup(&staging_dir, new_passphrase);
+        match verify_res {
+            Ok(report) => {
+                let counts_match = report.valid
+                    && report.total_rows == rows_copied
+                    && report.schema_version == SCHEMA_VERSION
+                    && report.table_row_counts.iter().all(|(tbl, cnt)| {
+                        expected_counts.get(tbl).copied().unwrap_or(0) == *cnt
+                    });
+                if !counts_match {
+                    let _ = fs::remove_dir_all(&staging_dir);
+                    return Err(BookError::Other(
+                        "rekey staging verification failed row count or integrity check"
+                            .to_string(),
+                    ));
+                }
+            }
+            Err(err) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(err);
+            }
+        }
+
+        // Atomic swap with rollback safety copy.
+        if let Err(err) = fs::rename(source_dir, &rollback_dir) {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(BookError::Other(format!(
+                "failed to stage rollback copy during rekey: {err}"
+            )));
+        }
+        if let Err(err) = fs::rename(&staging_dir, source_dir) {
+            let _ = fs::rename(&rollback_dir, source_dir);
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(BookError::Other(format!(
+                "failed to swap rekeyed book into place (original restored): {err}"
+            )));
+        }
+
+        // Final check on swapped destination before dropping rollback copy.
+        match verify_backup(source_dir, new_passphrase) {
+            Ok(final_report) if final_report.valid && final_report.total_rows == rows_copied => {
+                let _ = fs::remove_dir_all(&rollback_dir);
+                Ok(RekeyReport {
+                    tables_copied,
+                    rows_copied,
+                    schema_version: SCHEMA_VERSION,
+                    verified: true,
+                })
+            }
+            Ok(_) | Err(_) => {
+                let failed_swap = parent_dir.join(format!(".caishen-rekey-failed-{suffix}"));
+                let _ = fs::rename(source_dir, &failed_swap);
+                let _ = fs::rename(&rollback_dir, source_dir);
+                let _ = fs::remove_dir_all(&failed_swap);
+                Err(BookError::Other(
+                    "post-swap rekey verification failed (original restored)".to_string(),
+                ))
+            }
+        }
     }
 
     #[cfg(test)]
@@ -659,3 +1131,6 @@ mod engine_backup {
         }
     }
 }
+
+#[cfg(feature = "engine")]
+pub use engine_backup::{list_backups, rekey_book, verify_backup};

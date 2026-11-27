@@ -88,6 +88,17 @@ pub struct NewTaxYear {
     pub notes: Option<String>,
 }
 
+/// Input for updating an existing tax year with optimistic concurrency (`expected_version`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateTaxYear {
+    pub id: i64,
+    pub expected_version: i64,
+    pub year: i32,
+    pub person_id: Option<i64>,
+    pub label: Option<String>,
+    pub notes: Option<String>,
+}
+
 /// Input for adding a custom installment to a tax year.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewTaxInstallment {
@@ -262,7 +273,7 @@ mod engine_tax {
         allocate_unlinked, starter_us_tax_installments, tax_months_left, year_credit, Installment,
         NewPinnedLink, NewTaxInstallment, NewTaxPayment, NewTaxYear, PinnedLinkRow,
         TaxInstallmentRow, TaxPaymentRow, TaxYearRow, UpdatePinnedLink, UpdateTaxInstallment,
-        UpdateTaxPayment,
+        UpdateTaxPayment, UpdateTaxYear,
     };
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -977,6 +988,71 @@ mod engine_tax {
                 pinned_by_year: HashMap::new(),
             };
             let out = build_tax_year_row(&inserted, &ctx, today.year(), today.month())?;
+            tx.commit().map_err(map_kit_err)?;
+            Ok(out)
+        }
+
+        /// Updates an existing tax year (`year`, `person_id`, `label`, `notes`) with optimistic
+        /// concurrency (`expected_version`) and `(year, person_id)` uniqueness enforcement.
+        pub fn update_tax_year(&mut self, input: UpdateTaxYear) -> Result<TaxYearRow, BookError> {
+            validate_year(input.year)?;
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let today = self.today()?;
+            let _write_guard = self.backup_gate.enter_write();
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let existing = tx
+                .get_by_pk("tax_year", &Value::from(input.id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("tax_year {} not found", input.id)))?;
+            let current_version = get_i64(&existing, "version").unwrap_or(1);
+            if current_version != input.expected_version {
+                return Err(BookError::Conflict);
+            }
+
+            if let Some(pid) = input.person_id {
+                if tx
+                    .get_by_pk("person", &Value::from(pid))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+            }
+
+            for row in tx.all_rows("tax_year").map_err(map_kit_err)? {
+                if get_i64(&row, "id") == Some(input.id) {
+                    continue;
+                }
+                if get_i64(&row, "year") == Some(i64::from(input.year))
+                    && get_i64(&row, "person_id") == input.person_id
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Duplicate));
+                }
+            }
+
+            let next_ver = next_version(current_version)?;
+            let mut patch = Map::new();
+            patch.insert("year".to_string(), Value::from(input.year));
+            patch.insert(
+                "person_id".to_string(),
+                input.person_id.map_or(Value::Null, Value::from),
+            );
+            patch.insert(
+                "label".to_string(),
+                clean_opt(input.label).map_or(Value::Null, Value::from),
+            );
+            patch.insert(
+                "notes".to_string(),
+                clean_opt(input.notes).map_or(Value::Null, Value::from),
+            );
+            patch.insert("version".to_string(), Value::from(next_ver));
+
+            let updated = tx
+                .update("tax_year", &Value::from(input.id), patch)
+                .map_err(map_kit_err)?;
+            let ctx = load_tax_context_for_year(&tx, &updated)?;
+            let out = build_tax_year_row(&updated, &ctx, today.year(), today.month())?;
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }

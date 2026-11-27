@@ -9,12 +9,15 @@ use serde_json::{Map, Value};
 use crate::money::{format_minor_units, parse_minor_units, MoneyError};
 use crate::passphrase::passphrase_accepted;
 use crate::row_util::{
-    load_owner_entries, load_owner_summaries_for_parent, next_version, now_unix_micros,
+    clean_opt, load_owner_entries, load_owner_summaries_for_parent, next_version, now_unix_micros,
     owner_share_for_person, row_bool, row_bool_or, row_has_nonempty_str, row_i64, row_opt_str,
     row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
     OwnerEntriesByParent,
 };
-use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
+use crate::schema::{
+    book_schema, migrations, ACCOUNT_KINDS, AUTOPAY_KINDS, PERSON_KINDS, PROOF_TABLE,
+    REGISTER_NAMES, TAX_ID_KINDS,
+};
 pub use crate::schema::{proof_schema, KitSchema};
 use crate::search::search_in_txn;
 use crate::snapshot::{
@@ -25,9 +28,11 @@ use crate::snapshot::{
 use crate::staleness::staleness;
 use crate::time::{today_in_time_zone, Date};
 pub use crate::{
-    AccountRow, BalanceEdit, BookError, BookSettingsSummary, ConstraintKind, Footer, NewAccount,
-    NewPerson, Observation, OwnerSummary, PersonRecord, RegisterFilter, SaveBalance, SaveOutcome,
-    SearchHit, Session, SessionEdit, SortDirection, UndoOutcome,
+    AccountOwnerInput, AccountRow, BalanceEdit, BalanceObservationRecord, BookError,
+    BookSettingsSummary, ConstraintKind, CustomColumnFilter, CustomColumnMatch, Footer, NewAccount,
+    NewPerson, Observation, OwnerSummary, Patch, PersonDetail, PersonRecord, RegisterFilter,
+    SaveBalance, SaveOutcome, SearchHit, Session, SessionEdit, SortDirection, SortField,
+    UndoOutcome, UpdateAccount, UpdateBookSettings, UpdatePerson,
 };
 
 pub(crate) fn map_kit_err(err: KitError) -> BookError {
@@ -51,7 +56,7 @@ pub(crate) fn map_kit_err(err: KitError) -> BookError {
     }
 }
 
-fn map_open_err(err: KitError) -> BookError {
+pub(crate) fn map_open_err(err: KitError) -> BookError {
     match err {
         KitError::DatabaseLocked(_) => BookError::BookBusy,
         KitError::Integrity(_) | KitError::InvalidCredentials(_) => BookError::WrongPassphrase,
@@ -632,7 +637,7 @@ pub struct Book {
     pub(crate) db: Option<Database>,
     pub(crate) book_path: std::path::PathBuf,
     time_zone: String,
-    today_override: Option<Date>,
+    pub(crate) today_override: Option<Date>,
     fail_after_observation_insert: bool,
     fail_before_undo_commit: bool,
     pub(crate) fail_after_loyalty_transfer_debit: bool,
@@ -1049,6 +1054,82 @@ impl Book {
         })
     }
 
+    /// Applies partial updates to `book_settings` (`reporting_currency`, `time_zone`, `fresh_days`,
+    /// `aging_days`, `idle_minutes`, `include_entities`) with full domain validation.
+    pub fn update_book_settings(
+        &mut self,
+        req: UpdateBookSettings,
+    ) -> Result<BookSettingsSummary, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let current = load_settings_in_txn(&tx)?;
+
+        let reporting_currency = match req.reporting_currency {
+            Some(code) => {
+                let norm = code.trim().to_uppercase();
+                if norm.is_empty() {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                if tx
+                    .get_by_pk("currency", &Value::from(norm.as_str()))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+                norm
+            }
+            None => current.reporting_currency,
+        };
+        let time_zone = match req.time_zone {
+            Some(tz) => {
+                let trimmed = tz.trim().to_string();
+                if trimmed.is_empty() || trimmed.parse::<chrono_tz::Tz>().is_err() {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                trimmed
+            }
+            None => current.time_zone,
+        };
+        let fresh_days = req.fresh_days.unwrap_or(current.fresh_days);
+        let aging_days = req.aging_days.unwrap_or(current.aging_days);
+        let idle_minutes = req.idle_minutes.unwrap_or(current.idle_minutes);
+        let include_entities = req.include_entities.unwrap_or(current.include_entities);
+
+        if fresh_days < 1 || aging_days <= fresh_days || !(1..=1440).contains(&idle_minutes) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+
+        let mut patch = Map::new();
+        patch.insert(
+            "reporting_currency".to_string(),
+            Value::from(reporting_currency.as_str()),
+        );
+        patch.insert("time_zone".to_string(), Value::from(time_zone.as_str()));
+        patch.insert("fresh_days".to_string(), Value::from(fresh_days));
+        patch.insert("aging_days".to_string(), Value::from(aging_days));
+        patch.insert("idle_minutes".to_string(), Value::from(idle_minutes));
+        patch.insert("include_entities".to_string(), Value::from(include_entities));
+
+        tx.update("book_settings", &Value::from(1), patch)
+            .map_err(map_kit_err)?;
+        let scales = self.cached_currency_scales_in_txn(&tx)?;
+        let reporting_scale = scales.get(&reporting_currency).copied().unwrap_or(2);
+        tx.commit().map_err(map_kit_err)?;
+
+        self.time_zone = time_zone.clone();
+        Ok(BookSettingsSummary {
+            reporting_currency,
+            reporting_scale,
+            time_zone,
+            fresh_days,
+            aging_days,
+            idle_minutes,
+            include_entities,
+        })
+    }
+
     /// Returns the sorted version numbers of all applied Kit migrations.
     pub fn applied_migration_versions(&self) -> Result<Vec<i64>, BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
@@ -1323,7 +1404,7 @@ impl Book {
                     // Check whether the idempotency key already committed, or whether the target
                     // account's version actually moved; if the account version is still
                     // `expected_version`, the conflict came from a concurrent save of a different
-                    // account recomputing today's snapshot — retry to include both balances!
+                    // account recomputing today's snapshot - retry to include both balances!
                     let check_tx = db.begin().map_err(map_kit_err)?;
                     if let Some(existing) = check_tx
                         .get_by_pk("idempotency_key", &Value::from(key_str.as_str()))
@@ -1821,6 +1902,195 @@ impl Book {
         })
     }
 
+    /// Reads one redacted [`PersonDetail`] by id. NEVER returns plaintext `dob` or `tax_id`.
+    pub fn get_person(&self, id: i64) -> Result<PersonDetail, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let row = tx
+            .get_by_pk("person", &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("person {id} not found")))?;
+        Ok(build_person_detail(&row))
+    }
+
+    /// Partially updates any mutable column of a `person` row and returns a redacted
+    /// [`PersonDetail`]. Plaintext secrets (`dob`, `tax_id`) are accepted on write and never
+    /// returned in the response.
+    pub fn update_person(&mut self, id: i64, req: UpdatePerson) -> Result<PersonDetail, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        if tx
+            .get_by_pk("person", &Value::from(id))
+            .map_err(map_kit_err)?
+            .is_none()
+        {
+            return Err(BookError::Other(format!("person {id} not found")));
+        }
+
+        let mut patch = Map::new();
+        if let Some(legal_name) = req.legal_name {
+            let trimmed = legal_name.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            patch.insert("legal_name".to_string(), Value::from(trimmed));
+        }
+        if let Some(preferred_name) = req.preferred_name {
+            let trimmed = preferred_name.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            patch.insert("preferred_name".to_string(), Value::from(trimmed));
+        }
+        if let Some(kind) = req.kind {
+            if !PERSON_KINDS.contains(&kind.as_str()) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            patch.insert("kind".to_string(), Value::from(kind));
+        }
+        apply_opt_str_patch(&mut patch, "color", req.color);
+        apply_opt_str_patch(&mut patch, "relationship", req.relationship);
+        match req.dob {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("dob".to_string(), Value::Null);
+            }
+            Patch::Set(d) => {
+                patch.insert("dob".to_string(), Value::from(d.to_string()));
+            }
+        }
+        apply_opt_str_patch(&mut patch, "phone", req.phone);
+        apply_opt_str_patch(&mut patch, "email", req.email);
+        apply_opt_str_patch(&mut patch, "address", req.address);
+        apply_opt_str_patch(&mut patch, "tax_id", req.tax_id);
+        match req.tax_id_kind {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("tax_id_kind".to_string(), Value::Null);
+            }
+            Patch::Set(kind) => match clean_opt(Some(kind)) {
+                None => {
+                    patch.insert("tax_id_kind".to_string(), Value::Null);
+                }
+                Some(cleaned) => {
+                    if !TAX_ID_KINDS.contains(&cleaned.as_str()) {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    patch.insert("tax_id_kind".to_string(), Value::from(cleaned));
+                }
+            },
+        }
+        if let Some(archived) = req.archived {
+            patch.insert("archived".to_string(), Value::from(archived));
+        }
+
+        let updated = if patch.is_empty() {
+            tx.get_by_pk("person", &Value::from(id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("person {id} not found")))?
+        } else {
+            tx.update("person", &Value::from(id), patch)
+                .map_err(map_kit_err)?
+        };
+        let detail = build_person_detail(&updated);
+        tx.commit().map_err(map_kit_err)?;
+        Ok(detail)
+    }
+
+    /// Marks a person row as archived (`archived = true`).
+    pub fn archive_person(&mut self, id: i64) -> Result<PersonDetail, BookError> {
+        self.update_person(
+            id,
+            UpdatePerson {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Restores an archived person row (`archived = false`).
+    pub fn unarchive_person(&mut self, id: i64) -> Result<PersonDetail, BookError> {
+        self.update_person(
+            id,
+            UpdatePerson {
+                archived: Some(false),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Deletes a person row if not referenced by any account, policy, property, vehicle,
+    /// employment, income line, benefits record, login, loyalty program, tax year, pinned link,
+    /// identity document, credit score, or user-defined contribution limit.
+    ///
+    /// Enforces [`BookError::PersonInUse`] whenever any domain record references the person.
+    pub fn delete_person(&mut self, id: i64) -> Result<(), BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        if tx
+            .get_by_pk("person", &Value::from(id))
+            .map_err(map_kit_err)?
+            .is_none()
+        {
+            return Err(BookError::Other(format!("person {id} not found")));
+        }
+
+        for (table, col) in [
+            ("account_beneficiary", "person_id"),
+            ("account_owner", "person_id"),
+            ("benefits_record", "person_id"),
+            ("card_authorized_user", "person_id"),
+            ("credit_score", "person_id"),
+            ("employment", "person_id"),
+            ("identity_document", "person_id"),
+            ("income_line", "person_id"),
+            ("login", "person_id"),
+            ("loyalty_program_owner", "person_id"),
+            ("pinned_link", "person_id"),
+            ("policy_beneficiary", "person_id"),
+            ("policy_owner", "person_id"),
+            ("property_owner", "person_id"),
+            ("retirement_education_detail", "custodian_person_id"),
+            ("tax_year", "person_id"),
+            ("vehicle", "owner_person_id"),
+        ] {
+            if tx
+                .all_rows(table)
+                .map_err(map_kit_err)?
+                .iter()
+                .any(|r| row_i64(r, col) == Some(id))
+            {
+                return Err(BookError::PersonInUse);
+            }
+        }
+
+        // `create_person` auto-seeds starter `contribution_limit` rows for non-entity people.
+        // If any user-edited/non-seeded limit exists, treat the person as in use; otherwise remove
+        // only auto-seeded starter limits so an unused newly created person can be deleted cleanly.
+        let mut seeded_limit_ids = Vec::new();
+        for row in tx.all_rows("contribution_limit").map_err(map_kit_err)? {
+            if row_i64(&row, "person_id") != Some(id) {
+                continue;
+            }
+            if !row_bool(&row, "seeded") {
+                return Err(BookError::PersonInUse);
+            }
+            if let Some(lid) = row_i64(&row, "id") {
+                seeded_limit_ids.push(lid);
+            }
+        }
+        for lid in seeded_limit_ids {
+            tx.delete("contribution_limit", &Value::from(lid))
+                .map_err(map_kit_err)?;
+        }
+
+        crate::custom::delete_record_sidecars_in_txn(&mut tx, "person", id)?;
+        tx.delete("person", &Value::from(id)).map_err(map_kit_err)?;
+        tx.commit().map_err(map_kit_err)
+    }
+
     /// Reads a single account row by id as of `as_of`.
     pub fn get_account_row(&self, account_id: i64, as_of: Date) -> Result<AccountRow, BookError> {
         let (tx, obs) = self.begin_read_with_obs_cache()?;
@@ -2057,6 +2327,547 @@ impl Book {
         })
     }
 
+    /// Partially updates any non-secret column and/or owner list (`share_weight`) on an `account`
+    /// row with optimistic concurrency (`expected_version`). Refreshes today's computed snapshot
+    /// if present.
+    pub fn update_account(
+        &mut self,
+        id: i64,
+        req: UpdateAccount,
+    ) -> Result<AccountRow, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let today = self.today()?;
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+
+        let existing = tx
+            .get_by_pk("account", &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {id} not found")))?;
+        let current_version = row_req_i64(&existing, "account", "version")?;
+        if current_version != req.expected_version {
+            return Err(BookError::Conflict);
+        }
+
+        let current_kind = row_str_or_empty(&existing, "kind");
+        let eff_kind = match req.kind {
+            Some(k) => {
+                if !ACCOUNT_KINDS.contains(&k.as_str()) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                k
+            }
+            None => current_kind,
+        };
+
+        let mut patch = Map::new();
+        if let Some(name) = req.name {
+            let trimmed = name.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            patch.insert("name".to_string(), Value::from(trimmed));
+        }
+        patch.insert("kind".to_string(), Value::from(eff_kind.as_str()));
+        apply_opt_str_patch(&mut patch, "subtype", req.subtype);
+
+        match req.institution_id {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("institution_id".to_string(), Value::Null);
+            }
+            Patch::Set(inst_id) => {
+                if tx
+                    .get_by_pk("institution", &Value::from(inst_id))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+                patch.insert("institution_id".to_string(), Value::from(inst_id));
+            }
+        }
+        match req.login_id {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("login_id".to_string(), Value::Null);
+            }
+            Patch::Set(lid) => {
+                if tx
+                    .get_by_pk("login", &Value::from(lid))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+                patch.insert("login_id".to_string(), Value::from(lid));
+            }
+        }
+        if let Some(currency) = req.currency {
+            let norm = currency.trim().to_uppercase();
+            if norm.is_empty()
+                || tx
+                    .get_by_pk("currency", &Value::from(norm.as_str()))
+                    .map_err(map_kit_err)?
+                    .is_none()
+            {
+                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+            }
+            patch.insert("currency".to_string(), Value::from(norm));
+        }
+
+        let eff_opened = match req.opened_on {
+            Patch::Keep => parse_row_date(&existing, "opened_on")?,
+            Patch::Clear => {
+                patch.insert("opened_on".to_string(), Value::Null);
+                None
+            }
+            Patch::Set(d) => {
+                patch.insert("opened_on".to_string(), Value::from(d.to_string()));
+                Some(d)
+            }
+        };
+        let eff_closed = match req.closed_on {
+            Patch::Keep => parse_row_date(&existing, "closed_on")?,
+            Patch::Clear => {
+                patch.insert("closed_on".to_string(), Value::Null);
+                None
+            }
+            Patch::Set(d) => {
+                patch.insert("closed_on".to_string(), Value::from(d.to_string()));
+                Some(d)
+            }
+        };
+        if let (Some(opened), Some(closed)) = (eff_opened, eff_closed) {
+            if closed < opened {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+
+        if is_debt_kind(&eff_kind) {
+            patch.insert("bucket".to_string(), Value::from(Bucket::Liability.as_str()));
+            patch.insert("counts_toward_net_worth".to_string(), Value::from(true));
+        } else {
+            if let Some(bucket) = req.bucket {
+                patch.insert("bucket".to_string(), Value::from(bucket.as_str()));
+            }
+            if let Some(counts) = req.counts_toward_net_worth {
+                patch.insert("counts_toward_net_worth".to_string(), Value::from(counts));
+            }
+        }
+        if let Some(business) = req.business {
+            patch.insert("business".to_string(), Value::from(business));
+        }
+        apply_opt_str_patch(&mut patch, "notes", req.notes);
+        apply_opt_str_patch(&mut patch, "last4", req.last4);
+
+        match req.due_day {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("due_day".to_string(), Value::Null);
+            }
+            Patch::Set(d) => {
+                if !(1..=31).contains(&d) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                patch.insert("due_day".to_string(), Value::from(d));
+            }
+        }
+        match req.statement_close_day {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("statement_close_day".to_string(), Value::Null);
+            }
+            Patch::Set(d) => {
+                if !(1..=31).contains(&d) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                patch.insert("statement_close_day".to_string(), Value::from(d));
+            }
+        }
+        match req.credit_limit {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("credit_limit".to_string(), Value::Null);
+            }
+            Patch::Set(v) => {
+                if v < 0 {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                patch.insert("credit_limit".to_string(), Value::from(v));
+            }
+        }
+        match req.pending_amount {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("pending_amount".to_string(), Value::Null);
+            }
+            Patch::Set(v) => {
+                if v < 0 {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                patch.insert("pending_amount".to_string(), Value::from(v));
+            }
+        }
+        match req.annual_fee {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("annual_fee".to_string(), Value::Null);
+            }
+            Patch::Set(v) => {
+                if v < 0 {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                patch.insert("annual_fee".to_string(), Value::from(v));
+            }
+        }
+        match req.autopay_kind {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("autopay_kind".to_string(), Value::Null);
+            }
+            Patch::Set(kind) => match clean_opt(Some(kind)) {
+                None => {
+                    patch.insert("autopay_kind".to_string(), Value::Null);
+                }
+                Some(cleaned) => {
+                    if !AUTOPAY_KINDS.contains(&cleaned.as_str()) {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    patch.insert("autopay_kind".to_string(), Value::from(cleaned));
+                }
+            },
+        }
+        match req.pay_from_account_id {
+            Patch::Keep => {}
+            Patch::Clear => {
+                patch.insert("pay_from_account_id".to_string(), Value::Null);
+            }
+            Patch::Set(pay_id) => {
+                if pay_id == id {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                if tx
+                    .get_by_pk("account", &Value::from(pay_id))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+                patch.insert("pay_from_account_id".to_string(), Value::from(pay_id));
+            }
+        }
+
+        if let Some(owners) = req.owners {
+            if owners.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let mut seen = HashSet::with_capacity(owners.len());
+            let mut total_weight: i128 = 0;
+            let mut desired: HashMap<i64, (i64, i64)> = HashMap::with_capacity(owners.len());
+            for (pos, owner) in owners.into_iter().enumerate() {
+                if owner.share_weight <= 0 || !seen.insert(owner.person_id) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                total_weight += i128::from(owner.share_weight);
+                if tx
+                    .get_by_pk("person", &Value::from(owner.person_id))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+                desired.insert(owner.person_id, (pos as i64, owner.share_weight));
+            }
+            if total_weight <= 0 || total_weight > i128::from(i64::MAX) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+
+            // Reconcile `account_owner` in place to avoid unique-key self-collision within `tx`.
+            let existing_owners: Vec<Row> = tx
+                .all_rows("account_owner")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter(|r| row_i64(r, "account_id") == Some(id))
+                .collect();
+            for row in existing_owners {
+                let (Some(oid), Some(pid)) = (row_i64(&row, "id"), row_i64(&row, "person_id"))
+                else {
+                    continue;
+                };
+                if let Some((pos, weight)) = desired.remove(&pid) {
+                    if row_i64(&row, "position") != Some(pos)
+                        || row_i64(&row, "share_weight") != Some(weight)
+                    {
+                        let mut op = Map::new();
+                        op.insert("position".to_string(), Value::from(pos));
+                        op.insert("share_weight".to_string(), Value::from(weight));
+                        tx.update("account_owner", &Value::from(oid), op)
+                            .map_err(map_kit_err)?;
+                    }
+                } else {
+                    tx.delete("account_owner", &Value::from(oid))
+                        .map_err(map_kit_err)?;
+                }
+            }
+            for (pid, (pos, weight)) in desired {
+                let mut o = Map::new();
+                o.insert("account_id".to_string(), Value::from(id));
+                o.insert("person_id".to_string(), Value::from(pid));
+                o.insert("position".to_string(), Value::from(pos));
+                o.insert("share_weight".to_string(), Value::from(weight));
+                tx.insert("account_owner", o).map_err(map_kit_err)?;
+            }
+        }
+
+        let next_ver = next_version(current_version)?;
+        patch.insert("version".to_string(), Value::from(next_ver));
+        let updated = tx
+            .update("account", &Value::from(id), patch)
+            .map_err(map_kit_err)?;
+
+        self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
+        let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+        let scales = self.cached_currency_scales_in_txn(&tx)?;
+        let row = build_single_account_row_in_txn(&tx, &updated, &obs, &scales, today)?;
+        tx.commit().map_err(map_kit_err)?;
+        Ok(row)
+    }
+
+    /// Sets, updates, or clears `account.secret_note` post-creation with optimistic concurrency
+    /// (`expected_version`). Returns a redacted [`AccountRow`].
+    pub fn set_account_secret_note(
+        &mut self,
+        id: i64,
+        secret_note: Option<String>,
+        expected_version: i64,
+    ) -> Result<AccountRow, BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let today = self.today()?;
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+        let existing = tx
+            .get_by_pk("account", &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {id} not found")))?;
+        let current_version = row_req_i64(&existing, "account", "version")?;
+        if current_version != expected_version {
+            return Err(BookError::Conflict);
+        }
+        let next_ver = next_version(current_version)?;
+        let mut patch = Map::new();
+        patch.insert(
+            "secret_note".to_string(),
+            secret_note
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::from),
+        );
+        patch.insert("version".to_string(), Value::from(next_ver));
+        let updated = tx
+            .update("account", &Value::from(id), patch)
+            .map_err(map_kit_err)?;
+        let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+        let scales = self.cached_currency_scales_in_txn(&tx)?;
+        let row = build_single_account_row_in_txn(&tx, &updated, &obs, &scales, today)?;
+        tx.commit().map_err(map_kit_err)?;
+        Ok(row)
+    }
+
+    /// Marks an account closed on `closed_on` with optimistic concurrency (`expected_version`).
+    pub fn close_account(
+        &mut self,
+        id: i64,
+        closed_on: Date,
+        expected_version: i64,
+    ) -> Result<AccountRow, BookError> {
+        self.update_account(
+            id,
+            UpdateAccount {
+                expected_version,
+                closed_on: Patch::Set(closed_on),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Reopens a closed account (`closed_on = NULL`) with optimistic concurrency (`expected_version`).
+    pub fn reopen_account(
+        &mut self,
+        id: i64,
+        expected_version: i64,
+    ) -> Result<AccountRow, BookError> {
+        self.update_account(
+            id,
+            UpdateAccount {
+                expected_version,
+                closed_on: Patch::Clear,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Deletes an account and its owned child records with optimistic concurrency
+    /// (`expected_version`), refusing with [`BookError::InvalidConstraint`] (`Restrict`) when
+    /// another domain entity references the account (budget lines, payroll splits, employment,
+    /// policies, properties, services, tax payments, or another card/account payment link).
+    pub fn delete_account(&mut self, id: i64, expected_version: i64) -> Result<(), BookError> {
+        let _write_guard = self.backup_gate.enter_write();
+        let today = self.today()?;
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let mut tx = db.begin().map_err(map_kit_err)?;
+
+        let existing = tx
+            .get_by_pk("account", &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {id} not found")))?;
+        let current_version = row_req_i64(&existing, "account", "version")?;
+        if current_version != expected_version {
+            return Err(BookError::Conflict);
+        }
+
+        // Refuse if referenced by external domain records.
+        for (table, col) in [
+            ("budget_line", "linked_account_id"),
+            ("budget_line", "pay_from_account_id"),
+            ("employment", "retirement_account_id"),
+            ("payroll_split", "account_id"),
+            ("policy", "pay_from_account_id"),
+            ("property", "linked_loan_id"),
+            ("service", "pay_from_account_id"),
+            ("tax_payment", "method_account_id"),
+        ] {
+            if tx
+                .all_rows(table)
+                .map_err(map_kit_err)?
+                .iter()
+                .any(|r| row_i64(r, col) == Some(id))
+            {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+            }
+        }
+        if tx
+            .all_rows("card_extras")
+            .map_err(map_kit_err)?
+            .iter()
+            .any(|r| {
+                row_i64(r, "account_id") != Some(id)
+                    && row_i64(r, "debit_draws_from_account_id") == Some(id)
+            })
+        {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+        }
+        if tx
+            .all_rows("account")
+            .map_err(map_kit_err)?
+            .iter()
+            .any(|r| row_i64(r, "id") != Some(id) && row_i64(r, "pay_from_account_id") == Some(id))
+        {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+        }
+
+        // Delete 1:1 owned detail rows keyed by `account_id`.
+        for pk_child in [
+            "card_extras",
+            "cash_account_extras",
+            "expected_inflow_detail",
+            "loan_detail",
+            "receivable_detail",
+            "retirement_education_detail",
+        ] {
+            if tx
+                .get_by_pk(pk_child, &Value::from(id))
+                .map_err(map_kit_err)?
+                .is_some()
+            {
+                tx.delete(pk_child, &Value::from(id)).map_err(map_kit_err)?;
+            }
+        }
+
+        // Delete 1:N owned child rows keyed by `id` referencing `account_id`.
+        for seq_child in [
+            "account_beneficiary",
+            "account_owner",
+            "balance_observation",
+            "card_authorized_user",
+            "card_prior_product",
+            "card_reward_rule",
+            "contribution_entry",
+            "loyalty_card_link",
+            "snapshot_gap",
+        ] {
+            let ids: Vec<i64> = tx
+                .all_rows(seq_child)
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter(|r| row_i64(r, "account_id") == Some(id))
+                .filter_map(|r| row_i64(&r, "id"))
+                .collect();
+            for cid in ids {
+                if matches!(seq_child, "balance_observation" | "contribution_entry") {
+                    crate::custom::delete_record_sidecars_in_txn(&mut tx, seq_child, cid)?;
+                }
+                tx.delete(seq_child, &Value::from(cid))
+                    .map_err(map_kit_err)?;
+            }
+        }
+
+        crate::custom::delete_record_sidecars_in_txn(&mut tx, "account", id)?;
+        tx.delete("account", &Value::from(id)).map_err(map_kit_err)?;
+        self.refresh_today_snapshot_if_present_in_txn(&mut tx, today)?;
+        tx.commit().map_err(map_kit_err)?;
+        self.invalidate_obs_cache();
+        Ok(())
+    }
+
+    /// Lists historical balance observations for `account_id` ordered newest first (`as_of`,
+    /// `recorded_at`, `id` descending), exposing observation IDs for `BalanceEdit::Correct`.
+    pub fn list_balance_observations(
+        &self,
+        account_id: i64,
+        limit: Option<usize>,
+    ) -> Result<Vec<BalanceObservationRecord>, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let acc = tx
+            .get_by_pk("account", &Value::from(account_id))
+            .map_err(map_kit_err)?
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+        let currency_code = row_str(&acc, "currency").unwrap_or("USD").to_string();
+        if limit == Some(0) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for row in tx.all_rows("balance_observation").map_err(map_kit_err)? {
+            if row_i64(&row, "account_id") != Some(account_id) {
+                continue;
+            }
+            let Some(as_of) = parse_row_date(&row, "as_of")? else {
+                continue;
+            };
+            out.push(BalanceObservationRecord {
+                id: row_i64(&row, "id").unwrap_or(0),
+                account_id,
+                amount_minor: row_i64(&row, "amount"),
+                currency_code: currency_code.clone(),
+                as_of,
+                recorded_at: row_i64(&row, "recorded_at").unwrap_or(0),
+                source: row_str(&row, "source").unwrap_or("manual").to_string(),
+                correction_of: row_i64(&row, "correction_of"),
+            });
+        }
+        out.sort_by(|a, b| {
+            b.as_of
+                .cmp(&a.as_of)
+                .then_with(|| b.recorded_at.cmp(&a.recorded_at))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        if let Some(lim) = limit {
+            out.truncate(lim);
+        }
+        Ok(out)
+    }
+
     /// Explicitly reveals a single secret field on demand (`SPEC.md` sections 3 and 17).
     ///
     /// Allowed targets: `("account", id, "secret_note")`, `("login", id, "password")`,
@@ -2278,6 +3089,10 @@ impl Book {
     /// Returns the civil time zone identifier configured for this book session.
     pub fn time_zone(&self) -> &str {
         &self.time_zone
+    }
+
+    pub(crate) fn set_cached_time_zone(&mut self, time_zone: String) {
+        self.time_zone = time_zone;
     }
 
     pub(crate) fn db_ref(&self) -> Result<&Database, BookError> {
@@ -2633,6 +3448,22 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
         CompiledFieldFilter::new(filter.filter_field.as_deref(), filter.filter_value.as_deref());
     let mut lower_buf = String::new();
 
+    // Load custom column definitions and cell values ONLY when custom column filtering or sorting
+    // is requested so standard queries pay zero extra I/O.
+    let sort_custom_def_id = match filter.sort_field {
+        Some(SortField::CustomColumn(def_id)) => Some(def_id),
+        _ => None,
+    };
+    let custom_ctx = if !filter.custom_column_filters.is_empty() || sort_custom_def_id.is_some() {
+        Some(load_account_custom_column_context(
+            tx,
+            &filter.custom_column_filters,
+            sort_custom_def_id,
+        )?)
+    } else {
+        None
+    };
+
     let mut pairs: Vec<(Row, AccountRow, String)> = Vec::new();
     let mut footer_acc = FooterAccumulator::new(filter.person_id);
 
@@ -2689,7 +3520,16 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
             Some(cf) => matches_field_filter_compiled(&acc, &row, cf, &mut lower_buf)?,
             None => true,
         };
-        let row_visible = !closed_hidden && person_matches && field_matches;
+        let custom_matches = match custom_ctx.as_ref() {
+            Some(cc) => matches_custom_column_filters(
+                row.id,
+                &filter.custom_column_filters,
+                cc,
+                &mut lower_buf,
+            ),
+            None => true,
+        };
+        let row_visible = !closed_hidden && person_matches && field_matches && custom_matches;
 
         if want_footer && !(row.kind == "expected_inflow" && received_inflows.contains(&row.id)) {
             footer_acc.accumulate(&row, ctx, is_closed, row_visible)?;
@@ -2702,15 +3542,35 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
     }
 
     let rows = if want_rows {
-        let sort_col = filter.sort_by.as_deref().unwrap_or("name");
         let desc = filter.sort_dir == SortDirection::Desc;
-        pairs.sort_by(|(acc_a, a, name_a), (acc_b, b, name_b)| {
-            let ord = compare_account_rows(acc_a, a, name_a, acc_b, b, name_b, sort_col);
-            let directed = if desc { ord.reverse() } else { ord };
-            directed
-                .then_with(|| name_a.cmp(name_b))
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        if let (Some(def_id), Some(cc)) = (sort_custom_def_id, custom_ctx.as_ref()) {
+            let col_type = cc
+                .def_types
+                .get(&def_id)
+                .map(String::as_str)
+                .unwrap_or("text");
+            pairs.sort_by(|(_, a, name_a), (_, b, name_b)| {
+                let val_a = cc.cells.get(&(a.id, def_id)).map(String::as_str);
+                let val_b = cc.cells.get(&(b.id, def_id)).map(String::as_str);
+                let ord = compare_custom_column_cells(val_a, val_b, col_type);
+                let directed = if desc { ord.reverse() } else { ord };
+                directed
+                    .then_with(|| name_a.cmp(name_b))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        } else {
+            let sort_col = match filter.sort_field {
+                Some(SortField::Column(ref col)) => col.as_str(),
+                _ => filter.sort_by.as_deref().unwrap_or("name"),
+            };
+            pairs.sort_by(|(acc_a, a, name_a), (acc_b, b, name_b)| {
+                let ord = compare_account_rows(acc_a, a, name_a, acc_b, b, name_b, sort_col);
+                let directed = if desc { ord.reverse() } else { ord };
+                directed
+                    .then_with(|| name_a.cmp(name_b))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
         pairs.into_iter().map(|(_, row, _)| row).collect()
     } else {
         Vec::new()
@@ -2883,4 +3743,153 @@ fn load_time_zone(db: &Database) -> Option<String> {
     let tx = db.begin().ok()?;
     let row = tx.get_by_pk("book_settings", &Value::from(1)).ok()??;
     row_opt_str(&row, "time_zone")
+}
+
+fn build_person_detail(row: &Row) -> PersonDetail {
+    PersonDetail {
+        id: row_i64(row, "id").unwrap_or(0),
+        legal_name: row_str_or_empty(row, "legal_name"),
+        preferred_name: row_str_or_empty(row, "preferred_name"),
+        kind: row_str(row, "kind").unwrap_or("adult").to_string(),
+        color: row_opt_str(row, "color"),
+        relationship: row_opt_str(row, "relationship"),
+        has_dob: row_has_nonempty_str(row, "dob"),
+        phone: row_opt_str(row, "phone"),
+        email: row_opt_str(row, "email"),
+        address: row_opt_str(row, "address"),
+        has_tax_id: row_has_nonempty_str(row, "tax_id"),
+        tax_id_kind: row_opt_str(row, "tax_id_kind"),
+        archived: row_bool(row, "archived"),
+    }
+}
+
+fn apply_opt_str_patch(patch: &mut Map<String, Value>, col: &str, value: Patch<String>) {
+    match value {
+        Patch::Keep => {}
+        Patch::Clear => {
+            patch.insert(col.to_string(), Value::Null);
+        }
+        Patch::Set(raw) => {
+            patch.insert(
+                col.to_string(),
+                clean_opt(Some(raw)).map_or(Value::Null, Value::from),
+            );
+        }
+    }
+}
+
+struct AccountCustomColumnContext {
+    def_types: HashMap<i64, String>,
+    cells: HashMap<(i64, i64), String>,
+}
+
+fn load_account_custom_column_context(
+    tx: &Transaction<'_>,
+    filters: &[CustomColumnFilter],
+    sort_def_id: Option<i64>,
+) -> Result<AccountCustomColumnContext, BookError> {
+    let mut needed_defs: HashSet<i64> = HashSet::new();
+    for cf in filters {
+        if let CustomColumnMatch::NumberRange {
+            min: Some(lo),
+            max: Some(hi),
+        } = cf.matcher
+        {
+            if lo > hi {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+        needed_defs.insert(cf.def_id);
+    }
+    if let Some(did) = sort_def_id {
+        needed_defs.insert(did);
+    }
+
+    let defs = crate::custom::list_custom_column_defs_in_txn(tx, Some("account"))?;
+    let mut def_types = HashMap::with_capacity(needed_defs.len());
+    for def in defs {
+        if needed_defs.contains(&def.id) {
+            def_types.insert(def.id, def.col_type);
+        }
+    }
+    if def_types.len() != needed_defs.len() {
+        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+    }
+
+    let values = crate::custom::list_custom_column_values_for_defs_in_txn(tx, &needed_defs, None)?;
+    let mut cells = HashMap::with_capacity(values.len());
+    for v in values {
+        if let Some(text) = v.value_text {
+            cells.insert((v.record_id, v.column_def_id), text);
+        }
+    }
+    Ok(AccountCustomColumnContext { def_types, cells })
+}
+
+fn matches_custom_column_filters(
+    record_id: i64,
+    filters: &[CustomColumnFilter],
+    ctx: &AccountCustomColumnContext,
+    scratch: &mut String,
+) -> bool {
+    for cf in filters {
+        let cell = ctx.cells.get(&(record_id, cf.def_id)).map(String::as_str);
+        let matched = match &cf.matcher {
+            CustomColumnMatch::Contains(raw) => {
+                let needle = raw.trim().to_lowercase();
+                if needle.is_empty() {
+                    true
+                } else {
+                    let is_ascii = needle.is_ascii();
+                    cell.is_some_and(|v| contains_ignore_case(v, &needle, is_ascii, scratch))
+                }
+            }
+            CustomColumnMatch::Exact(raw) => {
+                let needle = raw.trim().to_lowercase();
+                cell.is_some_and(|v| v.trim().to_lowercase() == needle)
+            }
+            CustomColumnMatch::Bool(expected) => {
+                let target = if *expected { "true" } else { "false" };
+                cell.is_some_and(|v| v.trim().eq_ignore_ascii_case(target))
+            }
+            CustomColumnMatch::Number(expected) => {
+                cell.and_then(|v| v.trim().parse::<i64>().ok()) == Some(*expected)
+            }
+            CustomColumnMatch::NumberRange { min, max } => cell
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .is_some_and(|n| min.is_none_or(|lo| n >= lo) && max.is_none_or(|hi| n <= hi)),
+        };
+        if !matched {
+            return false;
+        }
+    }
+    true
+}
+
+fn compare_custom_column_cells(
+    a: Option<&str>,
+    b: Option<&str>,
+    col_type: &str,
+) -> std::cmp::Ordering {
+    match col_type {
+        "money" => {
+            let pa = a.and_then(|s| s.trim().parse::<i64>().ok());
+            let pb = b.and_then(|s| s.trim().parse::<i64>().ok());
+            pa.cmp(&pb)
+        }
+        "boolean" => {
+            let parse_b = |s: &str| match s.trim() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            };
+            a.and_then(parse_b).cmp(&b.and_then(parse_b))
+        }
+        "date" => a.cmp(&b),
+        _ => {
+            let la = a.map(|s| s.to_lowercase());
+            let lb = b.map(|s| s.to_lowercase());
+            la.cmp(&lb)
+        }
+    }
 }
