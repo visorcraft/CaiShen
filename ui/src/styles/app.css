@@ -717,6 +717,11 @@ input[type="checkbox"] {
   height: var(--row-height);
   border-bottom: 1px solid var(--separator);
   background: var(--surface-0);
+  contain: layout style;
+}
+
+.grid-row button {
+  transition: none;
 }
 
 .grid-row:hover {
@@ -738,6 +743,7 @@ input[type="checkbox"] {
   white-space: nowrap;
   text-overflow: ellipsis;
   background: inherit;
+  contain: layout style;
 }
 
 .grid-cell--numeric {
@@ -752,7 +758,7 @@ input[type="checkbox"] {
   z-index: 2;
   background: var(--surface-0);
   border-left: var(--owner-bar-width) solid var(--row-owner-accent, var(--color-joint-accent));
-  box-shadow: 2px 0 6px rgba(0, 0, 0, 0.15);
+  border-right: 2px solid var(--separator-strong);
 }
 
 .grid-row:hover .grid-cell--frozen {

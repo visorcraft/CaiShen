@@ -1,8 +1,14 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import {
+  defaultCurrencyScale,
+  formatInteger,
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   AutopayKind,
@@ -206,6 +212,90 @@ export interface CardsCashExtrasScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
+function buildCardDrafts(
+  rows: readonly CardRowDto[],
+  prev?: Record<number, CardExtrasDraft>,
+): Record<number, CardExtrasDraft> {
+  const next: Record<number, CardExtrasDraft> = {};
+  for (const row of rows) {
+    next[row.account.id] = prev?.[row.account.id] ?? cardRowToDraft(row);
+  }
+  return next;
+}
+
+function buildCardLoyaltyDrafts(
+  rows: readonly CardRowDto[],
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const row of rows) {
+    if (row.loyalty_program_id != null) {
+      next[row.account.id] =
+        prev && row.account.id in prev
+          ? (prev[row.account.id] ?? "")
+          : (row.loyalty_points_balance ?? "");
+    }
+  }
+  return next;
+}
+
+function buildPriorDrafts(
+  rows: readonly CardRowDto[],
+  prev?: Record<number, PriorProductDraft[]>,
+): Record<number, PriorProductDraft[]> {
+  const next: Record<number, PriorProductDraft[]> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev?.[row.account.id] ??
+      row.prior_products.map((p) => ({
+        changed_on: p.changed_on,
+        prior_name: p.prior_name,
+      }));
+  }
+  return next;
+}
+
+function buildAuthUserDrafts(
+  rows: readonly CardRowDto[],
+  prev?: Record<number, number[]>,
+): Record<number, number[]> {
+  const next: Record<number, number[]> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev?.[row.account.id] ?? row.authorized_users.map((u) => u.person_id);
+  }
+  return next;
+}
+
+function buildRewardDrafts(
+  rows: readonly CardRowDto[],
+  prev?: Record<number, RewardRuleDraft[]>,
+): Record<number, RewardRuleDraft[]> {
+  const next: Record<number, RewardRuleDraft[]> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev?.[row.account.id] ??
+      row.reward_rules.map((r) => ({
+        category: r.category,
+        rate_percent: bpsToEditablePercent(r.rate_bps),
+        cap_amount: minorUnitsToEditableString(r.cap_amount_minor, row.account.currency_scale),
+        ends_on: r.ends_on ?? "",
+      }));
+  }
+  return next;
+}
+
+function buildCashDrafts(
+  rows: readonly CashAccountRowDto[],
+  prev?: Record<number, CashExtrasDraft>,
+): Record<number, CashExtrasDraft> {
+  const next: Record<number, CashExtrasDraft> = {};
+  for (const row of rows) {
+    next[row.account.id] = prev?.[row.account.id] ?? cashRowToDraft(row);
+  }
+  return next;
+}
+
 export function CardsCashExtrasScreen({
   client,
   cardsView,
@@ -220,10 +310,27 @@ export function CardsCashExtrasScreen({
   onLockedError,
   onSelectRow,
 }: CardsCashExtrasScreenProps) {
-  const { locale, t, formatMoney, formatDate, formatPercent, formatError, sanitizeMoneyInput } =
-    useI18n();
-  const activePeople = people.filter((p) => !p.archived);
-  const openAccounts = allAccounts.filter((a) => !a.closed_on);
+  const { locale, t, formatMoney, formatDate, formatPercent, formatError } = useI18n();
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const openAccounts = useMemo(() => allAccounts.filter((a) => !a.closed_on), [allAccounts]);
+  const cardAccountRows = useMemo(() => cardsView.rows.map((r) => r.account), [cardsView.rows]);
+  const cashAccountRows = useMemo(() => cashView.rows.map((r) => r.account), [cashView.rows]);
+
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const copyBusyRef = useRef<Set<string>>(new Set());
+  if (lockEpochRef.current !== lockEpoch) {
+    lockEpochRef.current = lockEpoch;
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [tab, setTab] = useState<"cards" | "cash">("cards");
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
@@ -231,15 +338,30 @@ export function CardsCashExtrasScreen({
   );
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
 
-  const [cardDrafts, setCardDrafts] = useState<Record<number, CardExtrasDraft>>({});
-  const [cardLoyaltyDrafts, setCardLoyaltyDrafts] = useState<Record<number, string>>({});
-  const [priorDrafts, setPriorDrafts] = useState<Record<number, PriorProductDraft[]>>({});
-  const [authUserDrafts, setAuthUserDrafts] = useState<Record<number, number[]>>({});
-  const [rewardDrafts, setRewardDrafts] = useState<Record<number, RewardRuleDraft[]>>({});
+  const [cardDrafts, setCardDrafts] = useState<Record<number, CardExtrasDraft>>(() =>
+    buildCardDrafts(cardsView.rows),
+  );
+  const [cardLoyaltyDrafts, setCardLoyaltyDrafts] = useState<Record<number, string>>(() =>
+    buildCardLoyaltyDrafts(cardsView.rows),
+  );
+  const [priorDrafts, setPriorDrafts] = useState<Record<number, PriorProductDraft[]>>(() =>
+    buildPriorDrafts(cardsView.rows),
+  );
+  const [authUserDrafts, setAuthUserDrafts] = useState<Record<number, number[]>>(() =>
+    buildAuthUserDrafts(cardsView.rows),
+  );
+  const [rewardDrafts, setRewardDrafts] = useState<Record<number, RewardRuleDraft[]>>(() =>
+    buildRewardDrafts(cardsView.rows),
+  );
   const [busyCardId, setBusyCardId] = useState<number | null>(null);
 
-  const [cashDrafts, setCashDrafts] = useState<Record<number, CashExtrasDraft>>({});
+  const [cashDrafts, setCashDrafts] = useState<Record<number, CashExtrasDraft>>(() =>
+    buildCashDrafts(cashView.rows),
+  );
   const [busyCashId, setBusyCashId] = useState<number | null>(null);
+
+  const prevCardsRowsRef = useRef(cardsView.rows);
+  const prevCashRowsRef = useRef(cashView.rows);
 
   // Purge all revealed card and cash secrets immediately on lock.
   useEffect(() => {
@@ -247,69 +369,23 @@ export function CardsCashExtrasScreen({
   }, [lockEpoch]);
 
   useEffect(() => {
-    setCardDrafts((prev) => {
-      const next: Record<number, CardExtrasDraft> = {};
-      for (const row of cardsView.rows) {
-        next[row.account.id] = prev[row.account.id] ?? cardRowToDraft(row);
-      }
-      return next;
-    });
-    setCardLoyaltyDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const row of cardsView.rows) {
-        if (row.loyalty_program_id != null) {
-          next[row.account.id] =
-            row.account.id in prev
-              ? (prev[row.account.id] ?? "")
-              : (row.loyalty_points_balance ?? "");
-        }
-      }
-      return next;
-    });
-    setPriorDrafts((prev) => {
-      const next: Record<number, PriorProductDraft[]> = {};
-      for (const row of cardsView.rows) {
-        next[row.account.id] =
-          prev[row.account.id] ??
-          row.prior_products.map((p) => ({
-            changed_on: p.changed_on,
-            prior_name: p.prior_name,
-          }));
-      }
-      return next;
-    });
-    setAuthUserDrafts((prev) => {
-      const next: Record<number, number[]> = {};
-      for (const row of cardsView.rows) {
-        next[row.account.id] =
-          prev[row.account.id] ?? row.authorized_users.map((u) => u.person_id);
-      }
-      return next;
-    });
-    setRewardDrafts((prev) => {
-      const next: Record<number, RewardRuleDraft[]> = {};
-      for (const row of cardsView.rows) {
-        next[row.account.id] =
-          prev[row.account.id] ??
-          row.reward_rules.map((r) => ({
-            category: r.category,
-            rate_percent: bpsToEditablePercent(r.rate_bps),
-            cap_amount: minorUnitsToEditableString(r.cap_amount_minor, row.account.currency_scale),
-            ends_on: r.ends_on ?? "",
-          }));
-      }
-      return next;
-    });
+    if (prevCardsRowsRef.current === cardsView.rows) {
+      return;
+    }
+    prevCardsRowsRef.current = cardsView.rows;
+    setCardDrafts((prev) => buildCardDrafts(cardsView.rows, prev));
+    setCardLoyaltyDrafts((prev) => buildCardLoyaltyDrafts(cardsView.rows, prev));
+    setPriorDrafts((prev) => buildPriorDrafts(cardsView.rows, prev));
+    setAuthUserDrafts((prev) => buildAuthUserDrafts(cardsView.rows, prev));
+    setRewardDrafts((prev) => buildRewardDrafts(cardsView.rows, prev));
   }, [cardsView.rows]);
 
   useEffect(() => {
-    setCashDrafts((prev) => {
-      const next: Record<number, CashExtrasDraft> = {};
-      for (const row of cashView.rows) {
-        next[row.account.id] = prev[row.account.id] ?? cashRowToDraft(row);
-      }
-      return next;
-    });
+    if (prevCashRowsRef.current === cashView.rows) {
+      return;
+    }
+    prevCashRowsRef.current = cashView.rows;
+    setCashDrafts((prev) => buildCashDrafts(cashView.rows, prev));
   }, [cashView.rows]);
 
   const handleError = (err: unknown) => {
@@ -335,11 +411,26 @@ export function CardsCashExtrasScreen({
       });
       return;
     }
+    if (revealBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    revealBusyRef.current.add(key);
     try {
       const res = await client.revealSecret({ entity, id, field });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        revealBusyRef.current.delete(key);
+      }
     }
   };
 
@@ -348,8 +439,17 @@ export function CardsCashExtrasScreen({
     id: number,
     field: string,
   ) => {
+    const key = `${entity}:${id}:${field}`;
+    if (copyBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    copyBusyRef.current.add(key);
     try {
       const res = await client.copySecretToClipboard({ entity, id, field });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       if (!res.copied) {
         setBanner({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -364,14 +464,28 @@ export function CardsCashExtrasScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        copyBusyRef.current.delete(key);
+      }
     }
   };
 
-  const parseOptMoney = async (raw: string, currency: string): Promise<string | null> => {
-    const cleaned = sanitizeMoneyInput(raw);
-    if (!cleaned) return null;
-    return client.parseMoneyInput(cleaned, currency);
+  const parseOptMoney = (raw: string, scale: number): string | null => {
+    if (!raw.trim()) return null;
+    const sanitized = trySanitizeMoneyInput(raw, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      throw new IpcClientError("invalid_money");
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+    if (!parsed.ok) {
+      throw new IpcClientError("invalid_money");
+    }
+    return parsed.minorUnits;
   };
 
   const updateCardDraft = (accountId: number, patch: Partial<CardExtrasDraft>) => {
@@ -414,12 +528,10 @@ export function CardsCashExtrasScreen({
     setBusyCardId(row.account.id);
     setBanner(null);
     try {
-      const payoffAmount = await parseOptMoney(draft.payoff_payment_amount, row.account.currency);
-      const spendRequired = await parseOptMoney(
-        draft.signup_bonus_spend_required,
-        row.account.currency,
-      );
-      const spendSoFar = await parseOptMoney(draft.signup_bonus_spend_so_far, row.account.currency);
+      const scale = row.account.currency_scale ?? defaultCurrencyScale(row.account.currency);
+      const payoffAmount = parseOptMoney(draft.payoff_payment_amount, scale);
+      const spendRequired = parseOptMoney(draft.signup_bonus_spend_required, scale);
+      const spendSoFar = parseOptMoney(draft.signup_bonus_spend_so_far, scale);
 
       const updated = await client.setCardExtras({
         account_id: row.account.id,
@@ -528,6 +640,7 @@ export function CardsCashExtrasScreen({
     setBusyCardId(row.account.id);
     setBanner(null);
     try {
+      const scale = row.account.currency_scale ?? defaultCurrencyScale(row.account.currency);
       const rules = [];
       for (const r of drafts) {
         const bps = parsePercentToBps(r.rate_percent);
@@ -536,7 +649,7 @@ export function CardsCashExtrasScreen({
           setBusyCardId(null);
           return;
         }
-        const cap = await parseOptMoney(r.cap_amount, row.account.currency);
+        const cap = parseOptMoney(r.cap_amount, scale);
         rules.push({
           category: r.category.trim(),
           rate_bps: bps,
@@ -580,9 +693,10 @@ export function CardsCashExtrasScreen({
     setBusyCashId(row.account.id);
     setBanner(null);
     try {
-      const minBal = await parseOptMoney(draft.min_balance_waive_fee, row.account.currency);
-      const monthlyFee = await parseOptMoney(draft.monthly_fee, row.account.currency);
-      const overdraft = await parseOptMoney(draft.overdraft_limit, row.account.currency);
+      const scale = row.account.currency_scale ?? defaultCurrencyScale(row.account.currency);
+      const minBal = parseOptMoney(draft.min_balance_waive_fee, scale);
+      const monthlyFee = parseOptMoney(draft.monthly_fee, scale);
+      const overdraft = parseOptMoney(draft.overdraft_limit, scale);
 
       const updated = await client.setCashAccountExtras({
         account_id: row.account.id,
@@ -940,9 +1054,7 @@ export function CardsCashExtrasScreen({
                           </div>
                           <div className="field-hint mono-num" data-testid={`card-loyalty-val-${acc.id}`}>
                             {row.loyalty_points_balance != null
-                              ? new Intl.NumberFormat(locale).format(
-                                  BigInt(row.loyalty_points_balance),
-                                )
+                              ? formatInteger(locale, row.loyalty_points_balance)
                               : t("loy-prog-balance-unknown")}
                           </div>
                         </div>
@@ -1601,7 +1713,7 @@ export function CardsCashExtrasScreen({
           <FooterAndSnapshot
             footer={cardsView.footer}
             snapshot={cardsView.snapshot}
-            rows={cardsView.rows.map((r) => r.account)}
+            rows={cardAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             isFiltered={false}
@@ -1907,7 +2019,7 @@ export function CardsCashExtrasScreen({
           <FooterAndSnapshot
             footer={cashView.footer}
             snapshot={cashView.snapshot}
-            rows={cashView.rows.map((r) => r.account)}
+            rows={cashAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             isFiltered={false}

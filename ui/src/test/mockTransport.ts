@@ -2341,9 +2341,11 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "needs_review": {
           ensureUnlocked();
-          const rows = accounts.filter(
-            (r) => !r.closed_on && (r.staleness === "stale" || r.staleness === "unknown"),
-          );
+          const rows = accounts
+            .filter(
+              (r) => !r.closed_on && (r.staleness === "stale" || r.staleness === "unknown"),
+            )
+            .map((r) => ({ ...r }));
           const { footer, snapshot } = computeFooterAndSnapshot(rows);
           return {
             rows,
@@ -4796,12 +4798,30 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           }
           const def = customColumnDefsStore.find((d) => d.id === req.column_def_id);
           if (!def) throw new IpcClientError("invalid_constraint");
+          let accIdx = -1;
+          if (def.register === "account") {
+            accIdx = accounts.findIndex((a) => a.id === req.record_id);
+            if (accIdx < 0) throw new IpcClientError("not_found");
+            if (
+              req.expected_version != null &&
+              accounts[accIdx]!.version !== req.expected_version
+            ) {
+              throw new IpcClientError("conflict");
+            }
+          }
+          const bumpParentVersion = () => {
+            if (accIdx >= 0) {
+              const prevAcc = accounts[accIdx]!;
+              accounts[accIdx] = { ...prevAcc, version: prevAcc.version + 1 };
+            }
+          };
           const existingIdx = customColumnValuesStore.findIndex(
             (v) => v.column_def_id === req.column_def_id && v.record_id === req.record_id,
           );
           const cleaned = req.value_text?.trim() ?? "";
           if (!cleaned) {
             if (existingIdx >= 0) customColumnValuesStore.splice(existingIdx, 1);
+            bumpParentVersion();
             return null as T;
           }
           const canonical = validateCustomValue(def.col_type, cleaned);
@@ -4809,6 +4829,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             const existing = customColumnValuesStore[existingIdx]!;
             existing.value_text = canonical;
             existing.version += 1;
+            bumpParentVersion();
             return { ...existing } as T;
           }
           const nextId = customColumnValuesStore.reduce((m, v) => Math.max(m, v.id), 0) + 1;
@@ -4820,6 +4841,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             version: 1,
           };
           customColumnValuesStore.push(created);
+          bumpParentVersion();
           return { ...created } as T;
         }
 
@@ -5008,9 +5030,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       accountId: number,
       patch: Partial<Pick<AccountRowDto, "balance_minor" | "converted_balance_minor" | "version" | "staleness">>,
     ) => {
-      const target = accounts.find((a) => a.id === accountId);
-      if (target) {
-        Object.assign(target, patch);
+      const idx = accounts.findIndex((a) => a.id === accountId);
+      if (idx >= 0) {
+        accounts[idx] = { ...accounts[idx]!, ...patch };
       }
     },
     transport,

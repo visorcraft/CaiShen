@@ -29,6 +29,8 @@ export function RowDetailDrawer({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const contextGenRef = useRef(0);
   const keyGenRef = useRef<Record<string, number>>({});
+  const revealInFlightRef = useRef<Set<string>>(new Set());
+  const copyInFlightRef = useRef<Set<string>>(new Set());
   const activeRowIdRef = useRef<number | null>(row?.id ?? null);
   const lockEpochRef = useRef(lockEpoch);
   const mountedRef = useRef(true);
@@ -36,6 +38,8 @@ export function RowDetailDrawer({
   if (activeRowIdRef.current !== (row?.id ?? null) || lockEpochRef.current !== lockEpoch) {
     contextGenRef.current += 1;
     keyGenRef.current = {};
+    revealInFlightRef.current.clear();
+    copyInFlightRef.current.clear();
     activeRowIdRef.current = row?.id ?? null;
     lockEpochRef.current = lockEpoch;
   }
@@ -77,10 +81,11 @@ export function RowDetailDrawer({
   const toggleReveal = async (key: string, req: SecretFieldReq) => {
     const targetRowId = row.id;
     const ctxGen = contextGenRef.current;
-    const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
-    keyGenRef.current[key] = nextKeyGen;
 
     if (key in revealed) {
+      const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
+      keyGenRef.current[key] = nextKeyGen;
+      revealInFlightRef.current.delete(key);
       setRevealed((prev) => {
         const next = { ...prev };
         delete next[key];
@@ -88,6 +93,12 @@ export function RowDetailDrawer({
       });
       return;
     }
+    if (revealInFlightRef.current.has(key)) {
+      return;
+    }
+    const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
+    keyGenRef.current[key] = nextKeyGen;
+    revealInFlightRef.current.add(key);
     setErrorText(null);
     try {
       const res = await client.revealSecret(req);
@@ -115,12 +126,21 @@ export function RowDetailDrawer({
         return;
       }
       setErrorText(formatError(ipcErr.code));
+    } finally {
+      if (contextGenRef.current === ctxGen && keyGenRef.current[key] === nextKeyGen) {
+        revealInFlightRef.current.delete(key);
+      }
     }
   };
 
   const handleCopy = async (req: SecretFieldReq) => {
+    const copyKey = `${req.entity}:${req.id}:${req.field}`;
+    if (copyInFlightRef.current.has(copyKey)) {
+      return;
+    }
     const targetRowId = row.id;
     const ctxGen = contextGenRef.current;
+    copyInFlightRef.current.add(copyKey);
     setErrorText(null);
     setClipboardNotice(null);
     try {
@@ -159,6 +179,10 @@ export function RowDetailDrawer({
         return;
       }
       setClipboardNotice({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      if (contextGenRef.current === ctxGen) {
+        copyInFlightRef.current.delete(copyKey);
+      }
     }
   };
 

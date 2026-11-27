@@ -40,7 +40,6 @@ interface LocaleSpec {
 function loadLocaleSpecs(): {
   codes: readonly string[];
   specs: Record<string, LocaleSpec>;
-  bundles: Record<string, FluentBundle>;
 } {
   const specs: Record<string, LocaleSpec> = {};
   for (const [filePath, ftl] of Object.entries(DISCOVERED_CATALOGS)) {
@@ -65,22 +64,50 @@ function loadLocaleSpecs(): {
     return a.localeCompare(b);
   });
 
-  const bundles: Record<string, FluentBundle> = {};
-  for (const code of codes) {
-    const bundle = new FluentBundle(code, { useIsolating: false });
-    const resource = new FluentResource(specs[code]!.ftl);
-    const errors = bundle.addResource(resource);
-    if (errors.length > 0) {
-      throw new Error(`Fluent parse error in locale '${code}': ${errors[0]?.message ?? "unknown"}`);
-    }
-    bundles[code] = bundle;
-  }
-
-  return { codes, specs, bundles };
+  return { codes, specs };
 }
 
-const { codes: DISCOVERED_LOCALE_CODES, specs: LOCALE_SPECS, bundles: BUNDLES } =
-  loadLocaleSpecs();
+const { codes: DISCOVERED_LOCALE_CODES, specs: LOCALE_SPECS } = loadLocaleSpecs();
+
+const BUNDLES: Partial<Record<string, FluentBundle>> = {};
+const staticTranslationCache = new Map<string, Map<string, string>>();
+const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
+
+function getBundle(code: string): FluentBundle | undefined {
+  const existing = BUNDLES[code];
+  if (existing) {
+    return existing;
+  }
+  const spec = LOCALE_SPECS[code];
+  if (!spec) {
+    return undefined;
+  }
+  const bundle = new FluentBundle(code, { useIsolating: false });
+  const resource = new FluentResource(spec.ftl);
+  const errors = bundle.addResource(resource);
+  if (errors.length > 0) {
+    throw new Error(`Fluent parse error in locale '${code}': ${errors[0]?.message ?? "unknown"}`);
+  }
+  BUNDLES[code] = bundle;
+  return bundle;
+}
+
+function getCachedDisplayNames(code: string): Intl.DisplayNames | null {
+  if (displayNamesCache.has(code)) {
+    return displayNamesCache.get(code) ?? null;
+  }
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+      const instance = new Intl.DisplayNames([code], { type: "language" });
+      displayNamesCache.set(code, instance);
+      return instance;
+    }
+  } catch {
+    // Fall back to null
+  }
+  displayNamesCache.set(code, null);
+  return null;
+}
 
 export const SUPPORTED_LOCALES: readonly string[] = DISCOVERED_LOCALE_CODES;
 export type LocaleCode = string;
@@ -179,13 +206,30 @@ export function translateMessage<K extends MessageId>(
   id: K,
   vars?: MessageArgs<K>,
 ): string {
-  const primary = BUNDLES[locale];
-  const fallback = BUNDLES.en;
+  if (vars === undefined) {
+    let localeCache = staticTranslationCache.get(locale);
+    if (!localeCache) {
+      localeCache = new Map<string, string>();
+      staticTranslationCache.set(locale, localeCache);
+    }
+    const cached = localeCache.get(id);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const primary = getBundle(locale);
+    const fallback = locale === "en" ? primary : getBundle("en");
+    const formatted = formatMessageFromBundles(primary, fallback, id, undefined);
+    localeCache.set(id, formatted);
+    return formatted;
+  }
+
+  const primary = getBundle(locale);
+  const fallback = locale === "en" ? primary : getBundle("en");
   return formatMessageFromBundles(
     primary,
     fallback,
     id,
-    vars as Record<string, FluentVariable> | undefined,
+    vars as Record<string, FluentVariable>,
   );
 }
 
@@ -196,17 +240,15 @@ export function translateMessage<K extends MessageId>(
  */
 export function getLocaleDisplayName(code: LocaleCode, activeLocale: LocaleCode): string {
   const msgId = `settings-language-${code.toLowerCase()}`;
-  const activeBundle = BUNDLES[activeLocale];
-  const enBundle = BUNDLES.en;
+  const activeBundle = getBundle(activeLocale);
+  const enBundle = activeLocale === "en" ? activeBundle : getBundle("en");
   if (activeBundle?.hasMessage(msgId) || enBundle?.hasMessage(msgId)) {
     return formatMessageFromBundles(activeBundle, enBundle, msgId);
   }
   try {
-    if (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
-      const display = new Intl.DisplayNames([code], { type: "language" }).of(code);
-      if (display) {
-        return display;
-      }
+    const display = getCachedDisplayNames(code)?.of(code);
+    if (display) {
+      return display;
     }
   } catch {
     // Fall back to raw BCP-47 tag
@@ -217,7 +259,7 @@ export function getLocaleDisplayName(code: LocaleCode, activeLocale: LocaleCode)
 export function errorCodeToMessageId(code: string): MessageId | null {
   const kebab = code.trim().toLowerCase().replace(/_/g, "-");
   const candidate = `error-${kebab}` as MessageId;
-  if (BUNDLES.en?.hasMessage(candidate)) {
+  if (getBundle("en")?.hasMessage(candidate)) {
     return candidate;
   }
   return null;
@@ -295,28 +337,25 @@ export function I18nProvider({
     [locale],
   );
 
+  const unknownDash = useMemo(
+    () => translateMessage(locale, "balance-unknown-dash"),
+    [locale],
+  );
+
   const formatMoney = useCallback(
     (minorUnits: MinorUnitsString | null | undefined, currencyCode: string, scale: number) =>
-      formatMoneyExact(
-        minorUnits,
-        currencyCode,
-        scale,
-        locale,
-        translateMessage(locale, "balance-unknown-dash"),
-      ),
-    [locale],
+      formatMoneyExact(minorUnits, currencyCode, scale, locale, unknownDash),
+    [locale, unknownDash],
   );
 
   const formatDate = useCallback(
-    (isoDate: string | null | undefined) =>
-      formatCivilDate(isoDate, locale, translateMessage(locale, "balance-unknown-dash")),
-    [locale],
+    (isoDate: string | null | undefined) => formatCivilDate(isoDate, locale, unknownDash),
+    [locale, unknownDash],
   );
 
   const formatPercent = useCallback(
-    (ratio: number | string | null | undefined) =>
-      formatUtilization(ratio, locale, translateMessage(locale, "balance-unknown-dash")),
-    [locale],
+    (ratio: number | string | null | undefined) => formatUtilization(ratio, locale, unknownDash),
+    [locale, unknownDash],
   );
 
   const sanitizeMoneyInput = useCallback(

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { StalenessCode } from "@/ipc/types";
@@ -10,7 +11,7 @@ export function normalizeStaleness(value: string): StalenessCode {
   return "unknown";
 }
 
-export function StalenessBadge({ staleness }: { staleness: string }) {
+export const StalenessBadge = memo(function StalenessBadge({ staleness }: { staleness: string }) {
   const { t } = useI18n();
   const code = normalizeStaleness(staleness);
 
@@ -38,7 +39,7 @@ export function StalenessBadge({ staleness }: { staleness: string }) {
       <span>{t(labelKey)}</span>
     </span>
   );
-}
+});
 
 const KIND_MESSAGE_MAP: Record<string, StaticMessageId> = {
   checking: "kind-checking",

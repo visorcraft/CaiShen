@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { formatInteger } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -39,12 +40,18 @@ function parseIntegerPoints(raw: string): string | null {
 }
 
 function formatPoints(value: string | null | undefined, locale: string): string {
-  if (value === null || value === undefined || value === "") return "";
-  try {
-    return new Intl.NumberFormat(locale).format(BigInt(value));
-  } catch {
-    return value;
+  return formatInteger(locale, value);
+}
+
+function buildLoyaltyBalanceDrafts(
+  programs: readonly LoyaltyProgramDto[],
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const p of programs) {
+    next[p.id] = prev && p.id in prev ? (prev[p.id] ?? "") : (p.balance ?? "");
   }
+  return next;
 }
 
 export interface LoyaltyScreenProps {
@@ -69,9 +76,13 @@ export function LoyaltyScreen({
   onLockedError,
 }: LoyaltyScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
-  const activePeople = people.filter((p) => !p.archived);
-  const openCards = accounts.filter(
-    (a) => !a.closed_on && (a.kind === "credit_card" || a.kind === "debit_card"),
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const openCards = useMemo(
+    () =>
+      accounts.filter(
+        (a) => !a.closed_on && (a.kind === "credit_card" || a.kind === "debit_card"),
+      ),
+    [accounts],
   );
 
   const [tab, setTab] = useState<"programs" | "transfer" | "activity">("programs");
@@ -80,8 +91,11 @@ export function LoyaltyScreen({
   );
 
   // Inline balance drafts per program
-  const [balanceDrafts, setBalanceDrafts] = useState<Record<number, string>>({});
+  const [balanceDrafts, setBalanceDrafts] = useState<Record<number, string>>(() =>
+    buildLoyaltyBalanceDrafts(programs),
+  );
   const [busyProgramId, setBusyProgramId] = useState<number | null>(null);
+  const prevProgramsRef = useRef(programs);
 
   // Create / edit program form
   const [editingProgId, setEditingProgId] = useState<number | null>(null);
@@ -125,13 +139,14 @@ export function LoyaltyScreen({
   }, [activePeople, progPrimaryOwnerId]);
 
   useEffect(() => {
-    setBalanceDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const p of programs) {
-        next[p.id] = p.id in prev ? (prev[p.id] ?? "") : (p.balance ?? "");
-      }
-      return next;
-    });
+    if (prevProgramsRef.current === programs) {
+      return;
+    }
+    prevProgramsRef.current = programs;
+    setBalanceDrafts((prev) => buildLoyaltyBalanceDrafts(programs, prev));
+  }, [programs]);
+
+  useEffect(() => {
     if (programs.length > 0) {
       const validFrom = programs.some((p) => p.id === fromProgId) ? fromProgId : programs[0]!.id;
       if (validFrom !== fromProgId) setFromProgId(validFrom);

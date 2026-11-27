@@ -1,6 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import {
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -60,14 +64,21 @@ export function ContributionsScreen({
   onDataUpdated,
   onLockedError,
 }: ContributionsScreenProps) {
-  const { t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
 
   // Strictly match core validation:
   // - Upsert Limit person dropdown: non-entity people only
   // - Contribution Entry account dropdown: retirement & education accounts only
-  const eligiblePeople = people.filter((p) => !p.archived && p.kind !== "entity");
-  const eligibleAccounts = accounts.filter(
-    (a) => !a.closed_on && (a.kind === "retirement" || a.kind === "education"),
+  const eligiblePeople = useMemo(
+    () => people.filter((p) => !p.archived && p.kind !== "entity"),
+    [people],
+  );
+  const eligibleAccounts = useMemo(
+    () =>
+      accounts.filter(
+        (a) => !a.closed_on && (a.kind === "retirement" || a.kind === "education"),
+      ),
+    [accounts],
   );
 
   const [tab, setTab] = useState<"rooms" | "limits" | "entries">("rooms");
@@ -168,15 +179,20 @@ export function ContributionsScreen({
   const handleSaveLimit = async (e: FormEvent) => {
     e.preventDefault();
     if (!limitPersonId || !limitSubtypeId) return;
-    const cleaned = sanitizeMoneyInput(limitAmount);
-    if (!cleaned) {
+    const sanitized = trySanitizeMoneyInput(limitAmount, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      setBanner({ kind: "error", text: formatError("invalid_money") });
+      return;
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsed.ok) {
       setBanner({ kind: "error", text: formatError("invalid_money") });
       return;
     }
     setLimitBusy(true);
     setBanner(null);
     try {
-      const amountMinor = await client.parseMoneyInput(cleaned, reportingCurrency);
+      const amountMinor = parsed.minorUnits;
       const saved = await client.upsertContributionLimit({
         person_id: limitPersonId,
         subtype_id: limitSubtypeId,
@@ -248,8 +264,13 @@ export function ContributionsScreen({
   const handleSubmitEntry = async (e: FormEvent) => {
     e.preventDefault();
     if (!entryAccountId || !entryDate.trim()) return;
-    const cleaned = sanitizeMoneyInput(entryAmount);
-    if (!cleaned) {
+    const sanitized = trySanitizeMoneyInput(entryAmount, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      setBanner({ kind: "error", text: formatError("invalid_money") });
+      return;
+    }
+    const parsedMoney = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsedMoney.ok) {
       setBanner({ kind: "error", text: formatError("invalid_money") });
       return;
     }
@@ -261,7 +282,7 @@ export function ContributionsScreen({
     setEntryBusy(true);
     setBanner(null);
     try {
-      const amountMinor = await client.parseMoneyInput(cleaned, reportingCurrency);
+      const amountMinor = parsedMoney.minorUnits;
       if (editingEntryId !== null) {
         const updated = await client.updateContributionEntry({
           id: editingEntryId,

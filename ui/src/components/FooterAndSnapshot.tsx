@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { computeUtilizationDecimalString } from "@/i18n/format";
 import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
@@ -40,7 +41,7 @@ function sumOpenCardConvertedBalancesMinor(rows: AccountRowDto[]): string | null
   return sawAny ? total.toString() : null;
 }
 
-export function FooterAndSnapshot({
+export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   footer,
   snapshot,
   rows,
@@ -52,23 +53,32 @@ export function FooterAndSnapshot({
 }: FooterAndSnapshotProps) {
   const { t, formatMoney, formatDate, formatPercent } = useI18n();
 
-  const hasCardData =
-    showCardTotals ||
-    footer.credit_limit_total_minor !== "0" ||
-    footer.pending_total_minor !== "0" ||
-    footer.annual_fee_total_minor !== "0" ||
-    rows.some((r) => r.kind === "credit_card");
+  const hasCardData = useMemo(
+    () =>
+      showCardTotals ||
+      footer.credit_limit_total_minor !== "0" ||
+      footer.pending_total_minor !== "0" ||
+      footer.annual_fee_total_minor !== "0" ||
+      rows.some((r) => r.kind === "credit_card"),
+    [
+      showCardTotals,
+      footer.credit_limit_total_minor,
+      footer.pending_total_minor,
+      footer.annual_fee_total_minor,
+      rows,
+    ],
+  );
 
-  const summedOpenCardBalance = sumOpenCardConvertedBalancesMinor(rows);
+  const summedOpenCardBalance = useMemo(() => sumOpenCardConvertedBalancesMinor(rows), [rows]);
   const openCardBalanceMinor =
     footer.open_card_balance_total_minor !== undefined &&
     footer.open_card_balance_total_minor !== null &&
     (summedOpenCardBalance !== null || footer.open_card_balance_total_minor !== "0")
       ? footer.open_card_balance_total_minor
       : summedOpenCardBalance;
-  const aggregateUtilization = computeUtilizationDecimalString(
-    openCardBalanceMinor,
-    footer.credit_limit_total_minor,
+  const aggregateUtilization = useMemo(
+    () => computeUtilizationDecimalString(openCardBalanceMinor, footer.credit_limit_total_minor),
+    [openCardBalanceMinor, footer.credit_limit_total_minor],
   );
 
   return (
@@ -169,4 +179,4 @@ export function FooterAndSnapshot({
       </div>
     </section>
   );
-}
+});

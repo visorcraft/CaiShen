@@ -126,19 +126,22 @@ export function UnlockScreen({
     setValidation(local);
 
     let cancelled = false;
-    void client
-      .validatePassphrase(passphrase, confirmed)
-      .then((res) => {
-        if (!cancelled) {
-          setValidation(res);
-        }
-      })
-      .catch(() => {
-        // Keep local validation result if transport check is unavailable.
-      });
+    const timer = window.setTimeout(() => {
+      void client
+        .validatePassphrase(passphrase, confirmed)
+        .then((res) => {
+          if (!cancelled) {
+            setValidation(res);
+          }
+        })
+        .catch(() => {
+          // Keep local validation result if transport check is unavailable.
+        });
+    }, 150);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [tab, passphrase, confirmed, client]);
 

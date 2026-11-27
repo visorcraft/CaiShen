@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   decimalRateToRationalStrings,
@@ -37,6 +37,43 @@ interface InflowDraft {
   received_on: string;
 }
 
+function buildCounterpartyDrafts(
+  rows: readonly InvestmentRowDto[],
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const item of rows) {
+    if (item.account.kind === "receivable") {
+      next[item.account.id] =
+        prev && item.account.id in prev
+          ? (prev[item.account.id] ?? "")
+          : (item.counterparty_name ?? "");
+    }
+  }
+  return next;
+}
+
+function buildInflowDrafts(
+  rows: readonly InvestmentRowDto[],
+  prev?: Record<number, InflowDraft>,
+): Record<number, InflowDraft> {
+  const next: Record<number, InflowDraft> = {};
+  for (const item of rows) {
+    if (item.account.kind === "expected_inflow") {
+      next[item.account.id] =
+        prev && item.account.id in prev
+          ? prev[item.account.id]!
+          : {
+              reason: item.inflow_reason ?? "",
+              tax_year: item.inflow_tax_year != null ? String(item.inflow_tax_year) : "",
+              status: item.inflow_status === "received" ? "received" : "open",
+              received_on: item.inflow_received_on ?? "",
+            };
+    }
+  }
+  return next;
+}
+
 export function InvestmentsQuotesScreen({
   client,
   view,
@@ -54,9 +91,14 @@ export function InvestmentsQuotesScreen({
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
-  const [counterpartyDrafts, setCounterpartyDrafts] = useState<Record<number, string>>({});
-  const [inflowDrafts, setInflowDrafts] = useState<Record<number, InflowDraft>>({});
+  const [counterpartyDrafts, setCounterpartyDrafts] = useState<Record<number, string>>(() =>
+    buildCounterpartyDrafts(view.rows),
+  );
+  const [inflowDrafts, setInflowDrafts] = useState<Record<number, InflowDraft>>(() =>
+    buildInflowDrafts(view.rows),
+  );
   const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
+  const prevRowsRef = useRef(view.rows);
 
   // Currency form state
   const [currencyCode, setCurrencyCode] = useState("");
@@ -79,36 +121,12 @@ export function InvestmentsQuotesScreen({
   }, [reportingCurrency]);
 
   useEffect(() => {
-    setCounterpartyDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const item of view.rows) {
-        if (item.account.kind === "receivable") {
-          next[item.account.id] =
-            item.account.id in prev
-              ? (prev[item.account.id] ?? "")
-              : (item.counterparty_name ?? "");
-        }
-      }
-      return next;
-    });
-
-    setInflowDrafts((prev) => {
-      const next: Record<number, InflowDraft> = {};
-      for (const item of view.rows) {
-        if (item.account.kind === "expected_inflow") {
-          next[item.account.id] =
-            item.account.id in prev
-              ? prev[item.account.id]!
-              : {
-                  reason: item.inflow_reason ?? "",
-                  tax_year: item.inflow_tax_year != null ? String(item.inflow_tax_year) : "",
-                  status: item.inflow_status === "received" ? "received" : "open",
-                  received_on: item.inflow_received_on ?? "",
-                };
-        }
-      }
-      return next;
-    });
+    if (prevRowsRef.current === view.rows) {
+      return;
+    }
+    prevRowsRef.current = view.rows;
+    setCounterpartyDrafts((prev) => buildCounterpartyDrafts(view.rows, prev));
+    setInflowDrafts((prev) => buildInflowDrafts(view.rows, prev));
   }, [view.rows]);
 
   const handleSaveCounterparty = async (row: InvestmentRowDto) => {
@@ -278,7 +296,7 @@ export function InvestmentsQuotesScreen({
     }
   };
 
-  const accountRows = view.rows.map((r) => r.account);
+  const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>

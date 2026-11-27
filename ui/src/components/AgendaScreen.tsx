@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
-import { defaultCurrencyScale } from "@/i18n/format";
+import { defaultCurrencyScale, formatInteger } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -125,7 +125,7 @@ export function AgendaScreen({
 }: AgendaScreenProps) {
   const { locale, t, formatDate, formatMoney, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const intFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
 
   const [tab, setTab] = useState<"list" | "settings">("list");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
@@ -137,8 +137,13 @@ export function AgendaScreen({
   const [syncBusy, setSyncBusy] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [draft, setDraft] = useState<SettingsDraft>(() => settingsToDraft(view.settings));
+  const prevSettingsRef = useRef(view.settings);
 
   useEffect(() => {
+    if (prevSettingsRef.current === view.settings) {
+      return;
+    }
+    prevSettingsRef.current = view.settings;
     setDraft(settingsToDraft(view.settings));
   }, [view.settings]);
 
@@ -273,7 +278,7 @@ export function AgendaScreen({
     }
     const pid = item.person_id ?? item.owner_ids[0];
     if (pid != null) {
-      return people.find((p) => p.id === pid)?.color ?? "var(--color-joint-accent)";
+      return peopleById.get(pid)?.color ?? "var(--color-joint-accent)";
     }
     return "var(--color-border-strong)";
   };
@@ -281,7 +286,7 @@ export function AgendaScreen({
   const renderOwnerCell = (item: AgendaItemDto) => {
     if (item.owner_ids.length > 1) {
       const names = item.owner_ids
-        .map((id) => people.find((p) => p.id === id)?.preferred_name)
+        .map((id) => peopleById.get(id)?.preferred_name)
         .filter((n): n is string => Boolean(n));
       return (
         <span className="inline-meta">
@@ -292,7 +297,7 @@ export function AgendaScreen({
     }
     const pid = item.person_id ?? item.owner_ids[0];
     if (pid != null) {
-      const person = people.find((p) => p.id === pid);
+      const person = peopleById.get(pid);
       const label = item.person_name || person?.preferred_name || t("ag-owner-household");
       return (
         <span className="inline-meta">
@@ -326,18 +331,18 @@ export function AgendaScreen({
     if (item.kind === "warranty_mileage" && item.remaining_miles != null) {
       if (item.remaining_miles <= 0) {
         parts.push(
-          t("ag-miles-exceeded", { miles: intFormatter.format(item.remaining_miles) }),
+          t("ag-miles-exceeded", { miles: formatInteger(locale, item.remaining_miles) }),
         );
       } else {
         parts.push(
-          t("ag-miles-remaining", { miles: intFormatter.format(item.remaining_miles) }),
+          t("ag-miles-remaining", { miles: formatInteger(locale, item.remaining_miles) }),
         );
       }
       if (item.current_odometer_miles != null && item.mileage_cap != null) {
         parts.push(
           t("ag-miles-detail", {
-            odometer: intFormatter.format(item.current_odometer_miles),
-            cap: intFormatter.format(item.mileage_cap),
+            odometer: formatInteger(locale, item.current_odometer_miles),
+            cap: formatInteger(locale, item.mileage_cap),
           }),
         );
       }

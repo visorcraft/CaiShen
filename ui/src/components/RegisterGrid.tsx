@@ -1,12 +1,15 @@
 import {
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ClipboardEvent,
   type KeyboardEvent,
+  type MutableRefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -15,7 +18,9 @@ import {
   computeUtilizationDecimalString,
   defaultCurrencyScale,
   formatInvalidPasteForInput,
+  getCachedCollator,
   minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -30,6 +35,7 @@ import type {
   PersonDto,
   RegisterFilterDto,
   RegisterLayoutDto,
+  SaveBalanceResponseDto,
   UndoResponseDto,
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
@@ -119,9 +125,9 @@ export const REGISTER_TABS: readonly {
   { id: "loans", labelKey: "register-loans", kinds: ["loan"] },
 ] as const;
 
-function buildAllColumns(customDefs: readonly CustomColumnDefDto[]): ColumnDef[] {
+function buildAllColumns(customDefs: readonly CustomColumnDefDto[], collator: Intl.Collator): ColumnDef[] {
   const customCols: ColumnDef[] = [...customDefs]
-    .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name) || a.id - b.id)
+    .sort((a, b) => a.sort_order - b.sort_order || collator.compare(a.name, b.name) || a.id - b.id)
     .map((def) => {
       const colId = customColumnId(def.id);
       return {
@@ -183,7 +189,7 @@ function compareByCustomDef(
   def: CustomColumnDefDto,
   valueMap: Map<string, string>,
   desc: boolean,
-  locale: string,
+  collator: Intl.Collator,
 ): number {
   const factor = desc ? -1 : 1;
   const aRaw = valueMap.get(`${def.id}:${a.id}`) ?? null;
@@ -202,20 +208,20 @@ function compareByCustomDef(
       const bBig = BigInt(bRaw);
       cmp = aBig < bBig ? -1 : aBig > bBig ? 1 : 0;
     } catch {
-      cmp = aRaw.localeCompare(bRaw, locale);
+      cmp = collator.compare(aRaw, bRaw);
     }
   } else if (def.col_type === "boolean") {
     const aNum = aRaw === "true" ? 1 : 0;
     const bNum = bRaw === "true" ? 1 : 0;
     cmp = aNum - bNum;
   } else {
-    cmp = aRaw.localeCompare(bRaw, locale);
+    cmp = collator.compare(aRaw, bRaw);
   }
 
   if (cmp !== 0) {
     return cmp * factor;
   }
-  return a.name.localeCompare(b.name, locale);
+  return collator.compare(a.name, b.name);
 }
 
 function compareByField(
@@ -223,29 +229,35 @@ function compareByField(
   b: AccountRowDto,
   field: string,
   desc: boolean,
-  locale: string,
+  collator: Intl.Collator,
 ): number {
   const factor = desc ? -1 : 1;
   let cmp = 0;
 
   switch (field) {
     case "name":
-      cmp = a.name.localeCompare(b.name, locale);
+      cmp = collator.compare(a.name, b.name);
       break;
     case "kind":
-      cmp = a.kind.localeCompare(b.kind, locale);
+      cmp = collator.compare(a.kind, b.kind);
       break;
     case "bucket":
-      cmp = a.bucket.localeCompare(b.bucket, locale);
+      cmp = collator.compare(a.bucket, b.bucket);
       break;
-    case "last_checked":
-      cmp = (a.last_checked ?? "").localeCompare(b.last_checked ?? "");
+    case "last_checked": {
+      const av = a.last_checked ?? "";
+      const bv = b.last_checked ?? "";
+      cmp = av < bv ? -1 : av > bv ? 1 : 0;
       break;
-    case "last4":
-      cmp = (a.last4 ?? "").localeCompare(b.last4 ?? "");
+    }
+    case "last4": {
+      const av = a.last4 ?? "";
+      const bv = b.last4 ?? "";
+      cmp = av < bv ? -1 : av > bv ? 1 : 0;
       break;
+    }
     case "notes":
-      cmp = (a.notes ?? "").localeCompare(b.notes ?? "", locale);
+      cmp = collator.compare(a.notes ?? "", b.notes ?? "");
       break;
     case "due_day":
       cmp = (a.due_day ?? -1) - (b.due_day ?? -1);
@@ -281,7 +293,7 @@ function compareByField(
     return cmp * factor;
   }
   // SPEC.md section 6: single-column sort always breaks ties by name.
-  return a.name.localeCompare(b.name, locale);
+  return collator.compare(a.name, b.name);
 }
 
 /**
@@ -410,6 +422,406 @@ interface CustomEditingState {
   invalid: boolean;
 }
 
+interface RegisterGridRowProps {
+  row: AccountRowDto;
+  rowIndex: number;
+  translateY: number;
+  totalWidth: number;
+  rowHeight: number;
+  visibleColumns: readonly ColumnDef[];
+  columnWidths: Record<string, number>;
+  isActiveRow: boolean;
+  activeColIndex: number;
+  rowEditing: EditingState | null;
+  rowCustomEditing: CustomEditingState | null;
+  balanceInvalidDraft: InvalidDraftEntry | undefined;
+  rowCustomInvalidDrafts: ReadonlyMap<number, InvalidDraftEntry> | undefined;
+  rowCustomValues: ReadonlyMap<number, string> | undefined;
+  attachmentCount: number;
+  reportingCurrency: string;
+  reportingScale: number;
+  readOnly: boolean;
+  onCellClick: (row: AccountRowDto, rowIndex: number, col: ColumnDef, colIndex: number) => void;
+  onCellDoubleClick: (row: AccountRowDto, col: ColumnDef) => void;
+  onSelectRow: (row: AccountRowDto) => void;
+  onOpenAttachments?: (row: AccountRowDto) => void;
+  onOpenLogin: (url: string) => void;
+  onBalanceEditorChange: (value: string) => void;
+  onBalanceEditorPaste: (e: ClipboardEvent<HTMLInputElement>) => void;
+  onBalanceEditorBlur: (row: AccountRowDto) => void;
+  onBalanceEditorKeyDown: (
+    e: KeyboardEvent<HTMLInputElement>,
+    row: AccountRowDto,
+    rowIndex: number,
+    colIndex: number,
+  ) => void;
+  onCustomBoolChange: (row: AccountRowDto, def: CustomColumnDefDto, value: string) => void;
+  onCustomEditorChange: (value: string) => void;
+  onCustomEditorPaste: (
+    e: ClipboardEvent<HTMLInputElement>,
+    row: AccountRowDto,
+    def: CustomColumnDefDto,
+  ) => void;
+  onCustomEditorBlur: (row: AccountRowDto, def: CustomColumnDefDto) => void;
+  onCustomEditorKeyDown: (
+    e: KeyboardEvent<HTMLInputElement>,
+    row: AccountRowDto,
+    def: CustomColumnDefDto,
+    rowIndex: number,
+    colIndex: number,
+  ) => void;
+  onStartCustomEdit: (row: AccountRowDto, def: CustomColumnDefDto) => void;
+  editorInputRef: MutableRefObject<HTMLInputElement | null>;
+  customEditorRef: MutableRefObject<HTMLInputElement | null>;
+  onRowRender?: (rowId: number) => void;
+}
+
+export const RegisterGridRow = memo(function RegisterGridRow({
+  row,
+  rowIndex,
+  translateY,
+  totalWidth,
+  rowHeight,
+  visibleColumns,
+  columnWidths,
+  isActiveRow,
+  activeColIndex,
+  rowEditing,
+  rowCustomEditing,
+  balanceInvalidDraft,
+  rowCustomInvalidDrafts,
+  rowCustomValues,
+  attachmentCount,
+  reportingCurrency,
+  reportingScale,
+  readOnly,
+  onCellClick,
+  onCellDoubleClick,
+  onSelectRow,
+  onOpenAttachments,
+  onOpenLogin,
+  onBalanceEditorChange,
+  onBalanceEditorPaste,
+  onBalanceEditorBlur,
+  onBalanceEditorKeyDown,
+  onCustomBoolChange,
+  onCustomEditorChange,
+  onCustomEditorPaste,
+  onCustomEditorBlur,
+  onCustomEditorKeyDown,
+  onStartCustomEdit,
+  editorInputRef,
+  customEditorRef,
+  onRowRender,
+}: RegisterGridRowProps) {
+  onRowRender?.(row.id);
+
+  const { t, formatMoney, formatDate, formatPercent } = useI18n();
+  const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+  const ownerAccent = row.is_joint
+    ? "var(--color-joint-accent)"
+    : row.primary_owner_color || "var(--accent)";
+  const rowStyle = {
+    transform: `translateY(${translateY}px)`,
+    width: `${totalWidth}px`,
+    height: `${rowHeight}px`,
+    "--row-owner-accent": ownerAccent,
+  } as CSSProperties;
+
+  const utilization =
+    row.utilization ??
+    computeUtilizationDecimalString(row.balance_minor, row.credit_limit_minor);
+
+  return (
+    <div
+      role="row"
+      aria-rowindex={rowIndex + 2}
+      className={`grid-row ${isActiveRow ? "grid-row--active" : ""}`}
+      style={rowStyle}
+      data-row-id={row.id}
+      data-joint={row.is_joint ? "true" : "false"}
+    >
+      {visibleColumns.map((col, colIndex) => {
+        const width = columnWidths[col.id] ?? col.defaultWidth;
+        const isSelected = isActiveRow && activeColIndex === colIndex;
+        const isEditingBalance = col.id === "balance" && rowEditing !== null;
+        const customInvalidDraft = col.customDef
+          ? rowCustomInvalidDrafts?.get(col.customDef.id)
+          : undefined;
+        const cellHasInvalidDraft = Boolean(
+          (col.id === "balance" && balanceInvalidDraft) || customInvalidDraft,
+        );
+
+        return (
+          <div
+            key={col.id}
+            id={cellElementId(row.id, col.id)}
+            role="gridcell"
+            aria-colindex={colIndex + 1}
+            aria-selected={isSelected}
+            aria-invalid={cellHasInvalidDraft || undefined}
+            data-invalid-draft={cellHasInvalidDraft ? "true" : undefined}
+            className={[
+              "grid-cell",
+              col.frozen ? "grid-cell--frozen" : "",
+              col.numeric ? "grid-cell--numeric" : "",
+              isSelected ? "grid-cell--selected" : "",
+              cellHasInvalidDraft ? "grid-cell--invalid" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            style={{ width: `${width}px` }}
+            onClick={() => onCellClick(row, rowIndex, col, colIndex)}
+            onDoubleClick={() => onCellDoubleClick(row, col)}
+          >
+            {col.id === "name" && (
+              <>
+                {!row.is_joint && row.primary_owner_color && (
+                  <span
+                    className="owner-dot"
+                    style={{ background: row.primary_owner_color }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", fontWeight: 600 }}>
+                  {row.name}
+                </span>
+                {row.is_joint && (
+                  <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                )}
+                {row.closed_on && <span className="tag-badge">{t("badge-closed")}</span>}
+                <div style={{ marginLeft: "auto", display: "inline-flex", gap: "4px" }}>
+                  {onOpenAttachments && (
+                    <button
+                      type="button"
+                      className="btn-sm btn-subtle"
+                      data-testid={`row-attachments-btn-${row.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenAttachments(row);
+                      }}
+                    >
+                      {attachmentCount > 0
+                        ? t("att-open-button-count", { count: attachmentCount })
+                        : t("att-open-button")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-sm btn-subtle"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectRow(row);
+                    }}
+                  >
+                    {t("register-inspect-row")}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {col.id === "owners" && (
+              <span title={row.owner_names.join(", ")}>{row.owner_names.join(", ")}</span>
+            )}
+
+            {col.id === "balance" &&
+              (isEditingBalance ? (
+                <input
+                  ref={editorInputRef}
+                  type="text"
+                  className="grid-cell-editor"
+                  aria-label={`${row.name} ${t("col-balance")}`}
+                  aria-invalid={rowEditing.invalid}
+                  data-testid={`balance-editor-${row.id}`}
+                  value={rowEditing.value}
+                  onChange={(e) => onBalanceEditorChange(e.target.value)}
+                  onPaste={onBalanceEditorPaste}
+                  onBlur={() => onBalanceEditorBlur(row)}
+                  onKeyDown={(e) => onBalanceEditorKeyDown(e, row, rowIndex, colIndex)}
+                />
+              ) : balanceInvalidDraft ? (
+                <span
+                  className="grid-cell-invalid-draft"
+                  data-testid={`balance-cell-${row.id}`}
+                  data-invalid-draft="true"
+                >
+                  {balanceInvalidDraft.value}
+                </span>
+              ) : (
+                <span data-testid={`balance-cell-${row.id}`}>
+                  {formatMoney(row.balance_minor, row.currency, scale)}
+                </span>
+              ))}
+
+            {col.id === "staleness" && <StalenessBadge staleness={row.staleness} />}
+
+            {col.id === "last_checked" && (
+              <span className="mono-num">{formatDate(row.last_checked)}</span>
+            )}
+
+            {col.id === "kind" && <span>{localizeKind(row.kind, t)}</span>}
+
+            {col.id === "bucket" && <span>{localizeBucket(row.bucket, t)}</span>}
+
+            {col.id === "credit_limit" && (
+              <span>{formatMoney(row.credit_limit_minor, row.currency, scale)}</span>
+            )}
+
+            {col.id === "utilization" && <span>{formatPercent(utilization)}</span>}
+
+            {col.id === "pending_amount" && (
+              <span>{formatMoney(row.pending_amount_minor, row.currency, scale)}</span>
+            )}
+
+            {col.id === "annual_fee" && (
+              <span>{formatMoney(row.annual_fee_minor, row.currency, scale)}</span>
+            )}
+
+            {col.id === "due_day" && <span>{row.due_day ?? t("balance-unknown-dash")}</span>}
+
+            {col.id === "statement_close_day" && (
+              <span>{row.statement_close_day ?? t("balance-unknown-dash")}</span>
+            )}
+
+            {col.id === "last4" && (
+              <span className="mono-num">{row.last4 ?? t("balance-unknown-dash")}</span>
+            )}
+
+            {col.id === "login" &&
+              (row.login_url ? (
+                <button
+                  type="button"
+                  className="btn-sm btn-subtle"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenLogin(row.login_url!);
+                  }}
+                >
+                  {row.login_username || t("register-open-login")}
+                </button>
+              ) : (
+                <span>{row.login_username ?? t("balance-unknown-dash")}</span>
+              ))}
+
+            {col.id === "notes" && <span title={row.notes ?? ""}>{row.notes ?? ""}</span>}
+
+            {col.customDef &&
+              (() => {
+                const def = col.customDef;
+                const rawVal = rowCustomValues?.get(def.id) ?? null;
+                const isEditingCustom =
+                  rowCustomEditing !== null && rowCustomEditing.defId === def.id;
+
+                if (def.col_type === "boolean") {
+                  return (
+                    <select
+                      aria-label={`${row.name} ${def.name}`}
+                      data-testid={`custom-cell-bool-${def.id}-${row.id}`}
+                      disabled={readOnly}
+                      value={rawVal ?? ""}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onCustomBoolChange(row, def, e.target.value)}
+                    >
+                      <option value="">{t("ccol-bool-unset")}</option>
+                      <option value="true">{t("ccol-bool-true")}</option>
+                      <option value="false">{t("ccol-bool-false")}</option>
+                    </select>
+                  );
+                }
+
+                if (isEditingCustom) {
+                  return (
+                    <input
+                      ref={customEditorRef}
+                      type="text"
+                      className="grid-cell-editor"
+                      aria-label={`${row.name} ${def.name}`}
+                      aria-invalid={rowCustomEditing.invalid}
+                      data-testid={`custom-cell-editor-${def.id}-${row.id}`}
+                      placeholder={def.col_type === "date" ? "YYYY-MM-DD" : undefined}
+                      value={rowCustomEditing.value}
+                      onChange={(e) => onCustomEditorChange(e.target.value)}
+                      onPaste={(e) => onCustomEditorPaste(e, row, def)}
+                      onBlur={() => onCustomEditorBlur(row, def)}
+                      onKeyDown={(e) =>
+                        onCustomEditorKeyDown(e, row, def, rowIndex, colIndex)
+                      }
+                    />
+                  );
+                }
+
+                if (customInvalidDraft) {
+                  return (
+                    <span
+                      className="grid-cell-invalid-draft"
+                      data-testid={`custom-cell-${def.id}-${row.id}`}
+                      data-invalid-draft="true"
+                    >
+                      {customInvalidDraft.value}
+                    </span>
+                  );
+                }
+
+                if (def.col_type === "url" && rawVal) {
+                  return (
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        maxWidth: "100%",
+                      }}
+                      data-testid={`custom-cell-${def.id}-${row.id}`}
+                    >
+                      <button
+                        type="button"
+                        className="btn-sm btn-subtle"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenLogin(rawVal);
+                        }}
+                      >
+                        {t("ccol-open-url")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm btn-subtle"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStartCustomEdit(row, def);
+                        }}
+                      >
+                        {t("ccol-edit-cell")}
+                      </button>
+                    </div>
+                  );
+                }
+
+                const displayVal =
+                  rawVal == null
+                    ? t("balance-unknown-dash")
+                    : def.col_type === "money"
+                      ? formatMoney(rawVal, reportingCurrency, reportingScale)
+                      : def.col_type === "date"
+                        ? formatDate(rawVal)
+                        : rawVal;
+
+                return (
+                  <span
+                    className={def.col_type === "date" ? "mono-num" : undefined}
+                    data-testid={`custom-cell-${def.id}-${row.id}`}
+                  >
+                    {displayVal}
+                  </span>
+                );
+              })()}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export interface RegisterGridProps {
   client: CaiShenClient;
   registerTab: RegisterTabId;
@@ -425,6 +837,14 @@ export interface RegisterGridProps {
   savedLayout?: RegisterLayoutDto | null;
   onSaveLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
   onDataUpdated: () => Promise<void>;
+  onBalanceSaved?: (res: SaveBalanceResponseDto) => void;
+  onUndoApplied?: (res: UndoResponseDto) => void;
+  onCustomValueSaved?: (
+    defId: number,
+    recordId: number,
+    saved: CustomColumnValueDto | null,
+    nextRowVersion: number,
+  ) => void;
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
   highlightedRowId?: number | null;
@@ -435,7 +855,12 @@ export interface RegisterGridProps {
   isMobile?: boolean;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
+  onRowRender?: (rowId: number) => void;
 }
+
+const EMPTY_CUSTOM_DEFS: CustomColumnDefDto[] = [];
+const EMPTY_CUSTOM_VALUES: CustomColumnValueDto[] = [];
+const EMPTY_ATTACHMENTS_META: AttachmentMetaDto[] = [];
 
 export function RegisterGrid({
   client,
@@ -452,18 +877,22 @@ export function RegisterGrid({
   savedLayout,
   onSaveLayout,
   onDataUpdated,
+  onBalanceSaved,
+  onUndoApplied,
+  onCustomValueSaved,
   onLockedError,
   onSelectRow,
   highlightedRowId,
-  customColumnDefs = [],
-  customColumnValues = [],
-  attachmentsMeta = [],
+  customColumnDefs = EMPTY_CUSTOM_DEFS,
+  customColumnValues = EMPTY_CUSTOM_VALUES,
+  attachmentsMeta = EMPTY_ATTACHMENTS_META,
   readOnly = false,
   isMobile = false,
   onOpenCustomColumns,
   onOpenAttachments,
+  onRowRender,
 }: RegisterGridProps) {
-  const { locale, t, formatMoney, formatDate, formatPercent, formatError } = useI18n();
+  const { locale, t, formatMoney, formatError } = useI18n();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -472,14 +901,48 @@ export function RegisterGrid({
   const editorInputRef = useRef<HTMLInputElement | null>(null);
   const customEditorRef = useRef<HTMLInputElement | null>(null);
   const activeRowIdRef = useRef<number | null>(null);
+  const balanceCommitInFlightRef = useRef(false);
+  const customCommitInFlightRef = useRef(false);
+  const confirmInFlightRef = useRef(false);
+  const undoInFlightRef = useRef(false);
 
   const [headerHeight, setHeaderHeight] = useState(36);
+  const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const filterDebounceTimerRef = useRef<number | null>(null);
+  const lastPropFilterValueRef = useRef<string>(filter.filter_value ?? "");
+
+  // Sync local filter input when filter_value is changed externally (e.g. Clear filters).
+  useEffect(() => {
+    const propVal = filter.filter_value ?? "";
+    if (propVal !== lastPropFilterValueRef.current) {
+      lastPropFilterValueRef.current = propVal;
+      setFilterValueInput(propVal);
+    }
+  }, [filter.filter_value]);
+
+  // Cleanup any pending filter debounce timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (filterDebounceTimerRef.current !== null) {
+        window.clearTimeout(filterDebounceTimerRef.current);
+        filterDebounceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
 
   const accountCustomDefs = useMemo(
     () => customColumnDefs.filter((d) => d.register === "account"),
     [customColumnDefs],
   );
-  const allColumns = useMemo(() => buildAllColumns(accountCustomDefs), [accountCustomDefs]);
+  const allColumns = useMemo(
+    () => buildAllColumns(accountCustomDefs, collator),
+    [accountCustomDefs, collator],
+  );
   const columnById = useMemo(() => new Map(allColumns.map((c) => [c.id, c])), [allColumns]);
   const customValueMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -489,6 +952,20 @@ export function RegisterGrid({
       }
     }
     return m;
+  }, [customColumnValues]);
+  const customValuesByRow = useMemo(() => {
+    const byRow = new Map<number, Map<number, string>>();
+    for (const v of customColumnValues) {
+      if (v.value_text != null) {
+        let rowMap = byRow.get(v.record_id);
+        if (!rowMap) {
+          rowMap = new Map<number, string>();
+          byRow.set(v.record_id, rowMap);
+        }
+        rowMap.set(v.column_def_id, v.value_text);
+      }
+    }
+    return byRow;
   }, [customColumnValues]);
   const attachmentCountByAccount = useMemo(() => {
     const counts = new Map<number, number>();
@@ -508,11 +985,42 @@ export function RegisterGrid({
     rowIndex: 0,
     colIndex: 0,
   });
+  const activeCellRef = useRef(activeCell);
+  activeCellRef.current = activeCell;
+
   const [editing, setEditing] = useState<EditingState | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+
   const [customEditing, setCustomEditing] = useState<CustomEditingState | null>(null);
+  const customEditingRef = useRef(customEditing);
+  customEditingRef.current = customEditing;
+
   const [invalidDrafts, setInvalidDrafts] = useState<Map<string, InvalidDraftEntry>>(
     () => new Map(),
   );
+  const invalidDraftsRef = useRef(invalidDrafts);
+  invalidDraftsRef.current = invalidDrafts;
+
+  const customInvalidDraftsByRow = useMemo(() => {
+    const byRow = new Map<number, Map<number, InvalidDraftEntry>>();
+    for (const [key, entry] of invalidDrafts.entries()) {
+      if (!key.startsWith("custom:")) continue;
+      const parts = key.split(":");
+      const defId = Number(parts[1]);
+      const rowId = Number(parts[2]);
+      if (Number.isInteger(defId) && Number.isInteger(rowId)) {
+        let rowMap = byRow.get(rowId);
+        if (!rowMap) {
+          rowMap = new Map<number, InvalidDraftEntry>();
+          byRow.set(rowId, rowMap);
+        }
+        rowMap.set(defId, entry);
+      }
+    }
+    return byRow;
+  }, [invalidDrafts]);
+
   const [customSort, setCustomSort] = useState<{ defId: number; desc: boolean } | null>(null);
   const [customFilter, setCustomFilter] = useState<{ defId: number; query: string } | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
@@ -555,10 +1063,21 @@ export function RegisterGrid({
       .filter((c): c is ColumnDef => Boolean(c));
   }, [layout, columnById]);
 
-  const totalWidth = useMemo(
-    () => visibleColumns.reduce((sum, col) => sum + (layout.widths[col.id] ?? col.defaultWidth), 0),
-    [visibleColumns, layout.widths],
-  );
+  const columnMetrics = useMemo(() => {
+    const offsets: Array<{ left: number; width: number }> = [];
+    let acc = 0;
+    for (const col of visibleColumns) {
+      const width = layout.widths[col.id] ?? col.defaultWidth;
+      offsets.push({ left: acc, width });
+      acc += width;
+    }
+    return {
+      offsets,
+      totalWidth: acc,
+      frozenWidth: offsets[0]?.width ?? 0,
+    };
+  }, [visibleColumns, layout.widths]);
+  const totalWidth = columnMetrics.totalWidth;
 
   const activeCustomSortDef = useMemo(
     () => (customSort ? accountCustomDefs.find((d) => d.id === customSort.defId) ?? null : null),
@@ -604,15 +1123,16 @@ export function RegisterGrid({
 
     if (activeCustomSortDef && customSort) {
       return rows.sort((a, b) =>
-        compareByCustomDef(a, b, activeCustomSortDef, customValueMap, customSort.desc, locale),
+        compareByCustomDef(a, b, activeCustomSortDef, customValueMap, customSort.desc, collator),
       );
     }
 
-    const sortField = filter.sort_by && !SECRET_COLUMN_BLOCKLIST.has(filter.sort_by)
-      ? filter.sort_by
-      : "name";
+    const sortField =
+      filter.sort_by && !SECRET_COLUMN_BLOCKLIST.has(filter.sort_by)
+        ? filter.sort_by
+        : "name";
     const desc = Boolean(filter.sort_desc);
-    return rows.sort((a, b) => compareByField(a, b, sortField, desc, locale));
+    return rows.sort((a, b) => compareByField(a, b, sortField, desc, collator));
   }, [
     view.rows,
     activeCustomFilterDef,
@@ -622,15 +1142,15 @@ export function RegisterGrid({
     customValueMap,
     filter.sort_by,
     filter.sort_desc,
-    locale,
+    collator,
     formatMoney,
     reportingCurrency,
     reportingScale,
     t,
   ]);
 
-  // Measure sticky header height for accurate scrollMargin & scrollPaddingStart.
-  useEffect(() => {
+  // Measure sticky header height synchronously in useLayoutEffect to avoid post-paint render storms.
+  useLayoutEffect(() => {
     const h = headerRef.current?.offsetHeight ?? 0;
     if (h > 0 && h !== headerHeight) {
       setHeaderHeight(h);
@@ -649,11 +1169,22 @@ export function RegisterGrid({
     initialRect: { width: 1200, height: 600 },
   });
 
-  useEffect(() => {
-    rowVirtualizer.measure();
+  const prevMeasureKeyRef = useRef(`${rowHeight}:${headerHeight}`);
+  useLayoutEffect(() => {
+    const key = `${rowHeight}:${headerHeight}`;
+    if (prevMeasureKeyRef.current !== key) {
+      prevMeasureKeyRef.current = key;
+      rowVirtualizer.measure();
+    }
   }, [rowHeight, headerHeight, rowVirtualizer]);
 
   const virtualItems = rowVirtualizer.getVirtualItems();
+  const virtualItemsRef = useRef(virtualItems);
+  virtualItemsRef.current = virtualItems;
+  const firstVirtualIdx = virtualItems.length > 0 ? virtualItems[0]!.index : -1;
+  const lastVirtualIdx =
+    virtualItems.length > 0 ? virtualItems[virtualItems.length - 1]!.index : -1;
+  const virtualCount = virtualItems.length;
 
   // Clamp activeCell whenever filtered rows or visible columns shrink, preserving
   // the selected row ID when it remains present in the filtered list.
@@ -690,61 +1221,64 @@ export function RegisterGrid({
     });
   }, [sortedRows, visibleColumns.length]);
 
+  const editingRowId = editing?.rowId ?? null;
+  const customEditingRowId = customEditing?.rowId ?? null;
+  const customEditingDefId = customEditing?.defId ?? null;
+
   // If virtual scroll unmounts the currently edited row (or filter hides it),
   // preserve any invalid/in-progress draft and clear active editing so keyboard nav never deadlocks.
   useEffect(() => {
-    if (!editing && !customEditing) {
+    if (editingRowId === null && customEditingRowId === null) {
       return;
     }
     const mountedRowIds = new Set<number>();
-    for (const vItem of virtualItems) {
+    for (const vItem of virtualItemsRef.current) {
       const row = sortedRows[vItem.index];
       if (row) {
         mountedRowIds.add(row.id);
       }
     }
-    if (editing && !mountedRowIds.has(editing.rowId)) {
-      if (editing.invalid) {
-        setInvalidDraft(balanceDraftKey(editing.rowId), {
-          value: editing.value,
-          baseVersion: editing.baseVersion,
+    const currentEditing = editingRef.current;
+    if (currentEditing && !mountedRowIds.has(currentEditing.rowId)) {
+      if (currentEditing.invalid) {
+        setInvalidDraft(balanceDraftKey(currentEditing.rowId), {
+          value: currentEditing.value,
+          baseVersion: currentEditing.baseVersion,
         });
       }
       setEditing(null);
     }
-    if (customEditing && !mountedRowIds.has(customEditing.rowId)) {
-      if (customEditing.invalid) {
-        setInvalidDraft(customDraftKey(customEditing.defId, customEditing.rowId), {
-          value: customEditing.value,
-          baseVersion: customEditing.baseVersion,
+    const currentCustom = customEditingRef.current;
+    if (currentCustom && !mountedRowIds.has(currentCustom.rowId)) {
+      if (currentCustom.invalid) {
+        setInvalidDraft(customDraftKey(currentCustom.defId, currentCustom.rowId), {
+          value: currentCustom.value,
+          baseVersion: currentCustom.baseVersion,
         });
       }
       setCustomEditing(null);
     }
-  }, [virtualItems, sortedRows, editing, customEditing, setInvalidDraft]);
+  }, [
+    firstVirtualIdx,
+    lastVirtualIdx,
+    virtualCount,
+    sortedRows,
+    editingRowId,
+    customEditingRowId,
+    customEditingDefId,
+    setInvalidDraft,
+  ]);
 
   const scrollColumnIntoView = useCallback(
     (colIndex: number) => {
       const scroller = scrollRef.current;
-      if (!scroller || colIndex < 0 || colIndex >= visibleColumns.length) {
+      if (!scroller || colIndex <= 0 || colIndex >= columnMetrics.offsets.length) {
         return;
       }
-      if (colIndex === 0) {
-        // Column 0 is sticky/frozen on the left.
-        return;
-      }
-      let colLeft = 0;
-      for (let i = 0; i < colIndex; i += 1) {
-        const c = visibleColumns[i]!;
-        colLeft += layout.widths[c.id] ?? c.defaultWidth;
-      }
-      const targetCol = visibleColumns[colIndex]!;
-      const colWidth = layout.widths[targetCol.id] ?? targetCol.defaultWidth;
-      const colRight = colLeft + colWidth;
-      const frozenCol = visibleColumns[0];
-      const frozenWidth = frozenCol
-        ? (layout.widths[frozenCol.id] ?? frozenCol.defaultWidth)
-        : 0;
+      const colMetric = columnMetrics.offsets[colIndex]!;
+      const colLeft = colMetric.left;
+      const colRight = colLeft + colMetric.width;
+      const frozenWidth = columnMetrics.frozenWidth;
       const visibleLeft = scroller.scrollLeft + frozenWidth;
       const visibleRight = scroller.scrollLeft + scroller.clientWidth;
 
@@ -754,31 +1288,56 @@ export function RegisterGrid({
         scroller.scrollLeft = Math.max(0, colRight - scroller.clientWidth);
       }
     },
-    [layout.widths, visibleColumns],
+    [columnMetrics],
   );
+
+  // Coalesce navigation scroll adjustments into a single post-commit layout phase
+  // so Up/Down never triggers horizontal layout reads and Left/Right never calls scrollToIndex.
+  const pendingScrollRef = useRef<{ row: number | null; col: number | null }>({
+    row: null,
+    col: null,
+  });
+
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (pending.row === null && pending.col === null) {
+      return;
+    }
+    const targetRow = pending.row;
+    const targetCol = pending.col;
+    pending.row = null;
+    pending.col = null;
+
+    if (targetRow !== null) {
+      rowVirtualizer.scrollToIndex(targetRow, { align: "auto" });
+    }
+    if (targetCol !== null) {
+      scrollColumnIntoView(targetCol);
+    }
+  }, [activeCell, rowVirtualizer, scrollColumnIntoView]);
 
   useEffect(() => {
     if (highlightedRowId !== null && highlightedRowId !== undefined) {
       const idx = sortedRows.findIndex((r) => r.id === highlightedRowId);
       if (idx >= 0) {
         activeRowIdRef.current = highlightedRowId;
+        pendingScrollRef.current.row = idx;
         setActiveCell((prev) => ({ rowIndex: idx, colIndex: prev.colIndex }));
-        rowVirtualizer.scrollToIndex(idx, { align: "auto" });
       }
     }
-  }, [highlightedRowId, sortedRows, rowVirtualizer]);
+  }, [highlightedRowId, sortedRows]);
 
   useEffect(() => {
-    if (editing && editorInputRef.current) {
+    if (editingRowId !== null && editorInputRef.current) {
       editorInputRef.current.focus();
     }
-  }, [editing?.rowId]);
+  }, [editingRowId]);
 
   useEffect(() => {
-    if (customEditing && customEditorRef.current) {
+    if (customEditingRowId !== null && customEditorRef.current) {
       customEditorRef.current.focus();
     }
-  }, [customEditing?.rowId, customEditing?.defId]);
+  }, [customEditingRowId, customEditingDefId]);
 
   const activePerson = useMemo(
     () => people.find((p) => p.id === filter.person_id) ?? null,
@@ -877,7 +1436,7 @@ export function RegisterGrid({
         return;
       }
       const key = customDraftKey(def.id, row.id);
-      const preserved = invalidDrafts.get(key);
+      const preserved = invalidDraftsRef.current.get(key);
       const currentRaw = customValueMap.get(`${def.id}:${row.id}`) ?? "";
       const initial =
         seedValue !== undefined
@@ -901,7 +1460,7 @@ export function RegisterGrid({
       });
       setBanner(null);
     },
-    [customValueMap, invalidDrafts, readOnly, reportingScale],
+    [customValueMap, readOnly, reportingScale],
   );
 
   const commitCustomEdit = useCallback(
@@ -912,6 +1471,9 @@ export function RegisterGrid({
       baseVersion: number,
       opts?: { closeOnInvalid?: boolean; restoreGridFocus?: boolean },
     ): Promise<boolean> => {
+      if (customCommitInFlightRef.current) {
+        return false;
+      }
       const key = customDraftKey(def.id, row.id);
       const trimmed = rawValue.trim();
       let payloadText: string | null = null;
@@ -941,14 +1503,8 @@ export function RegisterGrid({
             });
             return false;
           }
-          try {
-            payloadText = await client.parseMoneyInput(sanitizedRes.value, reportingCurrency);
-          } catch (err) {
-            const ipcErr = normalizeIpcError(err);
-            if (ipcErr.code === "locked") {
-              onLockedError();
-              return false;
-            }
+          const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, reportingScale);
+          if (!parsed.ok) {
             setInvalidDraft(key, { value: rawValue, baseVersion });
             if (opts?.closeOnInvalid) {
               setCustomEditing(null);
@@ -964,10 +1520,14 @@ export function RegisterGrid({
             setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
             return false;
           }
+          payloadText = parsed.minorUnits;
         } else {
           payloadText = trimmed;
         }
-      } else if (def.col_type === "money" && /[\t\r\n]/.test(rawValue)) {
+      } else if (
+        def.col_type === "money" &&
+        (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n"))
+      ) {
         setInvalidDraft(key, { value: rawValue, baseVersion });
         if (opts?.closeOnInvalid) {
           setCustomEditing(null);
@@ -984,8 +1544,9 @@ export function RegisterGrid({
         return false;
       }
 
+      customCommitInFlightRef.current = true;
       try {
-        await client.setCustomColumnValue({
+        const saved = await client.setCustomColumnValue({
           column_def_id: def.id,
           record_id: row.id,
           value_text: payloadText,
@@ -1000,7 +1561,11 @@ export function RegisterGrid({
               ? t("ccol-value-cleared", { column: def.name, row: row.name })
               : t("ccol-value-saved", { column: def.name, row: row.name }),
         });
-        await onDataUpdated();
+        if (onCustomValueSaved) {
+          onCustomValueSaved(def.id, row.id, saved, baseVersion + 1);
+        } else {
+          await onDataUpdated();
+        }
         if (opts?.restoreGridFocus) {
           gridRef.current?.focus();
         }
@@ -1038,15 +1603,18 @@ export function RegisterGrid({
         }
         setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
         return false;
+      } finally {
+        customCommitInFlightRef.current = false;
       }
     },
     [
       clearInvalidDraft,
       client,
       locale,
+      onCustomValueSaved,
       onDataUpdated,
       onLockedError,
-      reportingCurrency,
+      reportingScale,
       setInvalidDraft,
       t,
     ],
@@ -1058,7 +1626,7 @@ export function RegisterGrid({
         return;
       }
       const key = balanceDraftKey(row.id);
-      const preserved = invalidDrafts.get(key);
+      const preserved = invalidDraftsRef.current.get(key);
       const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
       const initial =
         seedValue !== undefined
@@ -1079,7 +1647,7 @@ export function RegisterGrid({
       });
       setBanner(null);
     },
-    [invalidDrafts, readOnly],
+    [readOnly],
   );
 
   const commitBalanceEdit = useCallback(
@@ -1089,8 +1657,12 @@ export function RegisterGrid({
       baseVersion: number,
       opts?: { closeOnInvalid?: boolean; restoreGridFocus?: boolean },
     ): Promise<boolean> => {
+      if (balanceCommitInFlightRef.current) {
+        return false;
+      }
       const key = balanceDraftKey(row.id);
       const trimmed = rawValue.trim();
+      const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
       let amountMinor: string | null = null;
 
       if (rawValue.length > 0 && trimmed.length > 0) {
@@ -1117,14 +1689,8 @@ export function RegisterGrid({
           });
           return false;
         }
-        try {
-          amountMinor = await client.parseMoneyInput(sanitizedRes.value, row.currency);
-        } catch (err) {
-          const ipcErr = normalizeIpcError(err);
-          if (ipcErr.code === "locked") {
-            onLockedError();
-            return false;
-          }
+        const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, scale);
+        if (!parsed.ok) {
           // SPEC.md sec 6 / PLAN.md Task 7 Step 3: invalid money stays in cell without writing.
           setInvalidDraft(key, { value: rawValue, baseVersion });
           if (opts?.closeOnInvalid) {
@@ -1140,7 +1706,8 @@ export function RegisterGrid({
           setBanner({ kind: "error", text: t("register-invalid-money") });
           return false;
         }
-      } else if (/[\t\r\n]/.test(rawValue)) {
+        amountMinor = parsed.minorUnits;
+      } else if (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n")) {
         setInvalidDraft(key, { value: rawValue, baseVersion });
         if (opts?.closeOnInvalid) {
           setEditing(null);
@@ -1156,6 +1723,7 @@ export function RegisterGrid({
         return false;
       }
 
+      balanceCommitInFlightRef.current = true;
       try {
         const res = await client.saveBalance({
           account_id: row.id,
@@ -1179,7 +1747,11 @@ export function RegisterGrid({
               version: refreshedVersion,
             }),
           });
-          await onDataUpdated();
+          if (onBalanceSaved) {
+            onBalanceSaved(res);
+          } else {
+            await onDataUpdated();
+          }
           if (opts?.restoreGridFocus) {
             gridRef.current?.focus();
           }
@@ -1192,7 +1764,11 @@ export function RegisterGrid({
         } else {
           setBanner({ kind: "success", text: t("review-saved-applied", { name: row.name }) });
         }
-        await onDataUpdated();
+        if (onBalanceSaved) {
+          onBalanceSaved(res);
+        } else {
+          await onDataUpdated();
+        }
         if (opts?.restoreGridFocus) {
           gridRef.current?.focus();
         }
@@ -1205,6 +1781,8 @@ export function RegisterGrid({
         }
         setBanner({ kind: "error", text: formatError(ipcErr.code) });
         return false;
+      } finally {
+        balanceCommitInFlightRef.current = false;
       }
     },
     [
@@ -1212,6 +1790,7 @@ export function RegisterGrid({
       client,
       formatError,
       locale,
+      onBalanceSaved,
       onDataUpdated,
       onLockedError,
       setInvalidDraft,
@@ -1222,6 +1801,10 @@ export function RegisterGrid({
 
   const handleConfirmUnchanged = useCallback(
     async (row: AccountRowDto) => {
+      if (confirmInFlightRef.current) {
+        return;
+      }
+      confirmInFlightRef.current = true;
       try {
         const res = await client.saveBalance({
           account_id: row.id,
@@ -1240,7 +1823,11 @@ export function RegisterGrid({
         } else {
           setBanner({ kind: "success", text: t("review-saved-confirmed", { name: row.name }) });
         }
-        await onDataUpdated();
+        if (onBalanceSaved) {
+          onBalanceSaved(res);
+        } else {
+          await onDataUpdated();
+        }
       } catch (err) {
         const ipcErr = normalizeIpcError(err);
         if (ipcErr.code === "locked") {
@@ -1248,20 +1835,34 @@ export function RegisterGrid({
           return;
         }
         setBanner({ kind: "error", text: formatError(ipcErr.code) });
+      } finally {
+        confirmInFlightRef.current = false;
       }
     },
-    [client, formatError, onDataUpdated, onLockedError, t],
+    [client, formatError, onBalanceSaved, onDataUpdated, onLockedError, t],
   );
 
   const handleUndo = useCallback(async () => {
+    if (undoInFlightRef.current) {
+      return;
+    }
+    undoInFlightRef.current = true;
     try {
       const res: UndoResponseDto = await client.undoLast();
       if (res.status === "undone" && res.row) {
         setBanner({ kind: "success", text: t("register-undo-success", { name: res.row.name }) });
-        await onDataUpdated();
+        if (onUndoApplied) {
+          onUndoApplied(res);
+        } else {
+          await onDataUpdated();
+        }
       } else if (res.reason === "version_mismatch" && res.row) {
         setBanner({ kind: "warning", text: t("register-undo-mismatch", { name: res.row.name }) });
-        await onDataUpdated();
+        if (onUndoApplied) {
+          onUndoApplied(res);
+        } else {
+          await onDataUpdated();
+        }
       } else {
         setBanner({ kind: "warning", text: t("register-undo-empty") });
       }
@@ -1272,8 +1873,10 @@ export function RegisterGrid({
         return;
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      undoInFlightRef.current = false;
     }
-  }, [client, formatError, onDataUpdated, onLockedError, t]);
+  }, [client, formatError, onDataUpdated, onLockedError, onUndoApplied, t]);
 
   const handleOpenLogin = useCallback(
     async (url: string) => {
@@ -1287,6 +1890,13 @@ export function RegisterGrid({
     [client, formatError],
   );
 
+  const handleOpenLoginSync = useCallback(
+    (url: string) => {
+      void handleOpenLogin(url);
+    },
+    [handleOpenLogin],
+  );
+
   const moveSelection = useCallback(
     (nextRow: number, nextCol: number) => {
       if (sortedRows.length === 0 || visibleColumns.length === 0) {
@@ -1294,12 +1904,22 @@ export function RegisterGrid({
       }
       const clampedRow = Math.max(0, Math.min(sortedRows.length - 1, nextRow));
       const clampedCol = Math.max(0, Math.min(visibleColumns.length - 1, nextCol));
+      const prevRow = activeCellRef.current.rowIndex;
+      const prevCol = activeCellRef.current.colIndex;
+      if (clampedRow === prevRow && clampedCol === prevCol) {
+        return;
+      }
       activeRowIdRef.current = sortedRows[clampedRow]?.id ?? null;
+      if (clampedRow !== prevRow) {
+        pendingScrollRef.current.row = clampedRow;
+      }
+      if (clampedCol !== prevCol) {
+        pendingScrollRef.current.col = clampedCol;
+      }
+      activeCellRef.current = { rowIndex: clampedRow, colIndex: clampedCol };
       setActiveCell({ rowIndex: clampedRow, colIndex: clampedCol });
-      rowVirtualizer.scrollToIndex(clampedRow, { align: "auto" });
-      scrollColumnIntoView(clampedCol);
     },
-    [sortedRows, visibleColumns.length, rowVirtualizer, scrollColumnIntoView],
+    [sortedRows, visibleColumns.length],
   );
 
   const safeRowIndex =
@@ -1467,34 +2087,257 @@ export function RegisterGrid({
     }
   };
 
-  const handleEditorPaste = (e: ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData("text");
-    if (!pasted) {
-      return;
-    }
-    e.preventDefault();
-    const res = trySanitizeMoneyInput(pasted, locale);
-    if (res.ok) {
-      setEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
-      setBanner(null);
-    } else {
-      const preserved = formatInvalidPasteForInput(pasted);
-      setEditing((prev) => {
-        if (!prev) return null;
-        setInvalidDraft(balanceDraftKey(prev.rowId), {
-          value: preserved,
-          baseVersion: prev.baseVersion,
+  // Row-level stable callbacks for React.memo RegisterGridRow (zero re-renders on unrelated rows).
+  const handleCellClick = useCallback(
+    (row: AccountRowDto, rowIndex: number, col: ColumnDef, colIndex: number) => {
+      activeRowIdRef.current = row.id;
+      if (colIndex !== activeCellRef.current.colIndex) {
+        pendingScrollRef.current.col = colIndex;
+      }
+      activeCellRef.current = { rowIndex, colIndex };
+      setActiveCell({ rowIndex, colIndex });
+      if (isMobile && col.id === "name") {
+        onSelectRow(row);
+      }
+    },
+    [isMobile, onSelectRow],
+  );
+
+  const handleCellDoubleClick = useCallback(
+    (row: AccountRowDto, col: ColumnDef) => {
+      if (col.id === "balance") {
+        startBalanceEdit(row);
+      } else if (col.customDef && col.customDef.col_type !== "boolean") {
+        startCustomEdit(row, col.customDef);
+      } else if (col.id === "name") {
+        onSelectRow(row);
+      }
+    },
+    [onSelectRow, startBalanceEdit, startCustomEdit],
+  );
+
+  const handleBalanceEditorChange = useCallback((value: string) => {
+    setEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
+  }, []);
+
+  const handleEditorPaste = useCallback(
+    (e: ClipboardEvent<HTMLInputElement>) => {
+      const pasted = e.clipboardData.getData("text");
+      if (!pasted) {
+        return;
+      }
+      e.preventDefault();
+      const res = trySanitizeMoneyInput(pasted, locale);
+      if (res.ok) {
+        setEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
+        setBanner(null);
+      } else {
+        const preserved = formatInvalidPasteForInput(pasted);
+        const currentEditing = editingRef.current;
+        if (currentEditing) {
+          setInvalidDraft(balanceDraftKey(currentEditing.rowId), {
+            value: preserved,
+            baseVersion: currentEditing.baseVersion,
+          });
+        }
+        setEditing((prev) => (prev ? { ...prev, value: preserved, invalid: true } : null));
+        setBanner({
+          kind: "error",
+          text:
+            res.reason === "multi_cell"
+              ? t("register-invalid-money-multicell")
+              : t("register-invalid-money"),
         });
-        return { ...prev, value: preserved, invalid: true };
-      });
-      setBanner({
-        kind: "error",
-        text:
-          res.reason === "multi_cell"
-            ? t("register-invalid-money-multicell")
-            : t("register-invalid-money"),
-      });
+      }
+    },
+    [locale, setInvalidDraft, t],
+  );
+
+  const handleBalanceEditorBlur = useCallback(
+    (row: AccountRowDto) => {
+      if (cancelBlurRef.current) {
+        cancelBlurRef.current = false;
+        return;
+      }
+      const current = editingRef.current;
+      if (current && current.rowId === row.id) {
+        void commitBalanceEdit(row, current.value, current.baseVersion, {
+          closeOnInvalid: true,
+          restoreGridFocus: false,
+        });
+      }
+    },
+    [commitBalanceEdit],
+  );
+
+  const handleBalanceEditorKeyDown = useCallback(
+    (
+      e: KeyboardEvent<HTMLInputElement>,
+      row: AccountRowDto,
+      rowIndex: number,
+      colIndex: number,
+    ) => {
+      e.stopPropagation();
+      const current = editingRef.current;
+      if (!current) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cancelBlurRef.current = true;
+        clearInvalidDraft(balanceDraftKey(row.id));
+        setEditing(null);
+        setBanner(null);
+        gridRef.current?.focus();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        cancelBlurRef.current = true;
+        void commitBalanceEdit(row, current.value, current.baseVersion, {
+          closeOnInvalid: false,
+          restoreGridFocus: true,
+        }).finally(() => {
+          cancelBlurRef.current = false;
+        });
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        cancelBlurRef.current = true;
+        const delta = e.shiftKey ? -1 : 1;
+        void commitBalanceEdit(row, current.value, current.baseVersion, {
+          closeOnInvalid: true,
+          restoreGridFocus: true,
+        }).then((ok) => {
+          cancelBlurRef.current = false;
+          if (ok) {
+            moveSelection(rowIndex, colIndex + delta);
+            gridRef.current?.focus();
+          }
+        });
+      }
+    },
+    [clearInvalidDraft, commitBalanceEdit, moveSelection],
+  );
+
+  const handleCustomBoolChange = useCallback(
+    (row: AccountRowDto, def: CustomColumnDefDto, value: string) => {
+      void commitCustomEdit(row, def, value, row.version);
+    },
+    [commitCustomEdit],
+  );
+
+  const handleCustomEditorChange = useCallback((value: string) => {
+    setCustomEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
+  }, []);
+
+  const handleCustomEditorPaste = useCallback(
+    (e: ClipboardEvent<HTMLInputElement>, row: AccountRowDto, def: CustomColumnDefDto) => {
+      if (def.col_type !== "money") return;
+      const pasted = e.clipboardData.getData("text");
+      if (!pasted) return;
+      e.preventDefault();
+      const res = trySanitizeMoneyInput(pasted, locale);
+      if (res.ok) {
+        setCustomEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
+        setBanner(null);
+      } else {
+        const preserved = formatInvalidPasteForInput(pasted);
+        const currentCustom = customEditingRef.current;
+        if (currentCustom) {
+          setInvalidDraft(customDraftKey(def.id, row.id), {
+            value: preserved,
+            baseVersion: currentCustom.baseVersion,
+          });
+        }
+        setCustomEditing((prev) => (prev ? { ...prev, value: preserved, invalid: true } : null));
+        setBanner({
+          kind: "error",
+          text:
+            res.reason === "multi_cell"
+              ? t("register-invalid-money-multicell")
+              : t("ccol-value-invalid", { column: def.name }),
+        });
+      }
+    },
+    [locale, setInvalidDraft, t],
+  );
+
+  const handleCustomEditorBlur = useCallback(
+    (row: AccountRowDto, def: CustomColumnDefDto) => {
+      if (cancelCustomBlurRef.current) {
+        cancelCustomBlurRef.current = false;
+        return;
+      }
+      const current = customEditingRef.current;
+      if (current && current.rowId === row.id && current.defId === def.id) {
+        void commitCustomEdit(row, def, current.value, current.baseVersion, {
+          closeOnInvalid: true,
+          restoreGridFocus: false,
+        });
+      }
+    },
+    [commitCustomEdit],
+  );
+
+  const handleCustomEditorKeyDown = useCallback(
+    (
+      e: KeyboardEvent<HTMLInputElement>,
+      row: AccountRowDto,
+      def: CustomColumnDefDto,
+      rowIndex: number,
+      colIndex: number,
+    ) => {
+      e.stopPropagation();
+      const current = customEditingRef.current;
+      if (!current) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cancelCustomBlurRef.current = true;
+        clearInvalidDraft(customDraftKey(def.id, row.id));
+        setCustomEditing(null);
+        setBanner(null);
+        gridRef.current?.focus();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        cancelCustomBlurRef.current = true;
+        void commitCustomEdit(row, def, current.value, current.baseVersion, {
+          closeOnInvalid: false,
+          restoreGridFocus: true,
+        }).finally(() => {
+          cancelCustomBlurRef.current = false;
+        });
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        cancelCustomBlurRef.current = true;
+        const delta = e.shiftKey ? -1 : 1;
+        void commitCustomEdit(row, def, current.value, current.baseVersion, {
+          closeOnInvalid: true,
+          restoreGridFocus: true,
+        }).then((ok) => {
+          cancelCustomBlurRef.current = false;
+          if (ok) {
+            moveSelection(rowIndex, colIndex + delta);
+            gridRef.current?.focus();
+          }
+        });
+      }
+    },
+    [clearInvalidDraft, commitCustomEdit, moveSelection],
+  );
+
+  const handleFilterValueChange = (nextValue: string) => {
+    setFilterValueInput(nextValue);
+    if (filterDebounceTimerRef.current !== null) {
+      window.clearTimeout(filterDebounceTimerRef.current);
     }
+    filterDebounceTimerRef.current = window.setTimeout(() => {
+      filterDebounceTimerRef.current = null;
+      lastPropFilterValueRef.current = nextValue;
+      onFilterChange({
+        ...filterRef.current,
+        filter_value: nextValue,
+      });
+    }, 180);
   };
 
   return (
@@ -1572,30 +2415,28 @@ export function RegisterGrid({
             >
               {t("register-person-all")}
             </button>
-            {people
-              .filter((p) => !p.archived)
-              .map((person) => (
-                <button
-                  key={person.id}
-                  type="button"
-                  className="chip"
-                  aria-pressed={filter.person_id === person.id}
-                  data-person-chip={person.id}
-                  onClick={() =>
-                    onFilterChange({
-                      ...filter,
-                      person_id: filter.person_id === person.id ? null : person.id,
-                    })
-                  }
-                >
-                  <span
-                    className="owner-dot"
-                    style={{ background: person.color }}
-                    aria-hidden="true"
-                  />
-                  <span>{person.preferred_name}</span>
-                </button>
-              ))}
+            {activePeople.map((person) => (
+              <button
+                key={person.id}
+                type="button"
+                className="chip"
+                aria-pressed={filter.person_id === person.id}
+                data-person-chip={person.id}
+                onClick={() =>
+                  onFilterChange({
+                    ...filter,
+                    person_id: filter.person_id === person.id ? null : person.id,
+                  })
+                }
+              >
+                <span
+                  className="owner-dot"
+                  style={{ background: person.color }}
+                  aria-hidden="true"
+                />
+                <span>{person.preferred_name}</span>
+              </button>
+            ))}
           </div>
 
           <select
@@ -1607,9 +2448,15 @@ export function RegisterGrid({
             }
             onChange={(e) => {
               const selected = e.target.value;
+              if (filterDebounceTimerRef.current !== null) {
+                window.clearTimeout(filterDebounceTimerRef.current);
+                filterDebounceTimerRef.current = null;
+              }
               const customId = parseCustomColumnId(selected);
               if (customId !== null) {
                 setCustomFilter({ defId: customId, query: "" });
+                setFilterValueInput("");
+                lastPropFilterValueRef.current = "";
                 if (filter.filter_field || filter.filter_value) {
                   onFilterChange({ ...filter, filter_field: null, filter_value: null });
                 }
@@ -1650,13 +2497,8 @@ export function RegisterGrid({
               type="text"
               aria-label={t("register-filter-value")}
               placeholder={t("register-filter-value-placeholder")}
-              value={filter.filter_value ?? ""}
-              onChange={(e) =>
-                onFilterChange({
-                  ...filter,
-                  filter_value: e.target.value,
-                })
-              }
+              value={filterValueInput}
+              onChange={(e) => handleFilterValueChange(e.target.value)}
             />
           ) : null}
 
@@ -1683,6 +2525,12 @@ export function RegisterGrid({
               type="button"
               className="btn-sm btn-subtle"
               onClick={() => {
+                if (filterDebounceTimerRef.current !== null) {
+                  window.clearTimeout(filterDebounceTimerRef.current);
+                  filterDebounceTimerRef.current = null;
+                }
+                setFilterValueInput("");
+                lastPropFilterValueRef.current = "";
                 setCustomFilter(null);
                 onFilterChange({
                   ...filter,
@@ -1870,477 +2718,51 @@ export function RegisterGrid({
                   if (!row) {
                     return null;
                   }
-                  const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
                   const isActiveRow = safeRowIndex === vRow.index;
-                  const ownerAccent = row.is_joint
-                    ? "var(--color-joint-accent)"
-                    : row.primary_owner_color || "var(--accent)";
-                  const rowStyle = {
-                    transform: `translateY(${vRow.start - headerHeight}px)`,
-                    width: `${totalWidth}px`,
-                    height: `${rowHeight}px`,
-                    "--row-owner-accent": ownerAccent,
-                  } as CSSProperties;
-
-                  const utilization =
-                    row.utilization ??
-                    computeUtilizationDecimalString(row.balance_minor, row.credit_limit_minor);
+                  const rowEditing = editing?.rowId === row.id ? editing : null;
+                  const rowCustomEditing =
+                    customEditing?.rowId === row.id ? customEditing : null;
 
                   return (
-                    <div
+                    <RegisterGridRow
                       key={row.id}
-                      role="row"
-                      aria-rowindex={vRow.index + 2}
-                      className={`grid-row ${isActiveRow ? "grid-row--active" : ""}`}
-                      style={rowStyle}
-                      data-row-id={row.id}
-                      data-joint={row.is_joint ? "true" : "false"}
-                    >
-                      {visibleColumns.map((col, colIndex) => {
-                        const width = layout.widths[col.id] ?? col.defaultWidth;
-                        const isSelected = isActiveRow && safeColIndex === colIndex;
-                        const isEditingBalance =
-                          col.id === "balance" && editing?.rowId === row.id;
-                        const balanceInvalidDraft =
-                          col.id === "balance"
-                            ? invalidDrafts.get(balanceDraftKey(row.id))
-                            : undefined;
-                        const customInvalidDraft = col.customDef
-                          ? invalidDrafts.get(customDraftKey(col.customDef.id, row.id))
-                          : undefined;
-                        const cellHasInvalidDraft = Boolean(
-                          balanceInvalidDraft || customInvalidDraft,
-                        );
-
-                        return (
-                          <div
-                            key={col.id}
-                            id={cellElementId(row.id, col.id)}
-                            role="gridcell"
-                            aria-colindex={colIndex + 1}
-                            aria-selected={isSelected}
-                            aria-invalid={cellHasInvalidDraft || undefined}
-                            data-invalid-draft={cellHasInvalidDraft ? "true" : undefined}
-                            className={[
-                              "grid-cell",
-                              col.frozen ? "grid-cell--frozen" : "",
-                              col.numeric ? "grid-cell--numeric" : "",
-                              isSelected ? "grid-cell--selected" : "",
-                              cellHasInvalidDraft ? "grid-cell--invalid" : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ")}
-                            style={{ width: `${width}px` }}
-                            onClick={() => {
-                              activeRowIdRef.current = row.id;
-                              setActiveCell({ rowIndex: vRow.index, colIndex });
-                              scrollColumnIntoView(colIndex);
-                              if (isMobile && col.id === "name") {
-                                onSelectRow(row);
-                              }
-                            }}
-                            onDoubleClick={() => {
-                              if (col.id === "balance") {
-                                startBalanceEdit(row);
-                              } else if (col.customDef && col.customDef.col_type !== "boolean") {
-                                startCustomEdit(row, col.customDef);
-                              } else if (col.id === "name") {
-                                onSelectRow(row);
-                              }
-                            }}
-                          >
-                            {col.id === "name" && (
-                              <>
-                                {!row.is_joint && row.primary_owner_color && (
-                                  <span
-                                    className="owner-dot"
-                                    style={{ background: row.primary_owner_color }}
-                                    aria-hidden="true"
-                                  />
-                                )}
-                                <span style={{ overflow: "hidden", textOverflow: "ellipsis", fontWeight: 600 }}>
-                                  {row.name}
-                                </span>
-                                {row.is_joint && (
-                                  <span className="tag-badge tag-badge--joint">
-                                    {t("badge-joint")}
-                                  </span>
-                                )}
-                                {row.closed_on && (
-                                  <span className="tag-badge">{t("badge-closed")}</span>
-                                )}
-                                <div style={{ marginLeft: "auto", display: "inline-flex", gap: "4px" }}>
-                                  {onOpenAttachments && (
-                                    <button
-                                      type="button"
-                                      className="btn-sm btn-subtle"
-                                      data-testid={`row-attachments-btn-${row.id}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onOpenAttachments(row);
-                                      }}
-                                    >
-                                      {(attachmentCountByAccount.get(row.id) ?? 0) > 0
-                                        ? t("att-open-button-count", {
-                                            count: attachmentCountByAccount.get(row.id) ?? 0,
-                                          })
-                                        : t("att-open-button")}
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="btn-sm btn-subtle"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onSelectRow(row);
-                                    }}
-                                  >
-                                    {t("register-inspect-row")}
-                                  </button>
-                                </div>
-                              </>
-                            )}
-
-                            {col.id === "owners" && (
-                              <span title={row.owner_names.join(", ")}>
-                                {row.owner_names.join(", ")}
-                              </span>
-                            )}
-
-                            {col.id === "balance" &&
-                              (isEditingBalance ? (
-                                <input
-                                  ref={editorInputRef}
-                                  type="text"
-                                  className="grid-cell-editor"
-                                  aria-label={`${row.name} ${t("col-balance")}`}
-                                  aria-invalid={editing.invalid}
-                                  data-testid={`balance-editor-${row.id}`}
-                                  value={editing.value}
-                                  onChange={(e) =>
-                                    setEditing((prev) =>
-                                      prev ? { ...prev, value: e.target.value, invalid: false } : null,
-                                    )
-                                  }
-                                  onPaste={handleEditorPaste}
-                                  onBlur={() => {
-                                    if (cancelBlurRef.current) {
-                                      cancelBlurRef.current = false;
-                                      return;
-                                    }
-                                    if (editing && editing.rowId === row.id) {
-                                      void commitBalanceEdit(row, editing.value, editing.baseVersion, {
-                                        closeOnInvalid: true,
-                                        restoreGridFocus: false,
-                                      });
-                                    }
-                                  }}
-                                  onKeyDown={(e) => {
-                                    e.stopPropagation();
-                                    if (e.key === "Escape") {
-                                      e.preventDefault();
-                                      cancelBlurRef.current = true;
-                                      clearInvalidDraft(balanceDraftKey(row.id));
-                                      setEditing(null);
-                                      setBanner(null);
-                                      gridRef.current?.focus();
-                                    } else if (e.key === "Enter") {
-                                      e.preventDefault();
-                                      cancelBlurRef.current = true;
-                                      void commitBalanceEdit(row, editing.value, editing.baseVersion, {
-                                        closeOnInvalid: false,
-                                        restoreGridFocus: true,
-                                      }).finally(() => {
-                                        cancelBlurRef.current = false;
-                                      });
-                                    } else if (e.key === "Tab") {
-                                      e.preventDefault();
-                                      cancelBlurRef.current = true;
-                                      const delta = e.shiftKey ? -1 : 1;
-                                      void commitBalanceEdit(row, editing.value, editing.baseVersion, {
-                                        closeOnInvalid: true,
-                                        restoreGridFocus: true,
-                                      }).then((ok) => {
-                                        cancelBlurRef.current = false;
-                                        if (ok) {
-                                          moveSelection(vRow.index, colIndex + delta);
-                                          gridRef.current?.focus();
-                                        }
-                                      });
-                                    }
-                                  }}
-                                />
-                              ) : balanceInvalidDraft ? (
-                                <span
-                                  className="grid-cell-invalid-draft"
-                                  data-testid={`balance-cell-${row.id}`}
-                                  data-invalid-draft="true"
-                                >
-                                  {balanceInvalidDraft.value}
-                                </span>
-                              ) : (
-                                <span data-testid={`balance-cell-${row.id}`}>
-                                  {formatMoney(row.balance_minor, row.currency, scale)}
-                                </span>
-                              ))}
-
-                            {col.id === "staleness" && <StalenessBadge staleness={row.staleness} />}
-
-                            {col.id === "last_checked" && (
-                              <span className="mono-num">{formatDate(row.last_checked)}</span>
-                            )}
-
-                            {col.id === "kind" && <span>{localizeKind(row.kind, t)}</span>}
-
-                            {col.id === "bucket" && <span>{localizeBucket(row.bucket, t)}</span>}
-
-                            {col.id === "credit_limit" && (
-                              <span>{formatMoney(row.credit_limit_minor, row.currency, scale)}</span>
-                            )}
-
-                            {col.id === "utilization" && <span>{formatPercent(utilization)}</span>}
-
-                            {col.id === "pending_amount" && (
-                              <span>{formatMoney(row.pending_amount_minor, row.currency, scale)}</span>
-                            )}
-
-                            {col.id === "annual_fee" && (
-                              <span>{formatMoney(row.annual_fee_minor, row.currency, scale)}</span>
-                            )}
-
-                            {col.id === "due_day" && <span>{row.due_day ?? t("balance-unknown-dash")}</span>}
-
-                            {col.id === "statement_close_day" && (
-                              <span>{row.statement_close_day ?? t("balance-unknown-dash")}</span>
-                            )}
-
-                            {col.id === "last4" && (
-                              <span className="mono-num">{row.last4 ?? t("balance-unknown-dash")}</span>
-                            )}
-
-                            {col.id === "login" &&
-                              (row.login_url ? (
-                                <button
-                                  type="button"
-                                  className="btn-sm btn-subtle"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleOpenLogin(row.login_url!);
-                                  }}
-                                >
-                                  {row.login_username || t("register-open-login")}
-                                </button>
-                              ) : (
-                                <span>{row.login_username ?? t("balance-unknown-dash")}</span>
-                              ))}
-
-                            {col.id === "notes" && (
-                              <span title={row.notes ?? ""}>{row.notes ?? ""}</span>
-                            )}
-
-                            {col.customDef && (() => {
-                              const def = col.customDef;
-                              const rawVal = customValueMap.get(`${def.id}:${row.id}`) ?? null;
-                              const isEditingCustom =
-                                customEditing?.rowId === row.id &&
-                                customEditing?.defId === def.id;
-
-                              if (def.col_type === "boolean") {
-                                return (
-                                  <select
-                                    aria-label={`${row.name} ${def.name}`}
-                                    data-testid={`custom-cell-bool-${def.id}-${row.id}`}
-                                    disabled={readOnly}
-                                    value={rawVal ?? ""}
-                                    onClick={(e) => e.stopPropagation()}
-                                    onChange={(e) =>
-                                      void commitCustomEdit(row, def, e.target.value, row.version)
-                                    }
-                                  >
-                                    <option value="">{t("ccol-bool-unset")}</option>
-                                    <option value="true">{t("ccol-bool-true")}</option>
-                                    <option value="false">{t("ccol-bool-false")}</option>
-                                  </select>
-                                );
-                              }
-
-                              if (isEditingCustom) {
-                                return (
-                                  <input
-                                    ref={customEditorRef}
-                                    type="text"
-                                    className="grid-cell-editor"
-                                    aria-label={`${row.name} ${def.name}`}
-                                    aria-invalid={customEditing.invalid}
-                                    data-testid={`custom-cell-editor-${def.id}-${row.id}`}
-                                    placeholder={def.col_type === "date" ? "YYYY-MM-DD" : undefined}
-                                    value={customEditing.value}
-                                    onChange={(e) =>
-                                      setCustomEditing((prev) =>
-                                        prev
-                                          ? { ...prev, value: e.target.value, invalid: false }
-                                          : null,
-                                      )
-                                    }
-                                    onPaste={(e) => {
-                                      if (def.col_type !== "money") return;
-                                      const pasted = e.clipboardData.getData("text");
-                                      if (!pasted) return;
-                                      e.preventDefault();
-                                      const res = trySanitizeMoneyInput(pasted, locale);
-                                      if (res.ok) {
-                                        setCustomEditing((prev) =>
-                                          prev
-                                            ? { ...prev, value: res.value, invalid: false }
-                                            : null,
-                                        );
-                                        setBanner(null);
-                                      } else {
-                                        const preserved = formatInvalidPasteForInput(pasted);
-                                        setCustomEditing((prev) => {
-                                          if (!prev) return null;
-                                          setInvalidDraft(customDraftKey(def.id, row.id), {
-                                            value: preserved,
-                                            baseVersion: prev.baseVersion,
-                                          });
-                                          return { ...prev, value: preserved, invalid: true };
-                                        });
-                                        setBanner({
-                                          kind: "error",
-                                          text:
-                                            res.reason === "multi_cell"
-                                              ? t("register-invalid-money-multicell")
-                                              : t("ccol-value-invalid", { column: def.name }),
-                                        });
-                                      }
-                                    }}
-                                    onBlur={() => {
-                                      if (cancelCustomBlurRef.current) {
-                                        cancelCustomBlurRef.current = false;
-                                        return;
-                                      }
-                                      if (
-                                        customEditing &&
-                                        customEditing.rowId === row.id &&
-                                        customEditing.defId === def.id
-                                      ) {
-                                        void commitCustomEdit(
-                                          row,
-                                          def,
-                                          customEditing.value,
-                                          customEditing.baseVersion,
-                                          { closeOnInvalid: true, restoreGridFocus: false },
-                                        );
-                                      }
-                                    }}
-                                    onKeyDown={(e) => {
-                                      e.stopPropagation();
-                                      if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        cancelCustomBlurRef.current = true;
-                                        clearInvalidDraft(customDraftKey(def.id, row.id));
-                                        setCustomEditing(null);
-                                        setBanner(null);
-                                        gridRef.current?.focus();
-                                      } else if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        cancelCustomBlurRef.current = true;
-                                        void commitCustomEdit(
-                                          row,
-                                          def,
-                                          customEditing.value,
-                                          customEditing.baseVersion,
-                                          { closeOnInvalid: false, restoreGridFocus: true },
-                                        ).finally(() => {
-                                          cancelCustomBlurRef.current = false;
-                                        });
-                                      } else if (e.key === "Tab") {
-                                        e.preventDefault();
-                                        cancelCustomBlurRef.current = true;
-                                        const delta = e.shiftKey ? -1 : 1;
-                                        void commitCustomEdit(
-                                          row,
-                                          def,
-                                          customEditing.value,
-                                          customEditing.baseVersion,
-                                          { closeOnInvalid: true, restoreGridFocus: true },
-                                        ).then((ok) => {
-                                          cancelCustomBlurRef.current = false;
-                                          if (ok) {
-                                            moveSelection(vRow.index, colIndex + delta);
-                                            gridRef.current?.focus();
-                                          }
-                                        });
-                                      }
-                                    }}
-                                  />
-                                );
-                              }
-
-                              if (customInvalidDraft) {
-                                return (
-                                  <span
-                                    className="grid-cell-invalid-draft"
-                                    data-testid={`custom-cell-${def.id}-${row.id}`}
-                                    data-invalid-draft="true"
-                                  >
-                                    {customInvalidDraft.value}
-                                  </span>
-                                );
-                              }
-
-                              if (def.col_type === "url" && rawVal) {
-                                return (
-                                  <div
-                                    style={{ display: "inline-flex", alignItems: "center", gap: "4px", maxWidth: "100%" }}
-                                    data-testid={`custom-cell-${def.id}-${row.id}`}
-                                  >
-                                    <button
-                                      type="button"
-                                      className="btn-sm btn-subtle"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void handleOpenLogin(rawVal);
-                                      }}
-                                    >
-                                      {t("ccol-open-url")}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn-sm btn-subtle"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        startCustomEdit(row, def);
-                                      }}
-                                    >
-                                      {t("ccol-edit-cell")}
-                                    </button>
-                                  </div>
-                                );
-                              }
-
-                              const displayVal =
-                                rawVal == null
-                                  ? t("balance-unknown-dash")
-                                  : def.col_type === "money"
-                                    ? formatMoney(rawVal, reportingCurrency, reportingScale)
-                                    : def.col_type === "date"
-                                      ? formatDate(rawVal)
-                                      : rawVal;
-
-                              return (
-                                <span
-                                  className={def.col_type === "date" ? "mono-num" : undefined}
-                                  data-testid={`custom-cell-${def.id}-${row.id}`}
-                                >
-                                  {displayVal}
-                                </span>
-                              );
-                            })()}
-                          </div>
-                        );
-                      })}
-                    </div>
+                      row={row}
+                      rowIndex={vRow.index}
+                      translateY={vRow.start - headerHeight}
+                      totalWidth={totalWidth}
+                      rowHeight={rowHeight}
+                      visibleColumns={visibleColumns}
+                      columnWidths={layout.widths}
+                      isActiveRow={isActiveRow}
+                      activeColIndex={isActiveRow ? safeColIndex : -1}
+                      rowEditing={rowEditing}
+                      rowCustomEditing={rowCustomEditing}
+                      balanceInvalidDraft={invalidDrafts.get(balanceDraftKey(row.id))}
+                      rowCustomInvalidDrafts={customInvalidDraftsByRow.get(row.id)}
+                      rowCustomValues={customValuesByRow.get(row.id)}
+                      attachmentCount={attachmentCountByAccount.get(row.id) ?? 0}
+                      reportingCurrency={reportingCurrency}
+                      reportingScale={reportingScale}
+                      readOnly={readOnly}
+                      onCellClick={handleCellClick}
+                      onCellDoubleClick={handleCellDoubleClick}
+                      onSelectRow={onSelectRow}
+                      onOpenAttachments={onOpenAttachments}
+                      onOpenLogin={handleOpenLoginSync}
+                      onBalanceEditorChange={handleBalanceEditorChange}
+                      onBalanceEditorPaste={handleEditorPaste}
+                      onBalanceEditorBlur={handleBalanceEditorBlur}
+                      onBalanceEditorKeyDown={handleBalanceEditorKeyDown}
+                      onCustomBoolChange={handleCustomBoolChange}
+                      onCustomEditorChange={handleCustomEditorChange}
+                      onCustomEditorPaste={handleCustomEditorPaste}
+                      onCustomEditorBlur={handleCustomEditorBlur}
+                      onCustomEditorKeyDown={handleCustomEditorKeyDown}
+                      onStartCustomEdit={startCustomEdit}
+                      editorInputRef={editorInputRef}
+                      customEditorRef={customEditorRef}
+                      onRowRender={onRowRender}
+                    />
                   );
                 })}
               </div>

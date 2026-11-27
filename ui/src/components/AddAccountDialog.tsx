@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { parseSanitizedDecimalToMinor, trySanitizeMoneyInput } from "@/i18n/format";
+import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountKind,
   AccountRowDto,
@@ -78,9 +79,9 @@ export function AddAccountDialog({
   onCreated,
   onLockedError,
 }: AddAccountDialogProps) {
-  const { t, formatError, sanitizeMoneyInput } = useI18n();
+  const { locale, t, formatError, sanitizeMoneyInput } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const activePeople = people.filter((p) => !p.archived);
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
 
@@ -149,20 +150,36 @@ export function AddAccountDialog({
     const currencyCode = currency.trim().toUpperCase() || "USD";
 
     try {
+      const matchedCurrency = currencies.find(
+        (c) => c.code.trim().toUpperCase() === currencyCode,
+      );
       let creditLimitMinor: string | null = null;
-      if (creditLimitInput.trim()) {
-        creditLimitMinor = await client.parseMoneyInput(
-          sanitizeMoneyInput(creditLimitInput),
-          currencyCode,
-        );
-      }
-
       let annualFeeMinor: string | null = null;
-      if (annualFeeInput.trim()) {
-        annualFeeMinor = await client.parseMoneyInput(
-          sanitizeMoneyInput(annualFeeInput),
-          currencyCode,
-        );
+
+      if (matchedCurrency) {
+        const parseLocalOpt = (raw: string): string | null => {
+          if (!raw.trim()) return null;
+          const sanitized = trySanitizeMoneyInput(raw, locale);
+          if (!sanitized.ok || !sanitized.value) {
+            throw new IpcClientError("invalid_money");
+          }
+          const parsed = parseSanitizedDecimalToMinor(sanitized.value, matchedCurrency.scale);
+          if (!parsed.ok) {
+            throw new IpcClientError("invalid_money");
+          }
+          return parsed.minorUnits;
+        };
+        creditLimitMinor = parseLocalOpt(creditLimitInput);
+        annualFeeMinor = parseLocalOpt(annualFeeInput);
+      } else {
+        [creditLimitMinor, annualFeeMinor] = await Promise.all([
+          creditLimitInput.trim()
+            ? client.parseMoneyInput(sanitizeMoneyInput(creditLimitInput), currencyCode)
+            : Promise.resolve(null),
+          annualFeeInput.trim()
+            ? client.parseMoneyInput(sanitizeMoneyInput(annualFeeInput), currencyCode)
+            : Promise.resolve(null),
+        ]);
       }
 
       const created = await client.createAccount({

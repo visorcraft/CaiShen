@@ -1,8 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import {
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   BudgetAmountKind,
@@ -133,6 +137,29 @@ export interface BudgetScreenProps {
   onLockedError: () => void;
 }
 
+function buildSplitDrafts(
+  employments: readonly EmploymentDto[],
+  reportingScale: number,
+  prev?: Record<number, SplitDraft[]>,
+): Record<number, SplitDraft[]> {
+  const next: Record<number, SplitDraft[]> = {};
+  for (const emp of employments) {
+    next[emp.id] =
+      prev?.[emp.id] ??
+      emp.splits.map((s) => ({
+        account_id: s.account_id,
+        split_kind: s.split_kind,
+        value:
+          s.split_kind === "percent"
+            ? bpsToEditablePercent(s.amount_or_bps ? Number(s.amount_or_bps) : null)
+            : s.split_kind === "fixed"
+              ? minorUnitsToEditableString(s.amount_or_bps, reportingScale)
+              : "",
+      }));
+  }
+  return next;
+}
+
 export function BudgetScreen({
   client,
   view,
@@ -150,16 +177,35 @@ export function BudgetScreen({
   onDataUpdated,
   onLockedError,
 }: BudgetScreenProps) {
-  const { t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
-  const activePeople = people.filter((p) => !p.archived);
-  const openAccounts = accounts.filter((a) => !a.closed_on);
-  const openCashAccounts = openAccounts.filter(
-    (a) =>
-      a.kind === "checking" ||
-      a.kind === "savings" ||
-      a.kind === "cash" ||
-      a.kind === "gift_card",
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const openAccounts = useMemo(() => accounts.filter((a) => !a.closed_on), [accounts]);
+  const openCashAccounts = useMemo(
+    () =>
+      openAccounts.filter(
+        (a) =>
+          a.kind === "checking" ||
+          a.kind === "savings" ||
+          a.kind === "cash" ||
+          a.kind === "gift_card",
+      ),
+    [openAccounts],
   );
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const copyBusyRef = useRef<Set<string>>(new Set());
+  if (lockEpochRef.current !== lockEpoch) {
+    lockEpochRef.current = lockEpoch;
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const linkableAccountsForKind = (kind: string): AccountRowDto[] => {
     if (kind === "card_payoff") {
       return openAccounts.filter((a) => a.kind === "credit_card" || a.kind === "debit_card");
@@ -180,7 +226,9 @@ export function BudgetScreen({
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
 
   // Stated annual after-tax income draft
-  const [statedIncomeInput, setStatedIncomeInput] = useState("");
+  const [statedIncomeInput, setStatedIncomeInput] = useState(() =>
+    minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
+  );
   const [statedBusy, setStatedBusy] = useState(false);
 
   // Budget Line form state
@@ -236,8 +284,18 @@ export function BudgetScreen({
   const [empBusy, setEmpBusy] = useState(false);
 
   // Per-employment payroll splits drafts
-  const [splitDrafts, setSplitDrafts] = useState<Record<number, SplitDraft[]>>({});
+  const [splitDrafts, setSplitDrafts] = useState<Record<number, SplitDraft[]>>(() =>
+    buildSplitDrafts(view.employments, reportingScale),
+  );
   const [busySplitEmpId, setBusySplitEmpId] = useState<number | null>(null);
+  const prevStatedIncomeRef = useRef({
+    val: view.stated_annual_after_tax_income_minor,
+    reportingScale,
+  });
+  const prevEmploymentsRef = useRef({
+    employments: view.employments,
+    reportingScale,
+  });
 
   // Non-paycheck Income Line form state
   const [editingIncId, setEditingIncId] = useState<number | null>(null);
@@ -281,6 +339,16 @@ export function BudgetScreen({
   }, [lockEpoch]);
 
   useEffect(() => {
+    if (
+      prevStatedIncomeRef.current.val === view.stated_annual_after_tax_income_minor &&
+      prevStatedIncomeRef.current.reportingScale === reportingScale
+    ) {
+      return;
+    }
+    prevStatedIncomeRef.current = {
+      val: view.stated_annual_after_tax_income_minor,
+      reportingScale,
+    };
     setStatedIncomeInput(
       minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
     );
@@ -293,24 +361,14 @@ export function BudgetScreen({
   }, [activePeople, empPersonId]);
 
   useEffect(() => {
-    setSplitDrafts((prev) => {
-      const next: Record<number, SplitDraft[]> = {};
-      for (const emp of view.employments) {
-        next[emp.id] =
-          prev[emp.id] ??
-          emp.splits.map((s) => ({
-            account_id: s.account_id,
-            split_kind: s.split_kind,
-            value:
-              s.split_kind === "percent"
-                ? bpsToEditablePercent(s.amount_or_bps ? Number(s.amount_or_bps) : null)
-                : s.split_kind === "fixed"
-                  ? minorUnitsToEditableString(s.amount_or_bps, reportingScale)
-                  : "",
-          }));
-      }
-      return next;
-    });
+    if (
+      prevEmploymentsRef.current.employments === view.employments &&
+      prevEmploymentsRef.current.reportingScale === reportingScale
+    ) {
+      return;
+    }
+    prevEmploymentsRef.current = { employments: view.employments, reportingScale };
+    setSplitDrafts((prev) => buildSplitDrafts(view.employments, reportingScale, prev));
   }, [view.employments, reportingScale]);
 
   const handleError = (err: unknown) => {
@@ -322,18 +380,29 @@ export function BudgetScreen({
     setBanner({ kind: "error", text: formatError(ipcErr.code) });
   };
 
-  const parseReqMoney = async (raw: string): Promise<string> => {
-    const cleaned = sanitizeMoneyInput(raw);
-    if (!cleaned) {
-      throw new Error("invalid_money");
+  const parseReqMoney = (raw: string): string => {
+    const sanitized = trySanitizeMoneyInput(raw, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      throw new IpcClientError("invalid_money");
     }
-    return client.parseMoneyInput(cleaned, reportingCurrency);
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsed.ok) {
+      throw new IpcClientError("invalid_money");
+    }
+    return parsed.minorUnits;
   };
 
-  const parseOptMoney = async (raw: string): Promise<string | null> => {
-    const cleaned = sanitizeMoneyInput(raw);
-    if (!cleaned) return null;
-    return client.parseMoneyInput(cleaned, reportingCurrency);
+  const parseOptMoney = (raw: string): string | null => {
+    if (!raw.trim()) return null;
+    const sanitized = trySanitizeMoneyInput(raw, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      throw new IpcClientError("invalid_money");
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsed.ok) {
+      throw new IpcClientError("invalid_money");
+    }
+    return parsed.minorUnits;
   };
 
   const stepMonth = (delta: number) => {
@@ -363,7 +432,7 @@ export function BudgetScreen({
     setStatedBusy(true);
     setBanner(null);
     try {
-      const amount = await parseOptMoney(statedIncomeInput);
+      const amount = parseOptMoney(statedIncomeInput);
       await client.setStatedAnnualAfterTaxIncome({
         amount_minor: amount,
         expected_version: view.budget_settings_version,
@@ -437,7 +506,7 @@ export function BudgetScreen({
     setLineBusy(true);
     setBanner(null);
     try {
-      const amountMinor = await parseReqMoney(lineAmount);
+      const amountMinor = parseReqMoney(lineAmount);
       const payload = {
         name: lineName.trim(),
         amount_minor: amountMinor,
@@ -585,8 +654,8 @@ export function BudgetScreen({
     setEmpBusy(true);
     setBanner(null);
     try {
-      const payMinor = await parseReqMoney(empPayAmount);
-      const matchCapMinor = await parseOptMoney(empMatchCap);
+      const payMinor = parseReqMoney(empPayAmount);
+      const matchCapMinor = parseOptMoney(empMatchCap);
       const payload = {
         person_id: empPersonId,
         employer_name: empEmployer.trim(),
@@ -680,7 +749,7 @@ export function BudgetScreen({
             amount_or_bps: String(bps),
           });
         } else {
-          const amt = await parseReqMoney(s.value);
+          const amt = parseReqMoney(s.value);
           splits.push({
             account_id: s.account_id,
             split_kind: "fixed",
@@ -748,7 +817,7 @@ export function BudgetScreen({
     setIncBusy(true);
     setBanner(null);
     try {
-      const amountMinor = await parseReqMoney(incAmount);
+      const amountMinor = parseReqMoney(incAmount);
       const payload = {
         name: incName.trim(),
         person_id: incPersonId ? Number(incPersonId) : null,
@@ -937,25 +1006,49 @@ export function BudgetScreen({
       });
       return;
     }
+    if (revealBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    revealBusyRef.current.add(key);
     try {
       const res = await client.revealSecret({
         entity: "service",
         id: svcId,
         field: "account_number",
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        revealBusyRef.current.delete(key);
+      }
     }
   };
 
   const handleCopyServiceSecret = async (svcId: number) => {
+    const key = `service:${svcId}:account_number`;
+    if (copyBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    copyBusyRef.current.add(key);
     try {
       const res = await client.copySecretToClipboard({
         entity: "service",
         id: svcId,
         field: "account_number",
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       if (!res.copied) {
         setBanner({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -970,7 +1063,14 @@ export function BudgetScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        copyBusyRef.current.delete(key);
+      }
     }
   };
 

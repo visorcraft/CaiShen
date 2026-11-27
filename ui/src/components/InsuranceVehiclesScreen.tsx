@@ -1,8 +1,13 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import {
+  formatInteger,
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   CadenceCode,
@@ -84,6 +89,105 @@ export interface InsuranceVehiclesScreenProps {
   onLockedError: () => void;
 }
 
+function buildPolicyCashValueDrafts(
+  policies: readonly PolicyRowDto[],
+  reportingScale: number,
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const p of policies) {
+    next[p.id] =
+      prev && p.id in prev
+        ? (prev[p.id] ?? "")
+        : minorUnitsToEditableString(p.cash_value_minor, reportingScale);
+  }
+  return next;
+}
+
+function buildPolicyCoverageDrafts(
+  policies: readonly PolicyRowDto[],
+  reportingScale: number,
+  prev?: Record<number, CoverageDraft[]>,
+): Record<number, CoverageDraft[]> {
+  const next: Record<number, CoverageDraft[]> = {};
+  for (const p of policies) {
+    next[p.id] =
+      prev && p.id in prev
+        ? prev[p.id]!
+        : p.coverages.map((c) => ({
+            name: c.name,
+            limit: minorUnitsToEditableString(c.limit_amount_minor, reportingScale),
+            deductible: minorUnitsToEditableString(c.deductible_amount_minor, reportingScale),
+            alloc: minorUnitsToEditableString(c.premium_allocation_minor, reportingScale),
+            vehicle_id: c.vehicle_id != null ? String(c.vehicle_id) : "",
+          }));
+  }
+  return next;
+}
+
+function buildPolicyBeneficiaryDrafts(
+  policies: readonly PolicyRowDto[],
+  prev?: Record<number, BeneficiaryDraft[]>,
+): Record<number, BeneficiaryDraft[]> {
+  const next: Record<number, BeneficiaryDraft[]> = {};
+  for (const p of policies) {
+    next[p.id] =
+      prev && p.id in prev
+        ? prev[p.id]!
+        : p.beneficiaries.map((b) => ({
+            person_id: b.person_id,
+            percent: bpsToEditablePercent(b.percent_bps),
+          }));
+  }
+  return next;
+}
+
+function buildVehicleValueDrafts(
+  vehicles: readonly VehicleRowDto[],
+  reportingScale: number,
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const v of vehicles) {
+    next[v.id] =
+      prev && v.id in prev
+        ? (prev[v.id] ?? "")
+        : minorUnitsToEditableString(v.value_minor, reportingScale);
+  }
+  return next;
+}
+
+function buildVehicleOdoDateDrafts(
+  vehicles: readonly VehicleRowDto[],
+  today: string,
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const v of vehicles) {
+    next[v.id] = prev?.[v.id] || today;
+  }
+  return next;
+}
+
+function buildVehicleWarrantyDrafts(
+  vehicles: readonly VehicleRowDto[],
+  prev?: Record<number, WarrantyDraft[]>,
+): Record<number, WarrantyDraft[]> {
+  const next: Record<number, WarrantyDraft[]> = {};
+  for (const v of vehicles) {
+    next[v.id] =
+      prev && v.id in prev
+        ? prev[v.id]!
+        : v.warranties.map((w) => ({
+            name: w.name,
+            end_date: w.end_date ?? "",
+            mileage_cap: w.mileage_cap != null ? String(w.mileage_cap) : "",
+            notes: w.notes ?? "",
+          }));
+  }
+  return next;
+}
+
 export function InsuranceVehiclesScreen({
   client,
   policies,
@@ -98,8 +202,23 @@ export function InsuranceVehiclesScreen({
   onDataUpdated,
   onLockedError,
 }: InsuranceVehiclesScreenProps) {
-  const { locale, t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
-  const activePeople = people.filter((p) => !p.archived);
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const copyBusyRef = useRef<Set<string>>(new Set());
+  if (lockEpochRef.current !== lockEpoch) {
+    lockEpochRef.current = lockEpoch;
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [tab, setTab] = useState<"policies" | "vehicles">("policies");
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
@@ -108,17 +227,32 @@ export function InsuranceVehiclesScreen({
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string | null>>({});
 
   // Inline drafts for policy cash values, coverages, beneficiaries
-  const [cashValueDrafts, setCashValueDrafts] = useState<Record<number, string>>({});
-  const [coverageDrafts, setCoverageDrafts] = useState<Record<number, CoverageDraft[]>>({});
-  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraft[]>>({});
+  const [cashValueDrafts, setCashValueDrafts] = useState<Record<number, string>>(() =>
+    buildPolicyCashValueDrafts(policies, reportingScale),
+  );
+  const [coverageDrafts, setCoverageDrafts] = useState<Record<number, CoverageDraft[]>>(() =>
+    buildPolicyCoverageDrafts(policies, reportingScale),
+  );
+  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraft[]>>(
+    () => buildPolicyBeneficiaryDrafts(policies),
+  );
   const [busyPolicyId, setBusyPolicyId] = useState<number | null>(null);
 
   // Inline drafts for vehicles (odometer, value, warranties)
   const [odoMilesDrafts, setOdoMilesDrafts] = useState<Record<number, string>>({});
-  const [odoDateDrafts, setOdoDateDrafts] = useState<Record<number, string>>({});
-  const [vehValueDrafts, setVehValueDrafts] = useState<Record<number, string>>({});
-  const [warrantyDrafts, setWarrantyDrafts] = useState<Record<number, WarrantyDraft[]>>({});
+  const [odoDateDrafts, setOdoDateDrafts] = useState<Record<number, string>>(() =>
+    buildVehicleOdoDateDrafts(vehicles, today),
+  );
+  const [vehValueDrafts, setVehValueDrafts] = useState<Record<number, string>>(() =>
+    buildVehicleValueDrafts(vehicles, reportingScale),
+  );
+  const [warrantyDrafts, setWarrantyDrafts] = useState<Record<number, WarrantyDraft[]>>(() =>
+    buildVehicleWarrantyDrafts(vehicles),
+  );
   const [busyVehicleId, setBusyVehicleId] = useState<number | null>(null);
+
+  const prevPoliciesRef = useRef({ policies, reportingScale });
+  const prevVehiclesRef = useRef({ vehicles, reportingScale, today });
 
   // Policy Create/Edit form state
   const [editingPolicyId, setEditingPolicyId] = useState<number | null>(null);
@@ -201,86 +335,44 @@ export function InsuranceVehiclesScreen({
   }, [editingVehicleId, vehBusinessTouched, vehOwnerId, activePeople]);
 
   useEffect(() => {
-    setCashValueDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const p of policies) {
-        next[p.id] =
-          p.id in prev
-            ? (prev[p.id] ?? "")
-            : minorUnitsToEditableString(p.cash_value_minor, reportingScale);
-      }
-      return next;
-    });
-    setCoverageDrafts((prev) => {
-      const next: Record<number, CoverageDraft[]> = {};
-      for (const p of policies) {
-        next[p.id] =
-          p.id in prev
-            ? prev[p.id]!
-            : p.coverages.map((c) => ({
-                name: c.name,
-                limit: minorUnitsToEditableString(c.limit_amount_minor, reportingScale),
-                deductible: minorUnitsToEditableString(c.deductible_amount_minor, reportingScale),
-                alloc: minorUnitsToEditableString(c.premium_allocation_minor, reportingScale),
-                vehicle_id: c.vehicle_id != null ? String(c.vehicle_id) : "",
-              }));
-      }
-      return next;
-    });
-    setBeneficiaryDrafts((prev) => {
-      const next: Record<number, BeneficiaryDraft[]> = {};
-      for (const p of policies) {
-        next[p.id] =
-          p.id in prev
-            ? prev[p.id]!
-            : p.beneficiaries.map((b) => ({
-                person_id: b.person_id,
-                percent: bpsToEditablePercent(b.percent_bps),
-              }));
-      }
-      return next;
-    });
+    if (
+      prevPoliciesRef.current.policies === policies &&
+      prevPoliciesRef.current.reportingScale === reportingScale
+    ) {
+      return;
+    }
+    prevPoliciesRef.current = { policies, reportingScale };
+    setCashValueDrafts((prev) => buildPolicyCashValueDrafts(policies, reportingScale, prev));
+    setCoverageDrafts((prev) => buildPolicyCoverageDrafts(policies, reportingScale, prev));
+    setBeneficiaryDrafts((prev) => buildPolicyBeneficiaryDrafts(policies, prev));
   }, [policies, reportingScale]);
 
   useEffect(() => {
-    setVehValueDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const v of vehicles) {
-        next[v.id] =
-          v.id in prev
-            ? (prev[v.id] ?? "")
-            : minorUnitsToEditableString(v.value_minor, reportingScale);
-      }
-      return next;
-    });
-    setOdoDateDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const v of vehicles) {
-        next[v.id] = prev[v.id] || today;
-      }
-      return next;
-    });
-    setWarrantyDrafts((prev) => {
-      const next: Record<number, WarrantyDraft[]> = {};
-      for (const v of vehicles) {
-        next[v.id] =
-          v.id in prev
-            ? prev[v.id]!
-            : v.warranties.map((w) => ({
-                name: w.name,
-                end_date: w.end_date ?? "",
-                mileage_cap: w.mileage_cap != null ? String(w.mileage_cap) : "",
-                notes: w.notes ?? "",
-              }));
-      }
-      return next;
-    });
+    if (
+      prevVehiclesRef.current.vehicles === vehicles &&
+      prevVehiclesRef.current.reportingScale === reportingScale &&
+      prevVehiclesRef.current.today === today
+    ) {
+      return;
+    }
+    prevVehiclesRef.current = { vehicles, reportingScale, today };
+    setVehValueDrafts((prev) => buildVehicleValueDrafts(vehicles, reportingScale, prev));
+    setOdoDateDrafts((prev) => buildVehicleOdoDateDrafts(vehicles, today, prev));
+    setWarrantyDrafts((prev) => buildVehicleWarrantyDrafts(vehicles, prev));
   }, [vehicles, reportingScale, today]);
 
-  const parseOptionalMoney = async (raw: string): Promise<string | null> => {
+  const parseOptionalMoney = (raw: string): string | null => {
     const trimmed = raw.trim();
     if (!trimmed) return null;
-    return client.parseMoneyInput(sanitizeMoneyInput(trimmed), reportingCurrency);
+    const sanitized = trySanitizeMoneyInput(trimmed, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      throw new IpcClientError("invalid_money");
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsed.ok) {
+      throw new IpcClientError("invalid_money");
+    }
+    return parsed.minorUnits;
   };
 
   const handleToggleReveal = async (
@@ -297,16 +389,31 @@ export function InsuranceVehiclesScreen({
       });
       return;
     }
+    if (revealBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    revealBusyRef.current.add(key);
     try {
       const res = await client.revealSecret({ entity, id, field });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
         return;
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        revealBusyRef.current.delete(key);
+      }
     }
   };
 
@@ -315,8 +422,17 @@ export function InsuranceVehiclesScreen({
     id: number,
     field: "policy_number" | "vin",
   ) => {
+    const key = `${entity}:${id}:${field}`;
+    if (copyBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    copyBusyRef.current.add(key);
     try {
       const res = await client.copySecretToClipboard({ entity, id, field });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       if (!res.copied) {
         setBanner({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -331,12 +447,19 @@ export function InsuranceVehiclesScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
         return;
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        copyBusyRef.current.delete(key);
+      }
     }
   };
 
@@ -413,8 +536,8 @@ export function InsuranceVehiclesScreen({
     setPolFormBusy(true);
     setBanner(null);
     try {
-      const premMinor = await parseOptionalMoney(polPremium);
-      const deathMinor = await parseOptionalMoney(polDeathBenefit);
+      const premMinor = parseOptionalMoney(polPremium);
+      const deathMinor = parseOptionalMoney(polDeathBenefit);
       const common = {
         policy_type: polType.trim(),
         carrier_name: polCarrier.trim(),
@@ -476,7 +599,7 @@ export function InsuranceVehiclesScreen({
     setBusyPolicyId(p.id);
     setBanner(null);
     try {
-      const amountMinor = await parseOptionalMoney(cashValueDrafts[p.id] ?? "");
+      const amountMinor = parseOptionalMoney(cashValueDrafts[p.id] ?? "");
       await client.savePolicyCashValue({
         policy_id: p.id,
         expected_version: p.version,
@@ -512,9 +635,9 @@ export function InsuranceVehiclesScreen({
         if (!c.name.trim()) continue;
         coverages.push({
           name: c.name.trim(),
-          limit_amount_minor: await parseOptionalMoney(c.limit),
-          deductible_amount_minor: await parseOptionalMoney(c.deductible),
-          premium_allocation_minor: await parseOptionalMoney(c.alloc),
+          limit_amount_minor: parseOptionalMoney(c.limit),
+          deductible_amount_minor: parseOptionalMoney(c.deductible),
+          premium_allocation_minor: parseOptionalMoney(c.alloc),
           vehicle_id: c.vehicle_id ? Number(c.vehicle_id) : null,
         });
       }
@@ -712,7 +835,7 @@ export function InsuranceVehiclesScreen({
     setBusyVehicleId(v.id);
     setBanner(null);
     try {
-      const amountMinor = await parseOptionalMoney(vehValueDrafts[v.id] ?? "");
+      const amountMinor = parseOptionalMoney(vehValueDrafts[v.id] ?? "");
       await client.saveVehicleValue({
         vehicle_id: v.id,
         expected_version: v.version,
@@ -831,7 +954,7 @@ export function InsuranceVehiclesScreen({
     }
   };
 
-  const formatMiles = (miles: number): string => new Intl.NumberFormat(locale).format(miles);
+  const formatMiles = (miles: number): string => formatInteger(locale, miles);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>

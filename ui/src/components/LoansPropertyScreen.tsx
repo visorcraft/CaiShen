@@ -1,8 +1,18 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale, minorUnitsToEditableString } from "@/i18n/format";
+import {
+  defaultCurrencyScale,
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  IpcClientError,
+  createIdempotencyKey,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type {
   AccountRowDto,
   CadenceCode,
@@ -100,6 +110,65 @@ export interface LoansPropertyScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
+function buildLoanBalanceDrafts(
+  rows: readonly LoanRowDto[],
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const item of rows) {
+    const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
+    next[item.account.id] =
+      prev && item.account.id in prev
+        ? (prev[item.account.id] ?? "")
+        : minorUnitsToEditableString(item.account.balance_minor, scale);
+  }
+  return next;
+}
+
+function buildLoanDetailDrafts(
+  rows: readonly LoanRowDto[],
+  prev?: Record<number, LoanDetailDraft>,
+): Record<number, LoanDetailDraft> {
+  const next: Record<number, LoanDetailDraft> = {};
+  for (const item of rows) {
+    const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
+    next[item.account.id] =
+      prev && item.account.id in prev
+        ? prev[item.account.id]!
+        : {
+            rate_pct: formatBpsRate(item.interest_rate_bps),
+            payment_amount: minorUnitsToEditableString(item.payment_amount_minor, scale),
+            payment_cadence: item.payment_cadence ?? "",
+            next_due_on: item.next_due_on ?? "",
+            original_amount: minorUnitsToEditableString(item.original_amount_minor, scale),
+            payoff_payment_amount: minorUnitsToEditableString(
+              item.payoff_payment_amount_minor,
+              scale,
+            ),
+            payoff_cadence: item.payoff_cadence ?? "",
+            payoff_target_date: item.payoff_target_date ?? "",
+            linked_property_id:
+              item.linked_property_id != null ? String(item.linked_property_id) : "",
+          };
+  }
+  return next;
+}
+
+function buildPropValueDrafts(
+  rows: readonly PropertyRowDto[],
+  reportingScale: number,
+  prev?: Record<number, string>,
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const prop of rows) {
+    next[prop.id] =
+      prev && prop.id in prev
+        ? (prev[prop.id] ?? "")
+        : minorUnitsToEditableString(prop.value_minor, reportingScale);
+  }
+  return next;
+}
+
 export function LoansPropertyScreen({
   client,
   loansView,
@@ -113,8 +182,9 @@ export function LoansPropertyScreen({
   onLockedError,
   onSelectRow,
 }: LoansPropertyScreenProps) {
-  const { t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
-  const activePeople = people.filter((p) => !p.archived);
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const loanAccountRows = useMemo(() => loansView.rows.map((r) => r.account), [loansView.rows]);
 
   const [tab, setTab] = useState<"loans" | "property">("property");
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
@@ -122,13 +192,22 @@ export function LoansPropertyScreen({
   );
 
   // Loan balance + detail drafts
-  const [loanBalanceDrafts, setLoanBalanceDrafts] = useState<Record<number, string>>({});
-  const [loanDetailDrafts, setLoanDetailDrafts] = useState<Record<number, LoanDetailDraft>>({});
+  const [loanBalanceDrafts, setLoanBalanceDrafts] = useState<Record<number, string>>(() =>
+    buildLoanBalanceDrafts(loansView.rows),
+  );
+  const [loanDetailDrafts, setLoanDetailDrafts] = useState<Record<number, LoanDetailDraft>>(() =>
+    buildLoanDetailDrafts(loansView.rows),
+  );
   const [busyLoanId, setBusyLoanId] = useState<number | null>(null);
 
   // Property value inline drafts
-  const [propValueDrafts, setPropValueDrafts] = useState<Record<number, string>>({});
+  const [propValueDrafts, setPropValueDrafts] = useState<Record<number, string>>(() =>
+    buildPropValueDrafts(propertiesView.rows, reportingScale),
+  );
   const [busyPropId, setBusyPropId] = useState<number | null>(null);
+
+  const prevLoansRowsRef = useRef(loansView.rows);
+  const prevPropsRef = useRef({ rows: propertiesView.rows, reportingScale });
 
   // Property create/edit form state
   const [editingPropId, setEditingPropId] = useState<number | null>(null);
@@ -177,57 +256,38 @@ export function LoansPropertyScreen({
   }, [editingPropId, businessTouched, primaryOwnerId, additionalOwnerIds, activePeople]);
 
   useEffect(() => {
-    setLoanBalanceDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const item of loansView.rows) {
-        const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
-        next[item.account.id] =
-          item.account.id in prev
-            ? (prev[item.account.id] ?? "")
-            : minorUnitsToEditableString(item.account.balance_minor, scale);
-      }
-      return next;
-    });
-
-    setLoanDetailDrafts((prev) => {
-      const next: Record<number, LoanDetailDraft> = {};
-      for (const item of loansView.rows) {
-        const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
-        next[item.account.id] =
-          item.account.id in prev
-            ? prev[item.account.id]!
-            : {
-                rate_pct: formatBpsRate(item.interest_rate_bps),
-                payment_amount: minorUnitsToEditableString(item.payment_amount_minor, scale),
-                payment_cadence: item.payment_cadence ?? "",
-                next_due_on: item.next_due_on ?? "",
-                original_amount: minorUnitsToEditableString(item.original_amount_minor, scale),
-                payoff_payment_amount: minorUnitsToEditableString(
-                  item.payoff_payment_amount_minor,
-                  scale,
-                ),
-                payoff_cadence: item.payoff_cadence ?? "",
-                payoff_target_date: item.payoff_target_date ?? "",
-                linked_property_id:
-                  item.linked_property_id != null ? String(item.linked_property_id) : "",
-              };
-      }
-      return next;
-    });
+    if (prevLoansRowsRef.current === loansView.rows) {
+      return;
+    }
+    prevLoansRowsRef.current = loansView.rows;
+    setLoanBalanceDrafts((prev) => buildLoanBalanceDrafts(loansView.rows, prev));
+    setLoanDetailDrafts((prev) => buildLoanDetailDrafts(loansView.rows, prev));
   }, [loansView.rows]);
 
   useEffect(() => {
-    setPropValueDrafts((prev) => {
-      const next: Record<number, string> = {};
-      for (const prop of propertiesView.rows) {
-        next[prop.id] =
-          prop.id in prev
-            ? (prev[prop.id] ?? "")
-            : minorUnitsToEditableString(prop.value_minor, reportingScale);
-      }
-      return next;
-    });
+    if (
+      prevPropsRef.current.rows === propertiesView.rows &&
+      prevPropsRef.current.reportingScale === reportingScale
+    ) {
+      return;
+    }
+    prevPropsRef.current = { rows: propertiesView.rows, reportingScale };
+    setPropValueDrafts((prev) => buildPropValueDrafts(propertiesView.rows, reportingScale, prev));
   }, [propertiesView.rows, reportingScale]);
+
+  const parseLocalOptMoney = (raw: string, scale: number): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const sanitized = trySanitizeMoneyInput(trimmed, locale);
+    if (!sanitized.ok || !sanitized.value) {
+      throw new IpcClientError("invalid_money");
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+    if (!parsed.ok) {
+      throw new IpcClientError("invalid_money");
+    }
+    return parsed.minorUnits;
+  };
 
   const localizeCadence = (code: string | null | undefined): string => {
     if (!code) return t("balance-unknown-dash");
@@ -248,16 +308,9 @@ export function LoansPropertyScreen({
       let amountMinor: string | null = null;
       if (raw.length > 0) {
         try {
-          amountMinor = await client.parseMoneyInput(
-            sanitizeMoneyInput(raw),
-            item.account.currency,
-          );
-        } catch (parseErr) {
-          const ipcErr = normalizeIpcError(parseErr);
-          if (ipcErr.code === "locked") {
-            onLockedError();
-            return;
-          }
+          const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
+          amountMinor = parseLocalOptMoney(raw, scale);
+        } catch {
           setBanner({ kind: "error", text: t("register-invalid-money") });
           return;
         }
@@ -316,15 +369,10 @@ export function LoansPropertyScreen({
     setBusyLoanId(item.account.id);
     setBanner(null);
     try {
-      const parseOptionalMoney = async (raw: string): Promise<string | null> => {
-        const trimmed = raw.trim();
-        if (!trimmed) return null;
-        return client.parseMoneyInput(sanitizeMoneyInput(trimmed), item.account.currency);
-      };
-
-      const paymentMinor = await parseOptionalMoney(draft.payment_amount);
-      const originalMinor = await parseOptionalMoney(draft.original_amount);
-      const payoffMinor = await parseOptionalMoney(draft.payoff_payment_amount);
+      const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
+      const paymentMinor = parseLocalOptMoney(draft.payment_amount, scale);
+      const originalMinor = parseLocalOptMoney(draft.original_amount, scale);
+      const payoffMinor = parseLocalOptMoney(draft.payoff_payment_amount, scale);
 
       await client.setLoanDetail({
         account_id: item.account.id,
@@ -370,13 +418,8 @@ export function LoansPropertyScreen({
       let amountMinor: string | null = null;
       if (raw.length > 0) {
         try {
-          amountMinor = await client.parseMoneyInput(sanitizeMoneyInput(raw), reportingCurrency);
-        } catch (parseErr) {
-          const ipcErr = normalizeIpcError(parseErr);
-          if (ipcErr.code === "locked") {
-            onLockedError();
-            return;
-          }
+          amountMinor = parseLocalOptMoney(raw, reportingScale);
+        } catch {
           setBanner({ kind: "error", text: t("register-invalid-money") });
           return;
         }
@@ -479,14 +522,8 @@ export function LoansPropertyScreen({
     setPropFormBusy(true);
     setBanner(null);
     try {
-      const parseOptionalReporting = async (raw: string): Promise<string | null> => {
-        const trimmed = raw.trim();
-        if (!trimmed) return null;
-        return client.parseMoneyInput(sanitizeMoneyInput(trimmed), reportingCurrency);
-      };
-
-      const hoaMinor = await parseOptionalReporting(hoaAmount);
-      const taxMinor = await parseOptionalReporting(taxAmount);
+      const hoaMinor = parseLocalOptMoney(hoaAmount, reportingScale);
+      const taxMinor = parseLocalOptMoney(taxAmount, reportingScale);
 
       const common = {
         nickname: nickname.trim(),
@@ -864,7 +901,7 @@ export function LoansPropertyScreen({
           <FooterAndSnapshot
             footer={loansView.footer}
             snapshot={loansView.snapshot}
-            rows={loansView.rows.map((r) => r.account)}
+            rows={loanAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             isFiltered={true}

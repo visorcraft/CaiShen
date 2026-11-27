@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   I18nProvider,
@@ -45,8 +52,10 @@ import type {
   RegisterFilterDto,
   RegisterLayoutDto,
   RetirementEducationViewDto,
+  SaveBalanceResponseDto,
   SearchHitDto,
   TaxYearDto,
+  UndoResponseDto,
   VehicleRowDto,
 } from "@/ipc/types";
 import {
@@ -218,14 +227,80 @@ type ActiveScreen =
   | "identity"
   | "backup-export";
 
+type DataArea =
+  | "core"
+  | "needs-review"
+  | "accounts"
+  | "register-meta"
+  | "agenda"
+  | "net-worth"
+  | "investments"
+  | "retirement"
+  | "loans-property"
+  | "insurance-vehicles"
+  | "cards-cash"
+  | "budget"
+  | "contributions"
+  | "tax"
+  | "loyalty"
+  | "identity"
+  | "backup-export";
+
+const ALL_DATA_AREAS: readonly DataArea[] = [
+  "core",
+  "needs-review",
+  "accounts",
+  "register-meta",
+  "agenda",
+  "net-worth",
+  "investments",
+  "retirement",
+  "loans-property",
+  "insurance-vehicles",
+  "cards-cash",
+  "budget",
+  "contributions",
+  "tax",
+  "loyalty",
+  "identity",
+  "backup-export",
+];
+
+function serializeAccountsBackendFilter(f: RegisterFilterDto): string {
+  return JSON.stringify([
+    f.person_id ?? null,
+    Boolean(f.include_closed),
+    f.include_entities !== false,
+    f.kinds ?? null,
+    f.bucket ?? null,
+    f.as_of ?? null,
+    f.filter_field ?? null,
+    f.filter_value ?? null,
+  ]);
+}
+
+function serializeNetWorthFilter(f: NetWorthFilterDto): string {
+  return JSON.stringify([f.person_id ?? null, f.include_entities ?? null]);
+}
+
 interface AppInnerProps {
   client: CaiShenClient;
   settings: DeviceSettingsDto;
   onUpdateSettings: (next: DeviceSettingsDto) => void;
+  onSaveRegisterLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
+  onFlushSettingsSave: () => void;
 }
 
-function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
+function AppInner({
+  client,
+  settings,
+  onUpdateSettings,
+  onSaveRegisterLayout,
+  onFlushSettingsSave,
+}: AppInnerProps) {
   const { t, formatDate, formatError } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [bookStatus, setBookStatus] = useState<BookStatusDto>({
     unlocked: false,
@@ -239,6 +314,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [lastPath, setLastPath] = useState<string | null>(null);
   const [lastHostUrl, setLastHostUrl] = useState<string | null>(null);
   const [screen, setScreen] = useState<ActiveScreen>("needs-review");
+  const screenRef = useRef<ActiveScreen>(screen);
+  screenRef.current = screen;
+
   const [registerTab, setRegisterTab] = useState<RegisterTabId>("all");
   const [filter, setFilter] = useState<RegisterFilterDto>({
     include_closed: false,
@@ -348,16 +426,123 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
 
   const idleTimerRef = useRef<number | null>(null);
   const sessionGenRef = useRef(0);
+  const seqRef = useRef<Record<string, number>>({});
+  const loadedAreasRef = useRef<Set<DataArea>>(new Set());
+  const dirtyAreasRef = useRef<Set<DataArea>>(new Set());
+  const unlockedInitGenRef = useRef<number>(-1);
+  const lastFetchedAccountsFilterKeyRef = useRef<string | null>(null);
+  const lastFetchedNetWorthKeyRef = useRef<string | null>(null);
+  const lastFetchedBudgetKeyRef = useRef<string | null>(null);
+  const lastFetchedContribYearRef = useRef<number | null>(null);
+  const bookUnlockedRef = useRef(bookStatus.unlocked);
+  bookUnlockedRef.current = bookStatus.unlocked;
+  const hasCustomColumnsRef = useRef(customColumnDefs.length > 0);
+  hasCustomColumnsRef.current = customColumnDefs.length > 0;
 
-  const effectiveFilter = useMemo<RegisterFilterDto>(() => {
+  // Backend filter for listAccounts: intentionally EXCLUDES `sort_by` and `sort_desc`
+  // because RegisterGrid sorts client-side using cached Intl.Collator, so column sort
+  // clicks never trigger a backend reload.
+  const accountsBackendFilter = useMemo<RegisterFilterDto>(() => {
     const tabSpec = REGISTER_TABS.find((tb) => tb.id === registerTab);
     return {
-      ...filter,
+      person_id: filter.person_id ?? null,
+      include_closed: Boolean(filter.include_closed),
+      include_entities: filter.include_entities !== false,
       kinds: tabSpec?.kinds ? [...tabSpec.kinds] : null,
+      bucket: filter.bucket ?? null,
+      as_of: filter.as_of ?? null,
+      filter_field: filter.filter_field ?? null,
+      filter_value: filter.filter_value ?? null,
     };
-  }, [filter, registerTab]);
+  }, [
+    registerTab,
+    filter.person_id,
+    filter.include_closed,
+    filter.include_entities,
+    filter.bucket,
+    filter.as_of,
+    filter.filter_field,
+    filter.filter_value,
+  ]);
+  const accountsBackendFilterRef = useRef(accountsBackendFilter);
+  accountsBackendFilterRef.current = accountsBackendFilter;
+  const accountsBackendFilterKey = useMemo(
+    () => serializeAccountsBackendFilter(accountsBackendFilter),
+    [accountsBackendFilter],
+  );
+
+  const netWorthFilterRef = useRef(netWorthFilter);
+  netWorthFilterRef.current = netWorthFilter;
+  const netWorthFilterKey = useMemo(
+    () => serializeNetWorthFilter(netWorthFilter),
+    [netWorthFilter],
+  );
+
+  const effectiveBudgetYmRef = useRef(effectiveBudgetYm);
+  effectiveBudgetYmRef.current = effectiveBudgetYm;
+  const effectiveBudgetKey = `${effectiveBudgetYm.year}-${effectiveBudgetYm.month}`;
+
+  const effectiveContributionYearRef = useRef(effectiveContributionYear);
+  effectiveContributionYearRef.current = effectiveContributionYear;
+
+  const isRegisterFilteredRef = useRef(false);
+  isRegisterFilteredRef.current = Boolean(
+    registerTab !== "all" ||
+      filter.person_id != null ||
+      (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
+      filter.include_closed ||
+      filter.include_entities === false,
+  );
+
+  const nextSeq = useCallback((key: string): number => {
+    const next = (seqRef.current[key] ?? 0) + 1;
+    seqRef.current[key] = next;
+    return next;
+  }, []);
+
+  const isCurrent = useCallback((key: string, gen: number, seq: number): boolean => {
+    return sessionGenRef.current === gen && seqRef.current[key] === seq;
+  }, []);
+
+  const resetFetchTracking = useCallback(() => {
+    seqRef.current = {};
+    loadedAreasRef.current.clear();
+    dirtyAreasRef.current.clear();
+    lastFetchedAccountsFilterKeyRef.current = null;
+    lastFetchedNetWorthKeyRef.current = null;
+    lastFetchedBudgetKeyRef.current = null;
+    lastFetchedContribYearRef.current = null;
+  }, []);
+
+  const markDirty = useCallback((areas?: readonly DataArea[]) => {
+    const list = areas ?? ALL_DATA_AREAS;
+    for (const area of list) {
+      dirtyAreasRef.current.add(area);
+    }
+  }, []);
+
+  const markDirtyExcept = useCallback((...keepClean: DataArea[]) => {
+    const keepSet = new Set<DataArea>(keepClean);
+    for (const area of ALL_DATA_AREAS) {
+      if (!keepSet.has(area)) {
+        dirtyAreasRef.current.add(area);
+      }
+    }
+  }, []);
+
+  const needsLoad = useCallback((area: DataArea, force?: boolean): boolean => {
+    return Boolean(force || !loadedAreasRef.current.has(area) || dirtyAreasRef.current.has(area));
+  }, []);
+
+  const markClean = useCallback((...areas: DataArea[]) => {
+    for (const area of areas) {
+      loadedAreasRef.current.add(area);
+      dirtyAreasRef.current.delete(area);
+    }
+  }, []);
 
   const purgeBookMemory = useCallback(() => {
+    resetFetchTracking();
     setPeople([]);
     setReviewData({
       rows: [],
@@ -434,10 +619,13 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     setAttachmentTarget(null);
     setGlobalError(null);
     setLockEpoch((n) => n + 1);
-  }, []);
+  }, [resetFetchTracking]);
 
   const performLock = useCallback(
     async (reason: "idle" | "manual" | "background") => {
+      // Flush any pending debounced column-layout save before locking.
+      onFlushSettingsSave();
+
       // Increment monotonic session generation SYNCHRONOUSLY so any in-flight reads
       // or downloads abort immediately and can never restore state after lock.
       sessionGenRef.current += 1;
@@ -484,134 +672,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         // Keep locked state on error.
       }
     },
-    [client, purgeBookMemory],
+    [client, onFlushSettingsSave, purgeBookMemory],
   );
 
   const handleLockedError = useCallback(() => {
     void performLock("manual");
   }, [performLock]);
 
-  const refreshBookData = useCallback(async () => {
-    const gen = sessionGenRef.current;
-    const notifLabels = buildAgendaNotificationLabels(t);
-    try {
-      const [
-        status,
-        peopleList,
-        review,
-        accounts,
-        investments,
-        currencyList,
-        quoteList,
-        retirement,
-        subtypeList,
-        benefitsList,
-        loans,
-        properties,
-        netWorth,
-        policyList,
-        vehicleList,
-        cards,
-        cashAccounts,
-        budget,
-        contributions,
-        taxYearList,
-        pinnedLinkList,
-        loyaltyProgramList,
-        loyaltyActivityList,
-        identityDocList,
-        creditScoreList,
-        latestScoreList,
-        agendaData,
-        notifSync,
-        customDefsList,
-        accountCustomVals,
-        accountAttMetaList,
-        exportableRegs,
-      ] = await Promise.all([
-        client.bookStatus(),
-        client.listPeople(),
-        client.needsReview(),
-        client.listAccounts(effectiveFilter),
-        client.listInvestments(),
-        client.listCurrencies(),
-        client.listQuotes(),
-        client.listRetirementAndEducation(),
-        client.listAccountSubtypes(),
-        client.listBenefitsRecords(),
-        client.listLoans(),
-        client.listProperties(),
-        client.netWorthOverview(netWorthFilter),
-        client.listPolicies(),
-        client.listVehicles(),
-        client.listCards(),
-        client.listCashAccounts(),
-        client.getBudgetView(effectiveBudgetYm.year, effectiveBudgetYm.month),
-        client.getContributionsOverview(effectiveContributionYear),
-        client.listTaxYears(),
-        client.listPinnedLinks(),
-        client.listLoyaltyPrograms(),
-        client.listLoyaltyActivities(),
-        client.listIdentityDocuments(),
-        client.listCreditScores(),
-        client.listLatestCreditScores(),
-        client.getAgenda(),
-        client.syncAgendaNotifications(null, notifLabels),
-        client.listCustomColumnDefs(),
-        client.listCustomColumnValues("account"),
-        client.listAttachmentsMeta("account"),
-        client.listExportableRegisters(),
-      ]);
-      if (sessionGenRef.current !== gen) {
-        return;
-      }
-      if (!status.unlocked || status.disconnected) {
-        sessionGenRef.current += 1;
-        purgeBookMemory();
-        setBookStatus(status);
-        return;
-      }
-      setBookStatus(status);
-      if (status.path) {
-        setLastPath(status.path);
-      }
-      if (status.host_url) {
-        setLastHostUrl(status.host_url);
-      }
-      setPeople(peopleList);
-      setReviewData(review);
-      setAccountsView(accounts);
-      setInvestmentsView(investments);
-      setCurrencies(currencyList);
-      setQuotes(quoteList);
-      setRetirementView(retirement);
-      setSubtypes(subtypeList);
-      setBenefits(benefitsList);
-      setLoansView(loans);
-      setPropertiesView(properties);
-      setNetWorthOverview(netWorth);
-      setPolicies(policyList);
-      setVehicles(vehicleList);
-      setCardsView(cards);
-      setCashView(cashAccounts);
-      setBudgetView(budget);
-      setContributionsOverview(contributions);
-      setTaxYears(taxYearList);
-      setPinnedLinks(pinnedLinkList);
-      setLoyaltyPrograms(loyaltyProgramList);
-      setLoyaltyActivities(loyaltyActivityList);
-      setIdentityDocuments(identityDocList);
-      setCreditScores(creditScoreList);
-      setLatestCreditScores(latestScoreList);
-      setAgendaView(agendaData);
-      setLastNotificationSync(notifSync);
-      setCustomColumnDefs(customDefsList);
-      setCustomColumnValues(accountCustomVals);
-      setAccountAttachmentsMeta(accountAttMetaList);
-      setExportableRegisters(exportableRegs);
-      setGlobalError(null);
-    } catch (err) {
-      if (sessionGenRef.current !== gen) {
+  const handleFetchError = useCallback(
+    (err: unknown, key: string, gen: number, seq: number) => {
+      if (!isCurrent(key, gen, seq)) {
         return;
       }
       const ipcErr = normalizeIpcError(err);
@@ -630,19 +700,724 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         return;
       }
       setGlobalError(formatError(ipcErr.code));
+    },
+    [formatError, handleLockedError, isCurrent, purgeBookMemory],
+  );
+
+  // ---- Scoped Fetchers with per-fetcher monotonic request sequence guards (C1) ----
+
+  const refreshCore = useCallback(
+    async (opts?: { knownStatus?: BookStatusDto }): Promise<boolean> => {
+      const gen = sessionGenRef.current;
+      const seq = nextSeq("core");
+      try {
+        const [status, peopleList, currencyList, subtypeList] = await Promise.all([
+          opts?.knownStatus ? Promise.resolve(opts.knownStatus) : client.bookStatus(),
+          client.listPeople(),
+          client.listCurrencies(),
+          client.listAccountSubtypes(),
+        ]);
+        if (!isCurrent("core", gen, seq)) {
+          return false;
+        }
+        if (!status.unlocked || status.disconnected) {
+          sessionGenRef.current += 1;
+          purgeBookMemory();
+          setBookStatus(status);
+          return false;
+        }
+        setBookStatus(status);
+        if (status.path) {
+          setLastPath(status.path);
+        }
+        if (status.host_url) {
+          setLastHostUrl(status.host_url);
+        }
+        setPeople(peopleList);
+        setCurrencies(currencyList);
+        setSubtypes(subtypeList);
+        markClean("core");
+        setGlobalError(null);
+        return true;
+      } catch (err) {
+        handleFetchError(err, "core", gen, seq);
+        return false;
+      }
+    },
+    [client, handleFetchError, isCurrent, markClean, nextSeq, purgeBookMemory],
+  );
+
+  const refreshNeedsReview = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("needs-review");
+    try {
+      const review = await client.needsReview();
+      if (!isCurrent("needs-review", gen, seq)) {
+        return;
+      }
+      setReviewData(review);
+      markClean("needs-review");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "needs-review", gen, seq);
     }
-  }, [
-    client,
-    effectiveFilter,
-    netWorthFilter,
-    effectiveBudgetYm.year,
-    effectiveBudgetYm.month,
-    effectiveContributionYear,
-    formatError,
-    handleLockedError,
-    purgeBookMemory,
-    t,
-  ]);
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshAccounts = useCallback(
+    async (filterOverride?: RegisterFilterDto) => {
+      const targetFilter = filterOverride ?? accountsBackendFilterRef.current;
+      const filterKey = serializeAccountsBackendFilter(targetFilter);
+      const gen = sessionGenRef.current;
+      const seq = nextSeq("accounts");
+      lastFetchedAccountsFilterKeyRef.current = filterKey;
+      try {
+        const accounts = await client.listAccounts(targetFilter);
+        if (!isCurrent("accounts", gen, seq)) {
+          return;
+        }
+        setAccountsView(accounts);
+        lastFetchedAccountsFilterKeyRef.current = filterKey;
+        markClean("accounts");
+        setGlobalError(null);
+      } catch (err) {
+        handleFetchError(err, "accounts", gen, seq);
+      }
+    },
+    [client, handleFetchError, isCurrent, markClean, nextSeq],
+  );
+
+  const refreshRegisterMeta = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("register-meta");
+    try {
+      const [customDefsList, accountCustomVals, accountAttMetaList] = await Promise.all([
+        client.listCustomColumnDefs(),
+        client.listCustomColumnValues("account"),
+        client.listAttachmentsMeta("account"),
+      ]);
+      if (!isCurrent("register-meta", gen, seq)) {
+        return;
+      }
+      setCustomColumnDefs(customDefsList);
+      setCustomColumnValues(accountCustomVals);
+      setAccountAttachmentsMeta(accountAttMetaList);
+      markClean("register-meta");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "register-meta", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const runBackgroundNotificationSync = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("notif-sync");
+    try {
+      const notifLabels = buildAgendaNotificationLabels(tRef.current);
+      const notifSync = await client.syncAgendaNotifications(null, notifLabels);
+      if (!isCurrent("notif-sync", gen, seq)) {
+        return;
+      }
+      setLastNotificationSync(notifSync);
+    } catch {
+      // Background OS notification sync must never interrupt or block foreground UI.
+    }
+  }, [client, isCurrent, nextSeq]);
+
+  const refreshAgenda = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("agenda");
+    try {
+      const agendaData = await client.getAgenda();
+      if (!isCurrent("agenda", gen, seq)) {
+        return;
+      }
+      setAgendaView(agendaData);
+      markClean("agenda");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "agenda", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshNetWorth = useCallback(
+    async (filterOverride?: NetWorthFilterDto) => {
+      const targetFilter = filterOverride ?? netWorthFilterRef.current;
+      const filterKey = serializeNetWorthFilter(targetFilter);
+      const gen = sessionGenRef.current;
+      const seq = nextSeq("net-worth");
+      lastFetchedNetWorthKeyRef.current = filterKey;
+      try {
+        const netWorth = await client.netWorthOverview(targetFilter);
+        if (!isCurrent("net-worth", gen, seq)) {
+          return;
+        }
+        setNetWorthOverview(netWorth);
+        markClean("net-worth");
+        setGlobalError(null);
+      } catch (err) {
+        handleFetchError(err, "net-worth", gen, seq);
+      }
+    },
+    [client, handleFetchError, isCurrent, markClean, nextSeq],
+  );
+
+  const refreshInvestments = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("investments");
+    try {
+      const [investments, currencyList, quoteList] = await Promise.all([
+        client.listInvestments(),
+        client.listCurrencies(),
+        client.listQuotes(),
+      ]);
+      if (!isCurrent("investments", gen, seq)) {
+        return;
+      }
+      setInvestmentsView(investments);
+      setCurrencies(currencyList);
+      setQuotes(quoteList);
+      markClean("investments");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "investments", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshRetirement = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("retirement");
+    try {
+      const [retirement, subtypeList, benefitsList] = await Promise.all([
+        client.listRetirementAndEducation(),
+        client.listAccountSubtypes(),
+        client.listBenefitsRecords(),
+      ]);
+      if (!isCurrent("retirement", gen, seq)) {
+        return;
+      }
+      setRetirementView(retirement);
+      setSubtypes(subtypeList);
+      setBenefits(benefitsList);
+      markClean("retirement");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "retirement", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshLoansProperty = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("loans-property");
+    try {
+      const [loans, properties, policyList] = await Promise.all([
+        client.listLoans(),
+        client.listProperties(),
+        client.listPolicies(),
+      ]);
+      if (!isCurrent("loans-property", gen, seq)) {
+        return;
+      }
+      setLoansView(loans);
+      setPropertiesView(properties);
+      setPolicies(policyList);
+      markClean("loans-property");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "loans-property", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshInsuranceVehicles = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("insurance-vehicles");
+    const accFilter = needsLoad("accounts") ? accountsBackendFilterRef.current : null;
+    const accFilterKey = accFilter ? serializeAccountsBackendFilter(accFilter) : null;
+    const accSeq = accFilter ? nextSeq("accounts") : 0;
+    try {
+      const [policyList, vehicleList, properties, accounts] = await Promise.all([
+        client.listPolicies(),
+        client.listVehicles(),
+        client.listProperties(),
+        accFilter ? client.listAccounts(accFilter) : Promise.resolve(null),
+      ]);
+      if (!isCurrent("insurance-vehicles", gen, seq)) {
+        return;
+      }
+      setPolicies(policyList);
+      setVehicles(vehicleList);
+      setPropertiesView(properties);
+      if (accounts && accFilterKey !== null && isCurrent("accounts", gen, accSeq)) {
+        setAccountsView(accounts);
+        lastFetchedAccountsFilterKeyRef.current = accFilterKey;
+        markClean("accounts");
+      }
+      markClean("insurance-vehicles");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "insurance-vehicles", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, needsLoad, nextSeq]);
+
+  const refreshCardsCash = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("cards-cash");
+    const accFilter = needsLoad("accounts") ? accountsBackendFilterRef.current : null;
+    const accFilterKey = accFilter ? serializeAccountsBackendFilter(accFilter) : null;
+    const accSeq = accFilter ? nextSeq("accounts") : 0;
+    try {
+      const [cards, cashAccounts, accounts] = await Promise.all([
+        client.listCards(),
+        client.listCashAccounts(),
+        accFilter ? client.listAccounts(accFilter) : Promise.resolve(null),
+      ]);
+      if (!isCurrent("cards-cash", gen, seq)) {
+        return;
+      }
+      setCardsView(cards);
+      setCashView(cashAccounts);
+      if (accounts && accFilterKey !== null && isCurrent("accounts", gen, accSeq)) {
+        setAccountsView(accounts);
+        lastFetchedAccountsFilterKeyRef.current = accFilterKey;
+        markClean("accounts");
+      }
+      markClean("cards-cash");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "cards-cash", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, needsLoad, nextSeq]);
+
+  const refreshBudget = useCallback(
+    async (opts?: { ym?: { year: number; month: number }; includeDeps?: boolean }) => {
+      const ym = opts?.ym ?? effectiveBudgetYmRef.current;
+      const key = `${ym.year}-${ym.month}`;
+      const gen = sessionGenRef.current;
+      const seq = nextSeq("budget");
+      lastFetchedBudgetKeyRef.current = key;
+      const accFilter =
+        opts?.includeDeps && needsLoad("accounts") ? accountsBackendFilterRef.current : null;
+      const accFilterKey = accFilter ? serializeAccountsBackendFilter(accFilter) : null;
+      const accSeq = accFilter ? nextSeq("accounts") : 0;
+      const fetchPropsAndPolicies = Boolean(
+        opts?.includeDeps && (needsLoad("loans-property") || needsLoad("insurance-vehicles")),
+      );
+      try {
+        const [budget, accounts, properties, policyList] = await Promise.all([
+          client.getBudgetView(ym.year, ym.month),
+          accFilter ? client.listAccounts(accFilter) : Promise.resolve(null),
+          fetchPropsAndPolicies ? client.listProperties() : Promise.resolve(null),
+          fetchPropsAndPolicies ? client.listPolicies() : Promise.resolve(null),
+        ]);
+        if (!isCurrent("budget", gen, seq)) {
+          return;
+        }
+        setBudgetView(budget);
+        if (accounts && accFilterKey !== null && isCurrent("accounts", gen, accSeq)) {
+          setAccountsView(accounts);
+          lastFetchedAccountsFilterKeyRef.current = accFilterKey;
+          markClean("accounts");
+        }
+        if (properties) {
+          setPropertiesView(properties);
+        }
+        if (policyList) {
+          setPolicies(policyList);
+        }
+        markClean("budget");
+        setGlobalError(null);
+      } catch (err) {
+        handleFetchError(err, "budget", gen, seq);
+      }
+    },
+    [client, handleFetchError, isCurrent, markClean, needsLoad, nextSeq],
+  );
+
+  const refreshContributions = useCallback(
+    async (opts?: { year?: number; includeDeps?: boolean }) => {
+      const yr = opts?.year ?? effectiveContributionYearRef.current;
+      const gen = sessionGenRef.current;
+      const seq = nextSeq("contributions");
+      lastFetchedContribYearRef.current = yr;
+      const accFilter =
+        opts?.includeDeps && needsLoad("accounts") ? accountsBackendFilterRef.current : null;
+      const accFilterKey = accFilter ? serializeAccountsBackendFilter(accFilter) : null;
+      const accSeq = accFilter ? nextSeq("accounts") : 0;
+      const fetchSubtypes = Boolean(opts?.includeDeps && needsLoad("core"));
+      try {
+        const [contributions, accounts, subtypeList] = await Promise.all([
+          client.getContributionsOverview(yr),
+          accFilter ? client.listAccounts(accFilter) : Promise.resolve(null),
+          fetchSubtypes ? client.listAccountSubtypes() : Promise.resolve(null),
+        ]);
+        if (!isCurrent("contributions", gen, seq)) {
+          return;
+        }
+        setContributionsOverview(contributions);
+        if (accounts && accFilterKey !== null && isCurrent("accounts", gen, accSeq)) {
+          setAccountsView(accounts);
+          lastFetchedAccountsFilterKeyRef.current = accFilterKey;
+          markClean("accounts");
+        }
+        if (subtypeList) {
+          setSubtypes(subtypeList);
+        }
+        markClean("contributions");
+        setGlobalError(null);
+      } catch (err) {
+        handleFetchError(err, "contributions", gen, seq);
+      }
+    },
+    [client, handleFetchError, isCurrent, markClean, needsLoad, nextSeq],
+  );
+
+  const refreshTax = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("tax");
+    const accFilter = needsLoad("accounts") ? accountsBackendFilterRef.current : null;
+    const accFilterKey = accFilter ? serializeAccountsBackendFilter(accFilter) : null;
+    const accSeq = accFilter ? nextSeq("accounts") : 0;
+    try {
+      const [taxYearList, pinnedLinkList, accounts] = await Promise.all([
+        client.listTaxYears(),
+        client.listPinnedLinks(),
+        accFilter ? client.listAccounts(accFilter) : Promise.resolve(null),
+      ]);
+      if (!isCurrent("tax", gen, seq)) {
+        return;
+      }
+      setTaxYears(taxYearList);
+      setPinnedLinks(pinnedLinkList);
+      if (accounts && accFilterKey !== null && isCurrent("accounts", gen, accSeq)) {
+        setAccountsView(accounts);
+        lastFetchedAccountsFilterKeyRef.current = accFilterKey;
+        markClean("accounts");
+      }
+      markClean("tax");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "tax", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, needsLoad, nextSeq]);
+
+  const refreshLoyalty = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("loyalty");
+    const accFilter = needsLoad("accounts") ? accountsBackendFilterRef.current : null;
+    const accFilterKey = accFilter ? serializeAccountsBackendFilter(accFilter) : null;
+    const accSeq = accFilter ? nextSeq("accounts") : 0;
+    try {
+      const [loyaltyProgramList, loyaltyActivityList, accounts] = await Promise.all([
+        client.listLoyaltyPrograms(),
+        client.listLoyaltyActivities(),
+        accFilter ? client.listAccounts(accFilter) : Promise.resolve(null),
+      ]);
+      if (!isCurrent("loyalty", gen, seq)) {
+        return;
+      }
+      setLoyaltyPrograms(loyaltyProgramList);
+      setLoyaltyActivities(loyaltyActivityList);
+      if (accounts && accFilterKey !== null && isCurrent("accounts", gen, accSeq)) {
+        setAccountsView(accounts);
+        lastFetchedAccountsFilterKeyRef.current = accFilterKey;
+        markClean("accounts");
+      }
+      markClean("loyalty");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "loyalty", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, needsLoad, nextSeq]);
+
+  const refreshIdentity = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("identity");
+    try {
+      const [identityDocList, creditScoreList, latestScoreList] = await Promise.all([
+        client.listIdentityDocuments(),
+        client.listCreditScores(),
+        client.listLatestCreditScores(),
+      ]);
+      if (!isCurrent("identity", gen, seq)) {
+        return;
+      }
+      setIdentityDocuments(identityDocList);
+      setCreditScores(creditScoreList);
+      setLatestCreditScores(latestScoreList);
+      markClean("identity");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "identity", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshBackupExport = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("backup-export");
+    try {
+      const exportableRegs = await client.listExportableRegisters();
+      if (!isCurrent("backup-export", gen, seq)) {
+        return;
+      }
+      setExportableRegisters(exportableRegs);
+      markClean("backup-export");
+      setGlobalError(null);
+    } catch (err) {
+      handleFetchError(err, "backup-export", gen, seq);
+    }
+  }, [client, handleFetchError, isCurrent, markClean, nextSeq]);
+
+  const refreshScreen = useCallback(
+    async (
+      targetScreen: ActiveScreen,
+      opts?: { force?: boolean; includeCore?: boolean; knownStatus?: BookStatusDto },
+    ) => {
+      const force = Boolean(opts?.force);
+      const tasks: Promise<unknown>[] = [];
+
+      if (opts?.includeCore || needsLoad("core")) {
+        tasks.push(refreshCore({ knownStatus: opts?.knownStatus }));
+      }
+
+      switch (targetScreen) {
+        case "needs-review":
+          if (needsLoad("needs-review", force)) {
+            tasks.push(refreshNeedsReview());
+          }
+          break;
+        case "register": {
+          const curFilterKey = serializeAccountsBackendFilter(accountsBackendFilterRef.current);
+          if (
+            needsLoad("accounts", force) ||
+            lastFetchedAccountsFilterKeyRef.current !== curFilterKey
+          ) {
+            tasks.push(refreshAccounts(accountsBackendFilterRef.current));
+          }
+          if (needsLoad("register-meta", force)) {
+            tasks.push(refreshRegisterMeta());
+          }
+          break;
+        }
+        case "agenda":
+          if (needsLoad("agenda", force)) {
+            tasks.push(refreshAgenda());
+          }
+          break;
+        case "net-worth": {
+          const curNwKey = serializeNetWorthFilter(netWorthFilterRef.current);
+          if (needsLoad("net-worth", force) || lastFetchedNetWorthKeyRef.current !== curNwKey) {
+            tasks.push(refreshNetWorth(netWorthFilterRef.current));
+          }
+          break;
+        }
+        case "investments":
+          if (needsLoad("investments", force)) {
+            tasks.push(refreshInvestments());
+          }
+          break;
+        case "retirement":
+          if (needsLoad("retirement", force)) {
+            tasks.push(refreshRetirement());
+          }
+          break;
+        case "loans-property":
+          if (needsLoad("loans-property", force)) {
+            tasks.push(refreshLoansProperty());
+          }
+          break;
+        case "insurance-vehicles":
+          if (needsLoad("insurance-vehicles", force)) {
+            tasks.push(refreshInsuranceVehicles());
+          }
+          break;
+        case "cards-cash":
+          if (needsLoad("cards-cash", force)) {
+            tasks.push(refreshCardsCash());
+          }
+          break;
+        case "budget": {
+          const ym = effectiveBudgetYmRef.current;
+          const curKey = `${ym.year}-${ym.month}`;
+          if (needsLoad("budget", force) || lastFetchedBudgetKeyRef.current !== curKey) {
+            tasks.push(refreshBudget({ ym, includeDeps: true }));
+          }
+          break;
+        }
+        case "contributions": {
+          const yr = effectiveContributionYearRef.current;
+          if (needsLoad("contributions", force) || lastFetchedContribYearRef.current !== yr) {
+            tasks.push(refreshContributions({ year: yr, includeDeps: true }));
+          }
+          break;
+        }
+        case "tax":
+          if (needsLoad("tax", force)) {
+            tasks.push(refreshTax());
+          }
+          break;
+        case "loyalty":
+          if (needsLoad("loyalty", force)) {
+            tasks.push(refreshLoyalty());
+          }
+          break;
+        case "identity":
+          if (needsLoad("identity", force)) {
+            tasks.push(refreshIdentity());
+          }
+          break;
+        case "backup-export":
+          if (needsLoad("backup-export", force)) {
+            tasks.push(refreshBackupExport());
+          }
+          break;
+      }
+
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
+    },
+    [
+      needsLoad,
+      refreshAccounts,
+      refreshAgenda,
+      refreshBackupExport,
+      refreshBudget,
+      refreshCardsCash,
+      refreshContributions,
+      refreshCore,
+      refreshIdentity,
+      refreshInsuranceVehicles,
+      refreshInvestments,
+      refreshLoansProperty,
+      refreshLoyalty,
+      refreshNeedsReview,
+      refreshNetWorth,
+      refreshRegisterMeta,
+      refreshRetirement,
+      refreshTax,
+    ],
+  );
+
+  // Scoped mutation handler: marks other screens dirty lazily and refreshes ONLY the active screen.
+  const handleActiveScreenMutation = useCallback(async () => {
+    markDirty();
+    await refreshScreen(screenRef.current, { force: true });
+  }, [markDirty, refreshScreen]);
+
+  // Agenda settings change: refresh agenda AND sync OS notifications once in background.
+  const handleAgendaDataUpdated = useCallback(async () => {
+    markDirty();
+    await refreshAgenda();
+    void runBackgroundNotificationSync();
+  }, [markDirty, refreshAgenda, runBackgroundNotificationSync]);
+
+  // Topbar Refresh button: refreshes core + active screen ONLY (marks other screens dirty).
+  const handleManualRefresh = useCallback(async () => {
+    markDirty();
+    await refreshScreen(screenRef.current, { force: true, includeCore: true });
+  }, [markDirty, refreshScreen]);
+
+  // Modal mutations (Add Person / Add Account / Custom Columns / Attachments).
+  const handleCoreEntityCreated = useCallback(async () => {
+    markDirty();
+    await refreshScreen(screenRef.current, { force: true, includeCore: true });
+  }, [markDirty, refreshScreen]);
+
+  const handleCustomColumnsUpdated = useCallback(async () => {
+    markDirty();
+    await refreshRegisterMeta();
+  }, [markDirty, refreshRegisterMeta]);
+
+  const handleAttachmentsUpdated = useCallback(async () => {
+    await refreshRegisterMeta();
+  }, [refreshRegisterMeta]);
+
+  // Instant RegisterGrid local patches (C1): update row, footer, and snapshot immediately
+  // from SaveBalanceResponseDto / UndoResponseDto without awaiting any 32-IPC reload!
+  const handleRegisterBalanceSaved = useCallback(
+    (res: SaveBalanceResponseDto) => {
+      setAccountsView((prev) => ({
+        ...prev,
+        rows: prev.rows.map((r) => (r.id === res.row.id ? res.row : r)),
+        footer: res.footer,
+        snapshot: res.snapshot !== undefined ? res.snapshot : prev.snapshot,
+      }));
+      markDirtyExcept("core", "accounts", "register-meta");
+      if (isRegisterFilteredRef.current) {
+        // Keep filtered visible/person totals exact in background without blocking Tab/Enter.
+        void refreshAccounts(accountsBackendFilterRef.current);
+      }
+    },
+    [markDirtyExcept, refreshAccounts],
+  );
+
+  const handleRegisterUndoApplied = useCallback(
+    (res: UndoResponseDto) => {
+      if (res.row) {
+        const updatedRow = res.row;
+        setAccountsView((prev) => ({
+          ...prev,
+          rows: prev.rows.map((r) => (r.id === updatedRow.id ? updatedRow : r)),
+          footer: res.footer ?? prev.footer,
+          snapshot: res.snapshot !== undefined ? res.snapshot : prev.snapshot,
+        }));
+      }
+      markDirtyExcept("core", "accounts", "register-meta");
+      if (isRegisterFilteredRef.current || !res.row) {
+        void refreshAccounts(accountsBackendFilterRef.current);
+      }
+      if (res.status === "undone" && hasCustomColumnsRef.current) {
+        void refreshRegisterMeta();
+      }
+    },
+    [markDirtyExcept, refreshAccounts, refreshRegisterMeta],
+  );
+
+  const handleRegisterCustomValueSaved = useCallback(
+    (
+      defId: number,
+      recordId: number,
+      saved: CustomColumnValueDto | null,
+      nextRowVersion: number,
+    ) => {
+      setCustomColumnValues((prev) => {
+        const idx = prev.findIndex(
+          (v) => v.column_def_id === defId && v.record_id === recordId,
+        );
+        if (saved === null) {
+          if (idx < 0) return prev;
+          const next = [...prev];
+          next.splice(idx, 1);
+          return next;
+        }
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = saved;
+          return next;
+        }
+        return [...prev, saved];
+      });
+      setAccountsView((prev) => ({
+        ...prev,
+        rows: prev.rows.map((r) =>
+          r.id === recordId ? { ...r, version: Math.max(r.version, nextRowVersion) } : r,
+        ),
+      }));
+      markDirtyExcept("core", "accounts", "register-meta");
+    },
+    [markDirtyExcept],
+  );
+
+  const navigateToScreen = useCallback(
+    (nextScreen: ActiveScreen) => {
+      if (bookUnlockedRef.current) {
+        void refreshScreen(nextScreen);
+      }
+      startTransition(() => {
+        setScreen(nextScreen);
+      });
+    },
+    [refreshScreen],
+  );
 
   // Initial status probe.
   useEffect(() => {
@@ -670,15 +1445,73 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     };
   }, [client]);
 
-  // Load book data when unlocked or filter changes.
+  // On initial unlock for a session: load core + active screen ONLY, and fire OS notification
+  // sync once in the background (non-blocking).
   useEffect(() => {
     if (!bookStatus.unlocked) {
+      unlockedInitGenRef.current = -1;
       return;
     }
-    void refreshBookData();
-  }, [bookStatus.unlocked, refreshBookData]);
+    const gen = sessionGenRef.current;
+    if (unlockedInitGenRef.current === gen) {
+      return;
+    }
+    unlockedInitGenRef.current = gen;
+    void refreshScreen(screenRef.current, {
+      force: true,
+      includeCore: true,
+      knownStatus: bookStatus,
+    });
+    void runBackgroundNotificationSync();
+  }, [bookStatus, refreshScreen, runBackgroundNotificationSync]);
 
-  // Idle auto-lock timer (`SPEC.md` sec 5, `PLAN.md` Task 7 Step 4).
+  // Scoped reload when register backend filters change (tab / person / field / debounced value /
+  // closed / entities). Sorting is client-side and does NOT change `accountsBackendFilterKey`!
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "register") {
+      return;
+    }
+    if (lastFetchedAccountsFilterKeyRef.current === accountsBackendFilterKey) {
+      return;
+    }
+    void refreshAccounts(accountsBackendFilterRef.current);
+  }, [bookStatus.unlocked, screen, accountsBackendFilterKey, refreshAccounts]);
+
+  // Scoped reload when Net Worth filter changes (1 IPC!).
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "net-worth") {
+      return;
+    }
+    if (lastFetchedNetWorthKeyRef.current === netWorthFilterKey) {
+      return;
+    }
+    void refreshNetWorth(netWorthFilterRef.current);
+  }, [bookStatus.unlocked, screen, netWorthFilterKey, refreshNetWorth]);
+
+  // Scoped reload when Budget month steps (1 IPC!).
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "budget") {
+      return;
+    }
+    if (lastFetchedBudgetKeyRef.current === effectiveBudgetKey) {
+      return;
+    }
+    void refreshBudget({ ym: effectiveBudgetYmRef.current, includeDeps: false });
+  }, [bookStatus.unlocked, screen, effectiveBudgetKey, refreshBudget]);
+
+  // Scoped reload when Contributions tax year steps (1 IPC!).
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "contributions") {
+      return;
+    }
+    if (lastFetchedContribYearRef.current === effectiveContributionYear) {
+      return;
+    }
+    void refreshContributions({ year: effectiveContributionYear, includeDeps: false });
+  }, [bookStatus.unlocked, screen, effectiveContributionYear, refreshContributions]);
+
+  // Idle auto-lock timer (`SPEC.md` sec 5, `PLAN.md` Task 7 Step 4, M2):
+  // Record activity timestamps with zero clearTimeout/setTimeout churn on mousemove/keydown.
   useEffect(() => {
     if (!bookStatus.unlocked) {
       if (idleTimerRef.current !== null) {
@@ -690,22 +1523,33 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
 
     const minutes = bookStatus.idle_minutes > 0 ? bookStatus.idle_minutes : 5;
     const timeoutMs = minutes * 60 * 1000;
+    let lastActivity = Date.now();
 
-    const resetTimer = () => {
+    const scheduleCheck = (delayMs: number) => {
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
       }
       idleTimerRef.current = window.setTimeout(() => {
-        void performLock("idle");
-      }, timeoutMs);
+        const elapsed = Date.now() - lastActivity;
+        if (elapsed >= timeoutMs) {
+          idleTimerRef.current = null;
+          void performLock("idle");
+        } else {
+          scheduleCheck(timeoutMs - elapsed);
+        }
+      }, Math.max(1, delayMs));
+    };
+
+    const recordActivity = () => {
+      lastActivity = Date.now();
     };
 
     const events = ["mousemove", "mousedown", "keydown", "touchstart", "focus"] as const;
-    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
-    resetTimer();
+    events.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
+    scheduleCheck(timeoutMs);
 
     return () => {
-      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
@@ -808,30 +1652,46 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     cashView.rows,
   ]);
 
-  const handleSaveRegisterLayout = useCallback(
-    (registerKey: string, layout: RegisterLayoutDto) => {
-      onUpdateSettings({
-        ...settings,
-        register_layouts: {
-          ...settings.register_layouts,
-          [registerKey]: layout,
-        },
-      });
+  const handleSelectRow = useCallback((row: AccountRowDto) => {
+    setSelectedRowId(row.id);
+    if (!loadedAreasRef.current.has("register-meta")) {
+      void refreshRegisterMeta();
+    }
+  }, [refreshRegisterMeta]);
+
+  const handleOpenCustomColumns = useCallback(() => {
+    setCustomColumnsOpen(true);
+    if (needsLoad("register-meta")) {
+      void refreshRegisterMeta();
+    }
+  }, [needsLoad, refreshRegisterMeta]);
+
+  const handleOpenAttachments = useCallback((row: AccountRowDto) => {
+    setAttachmentTarget({
+      recordTable: "account",
+      recordId: row.id,
+      recordLabel: row.name,
+    });
+  }, []);
+
+  const handleSearchHitSelect = useCallback(
+    (hit: SearchHitDto) => {
+      if (hit.table === "account") {
+        setRegisterTab("all");
+        setHighlightedRowId(hit.record_id);
+        setSelectedRowId(hit.record_id);
+        navigateToScreen("register");
+      } else if (hit.table === "person") {
+        setFilter((prev) => ({ ...prev, person_id: hit.record_id }));
+        navigateToScreen("register");
+      }
     },
-    [onUpdateSettings, settings],
+    [navigateToScreen],
   );
 
-  const handleSearchHitSelect = (hit: SearchHitDto) => {
-    if (hit.table === "account") {
-      setScreen("register");
-      setRegisterTab("all");
-      setHighlightedRowId(hit.record_id);
-      setSelectedRowId(hit.record_id);
-    } else if (hit.table === "person") {
-      setScreen("register");
-      setFilter((prev) => ({ ...prev, person_id: hit.record_id }));
-    }
-  };
+  const handleChangeBudgetMonth = useCallback((y: number, m: number) => {
+    setBudgetMonth({ year: y, month: m });
+  }, []);
 
   const isMobile = Boolean(bookStatus.is_mobile);
   const bookMode = bookStatus.mode ?? (isMobile ? "hosted" : "embedded");
@@ -850,7 +1710,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         setLastHostUrl(status.host_url);
       }
       if (status.unlocked && !status.disconnected) {
-        await refreshBookData();
+        unlockedInitGenRef.current = -1;
       }
     } catch (err) {
       if (sessionGenRef.current !== gen) {
@@ -861,7 +1721,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         setBookStatus((prev) => ({ ...prev, unlocked: false, disconnected: true }));
       }
     }
-  }, [client, refreshBookData]);
+  }, [client]);
 
   if (lockCurtain) {
     return (
@@ -899,17 +1759,21 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             }
           }}
         />
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onClose={() => setSettingsOpen(false)}
-        />
-        <AboutModal
-          open={aboutOpen}
-          client={client}
-          onClose={() => setAboutOpen(false)}
-        />
+        {settingsOpen && (
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        {aboutOpen && (
+          <AboutModal
+            open={aboutOpen}
+            client={client}
+            onClose={() => setAboutOpen(false)}
+          />
+        )}
       </>
     );
   }
@@ -932,6 +1796,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           }}
           onUnlocked={(status) => {
             sessionGenRef.current += 1;
+            resetFetchTracking();
             setBookStatus(status);
             if (status.path) {
               setLastPath(status.path);
@@ -939,20 +1804,25 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             if (status.host_url) {
               setLastHostUrl(status.host_url);
             }
+            screenRef.current = "needs-review";
             setScreen("needs-review");
           }}
         />
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onClose={() => setSettingsOpen(false)}
-        />
-        <AboutModal
-          open={aboutOpen}
-          client={client}
-          onClose={() => setAboutOpen(false)}
-        />
+        {settingsOpen && (
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        {aboutOpen && (
+          <AboutModal
+            open={aboutOpen}
+            client={client}
+            onClose={() => setAboutOpen(false)}
+          />
+        )}
       </>
     );
   }
@@ -974,7 +1844,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "needs-review" ? "page" : undefined}
-            onClick={() => setScreen("needs-review")}
+            onClick={() => navigateToScreen("needs-review")}
           >
             <span>{t("nav-needs-review")}</span>
             <span className="nav-count-pill">{reviewData.rows.length}</span>
@@ -984,7 +1854,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "agenda" ? "page" : undefined}
-            onClick={() => setScreen("agenda")}
+            onClick={() => navigateToScreen("agenda")}
           >
             <span>{t("nav-agenda")}</span>
             <span className="nav-count-pill">{agendaView.items.length}</span>
@@ -994,7 +1864,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "register" ? "page" : undefined}
-            onClick={() => setScreen("register")}
+            onClick={() => navigateToScreen("register")}
           >
             <span>{t("nav-register")}</span>
             <span className="nav-count-pill">{accountsView.rows.length}</span>
@@ -1004,7 +1874,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "net-worth" ? "page" : undefined}
-            onClick={() => setScreen("net-worth")}
+            onClick={() => navigateToScreen("net-worth")}
           >
             <span>{t("nav-net-worth")}</span>
             <span className="nav-count-pill">{netWorthOverview.snapshots.length}</span>
@@ -1014,7 +1884,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "investments" ? "page" : undefined}
-            onClick={() => setScreen("investments")}
+            onClick={() => navigateToScreen("investments")}
           >
             <span>{t("nav-investments")}</span>
             <span className="nav-count-pill">{investmentsView.rows.length}</span>
@@ -1024,7 +1894,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "retirement" ? "page" : undefined}
-            onClick={() => setScreen("retirement")}
+            onClick={() => navigateToScreen("retirement")}
           >
             <span>{t("nav-retirement")}</span>
             <span className="nav-count-pill">{retirementView.rows.length}</span>
@@ -1034,7 +1904,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "loans-property" ? "page" : undefined}
-            onClick={() => setScreen("loans-property")}
+            onClick={() => navigateToScreen("loans-property")}
           >
             <span>{t("nav-loans-property")}</span>
             <span className="nav-count-pill">
@@ -1046,7 +1916,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "insurance-vehicles" ? "page" : undefined}
-            onClick={() => setScreen("insurance-vehicles")}
+            onClick={() => navigateToScreen("insurance-vehicles")}
           >
             <span>{t("nav-insurance-vehicles")}</span>
             <span className="nav-count-pill">{policies.length + vehicles.length}</span>
@@ -1056,7 +1926,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "cards-cash" ? "page" : undefined}
-            onClick={() => setScreen("cards-cash")}
+            onClick={() => navigateToScreen("cards-cash")}
           >
             <span>{t("nav-cards-cash")}</span>
             <span className="nav-count-pill">
@@ -1068,7 +1938,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "budget" ? "page" : undefined}
-            onClick={() => setScreen("budget")}
+            onClick={() => navigateToScreen("budget")}
           >
             <span>{t("nav-budget")}</span>
             <span className="nav-count-pill">{budgetView.lines.length}</span>
@@ -1078,7 +1948,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "contributions" ? "page" : undefined}
-            onClick={() => setScreen("contributions")}
+            onClick={() => navigateToScreen("contributions")}
           >
             <span>{t("nav-contributions")}</span>
             <span className="nav-count-pill">{contributionsOverview.entries.length}</span>
@@ -1088,7 +1958,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "tax" ? "page" : undefined}
-            onClick={() => setScreen("tax")}
+            onClick={() => navigateToScreen("tax")}
           >
             <span>{t("nav-tax")}</span>
             <span className="nav-count-pill">{taxYears.length}</span>
@@ -1098,7 +1968,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "loyalty" ? "page" : undefined}
-            onClick={() => setScreen("loyalty")}
+            onClick={() => navigateToScreen("loyalty")}
           >
             <span>{t("nav-loyalty")}</span>
             <span className="nav-count-pill">{loyaltyPrograms.length}</span>
@@ -1108,7 +1978,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "identity" ? "page" : undefined}
-            onClick={() => setScreen("identity")}
+            onClick={() => navigateToScreen("identity")}
           >
             <span>{t("nav-identity")}</span>
             <span className="nav-count-pill">
@@ -1120,7 +1990,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             type="button"
             className="nav-item"
             aria-current={screen === "backup-export" ? "page" : undefined}
-            onClick={() => setScreen("backup-export")}
+            onClick={() => navigateToScreen("backup-export")}
           >
             <span>{t("nav-backup-export")}</span>
           </button>
@@ -1199,7 +2069,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             onLockedError={handleLockedError}
           />
           <div className="topbar-actions">
-            <button type="button" className="btn-sm" onClick={() => void refreshBookData()}>
+            <button type="button" className="btn-sm" onClick={() => void handleManualRefresh()}>
               {t("nav-refresh")}
             </button>
           </div>
@@ -1246,9 +2116,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
               readOnly={isReadOnlyMismatch}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
-              onSelectRow={(row) => setSelectedRowId(row.id)}
+              onSelectRow={handleSelectRow}
             />
           ) : screen === "agenda" ? (
             <AgendaScreen
@@ -1259,7 +2129,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onNotificationSynced={setLastNotificationSync}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleAgendaDataUpdated}
               onLockedError={handleLockedError}
             />
           ) : screen === "net-worth" ? (
@@ -1271,7 +2141,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               onFilterChange={setNetWorthFilter}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "investments" ? (
@@ -1283,9 +2153,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               today={today}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
-              onSelectRow={(row) => setSelectedRowId(row.id)}
+              onSelectRow={handleSelectRow}
             />
           ) : screen === "retirement" ? (
             <RetirementEducationScreen
@@ -1297,9 +2167,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
-              onSelectRow={(row) => setSelectedRowId(row.id)}
+              onSelectRow={handleSelectRow}
             />
           ) : screen === "loans-property" ? (
             <LoansPropertyScreen
@@ -1311,9 +2181,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               today={today}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
-              onSelectRow={(row) => setSelectedRowId(row.id)}
+              onSelectRow={handleSelectRow}
             />
           ) : screen === "insurance-vehicles" ? (
             <InsuranceVehiclesScreen
@@ -1327,7 +2197,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "cards-cash" ? (
@@ -1341,9 +2211,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
-              onSelectRow={(row) => setSelectedRowId(row.id)}
+              onSelectRow={handleSelectRow}
             />
           ) : screen === "budget" ? (
             <BudgetScreen
@@ -1351,7 +2221,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               view={budgetView}
               year={effectiveBudgetYm.year}
               month={effectiveBudgetYm.month}
-              onChangeMonth={(y, m) => setBudgetMonth({ year: y, month: m })}
+              onChangeMonth={handleChangeBudgetMonth}
               people={people}
               accounts={accountsView.rows}
               properties={propertiesView.rows}
@@ -1360,7 +2230,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "contributions" ? (
@@ -1375,7 +2245,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               today={today}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "tax" ? (
@@ -1389,7 +2259,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               lockEpoch={lockEpoch}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "loyalty" ? (
@@ -1400,7 +2270,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               people={people}
               accounts={accountsView.rows}
               today={today}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "identity" ? (
@@ -1412,7 +2282,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               people={people}
               today={today}
               lockEpoch={lockEpoch}
-              onDataUpdated={refreshBookData}
+              onDataUpdated={handleActiveScreenMutation}
               onLockedError={handleLockedError}
             />
           ) : screen === "backup-export" ? (
@@ -1439,107 +2309,116 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               reportingScale={reportingScale}
               density={settings.density}
               savedLayout={settings.register_layouts[`register:${registerTab}`]}
-              onSaveLayout={handleSaveRegisterLayout}
-              onDataUpdated={refreshBookData}
+              onSaveLayout={onSaveRegisterLayout}
+              onDataUpdated={handleActiveScreenMutation}
+              onBalanceSaved={handleRegisterBalanceSaved}
+              onUndoApplied={handleRegisterUndoApplied}
+              onCustomValueSaved={handleRegisterCustomValueSaved}
               onLockedError={handleLockedError}
-              onSelectRow={(row) => setSelectedRowId(row.id)}
+              onSelectRow={handleSelectRow}
               highlightedRowId={highlightedRowId}
               customColumnDefs={customColumnDefs}
               customColumnValues={customColumnValues}
               attachmentsMeta={accountAttachmentsMeta}
               readOnly={isReadOnlyMismatch}
               isMobile={isMobile}
-              onOpenCustomColumns={() => setCustomColumnsOpen(true)}
-              onOpenAttachments={(row) =>
-                setAttachmentTarget({
-                  recordTable: "account",
-                  recordId: row.id,
-                  recordLabel: row.name,
-                })
-              }
+              onOpenCustomColumns={handleOpenCustomColumns}
+              onOpenAttachments={handleOpenAttachments}
             />
           )}
         </main>
       </div>
 
-      <RowDetailDrawer
-        client={client}
-        row={selectedRow}
-        lockEpoch={lockEpoch}
-        attachmentCount={
-          selectedRow
-            ? accountAttachmentsMeta.filter(
-                (att) => att.record_table === "account" && att.record_id === selectedRow.id,
-              ).length
-            : 0
-        }
-        onOpenAttachments={(row) => {
-          setSelectedRowId(null);
-          setAttachmentTarget({
-            recordTable: "account",
-            recordId: row.id,
-            recordLabel: row.name,
-          });
-        }}
-        onClose={() => setSelectedRowId(null)}
-        onLockedError={handleLockedError}
-      />
+      {selectedRow && (
+        <RowDetailDrawer
+          client={client}
+          row={selectedRow}
+          lockEpoch={lockEpoch}
+          attachmentCount={
+            accountAttachmentsMeta.filter(
+              (att) => att.record_table === "account" && att.record_id === selectedRow.id,
+            ).length
+          }
+          onOpenAttachments={(row) => {
+            setSelectedRowId(null);
+            setAttachmentTarget({
+              recordTable: "account",
+              recordId: row.id,
+              recordLabel: row.name,
+            });
+          }}
+          onClose={() => setSelectedRowId(null)}
+          onLockedError={handleLockedError}
+        />
+      )}
 
-      <CustomColumnsModal
-        open={customColumnsOpen}
-        client={client}
-        definitions={customColumnDefs}
-        onClose={() => setCustomColumnsOpen(false)}
-        onDataUpdated={refreshBookData}
-        onLockedError={handleLockedError}
-      />
+      {customColumnsOpen && (
+        <CustomColumnsModal
+          open={customColumnsOpen}
+          client={client}
+          definitions={customColumnDefs}
+          onClose={() => setCustomColumnsOpen(false)}
+          onDataUpdated={handleCustomColumnsUpdated}
+          onLockedError={handleLockedError}
+        />
+      )}
 
-      <AttachmentsDrawer
-        client={client}
-        target={attachmentTarget}
-        lockEpoch={lockEpoch}
-        sessionGenRef={sessionGenRef}
-        onClose={() => setAttachmentTarget(null)}
-        onDataUpdated={refreshBookData}
-        onLockedError={handleLockedError}
-      />
+      {attachmentTarget && (
+        <AttachmentsDrawer
+          client={client}
+          target={attachmentTarget}
+          lockEpoch={lockEpoch}
+          sessionGenRef={sessionGenRef}
+          onClose={() => setAttachmentTarget(null)}
+          onDataUpdated={handleAttachmentsUpdated}
+          onLockedError={handleLockedError}
+        />
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
-      <AboutModal
-        open={aboutOpen}
-        client={client}
-        onClose={() => setAboutOpen(false)}
-      />
+      {aboutOpen && (
+        <AboutModal
+          open={aboutOpen}
+          client={client}
+          onClose={() => setAboutOpen(false)}
+        />
+      )}
 
-      <AddPersonDialog
-        open={addPersonOpen}
-        client={client}
-        onClose={() => setAddPersonOpen(false)}
-        onCreated={() => {
-          void refreshBookData();
-        }}
-        onLockedError={handleLockedError}
-      />
+      {addPersonOpen && (
+        <AddPersonDialog
+          open={addPersonOpen}
+          client={client}
+          onClose={() => setAddPersonOpen(false)}
+          onCreated={() => {
+            void handleCoreEntityCreated();
+          }}
+          onLockedError={handleLockedError}
+        />
+      )}
 
-      <AddAccountDialog
-        open={addAccountOpen}
-        client={client}
-        people={people}
-        currencies={currencies}
-        subtypes={subtypes}
-        defaultCurrency={reportingCurrency}
-        onClose={() => setAddAccountOpen(false)}
-        onCreated={() => {
-          void refreshBookData();
-        }}
-        onLockedError={handleLockedError}
-      />
+      {addAccountOpen && (
+        <AddAccountDialog
+          open={addAccountOpen}
+          client={client}
+          people={people}
+          currencies={currencies}
+          subtypes={subtypes}
+          defaultCurrency={reportingCurrency}
+          onClose={() => setAddAccountOpen(false)}
+          onCreated={() => {
+            void handleCoreEntityCreated();
+          }}
+          onLockedError={handleLockedError}
+        />
+      )}
     </div>
   );
 }
@@ -1551,6 +2430,29 @@ export interface AppProps {
 export function App({ client = defaultClient }: AppProps) {
   const [settings, setSettings] = useState<DeviceSettingsDto>(DEFAULT_SETTINGS);
   const [localeReady, setLocaleReady] = useState<string>("en");
+  const settingsRef = useRef<DeviceSettingsDto>(DEFAULT_SETTINGS);
+  const pendingLayoutSaveRef = useRef<{
+    timer: number;
+    settings: DeviceSettingsDto;
+  } | null>(null);
+
+  const flushPendingSettingsSave = useCallback(() => {
+    const pending = pendingLayoutSaveRef.current;
+    if (!pending) {
+      return;
+    }
+    window.clearTimeout(pending.timer);
+    pendingLayoutSaveRef.current = null;
+    void client.saveDeviceSettings(pending.settings).catch(() => {
+      // Settings apply live in DOM even if persistence fails in an isolated test.
+    });
+  }, [client]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingSettingsSave();
+    };
+  }, [flushPendingSettingsSave]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1568,6 +2470,7 @@ export function App({ client = defaultClient }: AppProps) {
           density: normalizeDensity(loaded.density),
           register_layouts: loaded.register_layouts ?? {},
         };
+        settingsRef.current = normalized;
         setSettings(normalized);
         setLocaleReady(resolveLocale(normalized.language));
         applyVisualPreferences({
@@ -1601,25 +2504,77 @@ export function App({ client = defaultClient }: AppProps) {
         density: normalizeDensity(next.density),
         register_layouts: next.register_layouts ?? {},
       };
+      const prev = settingsRef.current;
+      const visualChanged =
+        normalized.theme !== prev.theme ||
+        normalized.high_contrast !== prev.high_contrast ||
+        normalized.reduced_motion !== prev.reduced_motion ||
+        normalized.density !== prev.density;
+      const languageChanged = normalized.language !== prev.language;
+
+      settingsRef.current = normalized;
       setSettings(normalized);
-      setLocaleReady(resolveLocale(normalized.language));
-      applyVisualPreferences({
-        theme: normalized.theme,
-        highContrast: normalized.high_contrast,
-        reducedMotion: normalized.reduced_motion,
-        density: normalized.density,
-      });
-      void client.saveDeviceSettings(normalized).catch(() => {
-        // Settings apply live in DOM even if persistence fails in an isolated test.
-      });
+
+      if (languageChanged) {
+        setLocaleReady(resolveLocale(normalized.language));
+      }
+      if (visualChanged) {
+        applyVisualPreferences({
+          theme: normalized.theme,
+          highContrast: normalized.high_contrast,
+          reducedMotion: normalized.reduced_motion,
+          density: normalized.density,
+        });
+      }
+
+      if (visualChanged || languageChanged) {
+        if (pendingLayoutSaveRef.current) {
+          window.clearTimeout(pendingLayoutSaveRef.current.timer);
+          pendingLayoutSaveRef.current = null;
+        }
+        void client.saveDeviceSettings(normalized).catch(() => {
+          // Settings apply live in DOM even if persistence fails in an isolated test.
+        });
+      } else {
+        if (pendingLayoutSaveRef.current) {
+          window.clearTimeout(pendingLayoutSaveRef.current.timer);
+        }
+        const timer = window.setTimeout(() => {
+          pendingLayoutSaveRef.current = null;
+          void client.saveDeviceSettings(normalized).catch(() => {
+            // Settings apply live in DOM even if persistence fails in an isolated test.
+          });
+        }, 300);
+        pendingLayoutSaveRef.current = { timer, settings: normalized };
+      }
     },
     [client],
+  );
+
+  const handleSaveRegisterLayout = useCallback(
+    (registerKey: string, layout: RegisterLayoutDto) => {
+      const current = settingsRef.current;
+      handleUpdateSettings({
+        ...current,
+        register_layouts: {
+          ...current.register_layouts,
+          [registerKey]: layout,
+        },
+      });
+    },
+    [handleUpdateSettings],
   );
 
   return (
     <I18nProvider initialLocale={localeReady}>
       <SettingsLocaleSync language={settings.language} />
-      <AppInner client={client} settings={settings} onUpdateSettings={handleUpdateSettings} />
+      <AppInner
+        client={client}
+        settings={settings}
+        onUpdateSettings={handleUpdateSettings}
+        onSaveRegisterLayout={handleSaveRegisterLayout}
+        onFlushSettingsSave={flushPendingSettingsSave}
+      />
     </I18nProvider>
   );
 }

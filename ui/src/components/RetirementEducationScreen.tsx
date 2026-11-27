@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -83,6 +83,44 @@ export interface RetirementEducationScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
+function buildRetirementDetailDrafts(
+  rows: readonly RetirementEducationRowDto[],
+  prev?: Record<number, DetailDraft>,
+): Record<number, DetailDraft> {
+  const next: Record<number, DetailDraft> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev && row.account.id in prev
+        ? prev[row.account.id]!
+        : {
+            custodian_person_id:
+              row.custodian_person_id != null ? String(row.custodian_person_id) : "",
+            accepts_employer_contributions: row.accepts_employer_contributions,
+            account_number: "",
+            last4: row.account.last4 ?? "",
+            clear_account_number: false,
+          };
+  }
+  return next;
+}
+
+function buildRetirementBeneficiaryDrafts(
+  rows: readonly RetirementEducationRowDto[],
+  prev?: Record<number, BeneficiaryDraftRow[]>,
+): Record<number, BeneficiaryDraftRow[]> {
+  const next: Record<number, BeneficiaryDraftRow[]> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev && row.account.id in prev
+        ? prev[row.account.id]!
+        : row.beneficiaries.map((b) => ({
+            person_id: b.person_id,
+            percent: bpsToEditablePercent(b.percent_bps),
+          }));
+  }
+  return next;
+}
+
 export function RetirementEducationScreen({
   client,
   view,
@@ -97,17 +135,35 @@ export function RetirementEducationScreen({
   onSelectRow,
 }: RetirementEducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
-  const activePeople = people.filter((p) => !p.archived);
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const revealBusyRef = useRef<Set<number>>(new Set());
+  const copyBusyRef = useRef<Set<number>>(new Set());
+  if (lockEpochRef.current !== lockEpoch) {
+    lockEpochRef.current = lockEpoch;
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
-  const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>({});
+  const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>(() =>
+    buildRetirementDetailDrafts(view.rows),
+  );
   const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraftRow[]>>(
-    {},
+    () => buildRetirementBeneficiaryDrafts(view.rows),
   );
   const [revealedNumbers, setRevealedNumbers] = useState<Record<number, string | null>>({});
   const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
+  const prevRowsRef = useRef(view.rows);
 
   // Subtype form
   const [subtypeKind, setSubtypeKind] = useState<"retirement" | "education">("retirement");
@@ -137,37 +193,12 @@ export function RetirementEducationScreen({
   }, [activePeople, benefitPersonId]);
 
   useEffect(() => {
-    setDetailDrafts((prev) => {
-      const next: Record<number, DetailDraft> = {};
-      for (const row of view.rows) {
-        next[row.account.id] =
-          row.account.id in prev
-            ? prev[row.account.id]!
-            : {
-                custodian_person_id:
-                  row.custodian_person_id != null ? String(row.custodian_person_id) : "",
-                accepts_employer_contributions: row.accepts_employer_contributions,
-                account_number: "",
-                last4: row.account.last4 ?? "",
-                clear_account_number: false,
-              };
-      }
-      return next;
-    });
-
-    setBeneficiaryDrafts((prev) => {
-      const next: Record<number, BeneficiaryDraftRow[]> = {};
-      for (const row of view.rows) {
-        next[row.account.id] =
-          row.account.id in prev
-            ? prev[row.account.id]!
-            : row.beneficiaries.map((b) => ({
-                person_id: b.person_id,
-                percent: bpsToEditablePercent(b.percent_bps),
-              }));
-      }
-      return next;
-    });
+    if (prevRowsRef.current === view.rows) {
+      return;
+    }
+    prevRowsRef.current = view.rows;
+    setDetailDrafts((prev) => buildRetirementDetailDrafts(view.rows, prev));
+    setBeneficiaryDrafts((prev) => buildRetirementBeneficiaryDrafts(view.rows, prev));
   }, [view.rows]);
 
   const handleToggleRevealAcctNumber = async (accountId: number) => {
@@ -179,30 +210,53 @@ export function RetirementEducationScreen({
       });
       return;
     }
+    if (revealBusyRef.current.has(accountId)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    revealBusyRef.current.add(accountId);
     try {
       const res = await client.revealSecret({
         entity: "retirement_education_detail",
         id: accountId,
         field: "account_number",
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       setRevealedNumbers((prev) => ({ ...prev, [accountId]: res.value }));
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
         return;
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        revealBusyRef.current.delete(accountId);
+      }
     }
   };
 
   const handleCopyAcctNumber = async (accountId: number) => {
+    if (copyBusyRef.current.has(accountId)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    copyBusyRef.current.add(accountId);
     try {
       const res = await client.copySecretToClipboard({
         entity: "retirement_education_detail",
         id: accountId,
         field: "account_number",
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       if (!res.copied) {
         setBanner({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -217,12 +271,19 @@ export function RetirementEducationScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
         return;
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        copyBusyRef.current.delete(accountId);
+      }
     }
   };
 
@@ -415,7 +476,7 @@ export function RetirementEducationScreen({
     }
   };
 
-  const accountRows = view.rows.map((r) => r.account);
+  const accountRows = useMemo(() => view.rows.map((r) => r.account), [view.rows]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, minHeight: 0 }}>

@@ -1,6 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import {
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
@@ -47,12 +51,28 @@ export function TaxScreen({
   onDataUpdated,
   onLockedError,
 }: TaxScreenProps) {
-  const { t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
 
-  const activePeople = people.filter((p) => !p.archived);
-  const paymentMethodAccounts = accounts.filter(
-    (a) => !a.closed_on && PAYMENT_METHOD_KINDS.has(a.kind),
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const paymentMethodAccounts = useMemo(
+    () => accounts.filter((a) => !a.closed_on && PAYMENT_METHOD_KINDS.has(a.kind)),
+    [accounts],
   );
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const copyBusyRef = useRef<Set<string>>(new Set());
+  if (lockEpochRef.current !== lockEpoch) {
+    lockEpochRef.current = lockEpoch;
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [selectedYearId, setSelectedYearId] = useState<number | null>(taxYears[0]?.id ?? null);
   const [tab, setTab] = useState<"installments" | "payments" | "links">("installments");
@@ -130,16 +150,21 @@ export function TaxScreen({
     setBanner({ kind: "error", text: formatError(ipcErr.code) });
   };
 
-  const parseReqMoney = async (raw: string): Promise<string> => {
-    const cleaned = sanitizeMoneyInput(raw);
-    if (!cleaned) throw new Error("invalid_money");
-    return client.parseMoneyInput(cleaned, reportingCurrency);
+  const parseReqMoney = (raw: string): string => {
+    const sanitized = trySanitizeMoneyInput(raw, locale);
+    if (!sanitized.ok || !sanitized.value) throw new Error("invalid_money");
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsed.ok) throw new Error("invalid_money");
+    return parsed.minorUnits;
   };
 
-  const parseOptMoney = async (raw: string): Promise<string | null> => {
-    const cleaned = sanitizeMoneyInput(raw);
-    if (!cleaned) return null;
-    return client.parseMoneyInput(cleaned, reportingCurrency);
+  const parseOptMoney = (raw: string): string | null => {
+    if (!raw.trim()) return null;
+    const sanitized = trySanitizeMoneyInput(raw, locale);
+    if (!sanitized.ok || !sanitized.value) throw new Error("invalid_money");
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    if (!parsed.ok) throw new Error("invalid_money");
+    return parsed.minorUnits;
   };
 
   const handleCreateTaxYear = async (e: FormEvent) => {
@@ -209,7 +234,7 @@ export function TaxScreen({
     setInstBusy(true);
     setBanner(null);
     try {
-      const amountDue = await parseOptMoney(instAmountDue);
+      const amountDue = parseOptMoney(instAmountDue);
       if (editingInstId !== null) {
         const updated = await client.updateTaxInstallment({
           id: editingInstId,
@@ -235,7 +260,11 @@ export function TaxScreen({
         setBanner({ kind: "success", text: t("tax-inst-created", { label: created.period_label }) });
       }
     } catch (err) {
-      handleError(err);
+      if (err instanceof Error && err.message === "invalid_money") {
+        setBanner({ kind: "error", text: formatError("invalid_money") });
+      } else {
+        handleError(err);
+      }
     } finally {
       setInstBusy(false);
     }
@@ -300,8 +329,8 @@ export function TaxScreen({
     setPayBusy(true);
     setBanner(null);
     try {
-      const amountMinor = await parseReqMoney(payAmount);
-      const feeMinor = (await parseOptMoney(payFee)) ?? "0";
+      const amountMinor = parseReqMoney(payAmount);
+      const feeMinor = parseOptMoney(payFee) ?? "0";
       if (editingPayId !== null) {
         await client.updateTaxPayment({
           id: editingPayId,
@@ -382,21 +411,45 @@ export function TaxScreen({
       });
       return;
     }
+    if (revealBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    revealBusyRef.current.add(key);
     try {
       const res = await client.revealSecret({ entity: "tax_payment", id: paymentId, field });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        revealBusyRef.current.delete(key);
+      }
     }
   };
 
   const handleCopySecret = async (paymentId: number, field: "confirmation_number" | "eft_number") => {
+    const key = `tax_payment:${paymentId}:${field}`;
+    if (copyBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    copyBusyRef.current.add(key);
     try {
       const res = await client.copySecretToClipboard({
         entity: "tax_payment",
         id: paymentId,
         field,
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       if (!res.copied) {
         setBanner({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -411,7 +464,14 @@ export function TaxScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        copyBusyRef.current.delete(key);
+      }
     }
   };
 

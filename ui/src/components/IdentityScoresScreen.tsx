@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -45,7 +45,23 @@ export function IdentityScoresScreen({
   onLockedError,
 }: IdentityScoresScreenProps) {
   const { t, formatDate, formatError } = useI18n();
-  const activePeople = people.filter((p) => !p.archived);
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const copyBusyRef = useRef<Set<string>>(new Set());
+  if (lockEpochRef.current !== lockEpoch) {
+    lockEpochRef.current = lockEpoch;
+    revealBusyRef.current.clear();
+    copyBusyRef.current.clear();
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [tab, setTab] = useState<"documents" | "scores">("documents");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
@@ -109,7 +125,7 @@ export function IdentityScoresScreen({
   };
 
   const ownerColor = (personId: number): string =>
-    people.find((p) => p.id === personId)?.color ?? "var(--color-joint-accent)";
+    peopleById.get(personId)?.color ?? "var(--color-joint-accent)";
 
   const visibleDocs =
     filterPersonId === null
@@ -233,25 +249,49 @@ export function IdentityScoresScreen({
       });
       return;
     }
+    if (revealBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    revealBusyRef.current.add(key);
     try {
       const res = await client.revealSecret({
         entity: "identity_document",
         id: docId,
         field: "document_number",
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       setRevealedSecrets((prev) => ({ ...prev, [key]: res.value }));
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        revealBusyRef.current.delete(key);
+      }
     }
   };
 
   const handleCopyDocSecret = async (docId: number) => {
+    const key = `identity_document:${docId}:document_number`;
+    if (copyBusyRef.current.has(key)) {
+      return;
+    }
+    const epoch = lockEpochRef.current;
+    copyBusyRef.current.add(key);
     try {
       const res = await client.copySecretToClipboard({
         entity: "identity_document",
         id: docId,
         field: "document_number",
       });
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       if (!res.copied) {
         setBanner({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -266,7 +306,14 @@ export function IdentityScoresScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epoch) {
+        return;
+      }
       handleError(err);
+    } finally {
+      if (lockEpochRef.current === epoch) {
+        copyBusyRef.current.delete(key);
+      }
     }
   };
 

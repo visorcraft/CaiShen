@@ -19,6 +19,51 @@ const ISO_CURRENCY_SCALES: Record<string, number> = {
   OMR: 3,
 };
 
+const MAX_CURRENCY_SCALE = 18;
+const I64_MIN = -9223372036854775808n;
+const I64_MAX = 9223372036854775807n;
+const MAX_MONEY_INPUT_LENGTH = 128;
+export const MAX_INVALID_PASTE_DISPLAY_LENGTH = 256;
+
+const isoCurrencyCache = new Map<string, boolean>();
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const integerFormatCache = new Map<string, Intl.NumberFormat>();
+const dateFormatCache = new Map<string, Intl.DateTimeFormat>();
+const percentFormatCache = new Map<string, Intl.NumberFormat>();
+const decimalSepCache = new Map<string, string>();
+const collatorCache = new Map<string, Intl.Collator>();
+
+export function getCachedCollator(locale: string): Intl.Collator {
+  let collator = collatorCache.get(locale);
+  if (!collator) {
+    collator = new Intl.Collator(locale);
+    collatorCache.set(locale, collator);
+  }
+  return collator;
+}
+
+export function formatInteger(
+  locale: string,
+  value: number | bigint | string | null | undefined,
+): string {
+  if (value === null || value === undefined || value === "") {
+    return "";
+  }
+  let formatter = integerFormatCache.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    integerFormatCache.set(locale, formatter);
+  }
+  if (typeof value === "string") {
+    try {
+      return formatter.format(BigInt(value.trim()));
+    } catch {
+      return value;
+    }
+  }
+  return formatter.format(value);
+}
+
 export function defaultCurrencyScale(currencyCode: string): number {
   const upper = currencyCode.trim().toUpperCase();
   return ISO_CURRENCY_SCALES[upper] ?? 2;
@@ -53,19 +98,52 @@ export function minorUnitsToDecimalString(
   return `${negative ? "-" : ""}${intPart}.${fracPart}`;
 }
 
-function isIsoCurrency(currencyCode: string, locale: string): boolean {
+function getCurrencyFormatter(
+  locale: string,
+  currencyCode: string,
+  scale: number,
+): Intl.NumberFormat | null {
   if (!/^[A-Z]{3}$/.test(currencyCode)) {
-    return false;
+    return null;
+  }
+  const isoKey = `${locale}\0${currencyCode}`;
+  const knownIso = isoCurrencyCache.get(isoKey);
+  if (knownIso === false) {
+    return null;
+  }
+  const key = `c\0${locale}\0${currencyCode}\0${scale}`;
+  const cached = numberFormatCache.get(key);
+  if (cached) {
+    return cached;
   }
   try {
-    new Intl.NumberFormat(locale, {
+    const formatter = new Intl.NumberFormat(locale, {
       style: "currency",
       currency: currencyCode,
+      minimumFractionDigits: scale,
+      maximumFractionDigits: scale,
     });
-    return true;
+    isoCurrencyCache.set(isoKey, true);
+    numberFormatCache.set(key, formatter);
+    return formatter;
   } catch {
-    return false;
+    isoCurrencyCache.set(isoKey, false);
+    return null;
   }
+}
+
+function getDecimalFormatter(locale: string, scale: number): Intl.NumberFormat {
+  const key = `d\0${locale}\0${scale}`;
+  let formatter = numberFormatCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "decimal",
+      minimumFractionDigits: scale,
+      maximumFractionDigits: scale,
+    });
+    numberFormatCache.set(key, formatter);
+  }
+  return formatter;
 }
 
 /**
@@ -87,22 +165,13 @@ export function formatMoneyExact(
   const decimalStr = minorUnitsToDecimalString(minorUnits, scale);
   const upperCode = currencyCode.trim().toUpperCase();
 
-  if (isIsoCurrency(upperCode, locale)) {
-    const formatter = new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: upperCode,
-      minimumFractionDigits: scale,
-      maximumFractionDigits: scale,
-    });
+  const currencyFormatter = getCurrencyFormatter(locale, upperCode, scale);
+  if (currencyFormatter) {
     // ES2023 StringNumericLiteral overload preserves arbitrary BigInt decimal precision.
-    return formatter.format(decimalStr as unknown as number);
+    return currencyFormatter.format(decimalStr as unknown as number);
   }
 
-  const decimalFormatter = new Intl.NumberFormat(locale, {
-    style: "decimal",
-    minimumFractionDigits: scale,
-    maximumFractionDigits: scale,
-  });
+  const decimalFormatter = getDecimalFormatter(locale, scale);
   return `${decimalFormatter.format(decimalStr as unknown as number)} ${upperCode}`;
 }
 
@@ -119,6 +188,79 @@ export function minorUnitsToEditableString(
   return minorUnitsToDecimalString(minorUnits, scale);
 }
 
+export type LocalMinorParseResult =
+  | { ok: true; minorUnits: MinorUnitsString }
+  | { ok: false; error: "invalid_money" | "overflow" };
+
+/**
+ * Parses a normalized ASCII decimal string into exact signed 64-bit minor units
+ * using BigInt arithmetic only (ZERO binary floats), matching `caishen-core::parse_minor_units`.
+ */
+export function parseSanitizedDecimalToMinor(
+  normalized: string,
+  scale: number,
+): LocalMinorParseResult {
+  if (!Number.isInteger(scale) || scale < 0 || scale > MAX_CURRENCY_SCALE) {
+    return { ok: false, error: "invalid_money" };
+  }
+  const trimmed = normalized.trim();
+  if (!trimmed || trimmed.length > MAX_MONEY_INPUT_LENGTH) {
+    return { ok: false, error: "invalid_money" };
+  }
+
+  let negative = false;
+  let rest = trimmed;
+  if (rest.startsWith("-")) {
+    negative = true;
+    rest = rest.slice(1);
+  } else if (rest.startsWith("+")) {
+    rest = rest.slice(1);
+  }
+
+  if (!rest) {
+    return { ok: false, error: "invalid_money" };
+  }
+
+  const dotIdx = rest.indexOf(".");
+  let wholeStr: string;
+  let fracStr: string;
+  if (dotIdx === -1) {
+    wholeStr = rest;
+    fracStr = "";
+  } else {
+    if (rest.indexOf(".", dotIdx + 1) !== -1) {
+      return { ok: false, error: "invalid_money" };
+    }
+    wholeStr = rest.slice(0, dotIdx);
+    fracStr = rest.slice(dotIdx + 1);
+  }
+
+  if (wholeStr.length === 0 && fracStr.length === 0) {
+    return { ok: false, error: "invalid_money" };
+  }
+  if (!/^\d*$/.test(wholeStr) || !/^\d*$/.test(fracStr)) {
+    return { ok: false, error: "invalid_money" };
+  }
+  if (fracStr.length > scale) {
+    return { ok: false, error: "invalid_money" };
+  }
+
+  const whole = wholeStr.length > 0 ? BigInt(wholeStr) : 0n;
+  let mag = whole;
+  if (scale > 0) {
+    const fracPadded = fracStr.padEnd(scale, "0");
+    const fracVal = BigInt(fracPadded);
+    const pow10 = 10n ** BigInt(scale);
+    mag = whole * pow10 + fracVal;
+  }
+
+  const signed = negative ? (mag === 0n ? 0n : -mag) : mag;
+  if (signed < I64_MIN || signed > I64_MAX) {
+    return { ok: false, error: "overflow" };
+  }
+  return { ok: true, minorUnits: signed.toString() };
+}
+
 export type MoneySanitizeFailureReason =
   | "multi_cell"
   | "invalid_grouping"
@@ -133,42 +275,64 @@ const STRICT_DOT_GROUPS = /^\d{1,3}(?:\.\d{3})+$/;
 const STRICT_SPACE_GROUPS = /^\d{1,3}(?:[ \u00A0\u202F_]\d{3})+$/;
 
 function detectLocaleDecimalSeparator(uiLocale: string): string {
+  const cached = decimalSepCache.get(uiLocale);
+  if (cached !== undefined) {
+    return cached;
+  }
   try {
     const parts = new Intl.NumberFormat(uiLocale).formatToParts(1234.5);
     const dec = parts.find((p) => p.type === "decimal")?.value;
     if (dec) {
+      decimalSepCache.set(uiLocale, dec);
       return dec;
     }
   } catch {
     // Fall back to '.'
   }
+  decimalSepCache.set(uiLocale, ".");
   return ".";
 }
 
+function isHorizontalSpaceCode(code: number): boolean {
+  return code === 0x20 || code === 0x00a0 || code === 0x202f;
+}
+
 function trimHorizontalSpaces(s: string): string {
-  return s.replace(/^[ \u00A0\u202F]+|[ \u00A0\u202F]+$/g, "");
+  let start = 0;
+  let end = s.length;
+  while (start < end && isHorizontalSpaceCode(s.charCodeAt(start))) {
+    start += 1;
+  }
+  while (end > start && isHorizontalSpaceCode(s.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return start === 0 && end === s.length ? s : s.slice(start, end);
 }
 
 /**
  * Validates and sanitizes pasted or typed money input by stripping currency
  * symbols, currency codes, and valid locale thousands separators before
- * calling `parse_money_input` in Rust.
+ * exact BigInt minor-unit conversion.
  *
  * Strictly rejects:
  * - Multi-cell pastes containing `\t`, `\r`, or `\n` (never concatenated into one number)
+ * - Overly long strings (> MAX_MONEY_INPUT_LENGTH after horizontal trimming)
  * - Malformed thousands grouping (e.g. `"12,34"` in `en-US`/`th`, `"1,23,456.78"`, `"12 34"`)
  */
 export function trySanitizeMoneyInput(
   raw: string,
   uiLocale: string,
 ): MoneySanitizeResult {
-  if (/[\t\r\n]/.test(raw)) {
+  if (raw.includes("\t") || raw.includes("\r") || raw.includes("\n")) {
     return { ok: false, raw, reason: "multi_cell" };
   }
 
   let text = trimHorizontalSpaces(raw);
   if (!text) {
     return { ok: true, value: "" };
+  }
+  if (text.length > MAX_MONEY_INPUT_LENGTH) {
+    return { ok: false, raw, reason: "invalid_format" };
   }
 
   // Handle accounting negatives like "($1,000.00)"
@@ -193,10 +357,20 @@ export function trySanitizeMoneyInput(
     text = trimHorizontalSpaces(text.slice(1));
   }
 
-  // Strip leading/trailing ISO currency codes separated by horizontal spaces.
-  text = text
-    .replace(/^[A-Za-z]{2,5}[ \u00A0\u202F]+/u, "")
-    .replace(/[ \u00A0\u202F]+[A-Za-z]{2,5}$/u, "");
+  // Strip leading/trailing ISO currency codes separated by horizontal spaces (linear, no backtracking).
+  const leadingCodeMatch = /^[A-Za-z]{2,5}(?=[ \u00A0\u202F])/.exec(text);
+  if (leadingCodeMatch) {
+    text = trimHorizontalSpaces(text.slice(leadingCodeMatch[0].length));
+  }
+  const trailingCodeMatch = /[A-Za-z]{2,5}$/.exec(text);
+  if (
+    trailingCodeMatch &&
+    trailingCodeMatch.index > 0 &&
+    isHorizontalSpaceCode(text.charCodeAt(trailingCodeMatch.index - 1))
+  ) {
+    text = trimHorizontalSpaces(text.slice(0, trailingCodeMatch.index));
+  }
+
   // Strip unicode currency symbols ($, ฿, €, £, ¥, etc.) and trim edges.
   text = trimHorizontalSpaces(text.replace(/\p{Sc}/gu, ""));
 
@@ -301,10 +475,19 @@ export function trySanitizeMoneyInput(
 /**
  * Formats an invalid pasted string for display in a single-line `<input type="text">`
  * so newlines/CRs are visibly preserved instead of silently stripped by the HTML
- * input value sanitization algorithm.
+ * input value sanitization algorithm, while capping output length to prevent UI stalls.
  */
-export function formatInvalidPasteForInput(raw: string): string {
-  return raw.replace(/\r\n|\r|\n/g, " ↵ ");
+export function formatInvalidPasteForInput(
+  raw: string,
+  maxLength = MAX_INVALID_PASTE_DISPLAY_LENGTH,
+): string {
+  const overRawLimit = raw.length > maxLength;
+  const slice = overRawLimit ? raw.slice(0, maxLength) : raw;
+  const formatted = slice.replace(/\r\n|\r|\n/g, " ↵ ");
+  if (overRawLimit || formatted.length > maxLength) {
+    return `${formatted.slice(0, Math.max(0, maxLength - 1))}…`;
+  }
+  return formatted;
 }
 
 /**
@@ -341,10 +524,15 @@ export function formatCivilDate(
   const day = Number(match[3]);
   const utcDate = new Date(Date.UTC(year, month - 1, day));
   try {
-    return new Intl.DateTimeFormat(locale, {
-      dateStyle: "medium",
-      timeZone: "UTC",
-    }).format(utcDate);
+    let formatter = dateFormatCache.get(locale);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeZone: "UTC",
+      });
+      dateFormatCache.set(locale, formatter);
+    }
+    return formatter.format(utcDate);
   } catch {
     return isoDate;
   }
@@ -364,11 +552,15 @@ export function formatUtilization(
   if (utilization === null || utilization === undefined) {
     return emptyFallback;
   }
-  const formatter = new Intl.NumberFormat(locale, {
-    style: "percent",
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
+  let formatter = percentFormatCache.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "percent",
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+    percentFormatCache.set(locale, formatter);
+  }
   if (typeof utilization === "string") {
     const trimmed = utilization.trim();
     if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {

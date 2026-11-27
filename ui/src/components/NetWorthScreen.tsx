@@ -79,8 +79,11 @@ export function NetWorthScreen({
     null,
   );
 
-  const activePeople = people.filter((p) => !p.archived);
-  const activePerson = activePeople.find((p) => p.id === filter.person_id) ?? null;
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const activePerson = useMemo(
+    () => activePeople.find((p) => p.id === filter.person_id) ?? null,
+    [activePeople, filter.person_id],
+  );
   const effectiveIncludeEntities =
     filter.include_entities !== null && filter.include_entities !== undefined
       ? filter.include_entities
