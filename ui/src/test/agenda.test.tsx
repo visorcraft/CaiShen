@@ -187,7 +187,7 @@ describe("Commit 12: Agenda screen, lead times, and OS notification mirroring", 
       source: "employee",
     });
 
-    // Loyalty program expiring in 5 days — MUST NEVER enter Agenda or notifications!
+    // Loyalty program expiring in 5 days - MUST NEVER enter Agenda or notifications!
     await backend.client.createLoyaltyProgram({
       name: "qa-verify-airline-miles",
       kind: "airline",

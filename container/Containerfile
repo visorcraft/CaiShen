@@ -1,11 +1,11 @@
-# Multi-stage Containerfile for Cai Shen (`caishen host` behind TLS nginx proxy).
+# Multi-stage Containerfile for CaiShen (`caishen host` behind TLS nginx proxy).
 # Contains NO book data, NO passphrase, NO bearer token, and NO TLS keys.
 # Compatible with both Podman and Docker.
 
 FROM docker.io/library/rust:trixie AS builder
 WORKDIR /src
 
-COPY Cargo.toml LICENSE-MIT LICENSE-APACHE ./
+COPY Cargo.toml LICENSE ./
 COPY crates ./crates
 COPY apps ./apps
 

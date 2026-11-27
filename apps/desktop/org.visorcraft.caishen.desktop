@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=CaiShen
+GenericName=Household Asset Ledger
+Comment=Encrypted personal and household balance ledger
+Keywords=finance;ledger;net-worth;assets;budget;accounts;
+Exec=caishen-desktop
+Icon=org.visorcraft.caishen
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.visorcraft.caishen
+Categories=Office;Finance;

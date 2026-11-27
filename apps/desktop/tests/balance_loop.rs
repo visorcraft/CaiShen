@@ -2384,11 +2384,12 @@ fn desktop_about_csv_and_backup_ipc_loop() {
 
     // About info is available even before unlocking a book.
     let about = svc.get_about_info();
-    assert_eq!(about.product_name, "Cai Shen");
+    assert_eq!(about.product_name, "CaiShen");
     assert_eq!(about.technical_id, "caishen");
     assert_eq!(about.pronunciation, "cash in");
-    assert_eq!(about.license, "MIT OR Apache-2.0");
+    assert_eq!(about.license, "GPL-3.0-only");
     assert!(about.origin.contains("ไฉ่ซิงเอี๊ย"));
+    assert!(!about.origin.contains('\u{2014}'));
 
     svc.create_book(CreateBookReq {
         path: book_dir.to_string_lossy().to_string(),
@@ -2511,4 +2512,49 @@ fn desktop_about_csv_and_backup_ipc_loop() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].balance_minor, Some(42_000));
     reopened.close().unwrap();
+}
+
+#[test]
+fn desktop_pick_book_directory_helpers_validate_modes_and_start_dirs() {
+    use caishen_desktop::commands::{picker_title_for_mode, resolve_picker_start_dir};
+
+    assert_eq!(
+        picker_title_for_mode("open").unwrap(),
+        "Select CaiShen book folder"
+    );
+    assert_eq!(
+        picker_title_for_mode("create").unwrap(),
+        "Choose folder for new CaiShen book"
+    );
+    assert_eq!(
+        picker_title_for_mode("backup").unwrap(),
+        "Choose backup destination folder"
+    );
+    assert_eq!(
+        picker_title_for_mode("unknown").unwrap_err().code,
+        "invalid_constraint"
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let existing_book = tmp.path().join("my-book");
+    std::fs::create_dir_all(&existing_book).unwrap();
+
+    // In "open" mode, an existing book directory starts in its parent so siblings are visible.
+    assert_eq!(
+        resolve_picker_start_dir("open", Some(&existing_book.to_string_lossy())),
+        Some(tmp.path().to_path_buf())
+    );
+
+    // In "create" mode, a non-existent child path resolves to the nearest existing ancestor.
+    let pending_book = tmp.path().join("nested").join("new-book");
+    assert_eq!(
+        resolve_picker_start_dir("create", Some(&pending_book.to_string_lossy())),
+        Some(tmp.path().to_path_buf())
+    );
+
+    // In "backup" mode, an existing directory starts right inside it.
+    assert_eq!(
+        resolve_picker_start_dir("backup", Some(&existing_book.to_string_lossy())),
+        Some(existing_book)
+    );
 }

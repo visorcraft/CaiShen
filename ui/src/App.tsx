@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { listen } from "@tauri-apps/api/event";
+import caishenIconUrl from "@/assets/caishen-icon.png";
 import {
   I18nProvider,
   normalizeLanguagePreference,
@@ -86,7 +87,7 @@ import { REGISTER_TABS, RegisterGrid, type RegisterTabId } from "./components/Re
 import { RetirementEducationScreen } from "./components/RetirementEducationScreen";
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
 import { SearchBar } from "./components/SearchBar";
-import { SettingsModal } from "./components/SettingsModal";
+import { QuickAppearanceBar, SettingsModal } from "./components/SettingsModal";
 import { TaxScreen } from "./components/TaxScreen";
 import { UnlockScreen } from "./components/UnlockScreen";
 
@@ -1835,8 +1836,20 @@ function AppInner({
     >
       <aside className="sidebar">
         <div className="brand-block">
-          <h1 className="brand-title">{t("app-name")}</h1>
-          <p className="brand-tagline">{t("app-tagline")}</p>
+          <div className="brand-lockup">
+            <img
+              src={caishenIconUrl}
+              alt=""
+              aria-hidden="true"
+              width={28}
+              height={28}
+              className="brand-emblem"
+            />
+            <div className="brand-copy">
+              <h1 className="brand-title">{t("app-name")}</h1>
+              <p className="brand-tagline">{t("app-tagline")}</p>
+            </div>
+          </div>
         </div>
 
         <nav className="nav-list" aria-label={t("app-name")}>
@@ -2040,9 +2053,6 @@ function AppInner({
         </div>
 
         <div className="sidebar-footer">
-          <button type="button" onClick={() => setSettingsOpen(true)}>
-            {t("nav-settings")}
-          </button>
           <button
             type="button"
             data-testid="sidebar-about-btn"
@@ -2069,9 +2079,35 @@ function AppInner({
             onLockedError={handleLockedError}
           />
           <div className="topbar-actions">
-            <button type="button" className="btn-sm" onClick={() => void handleManualRefresh()}>
-              {t("nav-refresh")}
-            </button>
+            <QuickAppearanceBar
+              settings={settings}
+              onUpdateSettings={onUpdateSettings}
+              onOpenFullSettings={() => setSettingsOpen(true)}
+              leadingAction={
+                <button
+                  type="button"
+                  className="utility-standalone-btn"
+                  onClick={() => void handleManualRefresh()}
+                >
+                  <svg
+                    className="utility-icon"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <polyline points="21 3 21 9 15 9" />
+                  </svg>
+                  <span>{t("nav-refresh")}</span>
+                </button>
+              }
+            />
           </div>
         </header>
 

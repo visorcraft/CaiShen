@@ -62,6 +62,7 @@ import type {
   CustomColumnDefDto,
   CustomColumnValueDto,
   DeviceSettingsDto,
+  DirectoryPickerMode,
   EmploymentDto,
   ExpectedInflowDetailDto,
   ExpectedInflowUpdateDto,
@@ -195,6 +196,10 @@ export interface MockBackendOptions {
   defaultIncludeEntities?: boolean;
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
+  pickDirectoryResult?:
+    | string
+    | null
+    | ((mode: DirectoryPickerMode, currentPath?: string | null) => string | null);
 }
 
 export function makeQaRow(overrides: Partial<AccountRowDto> = {}): AccountRowDto {
@@ -268,6 +273,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   let keychainHasToken = Boolean(opts.keychainHasToken);
   let disconnected = Boolean(opts.disconnected);
   let schemaMismatch: SchemaMismatchDto | null = opts.schemaMismatch ?? null;
+  let pickDirectoryResult: MockBackendOptions["pickDirectoryResult"] = opts.pickDirectoryResult;
 
   let settings: DeviceSettingsDto = {
     theme: "system",
@@ -4918,15 +4924,25 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return undefined as T;
         }
 
+        case "pick_book_directory": {
+          const pickerMode = String(args?.mode ?? "open") as DirectoryPickerMode;
+          const currentPath =
+            typeof args?.current_path === "string" ? args.current_path : null;
+          if (typeof pickDirectoryResult === "function") {
+            return pickDirectoryResult(pickerMode, currentPath) as T;
+          }
+          return (pickDirectoryResult ?? null) as T;
+        }
+
         case "get_about_info": {
           // Available even while locked!
           return {
-            product_name: "Cai Shen",
+            product_name: "CaiShen",
             technical_id: "caishen",
             pronunciation: "cash in",
             origin:
               "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
-            license: "MIT OR Apache-2.0",
+            license: "GPL-3.0-only",
             version: "0.1.0",
             schema_version: 14,
           } satisfies AboutInfoDto as T;
@@ -5025,6 +5041,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     },
     setSchemaMismatch: (val: SchemaMismatchDto | null) => {
       schemaMismatch = val;
+    },
+    setPickDirectoryResult: (val: MockBackendOptions["pickDirectoryResult"]) => {
+      pickDirectoryResult = val;
     },
     mutateAccountExternal: (
       accountId: number,

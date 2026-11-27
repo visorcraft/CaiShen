@@ -5,7 +5,7 @@ import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets confirmation gate", () => {
-  it("shows About info (Cai Shen, 'cash in', SPEC §2 origin sentence, MIT OR Apache-2.0 license) even while locked", async () => {
+  it("shows About info (CaiShen, 'cash in', SPEC §2 origin sentence, GPL-3.0-only license) even while locked", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({ unlocked: false });
 
@@ -16,12 +16,12 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
     await user.click(aboutBtn);
 
     const modal = await screen.findByTestId("about-modal");
-    expect(within(modal).getByTestId("about-pronunciation")).toHaveTextContent("Cai Shen");
+    expect(within(modal).getByTestId("about-pronunciation")).toHaveTextContent("CaiShen");
     expect(within(modal).getByTestId("about-pronunciation")).toHaveTextContent('"cash in"');
     expect(within(modal).getByTestId("about-origin-sentence")).toHaveTextContent(
       /Chinese god of wealth.*ไฉ่ซิงเอี๊ย \(Chai Sing Ia\).*เทพเจ้าแห่งโชคลาภ, the god of fortune\./i,
     );
-    expect(within(modal).getByTestId("about-license")).toHaveTextContent("MIT OR Apache-2.0");
+    expect(within(modal).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
     expect(within(modal).getByTestId("about-technical-id")).toHaveTextContent("caishen");
     expect(within(modal).getByTestId("about-schema-version")).toHaveTextContent("v14");
   });
@@ -159,7 +159,7 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
     await user.click(screen.getByTestId("sidebar-about-btn"));
     const aboutUnlocked = await screen.findByTestId("about-modal");
     expect(within(aboutUnlocked).getByTestId("about-license")).toHaveTextContent(
-      "MIT OR Apache-2.0",
+      "GPL-3.0-only",
     );
     await user.click(within(aboutUnlocked).getByRole("button", { name: "Close" }));
 

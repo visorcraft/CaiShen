@@ -158,7 +158,7 @@ mod android {
             if cm.is_null() {
                 return Err("ClipboardManager unavailable".to_string());
             }
-            let label = env.new_string("Cai Shen").map_err(|e| e.to_string())?;
+            let label = env.new_string("CaiShen").map_err(|e| e.to_string())?;
             let text = env.new_string(secret.as_str()).map_err(|e| e.to_string())?;
             let clip = env
                 .call_static_method(

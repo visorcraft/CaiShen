@@ -156,7 +156,7 @@ export function formatMoneyExact(
   currencyCode: string,
   scale: number,
   locale: string,
-  unknownFallback = "—",
+  unknownFallback = "-",
 ): string {
   if (minorUnits === null || minorUnits === undefined || minorUnits.trim() === "") {
     return unknownFallback;
@@ -510,7 +510,7 @@ export function sanitizeMoneyInputForParse(raw: string, uiLocale: string): strin
 export function formatCivilDate(
   isoDate: string | null | undefined,
   locale: string,
-  emptyFallback = "—",
+  emptyFallback = "-",
 ): string {
   if (!isoDate) {
     return emptyFallback;
@@ -547,7 +547,7 @@ export function formatCivilDate(
 export function formatUtilization(
   utilization: number | string | null | undefined,
   locale: string,
-  emptyFallback = "—",
+  emptyFallback = "-",
 ): string {
   if (utilization === null || utilization === undefined) {
     return emptyFallback;
@@ -613,7 +613,7 @@ export function formatUtilizationFromMinorUnits(
   balanceMinor: MinorUnitsString | null | undefined,
   creditLimitMinor: MinorUnitsString | null | undefined,
   locale: string,
-  emptyFallback = "—",
+  emptyFallback = "-",
 ): string {
   const ratioStr = computeUtilizationDecimalString(balanceMinor, creditLimitMinor);
   return formatUtilization(ratioStr, locale, emptyFallback);

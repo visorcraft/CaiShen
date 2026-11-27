@@ -42,7 +42,7 @@ describe("Commit 3: Loans and Property screen", () => {
 
     // Property starts with unknown value -> excluded count = 1
     const propRow = await screen.findByTestId("property-row-1");
-    expect(within(propRow).getByTestId("property-value-1")).toHaveTextContent("—");
+    expect(within(propRow).getByTestId("property-value-1")).toHaveTextContent("-");
     expect(screen.getByTestId("prop-footer-excluded")).toHaveTextContent("1");
 
     // Save property value $500,000 -> Equity = $500,000 - $200,000 = $300,000, Net worth = $300,000!

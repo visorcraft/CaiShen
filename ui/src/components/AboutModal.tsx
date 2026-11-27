@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AboutInfoDto } from "@/ipc/types";
 import { useDialogA11y } from "./useDialogA11y";
 
 const FALLBACK_ABOUT: AboutInfoDto = {
-  product_name: "Cai Shen",
+  product_name: "CaiShen",
   technical_id: "caishen",
   pronunciation: "cash in",
   origin:
     "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
-  license: "MIT OR Apache-2.0",
+  license: "GPL-3.0-only",
   version: "0.1.0",
   schema_version: 14,
 };
@@ -64,11 +65,21 @@ export function AboutModal({ open, client, onClose }: AboutModalProps) {
     >
       <div className="modal-panel" style={{ maxWidth: "560px", width: "92vw" }}>
         <div className="modal-header">
-          <div>
-            <h2 id="about-modal-title">{t("about-title")}</h2>
-            <p className="field-hint" data-testid="about-pronunciation">
-              {info.product_name} — {t("about-pronunciation", { pronunciation: info.pronunciation })}
-            </p>
+          <div className="brand-lockup">
+            <img
+              src={caishenIconUrl}
+              alt=""
+              aria-hidden="true"
+              width={40}
+              height={40}
+              className="brand-emblem brand-emblem--about"
+            />
+            <div>
+              <h2 id="about-modal-title">{t("about-title")}</h2>
+              <p className="field-hint" data-testid="about-pronunciation">
+                {info.product_name} - {t("about-pronunciation", { pronunciation: info.pronunciation })}
+              </p>
+            </div>
           </div>
           <button type="button" onClick={onClose}>
             {t("settings-close")}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify every Cai Shen Fluent locale parses cleanly and matches English parity.
+"""Verify every CaiShen Fluent locale parses cleanly and matches English parity.
 
 Checks performed for every locale directory under `locales/`:
   1. `caishen.ftl` exists and parses cleanly under strict Fluent 1.0 grammar
@@ -11,14 +11,16 @@ Checks performed for every locale directory under `locales/`:
   3. Separate `$variable` parity for message values AND each message attribute
      (attribute variables are validated per-attribute and never merged into
      value variables).
+  4. Style & branding hygiene: zero em-dashes (U+2014) and zero spaced
+     `"Cai Shen"` brand strings in any catalog.
 
 Run from the repository root:
 
     python3 scripts/check_locale_sync.py
 
 Exit codes:
-  0 — all locales parse cleanly and match `en` in message IDs, attributes, and `$variables`.
-  1 — syntax error, missing catalog, or message/attribute/variable mismatch found.
+  0 - all locales parse cleanly and match `en` in message IDs, attributes, and `$variables`.
+  1 - syntax error, missing catalog, style violation, or message/attribute/variable mismatch found.
 """
 
 from __future__ import annotations
@@ -673,6 +675,17 @@ def compare_catalogs(
     return missing, extra, mismatches
 
 
+def check_catalog_hygiene(path: Path) -> list[str]:
+    """Ensure a catalog contains zero U+2014 em-dashes and zero spaced 'Cai Shen'."""
+    issues: list[str] = []
+    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if "\u2014" in line:
+            issues.append(f"{path}:{line_no}: contains forbidden em-dash (U+2014); use '-' instead")
+        if "Cai Shen" in line:
+            issues.append(f"{path}:{line_no}: contains spaced 'Cai Shen'; use 'CaiShen' instead")
+    return issues
+
+
 def check_locales_dir(locales_root: Path) -> int:
     if not locales_root.exists():
         print(f"ERROR: locales directory not found: {locales_root}", file=sys.stderr)
@@ -692,6 +705,14 @@ def check_locales_dir(locales_root: Path) -> int:
             print(f"  {err}", file=sys.stderr)
         return 1
 
+    ok = True
+    canonical_hygiene = check_catalog_hygiene(canonical_path)
+    if canonical_hygiene:
+        ok = False
+        print(f"ERROR: locale '{CANONICAL_LOCALE}' hygiene issues:", file=sys.stderr)
+        for issue in canonical_hygiene:
+            print(f"  {issue}", file=sys.stderr)
+
     print(
         f"Canonical locale '{CANONICAL_LOCALE}': {len(canonical_msgs)} messages parsed cleanly."
     )
@@ -703,7 +724,6 @@ def check_locales_dir(locales_root: Path) -> int:
     if not other_locales:
         print("WARNING: no non-canonical locales found under locales/.", file=sys.stderr)
 
-    ok = True
     for locale_dir in other_locales:
         tag = locale_dir.name
         catalog_path = locale_dir / CATALOG_FILENAME
@@ -722,6 +742,13 @@ def check_locales_dir(locales_root: Path) -> int:
             for err in errs:
                 print(f"  {err}", file=sys.stderr)
             continue
+
+        hygiene_issues = check_catalog_hygiene(catalog_path)
+        if hygiene_issues:
+            ok = False
+            print(f"ERROR: locale '{tag}' hygiene issues:", file=sys.stderr)
+            for issue in hygiene_issues:
+                print(f"  {issue}", file=sys.stderr)
 
         missing, extra, mismatches = compare_catalogs(canonical_msgs, msgs)
         if missing or extra or mismatches:

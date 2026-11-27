@@ -65,6 +65,8 @@ export interface OpenBookReq {
   passphrase: string;
 }
 
+export type DirectoryPickerMode = "open" | "create" | "backup";
+
 export type BookMode = "embedded" | "hosted";
 
 export type UpgradeSide = "client" | "server";

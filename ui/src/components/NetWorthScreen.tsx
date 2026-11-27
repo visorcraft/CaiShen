@@ -497,7 +497,7 @@ export function NetWorthScreen({
                       strokeWidth="1"
                     >
                       <title>
-                        {formatDate(pt.snap.as_of)} — {localizeSnapshotBucket(seg.key, t)}:{" "}
+                        {formatDate(pt.snap.as_of)} - {localizeSnapshotBucket(seg.key, t)}:{" "}
                         {formatMoney(seg.value.toString(), reportingCurrency, reportingScale)}
                       </title>
                     </rect>
@@ -537,7 +537,7 @@ export function NetWorthScreen({
                   strokeWidth="2"
                 >
                   <title>
-                    {formatDate(pt.snap.as_of)} — {t("snapshot-total")}:{" "}
+                    {formatDate(pt.snap.as_of)} - {t("snapshot-total")}:{" "}
                     {formatMoney(pt.snap.total_minor, reportingCurrency, reportingScale)}
                   </title>
                 </circle>

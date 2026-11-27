@@ -182,7 +182,7 @@ export function AttachmentsDrawer({
     }
   }, [lockEpoch]);
 
-  // Listing metadata ONLY — NEVER calls read_attachment_bytes on drawer open!
+  // Listing metadata ONLY - NEVER calls read_attachment_bytes on drawer open!
   const loadMeta = useCallback(async () => {
     if (!target) {
       return;

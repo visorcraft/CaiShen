@@ -1,10 +1,10 @@
-# Cai Shen — Thai Fluent Catalog (ภาษาไทย)
+# CaiShen - Thai Fluent Catalog (ภาษาไทย)
 # Mirrors locales/en/caishen.ftl with 100% message ID and $variable parity.
 
 ## App & Navigation
-app-name = ไฉ่ซิงเอี๊ย (Cai Shen)
+app-name = ไฉ่ซิงเอี๊ย (CaiShen)
 app-tagline = สมุดบัญชีครัวเรือนแบบเข้ารหัสในเครื่อง
-app-about-origin = Cai Shen (ออกเสียงว่า "cash in") คือเทพเจ้าแห่งความมั่งคั่งของจีน — ในภาษาไทยเรียกว่า ไฉ่ซิงเอี๊ย (Chai Sing Ia) เทพเจ้าแห่งโชคลาภ
+app-about-origin = CaiShen (ออกเสียงว่า "cash in") คือเทพเจ้าแห่งความมั่งคั่งของจีน - ในภาษาไทยเรียกว่า ไฉ่ซิงเอี๊ย (Chai Sing Ia) เทพเจ้าแห่งโชคลาภ
 nav-needs-review = ต้องตรวจสอบ
 nav-agenda = กำหนดการ
 nav-register = ทะเบียนบัญชี
@@ -36,8 +36,11 @@ book-status-reporting = สกุลเงินรายงาน: { $currency 
 ## Unlock & Create Book Screen
 auth-tab-unlock = ปลดล็อกสมุดบัญชี
 auth-tab-create = สร้างสมุดบัญชีใหม่
-auth-book-path = ตำแหน่งโฟลเดอร์สมุดบัญชี
+auth-book-path = ตำแหน่งสมุดบัญชี
 auth-book-path-placeholder = /path/to/household.caishen
+auth-book-create-path-hint = เลือกโฟลเดอร์แล้วแก้ไขเส้นทางเพื่อตั้งชื่อโฟลเดอร์สมุดบัญชีใหม่ได้ (เช่น /path/to/household.caishen)
+auth-browse-folder = เลือกโฟลเดอร์...
+auth-browse-folder-aria = เลือกโฟลเดอร์สมุดบัญชี
 auth-passphrase = วลีรหัสผ่าน
 auth-passphrase-confirm = ยืนยันวลีรหัสผ่าน
 auth-passphrase-hint = อย่างน้อย 12 ตัวอักษร และจะไม่ถูกบันทึกลงในสมุดบัญชี
@@ -96,7 +99,7 @@ staleness-fresh = ล่าสุด
 staleness-aging = เริ่มเก่า
 staleness-stale = เก่าแล้ว
 staleness-unknown = ไม่ทราบยอด
-balance-unknown-dash = —
+balance-unknown-dash = -
 badge-joint = บัญชีร่วม
 badge-closed = ปิดแล้ว
 badge-business = ธุรกิจ
@@ -223,7 +226,7 @@ secret-reveal = แสดง
 secret-hide = ซ่อน
 secret-copy = คัดลอก
 secret-copied-auto-clear = คัดลอกข้อมูลลับแล้ว ระบบจะล้างคลิปบอร์ดอัตโนมัติใน { $seconds } วินาที
-secret-copied-manual-clear = คัดลอกข้อมูลลับแล้ว ระบบนี้ไม่สามารถล้างคลิปบอร์ดอัตโนมัติหลังจาก { $seconds } วินาทีได้ — กรุณาล้างด้วยตนเอง
+secret-copied-manual-clear = คัดลอกข้อมูลลับแล้ว ระบบนี้ไม่สามารถล้างคลิปบอร์ดอัตโนมัติหลังจาก { $seconds } วินาทีได้ - กรุณาล้างด้วยตนเอง
 secret-copy-failed = ไม่สามารถคัดลอกข้อมูลลับไปยังคลิปบอร์ดได้
 
 ## Search Bar
@@ -1173,7 +1176,7 @@ ccol-type-money = จำนวนเงิน
 ccol-type-date = วันที่
 ccol-type-url = ลิงก์ URL
 ccol-type-boolean = ใช่ / ไม่ใช่
-ccol-bool-unset = —
+ccol-bool-unset = -
 ccol-bool-true = ใช่
 ccol-bool-false = ไม่ใช่
 ccol-created = เพิ่มคอลัมน์กำหนดเอง "{ $name }" แล้ว
@@ -1212,7 +1215,7 @@ att-size-mb = { $value } MB
 
 ## About, Backup & CSV Export
 error-secrets-export-confirmation-required = การรวมข้อมูลลับต้องพิมพ์ชื่อสมุดบัญชีให้ตรงกันและยืนยันว่าไฟล์ CSV นี้ไม่ถูกเข้ารหัส
-about-title = เกี่ยวกับไฉ่ซิงเอี๊ย (Cai Shen)
+about-title = เกี่ยวกับไฉ่ซิงเอี๊ย (CaiShen)
 about-pronunciation = ออกเสียงว่า "{ $pronunciation }"
 about-origin-sentence = ชื่อนี้มาจากเทพเจ้าแห่งความมั่งคั่งของจีน ในภาษาไทยซึ่งรับมาจากภาษาแต้จิ๋วเรียกว่า ไฉ่ซิงเอี๊ย (Chai Sing Ia) และผู้คนเรียกท่านว่า เทพเจ้าแห่งโชคลาภ
 about-ledger-note = อินเทอร์เฟซนี้คือสมุดบัญชีครัวเรือนที่เรียบง่าย ไม่ใช่ศาลเจ้า
@@ -1229,12 +1232,13 @@ bk-backup-title = สำรองสมุดบัญชีแบบเข้�
 bk-backup-security-note = ระบบจะทำ checkpoint บนฐานข้อมูลที่เข้ารหัสและพักการเขียนและการบีบอัดจนกว่าจะคัดลอกเสร็จ สำเนาจะยังคงเข้ารหัสและจะไม่บันทึกวลีรหัสผ่านไว้ข้างไฟล์
 bk-dest-path-label = โฟลเดอร์ปลายทางสำหรับสำรองข้อมูล
 bk-dest-path-placeholder = /path/to/caishen-backup
+bk-browse-folder-aria = เลือกโฟลเดอร์ปลายทางสำหรับสำรองข้อมูล
 bk-run-backup = สร้างสำรองข้อมูลแบบเข้ารหัส
 bk-backup-success = สร้างสำรองข้อมูลแบบเข้ารหัสที่ { $path } แล้ว ({ $files } ไฟล์, { $size }) โดยไม่ได้บันทึกวลีรหัสผ่านไว้
 
 bk-csv-title = ส่งออกทะเบียนเป็นไฟล์ CSV
 bk-register-label = ทะเบียนที่ต้องการส่งออก
-bk-output-path-label = บันทึกไปยังตำแหน่งไฟล์ (ไม่บังคับ — เว้นว่างเพื่อดาวน์โหลด)
+bk-output-path-label = บันทึกไปยังตำแหน่งไฟล์ (ไม่บังคับ - เว้นว่างเพื่อดาวน์โหลด)
 bk-output-path-placeholder = /path/to/export.csv
 bk-include-secrets = รวมข้อมูลลับในไฟล์ CSV
 bk-secrets-omitted-note = ค่าเริ่มต้นคือปิด: คอลัมน์ข้อมูลลับ (รหัสผ่าน เลขบัตรเต็ม CVV PIN เลขประจำตัวผู้เสียภาษี วันเกิด VIN เลขที่เอกสาร เลขยืนยัน/EFT) และบันทึกความลับจะไม่ถูกส่งออก

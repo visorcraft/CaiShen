@@ -1,4 +1,5 @@
 import { useState } from "react";
+import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { DeviceSettingsDto } from "@/ipc/types";
 import { QuickAppearanceBar } from "./SettingsModal";
@@ -37,9 +38,19 @@ export function DisconnectedScreen({
   return (
     <div className="auth-page" data-testid="disconnected-screen">
       <header className="auth-topbar">
-        <div>
-          <h1 className="brand-title">{t("app-name")}</h1>
-          <div className="brand-tagline">{t("app-tagline")}</div>
+        <div className="brand-lockup">
+          <img
+            src={caishenIconUrl}
+            alt=""
+            aria-hidden="true"
+            width={28}
+            height={28}
+            className="brand-emblem"
+          />
+          <div className="brand-copy">
+            <h1 className="brand-title">{t("app-name")}</h1>
+            <div className="brand-tagline">{t("app-tagline")}</div>
+          </div>
         </div>
         <QuickAppearanceBar
           settings={settings}

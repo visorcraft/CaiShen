@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Tauri 2 mobile shell for Cai Shen (remote HTTPS client only, no embedded engine)."
+repository.workspace = true
+description = "Tauri 2 mobile shell for CaiShen (remote HTTPS client only, no embedded engine)."
 
 [lib]
 name = "caishen_mobile"

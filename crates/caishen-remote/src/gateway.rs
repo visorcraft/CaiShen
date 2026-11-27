@@ -847,7 +847,7 @@ struct CashAccountsViewRpc {
 }
 
 /// Dispatches any UI IPC register/book command over an authenticated [`Client`], returning the
-/// exact JSON DTO shape consumed by the shared Cai Shen UI (`ui/src/ipc/types.ts`).
+/// exact JSON DTO shape consumed by the shared CaiShen UI (`ui/src/ipc/types.ts`).
 pub fn dispatch(
     client: &Client,
     _session: &Session,

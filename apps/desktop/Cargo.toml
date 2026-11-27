@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Tauri 2 desktop shell for Cai Shen (embedded encrypted book and hosted mode)."
+repository.workspace = true
+description = "Tauri 2 desktop shell for CaiShen (embedded encrypted book and hosted mode)."
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -12,8 +13,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 caishen-core = { path = "../../crates/caishen-core", features = ["engine"] }
 caishen-remote = { path = "../../crates/caishen-remote" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["image-png"] }
 tauri-plugin-opener = "2"
+rfd = "0.17"
 arboard = "3"
 notify-rust = "4"
 serde = { version = "1", features = ["derive"] }

@@ -3277,6 +3277,57 @@ pub async fn validate_passphrase(
     Ok(state.validate_passphrase(&first, &second))
 }
 
+/// Resolves the localized/human-readable native directory dialog title for `pick_book_directory`.
+pub fn picker_title_for_mode(mode: &str) -> Result<&'static str, IpcError> {
+    match mode.trim() {
+        "open" => Ok("Select CaiShen book folder"),
+        "create" => Ok("Choose folder for new CaiShen book"),
+        "backup" => Ok("Choose backup destination folder"),
+        _ => Err(IpcError::new("invalid_constraint")),
+    }
+}
+
+/// Computes the best existing starting directory for the native folder picker from `current_path`
+/// (or falls back to the user's home directory).
+pub fn resolve_picker_start_dir(mode: &str, current_path: Option<&str>) -> Option<PathBuf> {
+    if let Some(raw) = current_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let candidate = PathBuf::from(raw);
+        if mode.trim() == "open" && candidate.is_dir() {
+            if let Some(parent) = candidate
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+            {
+                return Some(parent.to_path_buf());
+            }
+            return Some(candidate);
+        }
+        for ancestor in candidate.ancestors() {
+            if !ancestor.as_os_str().is_empty() && ancestor.is_dir() {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn pick_book_directory(
+    mode: String,
+    current_path: Option<String>,
+) -> Result<Option<String>, IpcError> {
+    let title = picker_title_for_mode(&mode)?;
+    let start_dir = resolve_picker_start_dir(&mode, current_path.as_deref());
+    let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    let picked = dialog.pick_folder().await;
+    Ok(picked.map(|handle| handle.path().to_string_lossy().into_owned()))
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn create_book(
     window: WebviewWindow,

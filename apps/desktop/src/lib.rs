@@ -15,7 +15,7 @@ use tauri::Manager;
 
 use crate::commands::DesktopService;
 
-/// Constructs the configured Tauri 2 desktop application builder with all Cai Shen commands and
+/// Constructs the configured Tauri 2 desktop application builder with all CaiShen commands and
 /// the system-browser opener plugin.
 pub fn build_app() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
@@ -27,12 +27,20 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             let settings_path = config_dir.join("settings.json");
             app.manage(DesktopService::new(settings_path));
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(icon) =
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))
+                {
+                    let _ = window.set_icon(icon);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_device_settings,
             commands::save_device_settings,
             commands::validate_passphrase,
+            commands::pick_book_directory,
             commands::create_book,
             commands::open_book,
             commands::connect_hosted,

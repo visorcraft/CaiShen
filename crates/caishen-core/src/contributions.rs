@@ -247,7 +247,7 @@ mod engine_contributions {
         UpsertContributionLimit,
     };
 
-    const STARTER_LIMIT_NOTE: &str = "Starter US tax-year reference — check current IRS limit";
+    const STARTER_LIMIT_NOTE: &str = "Starter US tax-year reference - check current IRS limit";
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) struct AccountContributionStats {

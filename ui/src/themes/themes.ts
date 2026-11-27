@@ -27,7 +27,7 @@ export interface ThemeDefinition {
   readonly labelKey: `theme-${ThemeId}`;
   /** Whether the theme is dark, light, or dynamically follows OS color-scheme. */
   readonly mode: "system" | "light" | "dark";
-  /** Exact Grexa hex stops for swatches and programmatic inspection. */
+  /** Exact WCAG-verified hex stops for swatches and programmatic inspection. */
   readonly swatch: {
     readonly surface0: string;
     readonly surfaceSidebar: string;
@@ -35,7 +35,8 @@ export interface ThemeDefinition {
     readonly surface2: string;
     readonly textPrimary: string;
     readonly accent: string;
-    readonly accentHover?: string;
+    readonly accentHover: string;
+    readonly accentPressed: string;
     readonly onAccent: string;
     readonly focusRing?: string;
   };
@@ -58,6 +59,8 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface2: "#343434",
       textPrimary: "#FFFFFF",
       accent: "#2D7FF9",
+      accentHover: "#5397FA",
+      accentPressed: "#6DA8FB",
       onAccent: "#0B0B14",
     },
   },
@@ -73,7 +76,10 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface2: "#E4E4E4",
       textPrimary: "#1A1A1A",
       accent: "#2D7FF9",
+      accentHover: "#5397FA",
+      accentPressed: "#6DA8FB",
       onAccent: "#0B0B14",
+      focusRing: "#1D68DC",
     },
   },
   {
@@ -88,6 +94,8 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface2: "#343434",
       textPrimary: "#F5F5F5",
       accent: "#2D7FF9",
+      accentHover: "#5397FA",
+      accentPressed: "#6DA8FB",
       onAccent: "#0B0B14",
     },
   },
@@ -103,6 +111,8 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface2: "#111111",
       textPrimary: "#F5F5F5",
       accent: "#2D7FF9",
+      accentHover: "#5397FA",
+      accentPressed: "#6DA8FB",
       onAccent: "#0B0B14",
     },
   },
@@ -118,6 +128,8 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface2: "#00593D",
       textPrimary: "#FFFFFF",
       accent: "#00B86B",
+      accentHover: "#2EC586",
+      accentPressed: "#4DCE97",
       onAccent: "#0B0B14",
     },
   },
@@ -134,6 +146,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       textPrimary: "#FFFFFF",
       accent: "#0078D4",
       accentHover: "#005EA6",
+      accentPressed: "#004B85",
       onAccent: "#FFFFFF",
       focusRing: "#66BFFF",
     },
@@ -144,12 +157,14 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     labelKey: "theme-diamond",
     mode: "dark",
     swatch: {
-      surface0: "#2D5B67",
-      surfaceSidebar: "#224650",
-      surface1: "#4F7F8C",
-      surface2: "#7CA2B1",
-      textPrimary: "#B9DAE9",
+      surface0: "#214954",
+      surfaceSidebar: "#1A3B44",
+      surface1: "#285663",
+      surface2: "#3A7080",
+      textPrimary: "#D4ECF7",
       accent: "#A5C5D5",
+      accentHover: "#B5CFDD",
+      accentPressed: "#C0D6E2",
       onAccent: "#0B0B14",
       focusRing: "#B9DAE9",
     },
@@ -162,11 +177,12 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     swatch: {
       surface0: "#210B4B",
       surfaceSidebar: "#2A1058",
-      surface1: "#3F1C6D",
-      surface2: "#6A2A98",
-      textPrimary: "#FF3D94",
+      surface1: "#341664",
+      surface2: "#582285",
+      textPrimary: "#FF78B8",
       accent: "#B5307E",
       accentHover: "#942466",
+      accentPressed: "#7A1B53",
       onAccent: "#FFFFFF",
       focusRing: "#FF7AB8",
     },
@@ -178,11 +194,13 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     mode: "dark",
     swatch: {
       surface0: "#1D1D4E",
-      surfaceSidebar: "#3F3F88",
-      surface1: "#3F3F88",
-      surface2: "#5F5FBF",
-      textPrimary: "#D2D2F4",
+      surfaceSidebar: "#2B2B6E",
+      surface1: "#2F2F75",
+      surface2: "#4A4AA0",
+      textPrimary: "#E0E0FA",
       accent: "#9A9AE0",
+      accentHover: "#ACACED",
+      accentPressed: "#B8B8EE",
       onAccent: "#0B0B14",
     },
   },
@@ -195,10 +213,13 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface0: "#1A0F0F",
       surfaceSidebar: "#3C1414",
       surface1: "#3C1414",
-      surface2: "#8B2323",
+      surface2: "#7A2020",
       textPrimary: "#FFDCDC",
       accent: "#DC3C3C",
+      accentHover: "#E65D5D",
+      accentPressed: "#EE7A7A",
       onAccent: "#000000",
+      focusRing: "#FF8585",
     },
   },
   {
@@ -208,11 +229,13 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     mode: "dark",
     swatch: {
       surface0: "#2E1A47",
-      surfaceSidebar: "#4A2A6A",
-      surface1: "#4A2A6A",
-      surface2: "#794B8B",
-      textPrimary: "#E2C7E6",
+      surfaceSidebar: "#3D225C",
+      surface1: "#412462",
+      surface2: "#693E7D",
+      textPrimary: "#EBD4EE",
       accent: "#B77BB4",
+      accentHover: "#C493C2",
+      accentPressed: "#CDA3CB",
       onAccent: "#0B0B14",
     },
   },
@@ -223,11 +246,13 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     mode: "dark",
     swatch: {
       surface0: "#3A0A4D",
-      surfaceSidebar: "#711D9A",
-      surface1: "#711D9A",
-      surface2: "#A42DB4",
+      surfaceSidebar: "#57157A",
+      surface1: "#57157A",
+      surface2: "#8A249E",
       textPrimary: "#F9C54E",
       accent: "#FF5C8A",
+      accentHover: "#FF799F",
+      accentPressed: "#FF8DAD",
       onAccent: "#0B0B14",
     },
   },
@@ -240,9 +265,11 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface0: "#0F0F1E",
       surfaceSidebar: "#1E1E3C",
       surface1: "#1E1E3C",
-      surface2: "#CC00FF",
+      surface2: "#7A1AA8",
       textPrimary: "#00FFCC",
       accent: "#FFCC00",
+      accentHover: "#FFD52E",
+      accentPressed: "#FFDB4D",
       onAccent: "#0B0B14",
     },
   },

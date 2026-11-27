@@ -165,7 +165,7 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
 
     render(<App client={backend.client} />);
 
-    // Disconnected screen ONLY — no registers, no nav, no local copy
+    // Disconnected screen ONLY - no registers, no nav, no local copy
     const disc = await screen.findByTestId("disconnected-screen");
     expect(disc).toHaveTextContent(/Server unreachable/i);
     expect(disc).toHaveTextContent(/no local writable copy/i);
@@ -184,7 +184,7 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
     const keychainCard = await screen.findByTestId("mobile-keychain-unlock-card");
     await user.click(within(keychainCard).getByTestId("mobile-os-unlock-btn"));
 
-    // Schema mismatch banner names v14, v15, and client side — and disables editing actions!
+    // Schema mismatch banner names v14, v15, and client side - and disables editing actions!
     const banner = await screen.findByTestId("schema-mismatch-banner");
     expect(banner).toHaveTextContent("v14");
     expect(banner).toHaveTextContent("v15");

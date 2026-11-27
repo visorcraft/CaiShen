@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Core household ledger rules, schema, and encrypted book session for Cai Shen."
+repository.workspace = true
+description = "Core household ledger rules, schema, and encrypted book session for CaiShen."
 
 [features]
 default = []

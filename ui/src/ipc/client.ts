@@ -56,6 +56,7 @@ import type {
   CustomColumnDefDto,
   CustomColumnValueDto,
   DeviceSettingsDto,
+  DirectoryPickerMode,
   EmploymentDto,
   ExpectedInflowUpdateDto,
   ExportRegisterCsvDto,
@@ -213,6 +214,10 @@ export interface CaiShenClient {
   validatePassphrase(first: string, second: string): Promise<PassphraseValidationDto>;
   createBook(req: CreateBookReq): Promise<BookStatusDto>;
   openBook(req: OpenBookReq): Promise<BookStatusDto>;
+  pickBookDirectory(
+    mode: DirectoryPickerMode,
+    currentPath?: string | null,
+  ): Promise<string | null>;
   lockBook(): Promise<void>;
   bookStatus(): Promise<BookStatusDto>;
   listPeople(): Promise<PersonDto[]>;
@@ -383,6 +388,11 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<PassphraseValidationDto>("validate_passphrase", { first, second }),
     createBook: (req) => call<BookStatusDto>("create_book", { req }),
     openBook: (req) => call<BookStatusDto>("open_book", { req }),
+    pickBookDirectory: (mode, currentPath) =>
+      call<string | null>("pick_book_directory", {
+        mode,
+        current_path: currentPath ?? null,
+      }),
     lockBook: () => call<void>("lock_book"),
     bookStatus: () => call<BookStatusDto>("book_status"),
     listPeople: () => call<PersonDto[]>("list_people"),

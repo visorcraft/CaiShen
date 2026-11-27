@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Household server (`caishen host`) opening one encrypted Cai Shen book over loopback HTTP behind TLS."
+repository.workspace = true
+description = "Household server (`caishen host`) opening one encrypted CaiShen book over loopback HTTP behind TLS."
 
 [[bin]]
 name = "caishen"

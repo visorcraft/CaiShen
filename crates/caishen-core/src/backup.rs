@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::schema::SCHEMA_VERSION;
 
 /// Official product name (`SPEC.md` section 2).
-pub const ABOUT_PRODUCT_NAME: &str = "Cai Shen";
+pub const ABOUT_PRODUCT_NAME: &str = "CaiShen";
 
 /// Technical identifier (`SPEC.md` header).
 pub const ABOUT_TECHNICAL_ID: &str = "caishen";
@@ -17,7 +17,7 @@ pub const ABOUT_PRONUNCIATION: &str = "cash in";
 pub const ABOUT_ORIGIN: &str = "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.";
 
 /// Open-source license identifier (`SPEC.md` section 5, `PLAN.md` Task 1).
-pub const ABOUT_LICENSE: &str = "MIT OR Apache-2.0";
+pub const ABOUT_LICENSE: &str = "GPL-3.0-only";
 
 /// Engine-free About metadata shared by desktop and mobile shells (`SPEC.md` section 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,7 +31,7 @@ pub struct AboutInfo {
     pub schema_version: i64,
 }
 
-/// Returns the canonical About metadata for Cai Shen.
+/// Returns the canonical About metadata for CaiShen.
 pub fn about_info() -> AboutInfo {
     AboutInfo {
         product_name: ABOUT_PRODUCT_NAME.to_string(),

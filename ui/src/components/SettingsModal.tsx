@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -17,11 +17,36 @@ export interface SettingsUpdateHandlers {
   onUpdateSettings: (next: DeviceSettingsDto) => void;
 }
 
+function UtilityChevron() {
+  return (
+    <svg
+      className="utility-chevron"
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M3 4.5L6 7.5L9 4.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function QuickAppearanceBar({
   settings,
   onUpdateSettings,
   onOpenFullSettings,
-}: SettingsUpdateHandlers & { onOpenFullSettings?: () => void }) {
+  leadingAction,
+}: SettingsUpdateHandlers & {
+  onOpenFullSettings?: () => void;
+  leadingAction?: ReactNode;
+}) {
   const { t, locale, supportedLocales, setLocale } = useI18n();
 
   const handleThemeChange = (theme: ThemeId) => {
@@ -36,44 +61,125 @@ export function QuickAppearanceBar({
   const selectedLanguageValue =
     settings.language === "system" ? "system" : locale;
 
+  const activeThemeDef =
+    GREXA_THEMES.find((item) => item.id === settings.theme) ?? GREXA_THEMES[0]!;
+
   return (
-    <div className="quick-appearance-bar" role="region" aria-label={t("settings-title")}>
-      <label>
-        <span>{t("settings-theme")}</span>
-        <select
-          aria-label={t("settings-theme")}
-          value={settings.theme}
-          onChange={(e) => handleThemeChange(e.target.value as ThemeId)}
-        >
-          {GREXA_THEMES.map((theme) => (
-            <option key={theme.id} value={theme.id}>
-              {t(theme.labelKey)}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <label>
-        <span>{t("settings-language")}</span>
-        <select
-          aria-label={t("settings-language")}
-          value={selectedLanguageValue}
-          onChange={(e) => handleLanguageChange(e.target.value)}
-        >
-          <option value="system">{t("settings-language-system")}</option>
-          {supportedLocales.map((code) => (
-            <option key={code} value={code}>
-              {getLocaleDisplayName(code, locale)}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      {onOpenFullSettings && (
-        <button type="button" className="btn-subtle btn-sm" onClick={onOpenFullSettings}>
-          {t("nav-settings")}
-        </button>
+    <div
+      className="header-utility-cluster"
+      role="region"
+      aria-label={t("settings-title")}
+      data-testid="header-utility-cluster"
+    >
+      {leadingAction && (
+        <div className="utility-action-slot">{leadingAction}</div>
       )}
+
+      <div className="utility-segmented-pill">
+        <div className="utility-segment" title={t("settings-theme")}>
+          <span className="utility-icon-group" aria-hidden="true">
+            <svg
+              className="utility-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="13.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+              <circle cx="17.5" cy="10.5" r="1" fill="currentColor" stroke="none" />
+              <circle cx="8.5" cy="7.5" r="1" fill="currentColor" stroke="none" />
+              <circle cx="6.5" cy="12.5" r="1" fill="currentColor" stroke="none" />
+              <path d="M12 2a10 10 0 0 0 0 20c1.4 0 2.5-1.1 2.5-2.5 0-.6-.2-1.2-.6-1.6-.4-.4-.6-1-.6-1.6 0-1.4 1.1-2.5 2.5-2.5H18a4 4 0 0 0 4-4c0-4.4-4.5-7.8-10-7.8Z" />
+            </svg>
+            <span
+              className="utility-swatch-dot"
+              style={{ background: activeThemeDef.swatch.accent }}
+            />
+          </span>
+          <select
+            className="utility-select utility-select--theme"
+            aria-label={t("settings-theme")}
+            value={settings.theme}
+            onChange={(e) => handleThemeChange(e.target.value as ThemeId)}
+          >
+            {GREXA_THEMES.map((theme) => (
+              <option key={theme.id} value={theme.id}>
+                {t(theme.labelKey)}
+              </option>
+            ))}
+          </select>
+          <UtilityChevron />
+        </div>
+
+        <span className="utility-divider" aria-hidden="true" />
+
+        <div className="utility-segment" title={t("settings-language")}>
+          <svg
+            className="utility-icon"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9.5" />
+            <path d="M2.5 12h19" />
+            <path d="M12 2.5a14.5 14.5 0 0 1 0 19" />
+            <path d="M12 2.5a14.5 14.5 0 0 0 0 19" />
+          </svg>
+          <select
+            className="utility-select utility-select--lang"
+            aria-label={t("settings-language")}
+            value={selectedLanguageValue}
+            onChange={(e) => handleLanguageChange(e.target.value)}
+          >
+            <option value="system">{t("settings-language-system")}</option>
+            {supportedLocales.map((code) => (
+              <option key={code} value={code}>
+                {getLocaleDisplayName(code, locale)}
+              </option>
+            ))}
+          </select>
+          <UtilityChevron />
+        </div>
+
+        {onOpenFullSettings && (
+          <>
+            <span className="utility-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="utility-btn"
+              title={t("nav-settings")}
+              onClick={onOpenFullSettings}
+            >
+              <svg
+                className="utility-icon"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3.2" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+              </svg>
+              <span>{t("nav-settings")}</span>
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

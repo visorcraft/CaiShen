@@ -23,7 +23,7 @@ pub struct OsNotificationDispatcher;
 impl NotificationDispatcher for OsNotificationDispatcher {
     fn send(&self, _item_key: &str, title: &str, body: &str) -> Result<(), String> {
         notify_rust::Notification::new()
-            .appname("Cai Shen")
+            .appname("CaiShen")
             .summary(title)
             .body(body)
             .show()

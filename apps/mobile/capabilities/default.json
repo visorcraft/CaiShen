@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "default",
-  "description": "Default capability for Cai Shen mobile window",
+  "description": "Default capability for CaiShen mobile window",
   "windows": ["main"],
   "permissions": [
     "core:default",

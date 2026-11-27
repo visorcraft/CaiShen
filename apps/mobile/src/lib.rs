@@ -753,6 +753,14 @@ async fn validate_passphrase(first: String, second: String) -> Value {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn pick_book_directory(
+    _mode: String,
+    _current_path: Option<String>,
+) -> Result<Option<String>, RemoteIpcError> {
+    Ok(None)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn create_book() -> Result<BookStatusDto, RemoteIpcError> {
     Err(RemoteIpcError::new("hosted_mode_unsupported"))
 }
@@ -1209,6 +1217,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             get_device_settings,
             save_device_settings,
             validate_passphrase,
+            pick_book_directory,
             create_book,
             open_book,
             lock_book,
@@ -1360,7 +1369,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
 pub fn run() {
     build_app()
         .run(tauri::generate_context!())
-        .expect("error while running Cai Shen mobile application");
+        .expect("error while running CaiShen mobile application");
 }
 
 #[cfg(test)]
@@ -1415,6 +1424,10 @@ mod tests {
                 .unwrap_err()
                 .code,
             "hosted_mode_unsupported"
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(pick_book_directory("open".to_string(), None)).unwrap(),
+            None
         );
 
         // Plain http:// URL rejected before touching keychain or network.

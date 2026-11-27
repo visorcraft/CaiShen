@@ -695,7 +695,7 @@ mod ios {
 
     const SERVICE_NAME: &str = "org.visorcraft.caishen.mobile";
     const ACCOUNT_NAME: &str = "hosted_connection";
-    const UNLOCK_PROMPT: &str = "Unlock Cai Shen";
+    const UNLOCK_PROMPT: &str = "Unlock CaiShen";
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {

@@ -261,7 +261,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
 
       // 2. Re-unlock, start CSV export, lock before response arrives, then resolve response
       await user.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
-      await user.type(screen.getByLabelText("Book directory path"), "/tmp/qa-verify-book");
+      await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
       await user.type(screen.getByLabelText("Passphrase"), "valid-passphrase-123");
       await user.click(screen.getByRole("button", { name: "Unlock book" }));
 
@@ -807,8 +807,8 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     const goodFallback = new FluentBundle("en", { useIsolating: false });
     goodFallback.addResource(new FluentResource("greeting = Hello { $name }\n"));
     expect(
-      formatMessageFromBundles(brokenPrimary, goodFallback, "greeting", { name: "Cai Shen" }),
-    ).toBe("Hello Cai Shen");
+      formatMessageFromBundles(brokenPrimary, goodFallback, "greeting", { name: "CaiShen" }),
+    ).toBe("Hello CaiShen");
 
     // L9: dynamic locale discovery includes en & th
     expect(SUPPORTED_LOCALES).toContain("en");
@@ -825,7 +825,10 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     await screen.findByRole("heading", { name: "Needs review" });
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    const langSelect = (await screen.findByLabelText("Language")) as HTMLSelectElement;
+    const settingsModal = await screen.findByRole("dialog", {
+      name: /Display & language settings/i,
+    });
+    const langSelect = within(settingsModal).getByLabelText("Language") as HTMLSelectElement;
     expect(langSelect.value).toBe("system");
 
     // Toggle High Contrast -> saved settings MUST still preserve language: "system"!

@@ -3168,7 +3168,7 @@ mod engine_schema {
         }
     }
 
-    /// Ordered append-only Kit migrations for Cai Shen.
+    /// Ordered append-only Kit migrations for CaiShen.
     ///
     /// - Version 1: Task 2 `proof_note` table.
     /// - Version 2: Task 3 balance-check loop tables.

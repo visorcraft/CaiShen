@@ -99,10 +99,12 @@ export function BackupExportScreen({
 
   // Encrypted backup state
   const [destPath, setDestPath] = useState("");
+  const [browsingDest, setBrowsingDest] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupResult, setBackupResult] = useState<BackupResultDto | null>(null);
   const [hostedBackupDone, setHostedBackupDone] = useState<boolean | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const destPathInputRef = useRef<HTMLInputElement | null>(null);
 
   // Per-register CSV export state (include_secrets STRICTLY defaults false)
   const safeRegisters = useMemo(
@@ -169,6 +171,36 @@ export function BackupExportScreen({
       exportable.book_name.length > 0 &&
       typedBookName === exportable.book_name);
   const canExportCsv = !csvBusy && selectedRegister.length > 0 && secretsGuardSatisfied;
+
+  const handleBrowseBackupDest = async () => {
+    if (browsingDest || backupBusy || readOnly) {
+      return;
+    }
+    const token = captureSessionToken();
+    setBrowsingDest(true);
+    try {
+      const picked = await client.pickBookDirectory("backup", destPath.trim() || null);
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
+      if (picked && picked.trim().length > 0) {
+        setDestPath(picked);
+        setBackupError(null);
+        const inputEl = destPathInputRef.current;
+        if (inputEl) {
+          inputEl.focus();
+          const len = picked.length;
+          inputEl.setSelectionRange(len, len);
+        }
+      }
+    } catch {
+      // Keep existing editable path intact if native dialog is unavailable.
+    } finally {
+      if (mountedRef.current) {
+        setBrowsingDest(false);
+      }
+    }
+  };
 
   const handleRunBackup = async (e: FormEvent) => {
     e.preventDefault();
@@ -398,16 +430,46 @@ export function BackupExportScreen({
           )}
 
           <div className="form-grid">
-            <label className="field">
-              <span>{t("bk-dest-path-label")}</span>
-              <input
-                type="text"
-                data-testid="bk-dest-path-input"
-                placeholder={t("bk-dest-path-placeholder")}
-                value={destPath}
-                onChange={(e) => setDestPath(e.target.value)}
-              />
-            </label>
+            <div className="field">
+              <label className="field-label" htmlFor="bk-dest-path">
+                {t("bk-dest-path-label")}
+              </label>
+              <div className="path-picker">
+                <input
+                  ref={destPathInputRef}
+                  id="bk-dest-path"
+                  type="text"
+                  className="path-picker-input"
+                  data-testid="bk-dest-path-input"
+                  placeholder={t("bk-dest-path-placeholder")}
+                  value={destPath}
+                  onChange={(e) => setDestPath(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="path-picker-btn"
+                  data-testid="bk-dest-browse-btn"
+                  title={t("bk-browse-folder-aria")}
+                  disabled={backupBusy || browsingDest || readOnly}
+                  onClick={() => void handleBrowseBackupDest()}
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7l1.4 1.6a2 2 0 0 0 1.5.7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                  </svg>
+                  <span>{t("auth-browse-folder")}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="form-actions">

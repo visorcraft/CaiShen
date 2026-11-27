@@ -1,4 +1,4 @@
-# Cai Shen Household Server Container
+# CaiShen Household Server Container
 
 Runs `caishen host` inside a container with a TLS reverse proxy listening on `0.0.0.0:8443` and forwarding to `caishen host` on loopback (`127.0.0.1:8080`).
 
@@ -51,7 +51,7 @@ Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with no HTTP fallback.
 ## Security guarantees
 
 - **Fail-closed startup**: If either the passphrase or bearer token is missing or empty, both the container entrypoint and `caishen host` exit nonzero before opening or creating any book directory.
-- **No secrets in argv or logs**: Secrets are read once from mounted files or environment variables and cleared from the process environment. The nginx access log records only remote address, timestamp, method, URI path, status, and response byte count — never request bodies, response bodies, query strings, or `Authorization` headers.
+- **No secrets in argv or logs**: Secrets are read once from mounted files or environment variables and cleared from the process environment. The nginx access log records only remote address, timestamp, method, URI path, status, and response byte count - never request bodies, response bodies, query strings, or `Authorization` headers.
 - **Hosted backups**: `POST /api/v1/commands/backup` accepts no destination path from clients. Backups run through `Book::backup_to` on the server's open handle into `/data/backups` (mapped to `CAISHEN_HOST_BACKUP_DIR`), draining in-flight writes, checkpointing, and holding the write/compaction gate until the encrypted copy finishes. The passphrase is never written beside the backup.
 
 ## Reference-book timings

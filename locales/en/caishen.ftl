@@ -1,11 +1,11 @@
-# Cai Shen — Canonical English Fluent Catalog
+# CaiShen - Canonical English Fluent Catalog
 # All other locales under locales/<bcp47>/caishen.ftl must match these exact
 # message IDs and $variable sets (verified by scripts/check_locale_sync.py).
 
 ## App & Navigation
-app-name = Cai Shen
+app-name = CaiShen
 app-tagline = Local encrypted household ledger
-app-about-origin = Cai Shen ("cash in") is the Chinese god of wealth — in Thai, ไฉ่ซิงเอี๊ย (Chai Sing Ia), เทพเจ้าแห่งโชคลาภ, the god of fortune.
+app-about-origin = CaiShen ("cash in") is the Chinese god of wealth - in Thai, ไฉ่ซิงเอี๊ย (Chai Sing Ia), เทพเจ้าแห่งโชคลาภ, the god of fortune.
 nav-needs-review = Needs review
 nav-agenda = Agenda
 nav-register = Register
@@ -37,8 +37,11 @@ book-status-reporting = Reporting: { $currency }
 ## Unlock & Create Book Screen
 auth-tab-unlock = Unlock book
 auth-tab-create = Create new book
-auth-book-path = Book directory path
+auth-book-path = Book location
 auth-book-path-placeholder = /path/to/household.caishen
+auth-book-create-path-hint = Choose a folder and edit the path if you want a new book folder name (for example, /path/to/household.caishen).
+auth-browse-folder = Browse...
+auth-browse-folder-aria = Choose book folder
 auth-passphrase = Passphrase
 auth-passphrase-confirm = Confirm passphrase
 auth-passphrase-hint = At least 12 characters. Never written to the book.
@@ -97,7 +100,7 @@ staleness-fresh = Fresh
 staleness-aging = Aging
 staleness-stale = Stale
 staleness-unknown = Unknown
-balance-unknown-dash = —
+balance-unknown-dash = -
 badge-joint = Joint
 badge-closed = Closed
 badge-business = Business
@@ -228,7 +231,7 @@ secret-reveal = Reveal
 secret-hide = Hide
 secret-copy = Copy
 secret-copied-auto-clear = Secret copied. Clipboard will clear automatically in { $seconds } seconds.
-secret-copied-manual-clear = Secret copied. This system cannot clear the clipboard automatically after { $seconds } seconds — please clear it manually.
+secret-copied-manual-clear = Secret copied. This system cannot clear the clipboard automatically after { $seconds } seconds - please clear it manually.
 secret-copy-failed = Could not copy secret to the clipboard.
 
 ## Search Bar
@@ -1090,7 +1093,7 @@ id-score-deleted = Deleted credit score.
 
 ## Agenda & OS Notifications
 ag-title = Agenda
-ag-subtitle = Derived upcoming and overdue dates across your book — read-only, not a task manager.
+ag-subtitle = Derived upcoming and overdue dates across your book - read-only, not a task manager.
 ag-exclusion-note = Stale balances remain in Needs review and never enter the Agenda or OS notifications. Loyalty point expirations and free-text notes are excluded.
 ag-as-of = As of { $date }
 ag-summary-total = { $count } items
@@ -1179,7 +1182,7 @@ ccol-type-money = Money
 ccol-type-date = Date
 ccol-type-url = URL
 ccol-type-boolean = Yes / No
-ccol-bool-unset = —
+ccol-bool-unset = -
 ccol-bool-true = Yes
 ccol-bool-false = No
 ccol-created = Added custom column "{ $name }".
@@ -1218,7 +1221,7 @@ att-size-mb = { $value } MB
 
 ## About, Backup & CSV Export
 error-secrets-export-confirmation-required = Including secrets requires typing the exact book name and confirming that the CSV file is plaintext.
-about-title = About Cai Shen
+about-title = About CaiShen
 about-pronunciation = Pronounced "{ $pronunciation }"
 about-origin-sentence = The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.
 about-ledger-note = The interface is a ledger, not a shrine.
@@ -1235,12 +1238,13 @@ bk-backup-title = Encrypted book backup
 bk-backup-security-note = Checkpoints the open encrypted handle and holds writes and compaction until the copy completes. The backup stays encrypted and the passphrase is never written beside it.
 bk-dest-path-label = Backup destination directory
 bk-dest-path-placeholder = /path/to/caishen-backup
+bk-browse-folder-aria = Choose backup destination folder
 bk-run-backup = Create encrypted backup
 bk-backup-success = Encrypted backup created at { $path } ({ $files } files, { $size }). Passphrase was not written.
 
 bk-csv-title = Export register to CSV
 bk-register-label = Register to export
-bk-output-path-label = Save to file path (optional — leave blank to download)
+bk-output-path-label = Save to file path (optional - leave blank to download)
 bk-output-path-placeholder = /path/to/export.csv
 bk-include-secrets = Include secrets in CSV
 bk-secrets-omitted-note = Default off: secret columns (passwords, full numbers, CVV, PIN, tax IDs, DOB, VIN, document numbers, confirmation/EFT numbers) and secret notes are omitted.

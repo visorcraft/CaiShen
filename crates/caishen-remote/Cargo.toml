@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "HTTPS client for remote Cai Shen desktop and mobile sessions."
+repository.workspace = true
+description = "HTTPS client for remote CaiShen desktop and mobile sessions."
 
 [dependencies]
 caishen-core = { path = "../caishen-core", default-features = false }

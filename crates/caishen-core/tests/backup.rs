@@ -430,11 +430,12 @@ fn csv_omits_secrets_by_default_includes_when_requested_and_excludes_kit_tables(
 #[test]
 fn about_info_matches_spec_section_2_and_license() {
     let info = about_info();
-    assert_eq!(info.product_name, "Cai Shen");
+    assert_eq!(info.product_name, "CaiShen");
     assert_eq!(info.technical_id, "caishen");
     assert_eq!(info.pronunciation, "cash in");
-    assert_eq!(info.license, "MIT OR Apache-2.0");
+    assert_eq!(info.license, "GPL-3.0-only");
     assert_eq!(info.schema_version, SCHEMA_VERSION);
     assert!(info.origin.contains("ไฉ่ซิงเอี๊ย"));
     assert!(info.origin.contains("เทพเจ้าแห่งโชคลาภ"));
+    assert!(!info.origin.contains('\u{2014}'));
 }

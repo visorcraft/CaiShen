@@ -24,7 +24,7 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
       ),
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Book directory path"), "/tmp/qa-verify-book");
+    await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
     await user.type(screen.getByLabelText("Passphrase"), "short");
     await user.type(screen.getByLabelText("Confirm passphrase"), "short");
     expect(createBtn).toBeDisabled();

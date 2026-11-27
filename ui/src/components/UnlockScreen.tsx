@@ -1,9 +1,28 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
 import type { BookStatusDto, DeviceSettingsDto, PassphraseValidationDto } from "@/ipc/types";
 import { QuickAppearanceBar } from "./SettingsModal";
+
+function FolderPickerIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7l1.4 1.6a2 2 0 0 0 1.5.7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </svg>
+  );
+}
 
 const COMMON_TIME_ZONES = [
   "America/New_York",
@@ -98,14 +117,17 @@ export function UnlockScreen({
     localPassphraseCheck("", ""),
   );
 
-  // Hosted connect state (token only — NEVER book passphrase)
+  // Hosted connect state (token only - NEVER book passphrase)
   const [hostUrl, setHostUrl] = useState(initialHostUrl ?? "");
   const [hostToken, setHostToken] = useState("");
   const [trustedCertPem, setTrustedCertPem] = useState("");
   const [saveToKeychain, setSaveToKeychain] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const unlockPathInputRef = useRef<HTMLInputElement | null>(null);
+  const createPathInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isMobile) {
@@ -170,6 +192,31 @@ export function UnlockScreen({
     setPassphrase("");
     setConfirmed("");
     setHostToken("");
+  };
+
+  const handleBrowseDirectory = async (mode: "open" | "create") => {
+    if (browsing || submitting) {
+      return;
+    }
+    setBrowsing(true);
+    try {
+      const picked = await client.pickBookDirectory(mode, path.trim() || null);
+      if (picked && picked.trim().length > 0) {
+        setPath(picked);
+        setErrorCode(null);
+        const inputEl =
+          mode === "open" ? unlockPathInputRef.current : createPathInputRef.current;
+        if (inputEl) {
+          inputEl.focus();
+          const len = picked.length;
+          inputEl.setSelectionRange(len, len);
+        }
+      }
+    } catch {
+      // Leave existing editable path intact if native dialog is unavailable.
+    } finally {
+      setBrowsing(false);
+    }
   };
 
   const handleCreateSubmit = async (e: FormEvent) => {
@@ -298,9 +345,19 @@ export function UnlockScreen({
   return (
     <div className="auth-page" data-testid={isMobile ? "mobile-unlock-screen" : "unlock-screen"}>
       <header className="auth-topbar">
-        <div>
-          <h1 className="brand-title">{t("app-name")}</h1>
-          <div className="brand-tagline">{t("app-tagline")}</div>
+        <div className="brand-lockup">
+          <img
+            src={caishenIconUrl}
+            alt=""
+            aria-hidden="true"
+            width={28}
+            height={28}
+            className="brand-emblem"
+          />
+          <div className="brand-copy">
+            <h1 className="brand-title">{t("app-name")}</h1>
+            <div className="brand-tagline">{t("app-tagline")}</div>
+          </div>
         </div>
         <QuickAppearanceBar
           settings={settings}
@@ -517,14 +574,30 @@ export function UnlockScreen({
                 <label className="field-label" htmlFor="unlock-path">
                   {t("auth-book-path")}
                 </label>
-                <input
-                  id="unlock-path"
-                  type="text"
-                  value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                  placeholder={t("auth-book-path-placeholder")}
-                  autoComplete="off"
-                />
+                <div className="path-picker">
+                  <input
+                    ref={unlockPathInputRef}
+                    id="unlock-path"
+                    data-testid="unlock-path-input"
+                    className="path-picker-input"
+                    type="text"
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                    placeholder={t("auth-book-path-placeholder")}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="path-picker-btn"
+                    data-testid="unlock-browse-btn"
+                    title={t("auth-browse-folder-aria")}
+                    disabled={submitting || browsing}
+                    onClick={() => void handleBrowseDirectory("open")}
+                  >
+                    <FolderPickerIcon />
+                    <span>{t("auth-browse-folder")}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="field">
@@ -554,14 +627,31 @@ export function UnlockScreen({
                 <label className="field-label" htmlFor="create-path">
                   {t("auth-book-path")}
                 </label>
-                <input
-                  id="create-path"
-                  type="text"
-                  value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                  placeholder={t("auth-book-path-placeholder")}
-                  autoComplete="off"
-                />
+                <div className="path-picker">
+                  <input
+                    ref={createPathInputRef}
+                    id="create-path"
+                    data-testid="create-path-input"
+                    className="path-picker-input"
+                    type="text"
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                    placeholder={t("auth-book-path-placeholder")}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="path-picker-btn"
+                    data-testid="create-browse-btn"
+                    title={t("auth-browse-folder-aria")}
+                    disabled={submitting || browsing}
+                    onClick={() => void handleBrowseDirectory("create")}
+                  >
+                    <FolderPickerIcon />
+                    <span>{t("auth-browse-folder")}</span>
+                  </button>
+                </div>
+                <div className="field-hint">{t("auth-book-create-path-hint")}</div>
               </div>
 
               <div className="field">

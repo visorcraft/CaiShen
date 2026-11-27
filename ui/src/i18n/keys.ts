@@ -38,6 +38,9 @@ export interface MessageVariableMap {
   "auth-tab-create": undefined;
   "auth-book-path": undefined;
   "auth-book-path-placeholder": undefined;
+  "auth-book-create-path-hint": undefined;
+  "auth-browse-folder": undefined;
+  "auth-browse-folder-aria": undefined;
   "auth-passphrase": undefined;
   "auth-passphrase-confirm": undefined;
   "auth-passphrase-hint": undefined;
@@ -1192,6 +1195,7 @@ export interface MessageVariableMap {
   "bk-backup-security-note": undefined;
   "bk-dest-path-label": undefined;
   "bk-dest-path-placeholder": undefined;
+  "bk-browse-folder-aria": undefined;
   "bk-run-backup": undefined;
   "bk-backup-success": { path: string; files: number; size: string };
 

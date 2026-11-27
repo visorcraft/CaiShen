@@ -559,7 +559,7 @@ export function TaxScreen({
 
   const yearDisplayName = (y: TaxYearDto): string => {
     const scope = y.person_name ?? t("tax-year-owner-household");
-    return y.label ? `${y.year} — ${y.label} (${scope})` : `${y.year} (${scope})`;
+    return y.label ? `${y.year} - ${y.label} (${scope})` : `${y.year} (${scope})`;
   };
 
   return (

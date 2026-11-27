@@ -10,7 +10,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// All 13 Grexa theme identifiers supported by Cai Shen (in Grexa selector order).
+/// All 13 Grexa theme identifiers supported by CaiShen (in Grexa selector order).
 pub const GREXA_THEMES: &[&str] = &[
     "system",
     "light",

@@ -729,7 +729,7 @@ fn build_account_row_with_quotes(
     })
 }
 
-/// An open, encrypted Cai Shen household book handle.
+/// An open, encrypted CaiShen household book handle.
 ///
 /// Intentionally not `Clone`: embedded mode has one writer per open directory.
 pub struct Book {
