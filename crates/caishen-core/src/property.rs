@@ -1157,7 +1157,7 @@ mod engine_property {
             }
 
             // Skip full PropertyRow construction for properties filtered out by `person_id` while
-            // still counting their value toward the unfiltered household total/exclusions.
+            // still counting open properties toward the unfiltered household total/exclusions.
             if let Some(pid) = person_id {
                 let id = row_req_i64(&raw, "property", "id")?;
                 let matches_person = ctx
@@ -1165,14 +1165,16 @@ mod engine_property {
                     .get(&id)
                     .is_some_and(|os| os.iter().any(|o| o.person_id == pid));
                 if !matches_person {
-                    match latest_dated_amount_as_of(&ctx.observations, id, today).0 {
-                        Some(v) => {
-                            household_value_total_minor = household_value_total_minor
-                                .checked_add(v)
-                                .ok_or(MoneyError::Overflow)?;
-                        }
-                        None => {
-                            household_excluded_count += 1;
+                    if !is_closed {
+                        match latest_dated_amount_as_of(&ctx.observations, id, today).0 {
+                            Some(v) => {
+                                household_value_total_minor = household_value_total_minor
+                                    .checked_add(v)
+                                    .ok_or(MoneyError::Overflow)?;
+                            }
+                            None => {
+                                household_excluded_count += 1;
+                            }
                         }
                     }
                     continue;
@@ -1181,29 +1183,33 @@ mod engine_property {
 
             let row = build_property_row(&raw, &ctx, today)?;
 
-            match row.value_minor {
-                Some(v) => {
-                    household_value_total_minor = household_value_total_minor
-                        .checked_add(v)
-                        .ok_or(MoneyError::Overflow)?;
-                    visible_value_total_minor = visible_value_total_minor
-                        .checked_add(v)
+            // Per SPEC.md sections 6 & 9: closed properties stay visible when `include_closed` is
+            // enabled, but leave footer totals and excluded counts.
+            if !is_closed {
+                match row.value_minor {
+                    Some(v) => {
+                        household_value_total_minor = household_value_total_minor
+                            .checked_add(v)
+                            .ok_or(MoneyError::Overflow)?;
+                        visible_value_total_minor = visible_value_total_minor
+                            .checked_add(v)
+                            .ok_or(MoneyError::Overflow)?;
+                    }
+                    None => {
+                        household_excluded_count += 1;
+                        visible_excluded_count += 1;
+                    }
+                }
+                if let Some(owed) = row.linked_loan_balance_minor {
+                    visible_linked_loan_total_minor = visible_linked_loan_total_minor
+                        .checked_add(owed)
                         .ok_or(MoneyError::Overflow)?;
                 }
-                None => {
-                    household_excluded_count += 1;
-                    visible_excluded_count += 1;
+                if let Some(eq) = row.equity_minor {
+                    visible_equity_total_minor = visible_equity_total_minor
+                        .checked_add(eq)
+                        .ok_or(MoneyError::Overflow)?;
                 }
-            }
-            if let Some(owed) = row.linked_loan_balance_minor {
-                visible_linked_loan_total_minor = visible_linked_loan_total_minor
-                    .checked_add(owed)
-                    .ok_or(MoneyError::Overflow)?;
-            }
-            if let Some(eq) = row.equity_minor {
-                visible_equity_total_minor = visible_equity_total_minor
-                    .checked_add(eq)
-                    .ok_or(MoneyError::Overflow)?;
             }
 
             visible_rows.push(row);

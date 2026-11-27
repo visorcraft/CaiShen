@@ -694,8 +694,8 @@ mod engine_contributions {
         Ok(out)
     }
 
-    /// Computes contribution rooms at >= 90% or >= 100% of a positive limit for `tax_year` in one
-    /// pass without re-scanning `person`, `account`, or `account_owner` (used by `agenda_view`).
+    /// Computes contribution rooms at >= 90% or >= 100% of a non-negative limit for `tax_year` in
+    /// one pass without re-scanning `person`, `account`, or `account_owner` (used by `agenda_view`).
     pub(crate) fn compute_agenda_contribution_rooms_in_txn<'a>(
         tx: &Transaction<'_>,
         tax_year: i32,
@@ -727,7 +727,7 @@ mod engine_contributions {
                 get_i64(&row, "subtype_id"),
                 get_i64(&row, "limit_amount"),
             ) {
-                if limit_amount > 0 {
+                if limit_amount >= 0 {
                     limits.push((id, person_id, subtype_id, limit_amount));
                 }
             }

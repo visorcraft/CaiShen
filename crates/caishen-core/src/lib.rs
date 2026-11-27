@@ -283,7 +283,8 @@ pub struct Footer {
     pub credit_limit_total_minor: i64,
     pub pending_total_minor: i64,
     pub annual_fee_total_minor: i64,
-    /// Reporting-currency balance sum for visible open credit cards (exact utilization numerator).
+    /// Reporting-currency balance sum for visible open credit cards with a positive credit limit
+    /// (exact utilization numerator paired with `credit_limit_total_minor`).
     #[serde(default)]
     pub open_card_balance_total_minor: i64,
 }
@@ -578,6 +579,32 @@ impl Session {
                 && entry.written_version() == undone_previous_version
             {
                 entry.set_written_version(new_version);
+                break;
+            }
+        }
+    }
+
+    /// Returns the `previous_version` of the most recent recorded edit in this session, if any.
+    #[cfg(feature = "engine")]
+    pub fn peek_last_previous_version(&self) -> Option<i64> {
+        let guard = self.edits.lock().expect("session lock poisoned");
+        guard.back().map(SessionEntry::previous_version)
+    }
+
+    /// Updates matching entries for `account_id` whose `written_version` equals
+    /// `old_written_version` so standalone per-edit sessions remain valid after a later edit is
+    /// undone with a monotonic version bump.
+    #[cfg(feature = "engine")]
+    pub fn rechain_account_version(
+        &self,
+        account_id: i64,
+        old_written_version: i64,
+        new_written_version: i64,
+    ) {
+        let mut guard = self.edits.lock().expect("session lock poisoned");
+        for entry in guard.iter_mut().rev() {
+            if entry.account_id() == account_id && entry.written_version() == old_written_version {
+                entry.set_written_version(new_written_version);
                 break;
             }
         }

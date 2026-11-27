@@ -1,3 +1,4 @@
+import { localYearMonth } from "@/i18n/format";
 import type {
   AccountsViewDto,
   AgendaSettingsDto,
@@ -299,8 +300,7 @@ export function parseYearMonth(iso?: string | null): { year: number; month: numb
       }
     }
   }
-  const now = new Date();
-  return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+  return localYearMonth();
 }
 
 export function emptyBudgetView(year: number, month: number): BudgetViewDto {

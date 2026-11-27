@@ -351,29 +351,6 @@ export const SettingsPage = memo(function SettingsPage({
     <div className="settings-shell" data-testid="settings-page">
       <aside className="settings-sidebar" aria-label={t("settings-nav-label")}>
         <div className="settings-sidebar-top">
-          <button
-            type="button"
-            className="settings-back-btn"
-            data-testid="settings-back-btn"
-            onClick={onBack}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="19" y1="12" x2="5" y2="12" />
-              <polyline points="12 19 5 12 12 5" />
-            </svg>
-            <span>{unlocked ? t("settings-back-to-ledger") : t("settings-back")}</span>
-          </button>
-
           <div className="brand-lockup settings-brand-lockup">
             <img
               src={caishenIconUrl}
@@ -468,6 +445,32 @@ export const SettingsPage = memo(function SettingsPage({
       </aside>
 
       <main className="settings-main">
+        <header className="settings-topbar" data-testid="settings-topbar">
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="settings-back-btn"
+              data-testid="settings-back-btn"
+              onClick={onBack}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+              <span>{unlocked ? t("settings-back-to-ledger") : t("settings-back")}</span>
+            </button>
+          </div>
+        </header>
         {activeBlade === "appearance" && (
           <div className="settings-subpage" data-testid="settings-panel-appearance">
             <header className="settings-pane-header">

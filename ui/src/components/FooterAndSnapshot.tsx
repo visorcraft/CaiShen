@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { computeUtilizationDecimalString } from "@/i18n/format";
+import { computeUtilizationDecimalString, parseStrictBigInt } from "@/i18n/format";
 import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
 import { localizeSnapshotBucket } from "./StalenessBadge";
 
@@ -13,28 +13,36 @@ export interface FooterAndSnapshotProps {
   isFiltered: boolean;
   activePersonName?: string | null;
   showCardTotals?: boolean;
+  today?: string | null;
 }
 
 /**
- * Sums reporting-currency converted balances of open credit cards (NEVER native
- * `balance_minor`) so multi-currency utilization matches `footer.credit_limit_total_minor`.
+ * Sums reporting-currency converted balances of open credit cards with a strictly
+ * positive credit limit (NEVER native `balance_minor` and NEVER charge cards without
+ * a credit limit) so aggregate utilization matches `footer.credit_limit_total_minor`.
  */
-function sumOpenCardConvertedBalancesMinor(rows: AccountRowDto[]): string | null {
+function sumOpenCardConvertedBalancesMinor(
+  rows: AccountRowDto[],
+  today?: string | null,
+): string | null {
   let total = 0n;
   let sawAny = false;
   for (const row of rows) {
+    const isClosed = Boolean(row.closed_on && (!today || row.closed_on <= today));
+    const limit =
+      row.credit_limit_minor != null ? parseStrictBigInt(row.credit_limit_minor) : null;
     if (
       row.kind === "credit_card" &&
-      !row.closed_on &&
+      !isClosed &&
+      limit !== null &&
+      limit > 0n &&
       row.converted_balance_minor !== null &&
-      row.converted_balance_minor !== undefined &&
-      row.converted_balance_minor.trim() !== ""
+      row.converted_balance_minor !== undefined
     ) {
-      try {
-        total += BigInt(row.converted_balance_minor);
+      const parsed = parseStrictBigInt(row.converted_balance_minor);
+      if (parsed !== null) {
+        total += parsed;
         sawAny = true;
-      } catch {
-        // Ignore malformed string
       }
     }
   }
@@ -98,6 +106,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   isFiltered,
   activePersonName,
   showCardTotals = false,
+  today = null,
 }: FooterAndSnapshotProps) {
   const { t, formatMoney, formatPercent } = useI18n();
 
@@ -117,7 +126,10 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
     ],
   );
 
-  const summedOpenCardBalance = useMemo(() => sumOpenCardConvertedBalancesMinor(rows), [rows]);
+  const summedOpenCardBalance = useMemo(
+    () => sumOpenCardConvertedBalancesMinor(rows, today),
+    [rows, today],
+  );
   const openCardBalanceMinor =
     footer.open_card_balance_total_minor !== undefined &&
     footer.open_card_balance_total_minor !== null &&
@@ -125,7 +137,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
       ? footer.open_card_balance_total_minor
       : summedOpenCardBalance;
   const aggregateUtilization = useMemo(
-    () => computeUtilizationDecimalString(openCardBalanceMinor, footer.credit_limit_total_minor),
+    () => computeUtilizationDecimalString(openCardBalanceMinor, footer.credit_limit_total_minor, 3),
     [openCardBalanceMinor, footer.credit_limit_total_minor],
   );
 

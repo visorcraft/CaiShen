@@ -1185,3 +1185,66 @@ fn budget_scoped_mutations_resolve_linked_names_and_validate_bounds() {
         vec![svc]
     );
 }
+
+#[test]
+fn housing_facts_exclude_closed_and_future_properties_for_selected_month() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book, person_id, _checking_id) = open_budget_book(today);
+
+    let make_prop = |book: &mut Book,
+                     nickname: &str,
+                     acquired_on: Option<Date>,
+                     closed_on: Option<Date>| {
+        book.create_property(NewProperty {
+            nickname: nickname.to_string(),
+            kind: "primary_residence".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: person_id,
+            additional_owner_ids: Vec::new(),
+            acquired_on,
+            closed_on,
+            value_basis: None,
+            hoa_amount: Some(30_000),
+            hoa_cadence: Some("monthly".to_string()),
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap()
+    };
+
+    let active = make_prop(&mut book, "Active Home", Some(Date::from_ymd(2024, 1, 1)), None);
+    let sold = make_prop(
+        &mut book,
+        "Sold Condo",
+        Some(Date::from_ymd(2020, 1, 1)),
+        Some(Date::from_ymd(2026, 5, 31)),
+    );
+    let future = make_prop(
+        &mut book,
+        "Future Cabin",
+        Some(Date::from_ymd(2026, 7, 1)),
+        None,
+    );
+
+    let june = book.budget_view(2026, 6).unwrap();
+    let june_ids: Vec<i64> = june.housing_facts.iter().map(|h| h.property_id).collect();
+    assert_eq!(june_ids, vec![active.id]);
+
+    let may = book.budget_view(2026, 5).unwrap();
+    let may_ids: Vec<i64> = may.housing_facts.iter().map(|h| h.property_id).collect();
+    assert_eq!(may_ids, vec![active.id, sold.id]);
+
+    let july = book.budget_view(2026, 7).unwrap();
+    let july_ids: Vec<i64> = july.housing_facts.iter().map(|h| h.property_id).collect();
+    assert_eq!(july_ids, vec![active.id, future.id]);
+}

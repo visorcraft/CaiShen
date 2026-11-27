@@ -653,3 +653,179 @@ fn property_scoped_mutations_handle_fx_loan_and_person_filtered_household_footer
     assert_eq!(loan_row.account.converted_balance_minor, Some(11_000_000));
     assert_eq!(loan_row.linked_property_nickname.as_deref(), Some("Villa"));
 }
+
+#[test]
+fn closed_properties_remain_visible_when_included_but_leave_footer_totals() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = add_person(&mut book, "alice", "adult");
+    let p2 = add_person(&mut book, "bob", "adult");
+
+    let open_loan = book
+        .create_account(NewAccount {
+            name: "Open Mortgage".to_string(),
+            kind: "loan".to_string(),
+            subtype: Some("mortgage".to_string()),
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    let closed_loan = book
+        .create_account(NewAccount {
+            name: "Old Mortgage".to_string(),
+            kind: "loan".to_string(),
+            subtype: Some("mortgage".to_string()),
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    for (acc, amt) in [(&open_loan, 10_000_000), (&closed_loan, 5_000_000)] {
+        book.save_balance(SaveBalance {
+            account_id: acc.id,
+            expected_version: acc.version,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    }
+
+    let open_prop = book
+        .create_property(NewProperty {
+            nickname: "Current Home".to_string(),
+            kind: "primary_residence".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            acquired_on: Some(Date::from_ymd(2024, 1, 1)),
+            closed_on: None,
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: Some(open_loan.id),
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    book.save_property_value(PropertyValueEdit {
+        property_id: open_prop.id,
+        expected_version: open_prop.version,
+        amount: Some(40_000_000),
+        as_of: today,
+    })
+    .unwrap();
+
+    let closed_prop = book
+        .create_property(NewProperty {
+            nickname: "Sold Condo".to_string(),
+            kind: "rental".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            acquired_on: Some(Date::from_ymd(2020, 1, 1)),
+            closed_on: Some(Date::from_ymd(2026, 2, 1)),
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: Some(closed_loan.id),
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    book.save_property_value(PropertyValueEdit {
+        property_id: closed_prop.id,
+        expected_version: closed_prop.version,
+        amount: Some(25_000_000),
+        as_of: Date::from_ymd(2026, 1, 15),
+    })
+    .unwrap();
+
+    // Closed unvalued property owned by p2 must not inflate household totals or excluded counts.
+    let _closed_unvalued = book
+        .create_property(NewProperty {
+            nickname: "Sold Lot".to_string(),
+            kind: "land".to_string(),
+            street: None,
+            locality: None,
+            region: None,
+            postal_code: None,
+            country: None,
+            primary_owner_id: p2,
+            additional_owner_ids: Vec::new(),
+            acquired_on: Some(Date::from_ymd(2020, 1, 1)),
+            closed_on: Some(Date::from_ymd(2026, 3, 15)),
+            value_basis: None,
+            hoa_amount: None,
+            hoa_cadence: None,
+            property_tax_amount: None,
+            property_tax_cadence: None,
+            linked_loan_id: None,
+            linked_policy_id: None,
+            bucket: None,
+            counts_toward_net_worth: Some(true),
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+
+    let (all_rows, footer_all) = book.list_properties(None, true, None).unwrap();
+    assert_eq!(all_rows.len(), 3);
+    assert_eq!(footer_all.visible_value_total_minor, 40_000_000);
+    assert_eq!(footer_all.visible_linked_loan_total_minor, 10_000_000);
+    assert_eq!(footer_all.visible_equity_total_minor, 30_000_000);
+    assert_eq!(footer_all.household_value_total_minor, 40_000_000);
+    assert_eq!(footer_all.visible_excluded_count, 0);
+    assert_eq!(footer_all.household_excluded_count, 0);
+
+    // Person filter with `include_closed: true` also excludes p2's closed property from household totals.
+    let (p1_rows, footer_p1) = book.list_properties(Some(p1), true, None).unwrap();
+    assert_eq!(p1_rows.len(), 2);
+    assert_eq!(footer_p1.visible_value_total_minor, 40_000_000);
+    assert_eq!(footer_p1.household_value_total_minor, 40_000_000);
+    assert_eq!(footer_p1.visible_excluded_count, 0);
+    assert_eq!(footer_p1.household_excluded_count, 0);
+}

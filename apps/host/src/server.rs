@@ -145,9 +145,20 @@ impl UndoLedger {
         }
         // Keep chained undo entries valid under monotonic version bumps after undo.
         for (_, entry) in guard.iter_mut() {
-            if let UndoEntry::Account(edit) = entry {
-                if edit.account_id == account_id && edit.written_version == previous_version {
-                    edit.written_version = new_version;
+            match entry {
+                UndoEntry::Account(edit) => {
+                    if edit.account_id == account_id && edit.written_version == previous_version {
+                        edit.written_version = new_version;
+                    }
+                }
+                UndoEntry::SessionBacked {
+                    session,
+                    account_id: entry_acc_id,
+                    ..
+                } => {
+                    if *entry_acc_id == account_id {
+                        session.rechain_account_version(account_id, previous_version, new_version);
+                    }
                 }
             }
         }

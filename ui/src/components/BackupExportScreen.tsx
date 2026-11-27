@@ -48,9 +48,53 @@ const REGISTER_LABEL_KEYS: Record<string, StaticMessageId> = {
   vehicle: "ccol-reg-vehicle",
 };
 
-function countCsvDataRows(csv: string): number {
-  const lines = csv.replace(/\r\n/g, "\n").split("\n").filter((l) => l.length > 0);
-  return Math.max(0, lines.length - 1);
+/**
+ * Counts RFC 4180 CSV data records (excluding the header row), respecting
+ * quoted fields containing embedded newlines and doubled `""` quotes.
+ */
+export function countCsvDataRows(csv: string): number {
+  if (!csv) {
+    return 0;
+  }
+  let inQuotes = false;
+  let records = 0;
+  let currentRecordHasContent = false;
+  for (let i = 0; i < csv.length; i += 1) {
+    const ch = csv[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csv[i + 1] === '"') {
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      currentRecordHasContent = true;
+    } else if (ch === "\r") {
+      if (csv[i + 1] === "\n") {
+        i += 1;
+      }
+      if (currentRecordHasContent) {
+        records += 1;
+        currentRecordHasContent = false;
+      }
+    } else if (ch === "\n") {
+      if (currentRecordHasContent) {
+        records += 1;
+        currentRecordHasContent = false;
+      }
+    } else {
+      currentRecordHasContent = true;
+    }
+  }
+  if (currentRecordHasContent) {
+    records += 1;
+  }
+  return Math.max(0, records - 1);
 }
 
 interface ScopedExportState {

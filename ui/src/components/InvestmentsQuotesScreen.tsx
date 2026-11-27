@@ -16,7 +16,7 @@ import type {
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
-import { ownerAccentColor } from "./formHelpers";
+import { ownerAccentColor, parseOptionalInt } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
@@ -167,13 +167,18 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
       status: row.inflow_status === "received" ? "received" : "open",
       received_on: row.inflow_received_on ?? "",
     };
+    const parsedTaxYear = parseOptionalInt(draft.tax_year, 1900, 9999);
+    if (parsedTaxYear === "INVALID") {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
     setBusyAccountId(row.account.id);
     setBanner(null);
     try {
       await client.setExpectedInflowDetail({
         account_id: row.account.id,
         reason: draft.reason.trim() || null,
-        tax_year: draft.tax_year.trim() ? Number(draft.tax_year.trim()) : null,
+        tax_year: parsedTaxYear,
         status: draft.status,
         received_on: draft.received_on.trim() || null,
       });
@@ -197,8 +202,8 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   const handleUpsertCurrency = async (e: FormEvent) => {
     e.preventDefault();
     const code = currencyCode.trim().toUpperCase();
-    const scaleNum = Number(currencyScale);
-    if (!code || !Number.isInteger(scaleNum) || scaleNum < 0 || scaleNum > 12) {
+    const scaleNum = parseOptionalInt(currencyScale, 0, 18);
+    if (!code || scaleNum === null || scaleNum === "INVALID") {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
@@ -553,7 +558,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               <input
                 type="number"
                 min={0}
-                max={12}
+                max={18}
                 aria-label={t("inv-currency-scale")}
                 value={currencyScale}
                 onChange={(e) => setCurrencyScale(e.target.value)}

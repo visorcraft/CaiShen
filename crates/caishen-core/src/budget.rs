@@ -599,6 +599,8 @@ mod engine_budget {
         id: i64,
         nickname: String,
         kind: String,
+        acquired_on: Option<Date>,
+        closed_on: Option<Date>,
         hoa_amount: Option<i64>,
         hoa_cadence: Option<String>,
         property_tax_amount: Option<i64>,
@@ -765,6 +767,8 @@ mod engine_budget {
                         id,
                         nickname: get_str(&row, "nickname").unwrap_or_default(),
                         kind: get_str(&row, "kind").unwrap_or_default(),
+                        acquired_on: get_date(&row, "acquired_on"),
+                        closed_on: get_date(&row, "closed_on"),
                         hoa_amount: get_i64(&row, "hoa_amount"),
                         hoa_cadence: get_str(&row, "hoa_cadence"),
                         property_tax_amount: get_i64(&row, "property_tax_amount"),
@@ -1311,6 +1315,8 @@ mod engine_budget {
                         id: pid,
                         nickname: row_str_or_empty(&prow, "nickname"),
                         kind: String::new(),
+                        acquired_on: None,
+                        closed_on: None,
                         hoa_amount: None,
                         hoa_cadence: None,
                         property_tax_amount: None,
@@ -1664,8 +1670,19 @@ mod engine_budget {
         Ok(())
     }
 
-    fn build_housing_facts(ctx: &BudgetContext) -> Result<Vec<HousingFactRow>, BookError> {
-        let mut props: Vec<&PropertyInfo> = ctx.properties.values().collect();
+    fn build_housing_facts(
+        ctx: &BudgetContext,
+        month_start: Date,
+        month_end: Date,
+    ) -> Result<Vec<HousingFactRow>, BookError> {
+        let mut props: Vec<&PropertyInfo> = ctx
+            .properties
+            .values()
+            .filter(|prop| {
+                !prop.acquired_on.is_some_and(|a| a > month_end)
+                    && !prop.closed_on.is_some_and(|c| c < month_start)
+            })
+            .collect();
         props.sort_by(|a, b| (&a.nickname, a.id).cmp(&(&b.nickname, b.id)));
 
         let mut facts = Vec::with_capacity(props.len());
@@ -1966,7 +1983,7 @@ mod engine_budget {
             }
             income_lines.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
 
-            let housing_facts = build_housing_facts(&ctx)?;
+            let housing_facts = build_housing_facts(&ctx, month_start, month_end)?;
             let contribution_facts = build_contribution_facts(&tx, year, &ctx, &lines)?;
             let mut services: Vec<ServiceRow> =
                 std::mem::take(&mut ctx.services).into_values().collect();
@@ -2955,6 +2972,8 @@ mod engine_budget {
                                 id: pid,
                                 nickname: row_str_or_empty(&prow, "nickname"),
                                 kind: String::new(),
+                                acquired_on: None,
+                                closed_on: None,
                                 hoa_amount: None,
                                 hoa_cadence: None,
                                 property_tax_amount: None,

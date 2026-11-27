@@ -29,6 +29,7 @@ import { TabBar } from "./TabBar";
 import {
   bpsToEditablePercent,
   formatBpsPercent,
+  parseOptionalInt,
   parseOptionalMoneyMinor,
   parsePercentToBps,
   parseRequiredMoneyMinor,
@@ -450,6 +451,18 @@ export const BudgetScreen = memo(function BudgetScreen({
   const handleSubmitLine = async (e: FormEvent) => {
     e.preventDefault();
     if (!lineName.trim() || !lineCategory.trim()) return;
+    const parsedTimesPerYear =
+      lineCadence === "times_per_year" ? parseOptionalInt(lineTimesPerYear, 1, 366) : null;
+    const parsedDueDay = parseOptionalInt(lineDueDay, 1, 31);
+    const parsedLinkedTaxYear = parseOptionalInt(lineLinkedTaxYear, 1900, 2200);
+    if (
+      parsedTimesPerYear === "INVALID" ||
+      parsedDueDay === "INVALID" ||
+      parsedLinkedTaxYear === "INVALID"
+    ) {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
     setLineBusy(true);
     setBanner(null);
     try {
@@ -459,12 +472,9 @@ export const BudgetScreen = memo(function BudgetScreen({
         amount_minor: amountMinor,
         amount_kind: lineAmountKind,
         cadence: lineCadence,
-        times_per_year:
-          lineCadence === "times_per_year" && lineTimesPerYear.trim()
-            ? Number(lineTimesPerYear.trim())
-            : null,
+        times_per_year: parsedTimesPerYear,
         due_rule_kind: lineDueRule || null,
-        due_day: lineDueDay.trim() ? Number(lineDueDay.trim()) : null,
+        due_day: parsedDueDay,
         due_date: lineDueDate.trim() || null,
         pay_from_account_id: linePayFromId ? Number(linePayFromId) : null,
         autopay: lineAutopay,
@@ -478,7 +488,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         linked_property_id: lineLinkedPropertyId ? Number(lineLinkedPropertyId) : null,
         linked_service_id: lineLinkedServiceId ? Number(lineLinkedServiceId) : null,
         linked_policy_ids: lineLinkKind === "policy" ? lineLinkedPolicyIds : [],
-        linked_tax_year: lineLinkedTaxYear.trim() ? Number(lineLinkedTaxYear.trim()) : null,
+        linked_tax_year: parsedLinkedTaxYear,
         notes: lineNotes.trim() || null,
       };
       if (editingLineId !== null) {
@@ -589,8 +599,14 @@ export const BudgetScreen = memo(function BudgetScreen({
     e.preventDefault();
     if (!empEmployer.trim() || !empHiredOn.trim() || !empPersonId) return;
     const defBps = parsePercentToBps(empDeferral);
-    const matchBps = parsePercentToBps(empMatchPct);
-    if ((defBps !== null && Number.isNaN(defBps)) || (matchBps !== null && Number.isNaN(matchBps))) {
+    const matchBps = parsePercentToBps(empMatchPct, 1_000_000);
+    const parsedEmpTimesPerYear =
+      empPayCadence === "times_per_year" ? parseOptionalInt(empTimesPerYear, 1, 366) : null;
+    if (
+      (defBps !== null && Number.isNaN(defBps)) ||
+      (matchBps !== null && Number.isNaN(matchBps)) ||
+      parsedEmpTimesPerYear === "INVALID"
+    ) {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
@@ -609,10 +625,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         work_address: empWorkAddress.trim() || null,
         pay_amount_minor: payMinor,
         pay_cadence: empPayCadence,
-        pay_times_per_year:
-          empPayCadence === "times_per_year" && empTimesPerYear.trim()
-            ? Number(empTimesPerYear.trim())
-            : null,
+        pay_times_per_year: parsedEmpTimesPerYear,
         pay_basis: empPayBasis,
         included: empIncluded,
         payroll_url: empPayrollUrl.trim() || null,
@@ -749,6 +762,12 @@ export const BudgetScreen = memo(function BudgetScreen({
   const handleSubmitInc = async (e: FormEvent) => {
     e.preventDefault();
     if (!incName.trim()) return;
+    const parsedIncTimesPerYear =
+      incCadence === "times_per_year" ? parseOptionalInt(incTimesPerYear, 1, 366) : null;
+    if (parsedIncTimesPerYear === "INVALID") {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
     setIncBusy(true);
     setBanner(null);
     try {
@@ -758,10 +777,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         person_id: incPersonId ? Number(incPersonId) : null,
         amount_minor: amountMinor,
         cadence: incCadence,
-        times_per_year:
-          incCadence === "times_per_year" && incTimesPerYear.trim()
-            ? Number(incTimesPerYear.trim())
-            : null,
+        times_per_year: parsedIncTimesPerYear,
         included: incIncluded,
         notes: incNotes.trim() || null,
       };
@@ -855,8 +871,9 @@ export const BudgetScreen = memo(function BudgetScreen({
   const handleSubmitSvc = async (e: FormEvent) => {
     e.preventDefault();
     if (!svcName.trim() || !svcProvider.trim()) return;
-    const rateBps = parsePercentToBps(svcRateNumeric);
-    if (rateBps !== null && Number.isNaN(rateBps)) {
+    const rateBps = parsePercentToBps(svcRateNumeric, 1_000_000);
+    const parsedAutopayDay = parseOptionalInt(svcAutopayDay, 1, 31);
+    if ((rateBps !== null && Number.isNaN(rateBps)) || parsedAutopayDay === "INVALID") {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
@@ -879,7 +896,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         rate_lock_ends_on: svcRateLockEnds.trim() || null,
         autopay: svcAutopay,
         pay_from_account_id: svcPayFromId ? Number(svcPayFromId) : null,
-        autopay_day: svcAutopayDay.trim() ? Number(svcAutopayDay.trim()) : null,
+        autopay_day: parsedAutopayDay,
         prepaid_through: svcPrepaidThrough.trim() || null,
         url: svcUrl.trim() || null,
         notes: svcNotes.trim() || null,

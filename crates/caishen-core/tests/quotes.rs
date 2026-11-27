@@ -545,3 +545,178 @@ fn quote_and_detail_validation_and_crud() {
     assert_eq!(inv_only[0].counterparty_name, None);
     assert_eq!(inv_only[0].inflow_status, None);
 }
+
+#[test]
+fn inverse_quotes_convert_across_scales_with_direct_tiebreak_and_zero_guard() {
+    let day1 = Date::from_ymd(2026, 3, 15);
+    let day2 = Date::from_ymd(2026, 3, 20);
+    let (_dir, mut book) = open_migrated_book(day1);
+    let p1 = add_adult(&mut book, "qa-verify-fx-inv");
+
+    book.upsert_currency("JPY", 0).unwrap();
+    book.upsert_currency("KWD", 3).unwrap();
+    book.upsert_currency("THB", 2).unwrap();
+    book.upsert_currency("GBP", 2).unwrap();
+
+    // Inverse quotes quoted as USD -> foreign:
+    // 1 USD = 150 JPY (scale 0 -> scale 2), 1 USD = 0.307 KWD (scale 3 -> scale 2),
+    // 1 USD = 35 THB (scale 2 -> scale 2), and a non-invertible 0/1 USD -> GBP quote.
+    book.add_quote(NewQuote {
+        base_code: "USD".to_string(),
+        quote_currency: "JPY".to_string(),
+        numerator: 150,
+        denominator: 1,
+        as_of: day1,
+    })
+    .unwrap();
+    book.add_quote(NewQuote {
+        base_code: "USD".to_string(),
+        quote_currency: "KWD".to_string(),
+        numerator: 307,
+        denominator: 1_000,
+        as_of: day1,
+    })
+    .unwrap();
+    book.add_quote(NewQuote {
+        base_code: "USD".to_string(),
+        quote_currency: "THB".to_string(),
+        numerator: 35,
+        denominator: 1,
+        as_of: day1,
+    })
+    .unwrap();
+    book.add_quote(NewQuote {
+        base_code: "USD".to_string(),
+        quote_currency: "GBP".to_string(),
+        numerator: 0,
+        denominator: 1,
+        as_of: day1,
+    })
+    .unwrap();
+
+    let make_acc = |book: &mut Book, name: &str, currency: &str| {
+        book.create_account(NewAccount {
+            name: name.to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            currency: currency.to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap()
+    };
+
+    let jpy_acc = make_acc(&mut book, "jpy-cash", "JPY");
+    let kwd_acc = make_acc(&mut book, "kwd-cash", "KWD");
+    let thb_acc = make_acc(&mut book, "thb-cash", "THB");
+    let gbp_acc = make_acc(&mut book, "gbp-cash", "GBP");
+
+    // 150 JPY -> $1.00 (100 cents); 0.307 KWD (307 minor) -> $1.00 (100 cents);
+    // -1.00 THB (-100 minor) / 35 = -2.857... -> -3 cents (half-away symmetry).
+    for (acc, amt) in [
+        (&jpy_acc, 150_i64),
+        (&kwd_acc, 307_i64),
+        (&thb_acc, -100_i64),
+        (&gbp_acc, 5_000_i64),
+    ] {
+        book.save_balance(SaveBalance {
+            account_id: acc.id,
+            expected_version: acc.version,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: day1,
+            },
+        })
+        .unwrap();
+    }
+
+    assert_eq!(
+        book.get_account_row(jpy_acc.id, day1)
+            .unwrap()
+            .converted_balance_minor,
+        Some(100)
+    );
+    assert_eq!(
+        book.get_account_row(kwd_acc.id, day1)
+            .unwrap()
+            .converted_balance_minor,
+        Some(100)
+    );
+    assert_eq!(
+        book.get_account_row(thb_acc.id, day1)
+            .unwrap()
+            .converted_balance_minor,
+        Some(-3)
+    );
+    // Zero-numerator inverse quote is never inverted (no div-by-zero; stays missing_quote).
+    assert_eq!(
+        book.get_account_row(gbp_acc.id, day1)
+            .unwrap()
+            .converted_balance_minor,
+        None
+    );
+
+    let snap1 = book.snapshot_on(day1).unwrap().expect("day1 snapshot");
+    // 100 + 100 - 3 = 197 cents; GBP recorded as missing_quote gap.
+    assert_eq!(snap1.total_minor, 197);
+    assert_eq!(snap1.gaps.len(), 1);
+    assert_eq!(snap1.gaps[0].account_id, Some(gbp_acc.id));
+    assert_eq!(snap1.gaps[0].reason, "missing_quote");
+    // Copied snapshot quotes preserve exact original (USD, JPY/KWD/THB) pairs without collision.
+    assert_eq!(snap1.quotes.len(), 3);
+    assert!(snap1
+        .quotes
+        .iter()
+        .any(|q| q.base_code == "USD" && q.quote_currency == "JPY" && q.numerator == 150 && q.denominator == 1));
+
+    // Same-date direct quote beats inverse quote on tie-break (THB -> USD = 1/25 -> -4 cents).
+    book.add_quote(NewQuote {
+        base_code: "THB".to_string(),
+        quote_currency: "USD".to_string(),
+        numerator: 1,
+        denominator: 25,
+        as_of: day1,
+    })
+    .unwrap();
+    assert_eq!(
+        book.get_account_row(thb_acc.id, day1)
+            .unwrap()
+            .converted_balance_minor,
+        Some(-4)
+    );
+
+    // Newer-date inverse quote beats older direct quote (day2 USD -> THB = 50/1 -> -2 cents).
+    book.add_quote(NewQuote {
+        base_code: "USD".to_string(),
+        quote_currency: "THB".to_string(),
+        numerator: 50,
+        denominator: 1,
+        as_of: day2,
+    })
+    .unwrap();
+    assert_eq!(
+        book.get_account_row(thb_acc.id, day2)
+            .unwrap()
+            .converted_balance_minor,
+        Some(-2)
+    );
+    // Day1 still resolves the day1 direct quote (-4 cents).
+    assert_eq!(
+        book.get_account_row(thb_acc.id, day1)
+            .unwrap()
+            .converted_balance_minor,
+        Some(-4)
+    );
+}

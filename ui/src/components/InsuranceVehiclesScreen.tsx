@@ -23,6 +23,7 @@ import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
   ownerAccentColor,
+  parseOptionalInt,
   parseOptionalMoneyMinor,
   parsePercentToBps,
 } from "./formHelpers";
@@ -593,12 +594,17 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const handleSubmitVehicle = async (e: FormEvent) => {
     e.preventDefault();
     if (!vehNickname.trim() || !vehOwnerId) return;
+    const parsedYear = parseOptionalInt(vehYear, 1886, 2200);
+    if (parsedYear === "INVALID") {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
     setVehFormBusy(true);
     setBanner(null);
     try {
       const common = {
         nickname: vehNickname.trim(),
-        year: vehYear.trim() ? Number(vehYear.trim()) : null,
+        year: parsedYear,
         make: vehMake.trim() || null,
         model: vehModel.trim() || null,
         vin: vehVin.trim() || null,
@@ -633,9 +639,8 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   };
 
   const handleAddOdometer = async (v: VehicleRowDto) => {
-    const milesRaw = (odoMilesDrafts[v.id] ?? "").trim();
-    const miles = Number(milesRaw);
-    if (!milesRaw || !Number.isInteger(miles) || miles < 0) {
+    const miles = parseOptionalInt(odoMilesDrafts[v.id] ?? "", 0, Number.MAX_SAFE_INTEGER);
+    if (miles === null || miles === "INVALID") {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
@@ -714,17 +719,24 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 
   const handleSaveWarranties = async (v: VehicleRowDto) => {
     const rows = warrantyDrafts[v.id] ?? [];
+    const warranties = [];
+    for (const w of rows) {
+      if (w.name.trim().length === 0) continue;
+      const parsedMileageCap = parseOptionalInt(w.mileage_cap, 0, Number.MAX_SAFE_INTEGER);
+      if (parsedMileageCap === "INVALID") {
+        setBanner({ kind: "error", text: formatError("invalid_constraint") });
+        return;
+      }
+      warranties.push({
+        name: w.name.trim(),
+        end_date: w.end_date.trim() || null,
+        mileage_cap: parsedMileageCap,
+        notes: w.notes.trim() || null,
+      });
+    }
     setBusyVehicleId(v.id);
     setBanner(null);
     try {
-      const warranties = rows
-        .filter((w) => w.name.trim().length > 0)
-        .map((w) => ({
-          name: w.name.trim(),
-          end_date: w.end_date.trim() || null,
-          mileage_cap: w.mileage_cap.trim() ? Number(w.mileage_cap.trim()) : null,
-          notes: w.notes.trim() || null,
-        }));
       await client.setVehicleWarranties({ vehicle_id: v.id, warranties });
       setWarrantyDrafts((prev) => {
         const next = { ...prev };

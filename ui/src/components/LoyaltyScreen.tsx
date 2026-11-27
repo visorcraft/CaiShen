@@ -12,6 +12,7 @@ import type {
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { EmptyState } from "./EmptyState";
+import { parseStrictPointsInteger } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
@@ -39,10 +40,7 @@ const MANUAL_ACTIVITY_KINDS: readonly {
 ];
 
 function parseIntegerPoints(raw: string): string | null {
-  const cleaned = raw.trim().replace(/[,\s_]/g, "");
-  if (!cleaned) return null;
-  if (!/^[+-]?\d+$/.test(cleaned)) return "INVALID";
-  return BigInt(cleaned).toString();
+  return parseStrictPointsInteger(raw);
 }
 
 function formatPoints(value: string | null | undefined, locale: string): string {

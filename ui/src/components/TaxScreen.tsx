@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import { localYearMonth, minorUnitsToEditableString } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
@@ -15,7 +15,11 @@ import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
-import { parseOptionalMoneyMinor, parseRequiredMoneyMinor } from "./formHelpers";
+import {
+  parseOptionalInt,
+  parseOptionalMoneyMinor,
+  parseRequiredMoneyMinor,
+} from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -73,7 +77,7 @@ export const TaxScreen = memo(function TaxScreen({
   });
 
   // Create tax year form
-  const defaultYear = Number(today.slice(0, 4)) || new Date().getUTCFullYear();
+  const defaultYear = Number(today.slice(0, 4)) || localYearMonth().year;
   const [newYearNum, setNewYearNum] = useState(String(defaultYear));
   const [newYearPersonId, setNewYearPersonId] = useState("");
   const [newYearLabel, setNewYearLabel] = useState("");
@@ -141,8 +145,8 @@ export const TaxScreen = memo(function TaxScreen({
 
   const handleCreateTaxYear = async (e: FormEvent) => {
     e.preventDefault();
-    const yr = Number(newYearNum.trim());
-    if (!Number.isInteger(yr) || yr < 1970 || yr > 2200) {
+    const yr = parseOptionalInt(newYearNum, 1970, 2200);
+    if (yr === null || yr === "INVALID") {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }

@@ -6,8 +6,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use caishen_core::{
-    BalanceEdit, Book, Date, NewAccount, NewPerson, RegisterFilter, SaveBalance, SaveOutcome, Uuid,
-    SCHEMA_VERSION,
+    BalanceEdit, Book, Date, NewAccount, NewCustomColumnDef, NewPerson, RegisterFilter,
+    SaveBalance, SaveOutcome, Uuid, SCHEMA_VERSION,
 };
 use caishen_host::{
     run_host_for_test, HostConfig, HostServerHandle, LoadedSecrets, SecretSource,
@@ -1557,4 +1557,263 @@ fn caishen_mcp_local_stdio_subcommand_serves_jsonrpc_and_rejects_cli_secrets() {
         r2["result"]["structuredContent"]["about_info"]["product_name"].as_str(),
         Some("CaiShen")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_rpc_as_of_footer_default_include_entities_and_chained_custom_column_undo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("host-math-parity");
+    let pass = "host-math-parity-pass-1234";
+    let tok = "host-math-parity-tok-5678";
+    let past = Date::from_ymd(2026, 4, 1);
+    let today = Date::from_ymd(2026, 4, 25);
+
+    let cfg = HostConfig {
+        book_dir,
+        backup_dir: None,
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let handle = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host");
+
+    let (personal_id, cc_def_id) = {
+        let mut book = handle.book().write().unwrap();
+        let adult = book
+            .create_person(NewPerson {
+                legal_name: "Alice".into(),
+                preferred_name: "Alice".into(),
+                kind: "adult".into(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap();
+        let llc = book
+            .create_person(NewPerson {
+                legal_name: "Acme LLC".into(),
+                preferred_name: "Acme".into(),
+                kind: "entity".into(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap();
+        let personal = book
+            .create_account(NewAccount {
+                name: "Personal Checking".into(),
+                kind: "checking".into(),
+                subtype: None,
+                primary_owner_id: adult.id,
+                additional_owner_ids: vec![],
+                currency: "USD".into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        let biz = book
+            .create_account(NewAccount {
+                name: "Biz Checking".into(),
+                kind: "checking".into(),
+                subtype: None,
+                primary_owner_id: llc.id,
+                additional_owner_ids: vec![],
+                currency: "USD".into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(true),
+            })
+            .unwrap();
+        // Set opened_on to 2026-01-01 so both accounts are open on `past` (2026-04-01).
+        book.run_txn(|tx| {
+            for id in [personal.id, biz.id] {
+                let mut patch = serde_json::Map::new();
+                patch.insert("opened_on".to_string(), serde_json::Value::from("2026-01-01"));
+                tx.update("account", &serde_json::Value::from(id), patch)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // Past balance = 10_000 (personal), Today balance = 50_000 (personal) + 40_000 (biz).
+        book.save_balance(SaveBalance {
+            account_id: personal.id,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(10_000),
+                as_of: past,
+            },
+        })
+        .unwrap();
+        book.save_balance(SaveBalance {
+            account_id: personal.id,
+            expected_version: 2,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(50_000),
+                as_of: today,
+            },
+        })
+        .unwrap();
+        book.save_balance(SaveBalance {
+            account_id: biz.id,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(40_000),
+                as_of: today,
+            },
+        })
+        .unwrap();
+        book.set_include_entities(false).unwrap();
+
+        let def = book
+            .create_custom_column_def(NewCustomColumnDef {
+                register: "account".into(),
+                name: "Tag".into(),
+                col_type: "text".into(),
+                sort_order: 0,
+            })
+            .unwrap();
+        (personal.id, def.id)
+    };
+
+    let base = format!("http://{}", handle.addr());
+    let client = reqwest::Client::new();
+
+    // 1. `needs_review` and `needs_review_view` with explicit `as_of = past` must evaluate footer on `past` (10_000), not `today` (50_000).
+    for method in ["needs_review", "needs_review_view"] {
+        let resp = client
+            .post(format!("{base}/api/v1/rpc/{method}"))
+            .header("Authorization", format!("Bearer {tok}"))
+            .json(&serde_json::json!({ "as_of": "2026-04-01" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(
+            body["footer"]["visible_total_minor"].as_i64(),
+            Some(10_000),
+            "{method} footer must respect as_of=2026-04-01"
+        );
+    }
+
+    // 2. `live_net_worth` with `include_entities` omitted must default to `book.settings().include_entities` (false -> 50_000, not 90_000).
+    let nw_resp = client
+        .post(format!("{base}/api/v1/rpc/live_net_worth"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nw_resp.status().as_u16(), 200);
+    let nw_body: serde_json::Value = nw_resp.json().await.unwrap();
+    assert_eq!(nw_body["include_entities"].as_bool(), Some(false));
+    assert_eq!(nw_body["total_minor"].as_i64(), Some(50_000));
+
+    // 3. Chained hosted undo across `set_custom_column_value` -> `save_balance`:
+    // Edit 1 (custom column): version 3 -> 4, returns undo_token_cc.
+    let cc_resp = client
+        .post(format!("{base}/api/v1/rpc/set_custom_column_value"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({
+            "column_def_id": cc_def_id,
+            "record_id": personal_id,
+            "value_text": "priority",
+            "expected_record_version": 3
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cc_resp.status().as_u16(), 200);
+    let undo_token_cc = cc_resp
+        .headers()
+        .get("x-caishen-undo-token")
+        .expect("custom column undo token")
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    // Edit 2 (balance): version 4 -> 5, returns undo_token_bal.
+    let bal_resp = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&SaveBalance {
+            account_id: personal_id,
+            expected_version: 4,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(75_000),
+                as_of: today,
+            },
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bal_resp.status().as_u16(), 200);
+    let undo_token_bal = bal_resp
+        .headers()
+        .get("x-caishen-undo-token")
+        .expect("balance undo token")
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    // Undo Edit 2 (balance): version 5 -> 6, must rechain `undo_token_cc`!
+    let undo_bal_resp = client
+        .post(format!("{base}/api/v1/rpc/undo_edit"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({ "undo_token": undo_token_bal }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(undo_bal_resp.status().as_u16(), 200);
+    let undo_bal_body: serde_json::Value = undo_bal_resp.json().await.unwrap();
+    assert_eq!(undo_bal_body["Undone"]["balance_minor"].as_i64(), Some(50_000));
+    assert_eq!(undo_bal_body["Undone"]["version"].as_i64(), Some(6));
+
+    // Undo Edit 1 (custom column): version 6 -> 7, must succeed (NOT VersionMismatch!) and clear cell.
+    let undo_cc_resp = client
+        .post(format!("{base}/api/v1/rpc/undo_edit"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({ "undo_token": undo_token_cc }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(undo_cc_resp.status().as_u16(), 200);
+    let undo_cc_body: serde_json::Value = undo_cc_resp.json().await.unwrap();
+    assert_eq!(undo_cc_body["Undone"]["version"].as_i64(), Some(7));
+
+    let vals = handle
+        .book()
+        .read()
+        .unwrap()
+        .list_custom_column_values("account", Some(personal_id))
+        .unwrap();
+    assert!(vals.is_empty(), "custom column value must be cleared by chained undo");
+
+    handle.shutdown().await;
 }

@@ -2259,7 +2259,8 @@ input[type="checkbox"] {
   }
 
   .topbar,
-  .auth-topbar {
+  .auth-topbar,
+  .settings-topbar {
     padding: var(--space-s) var(--space-m);
     gap: var(--space-s);
   }
@@ -2565,18 +2566,47 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--separator);
 }
 
+.settings-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-m);
+  padding: var(--space-m) var(--space-l);
+  border-bottom: 1px solid var(--separator);
+  background: var(--surface-0);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
 .settings-back-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  font-weight: 600;
-  background: var(--surface-card);
-  color: var(--text-primary);
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 11px;
+  border-radius: 9px;
   border: 1px solid var(--separator-strong);
-  border-radius: var(--radius-input);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.settings-back-btn:hover:not(:disabled) {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.settings-back-btn:active:not(:disabled) {
+  background: var(--surface-row-active);
+  color: var(--text-primary);
 }
 
 .settings-brand-lockup {
@@ -3222,6 +3252,7 @@ input[type="checkbox"] {
   .settings-sidebar,
   .topbar,
   .auth-topbar,
+  .settings-topbar,
   .register-toolbar,
   .grid-keyboard-bar,
   .wizard-footer,

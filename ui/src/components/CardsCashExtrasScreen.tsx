@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
+  computeUtilizationDecimalString,
   defaultCurrencyScale,
   formatInteger,
   minorUnitsToEditableString,
@@ -30,6 +31,7 @@ import {
   formatBpsPercent,
   parseOptionalMoneyMinor,
   parsePercentToBps as parseSharedPercentToBps,
+  parseStrictPointsInteger,
 } from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
@@ -610,8 +612,10 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
   const handleSaveCardLoyaltyPoints = async (row: CardRowDto) => {
     if (row.loyalty_program_id == null || !row.loyalty_program_name) return;
-    const raw = (cardLoyaltyDrafts[row.account.id] ?? "").trim().replace(/[,\s_]/g, "");
-    if (raw && !/^\d+$/.test(raw)) {
+    const parsedPoints = parseStrictPointsInteger(cardLoyaltyDrafts[row.account.id] ?? "", {
+      allowNegative: false,
+    });
+    if (parsedPoints === "INVALID") {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
@@ -621,7 +625,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       const updated = await client.saveLoyaltyBalance({
         program_id: row.loyalty_program_id,
         expected_version: row.loyalty_program_version ?? 1,
-        balance: raw ? BigInt(raw).toString() : null,
+        balance: parsedPoints,
         as_of: today || null,
       });
       const nextVal = updated.balance ?? "";
@@ -702,6 +706,10 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             ) : (
               cardsView.rows.map((row) => {
                 const acc = row.account;
+                const accScale = acc.currency_scale ?? defaultCurrencyScale(acc.currency);
+                const cardUtilization =
+                  acc.utilization ??
+                  computeUtilizationDecimalString(acc.balance_minor, acc.credit_limit_minor, 3);
                 const draft = cardDrafts[acc.id] ?? cardRowToDraft(row);
                 const priors = priorDrafts[acc.id] ?? [];
                 const authIds = authUserDrafts[acc.id] ?? [];
@@ -793,12 +801,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                                 soFar: formatMoney(
                                   row.signup_bonus_spend_so_far_minor ?? "0",
                                   acc.currency,
-                                  acc.currency_scale,
+                                  accScale,
                                 ),
                                 required: formatMoney(
                                   row.signup_bonus_spend_required_minor ?? "0",
                                   acc.currency,
-                                  acc.currency_scale,
+                                  accScale,
                                 ),
                               })}
                             </span>
@@ -817,7 +825,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         <div className="metric-label">{t("col-balance")}</div>
                         <div className="mono-num text-strong">
                           {acc.balance_minor != null
-                            ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
+                            ? formatMoney(acc.balance_minor, acc.currency, accScale)
                             : t("balance-unknown-dash")}
                         </div>
                       </div>
@@ -825,21 +833,21 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         <div>
                           <div className="metric-label">{t("col-credit-limit")}</div>
                           <div className="mono-num">
-                            {formatMoney(acc.credit_limit_minor, acc.currency, acc.currency_scale)}
+                            {formatMoney(acc.credit_limit_minor, acc.currency, accScale)}
                           </div>
                         </div>
                       )}
-                      {acc.utilization != null && (
+                      {cardUtilization != null && (
                         <div>
                           <div className="metric-label">{t("col-utilization")}</div>
-                          <div className="mono-num">{formatPercent(acc.utilization)}</div>
+                          <div className="mono-num">{formatPercent(cardUtilization)}</div>
                         </div>
                       )}
                       {acc.annual_fee_minor != null && (
                         <div>
                           <div className="metric-label">{t("col-annual-fee")}</div>
                           <div className="mono-num">
-                            {formatMoney(acc.annual_fee_minor, acc.currency, acc.currency_scale)}
+                            {formatMoney(acc.annual_fee_minor, acc.currency, accScale)}
                             {row.annual_fee_due_on ? ` (${formatDate(row.annual_fee_due_on)})` : ""}
                           </div>
                         </div>
@@ -1551,6 +1559,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             reportingScale={reportingScale}
             isFiltered={false}
             showCardTotals={true}
+            today={today}
           />
         </>
       ) : (
@@ -1857,6 +1866,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             reportingScale={reportingScale}
             isFiltered={false}
             showCardTotals={false}
+            today={today}
           />
         </>
       )}

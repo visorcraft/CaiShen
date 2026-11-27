@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   NetWorthFilterDto,
@@ -36,11 +37,7 @@ const PLOT_H = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
 function safeBigInt(raw: string | null | undefined): bigint {
   if (!raw) return 0n;
-  try {
-    return BigInt(raw.trim());
-  } catch {
-    return 0n;
-  }
+  return parseStrictBigInt(raw) ?? 0n;
 }
 
 function snapshotBucketMap(snap: SnapshotDto): Map<string, bigint> {

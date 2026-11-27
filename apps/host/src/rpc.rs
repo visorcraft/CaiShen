@@ -596,7 +596,10 @@ fn dispatch_rpc_inner(
             };
             let rows = book.needs_review(today).map_err(RpcError::from_book)?;
             let footer = book
-                .footer(RegisterFilter::default())
+                .footer(RegisterFilter {
+                    as_of: Some(today),
+                    ..Default::default()
+                })
                 .map_err(RpcError::from_book)?;
             to_json(json!({ "rows": rows, "footer": footer }))
         }
@@ -606,7 +609,10 @@ fn dispatch_rpc_inner(
             let (rows, footer, snapshot, today) = if let Some(d) = as_of_opt {
                 let rows = book.needs_review(d).map_err(RpcError::from_book)?;
                 let footer = book
-                    .footer(RegisterFilter::default())
+                    .footer(RegisterFilter {
+                        as_of: Some(d),
+                        ..Default::default()
+                    })
                     .map_err(RpcError::from_book)?;
                 let snapshot = book.snapshot_on(d).map_err(RpcError::from_book)?;
                 (rows, footer, snapshot, d)
@@ -693,8 +699,12 @@ fn dispatch_rpc_inner(
         }
         "live_net_worth" => {
             let person_id = opt_i64(params, "person_id");
-            let include_entities = opt_bool(params, "include_entities").unwrap_or(true);
+            let include_entities_opt = opt_bool(params, "include_entities");
             with_read(book_lock, |book| {
+                let include_entities = match include_entities_opt {
+                    Some(v) => v,
+                    None => book.settings()?.include_entities,
+                };
                 book.live_net_worth(person_id, include_entities)
             })
         }
@@ -1305,13 +1315,7 @@ fn dispatch_rpc_inner(
             let saved = book
                 .set_custom_column_value_checked(req, Some(&session))
                 .map_err(RpcError::from_book)?;
-            if !session.is_empty() {
-                let today = book.today().map_err(RpcError::from_book)?;
-                let current_version = book
-                    .get_account_row(record_id, today)
-                    .map_err(RpcError::from_book)?
-                    .version;
-                let prev_version = current_version.saturating_sub(1);
+            if let Some(prev_version) = session.peek_last_previous_version() {
                 *undo_token_out =
                     Some(undo_ledger.record_session_edit(session, record_id, prev_version));
             }

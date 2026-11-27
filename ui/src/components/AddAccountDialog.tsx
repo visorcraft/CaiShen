@@ -12,7 +12,7 @@ import type {
 import { localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
-import { parseOptionalMoneyMinor } from "./formHelpers";
+import { parseOptionalInt, parseOptionalMoneyMinor } from "./formHelpers";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
 
@@ -82,7 +82,7 @@ export const AddAccountDialog = memo(function AddAccountDialog({
   onCreated,
   onLockedError,
 }: AddAccountDialogProps) {
-  const { locale, t, sanitizeMoneyInput } = useI18n();
+  const { locale, t, sanitizeMoneyInput, formatError } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
 
@@ -169,6 +169,12 @@ export const AddAccountDialog = memo(function AddAccountDialog({
     if (!name.trim() || !primaryOwnerId) {
       return;
     }
+    const parsedDueDay = parseOptionalInt(dueDay, 1, 31);
+    const parsedCloseDay = parseOptionalInt(closeDay, 1, 31);
+    if (parsedDueDay === "INVALID" || parsedCloseDay === "INVALID") {
+      setErrorText(formatError("invalid_constraint"));
+      return;
+    }
     setSubmitting(true);
     setErrorText(null);
     const currencyCode = currency.trim().toUpperCase() || "USD";
@@ -204,8 +210,8 @@ export const AddAccountDialog = memo(function AddAccountDialog({
         bucket,
         credit_limit_minor: creditLimitMinor,
         annual_fee_minor: annualFeeMinor,
-        due_day: dueDay.trim() ? Number(dueDay) : null,
-        statement_close_day: closeDay.trim() ? Number(closeDay) : null,
+        due_day: parsedDueDay,
+        statement_close_day: parsedCloseDay,
         login_url: loginUrl.trim() || null,
         login_username: loginUsername.trim() || null,
         notes: notes.trim() || null,

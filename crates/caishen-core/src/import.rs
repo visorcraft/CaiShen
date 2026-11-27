@@ -976,20 +976,55 @@ mod engine_import {
         "attachment_chunk",
     ];
 
-    fn cell_to_string(cell: &Data) -> String {
+    fn format_excel_float(f: f64) -> String {
+        if !f.is_finite() {
+            return "<invalid-float>".to_string();
+        }
+        // `i64::MAX as f64` rounds up to 2^63; strict `<` prevents silent saturation to `i64::MAX`.
+        if f.fract() == 0.0 && f >= (i64::MIN as f64) && f < (i64::MAX as f64) {
+            return (f as i64).to_string();
+        }
+        // Clean IEEE 754 representation artifacts from spreadsheet formulas (e.g. `=19.99 - 0.01`
+        // stored as `19.979999999999997` or `=0.1 + 0.2` stored as `0.30000000000000004`) while
+        // preserving every distinct 15-significant-digit decimal (4 * f64::EPSILON < 1e-15).
+        let abs = f.abs();
+        if abs > 0.0 && abs < 1e15 {
+            const MAX_EXACT_SCALED: f64 = (1u64 << 52) as f64;
+            let tol = abs * (4.0 * f64::EPSILON);
+            let mut factor = 1.0_f64;
+            for prec in 0usize..=10 {
+                let scaled = f * factor;
+                if scaled.abs() >= MAX_EXACT_SCALED {
+                    break;
+                }
+                let rounded = scaled.round() / factor;
+                if (rounded - f).abs() <= tol {
+                    let mut s = format!("{rounded:.prec$}");
+                    if prec > 0 {
+                        while s.ends_with('0') {
+                            s.pop();
+                        }
+                        if s.ends_with('.') {
+                            s.pop();
+                        }
+                    }
+                    if s == "-0" {
+                        return "0".to_string();
+                    }
+                    return s;
+                }
+                factor *= 10.0;
+            }
+        }
+        format!("{f}")
+    }
+
+    pub(super) fn cell_to_string(cell: &Data) -> String {
         match cell {
             Data::Empty => String::new(),
             Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
             Data::Int(i) => i.to_string(),
-            Data::Float(f) => {
-                if !f.is_finite() {
-                    "<invalid-float>".to_string()
-                } else if f.fract() == 0.0 && *f >= (i64::MIN as f64) && *f <= (i64::MAX as f64) {
-                    (*f as i64).to_string()
-                } else {
-                    format!("{f}")
-                }
-            }
+            Data::Float(f) => format_excel_float(*f),
             Data::Bool(b) => b.to_string(),
             Data::DateTime(dt) => {
                 let raw = dt.as_f64();
@@ -997,7 +1032,12 @@ mod engine_import {
                     return "<invalid-excel-date>".to_string();
                 }
                 // Respect workbook 1900 vs 1904 date epoch via calamine's epoch-aware decoder.
+                // Reject `y < 1900` (1900-epoch serial `0.x` time-only cells decode as 1899-12-31)
+                // and bogus 1900-02-29 (serial 60, rejected by `Date::try_from_ymd`).
                 let (y, m, d, _, _, _, _) = dt.to_ymd_hms_milli();
+                if y < 1900 {
+                    return "<invalid-excel-date>".to_string();
+                }
                 match Date::try_from_ymd(i32::from(y), m, d) {
                     Some(date) => date.to_string(),
                     None => "<invalid-excel-date>".to_string(),
@@ -1498,7 +1538,7 @@ mod engine_import {
         /// writing anything to the book (`SPEC.md` section 19, `PLAN.md` Task 10).
         pub fn preview_import(&self, path: &Path) -> Result<ImportPlan, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
-            let (book_scales, reporting_scale) = {
+            let (book_scales, reporting_currency, reporting_scale) = {
                 let tx = db.begin().map_err(map_kit_err)?;
                 let scales = load_currency_scales(&tx)?;
                 let settings = load_settings_in_txn(&tx)?;
@@ -1507,7 +1547,7 @@ mod engine_import {
                     .copied()
                     .or_else(|| iso4217_currency_scale(&settings.reporting_currency))
                     .unwrap_or(2);
-                (scales, rep_scale)
+                (scales, settings.reporting_currency, rep_scale)
             };
 
             let ext = path
@@ -1603,6 +1643,17 @@ mod engine_import {
                                 continue;
                             }
                             let due_day = match parse_i64_opt(get_col(&str_row, &headers, &["da", "dueday"])) {
+                                Ok(Some(dd)) if !(1..=31).contains(&dd) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' due_day '{dd}' must be between 1 and 31"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
                                 Ok(v) => v,
                                 Err(e) => {
                                     push_invalid_row(
@@ -1820,7 +1871,7 @@ mod engine_import {
                                 continue;
                             }
                             let currency = clean_cell(get_col(&str_row, &headers, &["currency"]))
-                                .unwrap_or_else(|| "USD".to_string())
+                                .unwrap_or_else(|| reporting_currency.clone())
                                 .to_ascii_uppercase();
                             let resolved_scale = resolve_currency_scale(&currency, &book_scales);
 
@@ -2014,7 +2065,7 @@ mod engine_import {
                                 clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
                                     .unwrap_or_else(|| "Household".to_string());
                             let currency = clean_cell(get_col(&str_row, &headers, &["currency"]))
-                                .unwrap_or_else(|| "USD".to_string())
+                                .unwrap_or_else(|| reporting_currency.clone())
                                 .to_ascii_uppercase();
                             let resolved_scale = resolve_currency_scale(&currency, &book_scales);
 
@@ -2061,7 +2112,7 @@ mod engine_import {
                                     (ImportRowState::Mapped, Some(k.to_string()), Some(b))
                                 }
                                 _ => {
-                                    let suggestion = if currency != "USD" {
+                                    let suggestion = if currency != reporting_currency {
                                         Some("checking".to_string())
                                     } else {
                                         Some("brokerage".to_string())
@@ -2506,6 +2557,17 @@ mod engine_import {
                             };
                             let due_day =
                                 match parse_i64_opt(get_col(&str_row, &headers, &["dueday"])) {
+                                    Ok(Some(dd)) if !(1..=31).contains(&dd) => {
+                                        push_invalid_row(
+                                            &mut rows,
+                                            &mut next_idx,
+                                            &sheet_name,
+                                            source_row,
+                                            format!("budget '{name}' due_day '{dd}' must be between 1 and 31"),
+                                            format!("budget '{name}'"),
+                                        );
+                                        continue;
+                                    }
                                     Ok(v) => v,
                                     Err(e) => {
                                         push_invalid_row(
@@ -2840,6 +2902,7 @@ mod engine_import {
                 drop(tx);
                 return Err(BookError::ImportAlreadyPopulated);
             }
+            let reporting_currency = load_settings_in_txn(&tx)?.reporting_currency;
 
             let mut people_cache: HashMap<String, i64> = HashMap::new();
             let mut inst_cache: HashMap<String, i64> = HashMap::new();
@@ -2903,7 +2966,10 @@ mod engine_import {
                         acc.insert("kind".to_string(), Value::from("credit_card"));
                         acc.insert("institution_id".to_string(), inst_id.map_or(Value::Null, Value::from));
                         acc.insert("login_id".to_string(), login_id.map_or(Value::Null, Value::from));
-                        acc.insert("currency".to_string(), Value::from("USD"));
+                        acc.insert(
+                            "currency".to_string(),
+                            Value::from(reporting_currency.as_str()),
+                        );
                         acc.insert(
                             "opened_on".to_string(),
                             card.opened_on.map_or(Value::Null, |d| Value::from(d.to_string())),
@@ -3131,7 +3197,10 @@ mod engine_import {
                         acc.insert("kind".to_string(), Value::from(ret.kind.as_str()));
                         acc.insert("subtype".to_string(), ret.subtype.as_deref().map_or(Value::Null, Value::from));
                         acc.insert("institution_id".to_string(), inst_id.map_or(Value::Null, Value::from));
-                        acc.insert("currency".to_string(), Value::from("USD"));
+                        acc.insert(
+                            "currency".to_string(),
+                            Value::from(reporting_currency.as_str()),
+                        );
                         acc.insert("counts_toward_net_worth".to_string(), Value::from(true));
                         acc.insert("bucket".to_string(), Value::from("retirement"));
                         acc.insert("business".to_string(), Value::from(false));
@@ -3620,5 +3689,91 @@ mod tests {
             parse_percent_bps("4.5%%"),
             Err(BookError::ImportParse(_))
         ));
+    }
+
+    #[cfg(feature = "engine")]
+    #[test]
+    fn cell_to_string_cleans_float_noise_guards_i64_max_and_excel_dates() {
+        use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+
+        use super::engine_import::cell_to_string;
+
+        // IEEE 754 arithmetic artifacts snap cleanly so scale-2 money parsing succeeds.
+        let s1 = cell_to_string(&Data::Float(19.99_f64 - 0.01_f64));
+        assert_eq!(s1, "19.98");
+        assert_eq!(parse_money_opt(&s1, 2).unwrap(), Some(1_998));
+
+        let s2 = cell_to_string(&Data::Float(0.1_f64 + 0.2_f64));
+        assert_eq!(s2, "0.3");
+        assert_eq!(parse_money_opt(&s2, 2).unwrap(), Some(30));
+
+        assert_eq!(cell_to_string(&Data::Float(1000.0_f64 * 0.29_f64)), "290");
+        assert_eq!(cell_to_string(&Data::Float(-19.99_f64 + 0.01_f64)), "-19.98");
+
+        // Genuine extra precision is NOT silently rounded away, including 13-15 sig-fig decimals.
+        assert_eq!(cell_to_string(&Data::Float(12.345)), "12.345");
+        assert!(parse_money_opt("12.345", 2).is_err());
+        assert_eq!(parse_money_opt("12.345", 3).unwrap(), Some(12_345));
+
+        assert_eq!(
+            cell_to_string(&Data::Float(123_456_789.000_1)),
+            "123456789.0001"
+        );
+        assert_eq!(
+            parse_money_opt("123456789.0001", 4).unwrap(),
+            Some(1_234_567_890_001)
+        );
+        assert_eq!(
+            cell_to_string(&Data::Float(1_000_000.000_000_01)),
+            "1000000.00000001"
+        );
+        assert_eq!(
+            parse_money_opt("1000000.00000001", 8).unwrap(),
+            Some(100_000_000_000_001)
+        );
+        assert_eq!(
+            cell_to_string(&Data::Float(1_000_000_000_000.5)),
+            "1000000000000.5"
+        );
+        assert_eq!(
+            parse_money_opt("1000000000000.5", 2).unwrap(),
+            Some(100_000_000_000_050)
+        );
+        assert_eq!(
+            cell_to_string(&Data::Float(9_999_999_999_999.99)),
+            "9999999999999.99"
+        );
+
+        // 8-decimal precision (1 satoshi) is preserved intact.
+        assert_eq!(cell_to_string(&Data::Float(0.00000001)), "0.00000001");
+        assert_eq!(parse_money_opt("0.00000001", 8).unwrap(), Some(1));
+
+        // `i64::MAX as f64` equals 2^63 and must NOT saturate to `i64::MAX`.
+        let huge = cell_to_string(&Data::Float(i64::MAX as f64));
+        assert_ne!(huge, i64::MAX.to_string());
+        assert!(parse_money_opt(&huge, 0).is_err());
+
+        // Bogus Excel 1900 leap day (serial 60) and time-only serial 0.x are rejected.
+        let bogus_leap = ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(cell_to_string(&Data::DateTime(bogus_leap)), "<invalid-excel-date>");
+
+        let serial_zero_1900 = ExcelDateTime::new(0.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            cell_to_string(&Data::DateTime(serial_zero_1900)),
+            "<invalid-excel-date>"
+        );
+        let time_only_1900 = ExcelDateTime::new(0.5, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            cell_to_string(&Data::DateTime(time_only_1900)),
+            "<invalid-excel-date>"
+        );
+
+        // Valid 1900-epoch dates adjacent to serial 60 and 1904-epoch serial 0 decode accurately.
+        let feb28 = ExcelDateTime::new(59.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(cell_to_string(&Data::DateTime(feb28)), "1900-02-28");
+        let mar01 = ExcelDateTime::new(61.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(cell_to_string(&Data::DateTime(mar01)), "1900-03-01");
+        let epoch_1904 = ExcelDateTime::new(0.0, ExcelDateTimeType::DateTime, true);
+        assert_eq!(cell_to_string(&Data::DateTime(epoch_1904)), "1904-01-01");
     }
 }

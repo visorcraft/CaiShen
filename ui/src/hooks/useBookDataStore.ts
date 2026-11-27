@@ -1,3 +1,4 @@
+import { localYearMonth } from "@/i18n/format";
 import type {
   AccountRowDto,
   AccountSubtypeDto,
@@ -86,9 +87,7 @@ export interface BookDataState {
 }
 
 export function createEmptyBookDataState(): BookDataState {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth() + 1;
+  const { year, month } = localYearMonth();
   return {
     coreLoaded: false,
     people: [],

@@ -1300,7 +1300,7 @@ mod engine_accounts {
             reward_rules.sort_by_cached_key(|a| (a.category.to_lowercase(), a.id));
 
             let loyalty =
-                crate::loyalty::linked_loyalty_for_account_in_txn(&tx, req.account_id)?;
+                crate::loyalty::linked_loyalty_for_account_in_txn(&tx, req.account_id, today)?;
             let card_row = build_card_row_from_parts(
                 account_row,
                 Some(&saved_extras),
@@ -1516,7 +1516,7 @@ mod engine_accounts {
                 false,
                 |row| capture_card_account_meta(row, &mut acc_names, &mut acc_autopay),
             )?;
-            enrich_cards_in_txn(&tx, &ctx, today, accounts, acc_names, acc_autopay)
+            enrich_cards_in_txn(&tx, &ctx, today, as_of, accounts, acc_names, acc_autopay)
         }
 
         /// Lists credit and debit cards alongside register footer and today's stored snapshot in
@@ -1541,7 +1541,8 @@ mod engine_accounts {
                 true,
                 |row| capture_card_account_meta(row, &mut acc_names, &mut acc_autopay),
             )?;
-            let rows = enrich_cards_in_txn(&tx, &ctx, today, accounts, acc_names, acc_autopay)?;
+            let rows =
+                enrich_cards_in_txn(&tx, &ctx, today, as_of, accounts, acc_names, acc_autopay)?;
             let snapshot = load_snapshot_in_txn(&tx, today)?;
             Ok((rows, footer, snapshot))
         }
@@ -1992,10 +1993,12 @@ mod engine_accounts {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn enrich_cards_in_txn(
         tx: &Transaction<'_>,
         ctx: &AccountRowContext,
         today: crate::time::Date,
+        as_of: crate::time::Date,
         accounts: Vec<crate::AccountRow>,
         acc_names: HashMap<i64, String>,
         mut acc_autopay: HashMap<i64, (Option<String>, Option<i64>)>,
@@ -2081,7 +2084,7 @@ mod engine_accounts {
             list.sort_by_cached_key(|a| (a.category.to_lowercase(), a.id));
         }
 
-        let loyalty_by_acc = crate::loyalty::linked_loyalty_by_account_in_txn(tx)?;
+        let loyalty_by_acc = crate::loyalty::linked_loyalty_by_account_in_txn(tx, as_of)?;
 
         let mut out = Vec::with_capacity(accounts.len());
         for account in accounts {

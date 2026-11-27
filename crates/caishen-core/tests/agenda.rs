@@ -880,3 +880,87 @@ fn agenda_handles_leap_day_fee_anniversary_and_closed_or_future_accounts() {
     assert_eq!(items[0].due_on, Some(Date::from_ymd(2025, 2, 28)));
     assert_eq!(items[0].days_remaining, Some(27));
 }
+
+#[test]
+fn zero_contribution_limit_over_limit_emits_agenda_item() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "Alice Zero Cap".to_string(),
+            preferred_name: "Alice".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let roth_subtype_id = book
+        .list_account_subtypes(Some("retirement"))
+        .unwrap()
+        .into_iter()
+        .find(|s| s.code == "roth_ira")
+        .unwrap()
+        .id;
+
+    let roth = book
+        .create_account(NewAccount {
+            name: "Roth IRA".to_string(),
+            kind: "retirement".to_string(),
+            subtype: Some("roth_ira".to_string()),
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    let lim = book
+        .upsert_contribution_limit(UpsertContributionLimit {
+            person_id: owner.id,
+            subtype_id: roth_subtype_id,
+            tax_year: 2026,
+            limit_amount: 0,
+            note: Some("income phaseout".to_string()),
+        })
+        .unwrap();
+
+    // $0 limit with $0 contributed does not spam agenda.
+    let before = book.agenda(today).unwrap();
+    assert!(!before.iter().any(|i| {
+        matches!(
+            i.kind,
+            AgendaKind::ContributionRoom90 | AgendaKind::ContributionRoom100
+        )
+    }));
+
+    // Contributing $100 against a $0 limit must emit ContributionRoom100 with overdue = true.
+    book.add_contribution_entry(NewContributionEntry {
+        account_id: roth.id,
+        contributed_on: Date::from_ymd(2026, 3, 15),
+        tax_year: 2026,
+        amount: 10_000,
+        source: "employee".to_string(),
+        notes: None,
+    })
+    .unwrap();
+
+    let after = book.agenda(today).unwrap();
+    let item = after
+        .iter()
+        .find(|i| i.kind == AgendaKind::ContributionRoom100 && i.source_id == lim.id)
+        .expect("zero-limit over-contribution must appear in agenda");
+    assert!(item.overdue);
+    assert_eq!(item.percent_used_bps, Some(10_000));
+    assert_eq!(item.amount_minor, Some(-10_000));
+}

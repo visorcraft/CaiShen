@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale } from "@/i18n/format";
+import { defaultCurrencyScale, localTodayIsoDate } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { createIdempotencyKey, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -17,7 +17,11 @@ import type {
   VehicleRowDto,
 } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
-import { parseOptionalMoneyMinor } from "./formHelpers";
+import {
+  parseOptionalInt,
+  parseOptionalMoneyMinor,
+  parseStrictPointsInteger,
+} from "./formHelpers";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useScreenActions } from "./useScreenActions";
@@ -116,17 +120,6 @@ const INVESTMENT_KINDS: readonly AccountKind[] = [
   "crypto_wallet",
 ];
 
-function parseIntegerPoints(raw: string): string | null | "INVALID" {
-  const cleaned = raw.trim().replace(/[,\s_]/g, "");
-  if (!cleaned) {
-    return null;
-  }
-  if (!/^[+-]?\d+$/.test(cleaned)) {
-    return "INVALID";
-  }
-  return BigInt(cleaned).toString();
-}
-
 export interface SetupWizardProps {
   client: CaiShenClient;
   people: PersonDto[];
@@ -150,7 +143,7 @@ export const SetupWizard = memo(function SetupWizard({
   onFinish,
   onLockedError,
 }: SetupWizardProps) {
-  const { locale, t, formatMoney, sanitizeMoneyInput } = useI18n();
+  const { locale, t, formatMoney, sanitizeMoneyInput, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [stepIndex, setStepIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -158,7 +151,13 @@ export const SetupWizard = memo(function SetupWizard({
   const swatchRowRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveCurrency = defaultCurrency || "USD";
-  const effectiveToday = today || new Date().toISOString().slice(0, 10);
+  const effectiveCurrencyScale = useMemo(
+    () =>
+      currencies.find((c) => c.code.trim().toUpperCase() === effectiveCurrency.toUpperCase())
+        ?.scale ?? defaultCurrencyScale(effectiveCurrency),
+    [currencies, effectiveCurrency],
+  );
+  const effectiveToday = today || localTodayIsoDate();
 
   const { handleError } = useScreenActions({
     client,
@@ -360,14 +359,18 @@ export const SetupWizard = memo(function SetupWizard({
     if (!vehNickname.trim() || !ownerId || submitting) {
       return;
     }
+    const parsedYear = parseOptionalInt(vehYear, 1886, 2200);
+    if (parsedYear === "INVALID") {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
     setSubmitting(true);
     setBanner(null);
     try {
       const valueMinor = await parseMoneyForCurrency(vehValueInput, effectiveCurrency);
-      const parsedYear = vehYear.trim() ? Number.parseInt(vehYear.trim(), 10) : null;
       const created = await client.createVehicle({
         nickname: vehNickname.trim(),
-        year: parsedYear !== null && Number.isFinite(parsedYear) ? parsedYear : null,
+        year: parsedYear,
         make: vehMake.trim() || null,
         model: vehModel.trim() || null,
         owner_person_id: ownerId,
@@ -403,7 +406,7 @@ export const SetupWizard = memo(function SetupWizard({
     if (!loyName.trim() || !ownerId || submitting) {
       return;
     }
-    const parsedPoints = parseIntegerPoints(loyBalanceInput);
+    const parsedPoints = parseStrictPointsInteger(loyBalanceInput);
     if (parsedPoints === "INVALID") {
       setBanner({ kind: "error", text: t("register-invalid-money") });
       return;
@@ -893,7 +896,7 @@ export const SetupWizard = memo(function SetupWizard({
                             {formatMoney(
                               prop.value_minor,
                               effectiveCurrency,
-                              defaultCurrencyScale(effectiveCurrency),
+                              effectiveCurrencyScale,
                             )}
                           </span>
                         )}

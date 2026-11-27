@@ -12,12 +12,35 @@ const ISO_CURRENCY_SCALES: Record<string, number> = {
   SGD: 2,
   HKD: 2,
   CNY: 2,
+  // ISO 4217 0-decimal currencies (kept in parity with caishen-core::money::default_iso_scale)
+  BIF: 0,
+  CLP: 0,
+  DJF: 0,
+  GNF: 0,
+  ISK: 0,
   JPY: 0,
+  KMF: 0,
   KRW: 0,
+  PYG: 0,
+  RWF: 0,
+  UGX: 0,
+  UYI: 0,
   VND: 0,
-  KWD: 3,
+  VUV: 0,
+  XAF: 0,
+  XOF: 0,
+  XPF: 0,
+  // ISO 4217 3-decimal currencies
   BHD: 3,
+  IQD: 3,
+  JOD: 3,
+  KWD: 3,
+  LYD: 3,
   OMR: 3,
+  TND: 3,
+  // ISO 4217 4-decimal currencies
+  CLF: 4,
+  UYW: 4,
 };
 
 const MAX_CURRENCY_SCALE = 18;
@@ -227,7 +250,13 @@ export function minorUnitsToEditableString(
   if (minorUnits === null || minorUnits === undefined || minorUnits.trim() === "") {
     return "";
   }
-  return minorUnitsToDecimalString(minorUnits, scale);
+  const safeScale =
+    Number.isInteger(scale) && scale >= 0 && scale <= MAX_CURRENCY_SCALE ? scale : 2;
+  try {
+    return minorUnitsToDecimalString(minorUnits, safeScale);
+  } catch {
+    return "";
+  }
 }
 
 export type LocalMinorParseResult =
@@ -340,7 +369,7 @@ function isHorizontalSpaceCode(code: number): boolean {
   return code === 0x20 || code === 0x00a0 || code === 0x202f;
 }
 
-function normalizeThaiDigits(text: string): string {
+export function normalizeThaiDigits(text: string): string {
   if (!/[\u0E50-\u0E59]/.test(text)) {
     return text;
   }
@@ -626,6 +655,48 @@ export function formatCivilDate(
 }
 
 /**
+ * Returns the local calendar date (`YYYY-MM-DD`) for `now` (defaulting to current device clock),
+ * avoiding UTC day-shift off-by-one fallbacks in non-UTC time zones.
+ */
+export function localTodayIsoDate(now: Date = new Date()): string {
+  const year = String(now.getFullYear()).padStart(4, "0");
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Returns the local calendar `{ year, month }` (1..=12) for `now` (defaulting to current device clock).
+ */
+export function localYearMonth(now: Date = new Date()): { year: number; month: number } {
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+  };
+}
+
+function isNegativeZeroPercentRatio(trimmed: string): boolean {
+  if (!trimmed.startsWith("-")) {
+    return false;
+  }
+  const unsigned = trimmed.slice(1);
+  const dotIdx = unsigned.indexOf(".");
+  const intPart = dotIdx === -1 ? unsigned : unsigned.slice(0, dotIdx);
+  const fracPart = dotIdx === -1 ? "" : unsigned.slice(dotIdx + 1);
+  if (!/^0*$/.test(intPart)) {
+    return false;
+  }
+  // 1 decimal place of percent = 3 decimal places of ratio.
+  // Under half-away-from-zero rounding, magnitude < 0.0005 rounds to 0.0%.
+  const padded = fracPart.padEnd(4, "0");
+  if (padded.slice(0, 3) !== "000") {
+    return false;
+  }
+  const fourthDigit = padded.charCodeAt(3) - 0x30;
+  return fourthDigit < 5;
+}
+
+/**
  * Formats credit utilization (0..1+ as an exact decimal ratio string or finite number)
  * as a localized percentage string without showing anything when absent.
  * Uses ES2023 `Intl.NumberFormat.format(StringNumericLiteral)` when given a BigInt-derived
@@ -653,26 +724,41 @@ export function formatUtilization(
     if (!isStringNumericLiteral(trimmed)) {
       return emptyFallback;
     }
+    if (isNegativeZeroPercentRatio(trimmed)) {
+      return formatter.format(0);
+    }
     return formatter.format(trimmed);
   }
   if (!Number.isFinite(utilization)) {
     return emptyFallback;
   }
-  return formatter.format(Object.is(utilization, -0) ? 0 : utilization);
+  const normalized =
+    Object.is(utilization, -0) || (utilization < 0 && utilization > -0.0005) ? 0 : utilization;
+  return formatter.format(normalized);
 }
 
 /**
- * Computes exact utilization ratio as a decimal string scaled to basis points
- * (4 decimal places, rounded half-away-from-zero in BigInt) without EVER narrowing
- * through JS `number`. Returns null when credit limit is absent or <= 0.
+ * Computes exact utilization ratio as a decimal string scaled to `fractionDigits`
+ * decimal places (default 4 = basis points, rounded half-away-from-zero in BigInt)
+ * without EVER narrowing through JS `number`. Returns null when credit limit is absent or <= 0.
  *
  * Example: balance "5000", limit "10000" -> "0.5000" (formats as "50.0%").
+ * Pass `fractionDigits = 3` when feeding directly into 1-decimal percentage display
+ * to avoid double-rounding (e.g. 4949/100000 -> "0.049" -> "4.9%", not "5.0%").
  */
 export function computeUtilizationDecimalString(
   balanceMinor: MinorUnitsString | null | undefined,
   creditLimitMinor: MinorUnitsString | null | undefined,
+  fractionDigits = 4,
 ): string | null {
   if (!balanceMinor || !creditLimitMinor) {
+    return null;
+  }
+  if (
+    !Number.isInteger(fractionDigits) ||
+    fractionDigits < 0 ||
+    fractionDigits > MAX_CURRENCY_SCALE
+  ) {
     return null;
   }
   const balance = parseStrictBigInt(balanceMinor);
@@ -682,15 +768,17 @@ export function computeUtilizationDecimalString(
   }
   const negative = balance < 0n;
   const absBalance = negative ? -balance : balance;
-  // Exact half-away-from-zero rounding to basis points (scale 4) in BigInt.
-  const basisPoints = (absBalance * 10000n * 2n + limit) / (limit * 2n);
-  const signedBp = negative && basisPoints > 0n ? -basisPoints : basisPoints;
-  return minorUnitsToDecimalString(signedBp.toString(), 4);
+  const scaleFactor = 10n ** BigInt(fractionDigits);
+  // Exact half-away-from-zero rounding to `fractionDigits` decimal places in BigInt.
+  const scaled = (absBalance * scaleFactor * 2n + limit) / (limit * 2n);
+  const signedScaled = negative && scaled > 0n ? -scaled : scaled;
+  return minorUnitsToDecimalString(signedScaled.toString(), fractionDigits);
 }
 
 /**
- * Formats an exact BigInt basis-points utilization ratio directly as a localized
- * percentage string without narrowing through JS `number`.
+ * Formats an exact BigInt utilization ratio directly as a localized 1-decimal
+ * percentage string using single-step BigInt rounding (fractionDigits = 3)
+ * without double-rounding or narrowing through JS `number`.
  */
 export function formatUtilizationFromMinorUnits(
   balanceMinor: MinorUnitsString | null | undefined,
@@ -698,7 +786,7 @@ export function formatUtilizationFromMinorUnits(
   locale: string,
   emptyFallback = "-",
 ): string {
-  const ratioStr = computeUtilizationDecimalString(balanceMinor, creditLimitMinor);
+  const ratioStr = computeUtilizationDecimalString(balanceMinor, creditLimitMinor, 3);
   return formatUtilization(ratioStr, locale, emptyFallback);
 }
 
@@ -775,9 +863,14 @@ export function decimalRateToRationalStrings(
     return null;
   }
   const g = gcdBigInt(num, den);
+  const reducedNum = num / g;
+  const reducedDen = den / g;
+  if (reducedNum > I64_MAX || reducedDen > I64_MAX) {
+    return null;
+  }
   return {
-    numerator: (num / g).toString(),
-    denominator: (den / g).toString(),
+    numerator: reducedNum.toString(),
+    denominator: reducedDen.toString(),
   };
 }
 

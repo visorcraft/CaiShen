@@ -21,6 +21,7 @@ import {
   getCachedCollator,
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
+  parseStrictBigInt,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -209,11 +210,11 @@ function compareByCustomDef(
   } else if (bRaw === null) {
     cmp = -1;
   } else if (def.col_type === "money") {
-    try {
-      const aBig = BigInt(aRaw);
-      const bBig = BigInt(bRaw);
+    const aBig = parseStrictBigInt(aRaw);
+    const bBig = parseStrictBigInt(bRaw);
+    if (aBig !== null && bBig !== null) {
       cmp = aBig < bBig ? -1 : aBig > bBig ? 1 : 0;
-    } catch {
+    } else {
       cmp = collator.compare(aRaw, bRaw);
     }
   } else if (def.col_type === "boolean") {
@@ -230,7 +231,51 @@ function compareByCustomDef(
   return collator.compare(a.name, b.name);
 }
 
-function compareByField(
+const STALENESS_SORT_RANK: Record<string, number> = {
+  unknown: 0,
+  stale: 1,
+  aging: 2,
+  fresh: 3,
+};
+
+function compareNullableBigInt(a: bigint | null, b: bigint | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareNullableNumber(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): number {
+  const aVal = a !== null && a !== undefined && Number.isFinite(a) ? a : null;
+  const bVal = b !== null && b !== undefined && Number.isFinite(b) ? b : null;
+  if (aVal === null && bVal === null) return 0;
+  if (aVal === null) return -1;
+  if (bVal === null) return 1;
+  return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+}
+
+function compareRowUtilization(a: AccountRowDto, b: AccountRowDto): number {
+  const aBal = a.balance_minor != null ? parseStrictBigInt(a.balance_minor) : null;
+  const aLim = a.credit_limit_minor != null ? parseStrictBigInt(a.credit_limit_minor) : null;
+  const bBal = b.balance_minor != null ? parseStrictBigInt(b.balance_minor) : null;
+  const bLim = b.credit_limit_minor != null ? parseStrictBigInt(b.credit_limit_minor) : null;
+  const aExact = aBal !== null && aLim !== null && aLim > 0n;
+  const bExact = bBal !== null && bLim !== null && bLim > 0n;
+  if (aExact && bExact) {
+    // Exact cross-multiplication over strictly positive credit limits (never narrows to float).
+    const lhs = aBal * bLim;
+    const rhs = bBal * aLim;
+    return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
+  }
+  const aNum = aExact ? Number(aBal) / Number(aLim) : (a.utilization ?? null);
+  const bNum = bExact ? Number(bBal) / Number(bLim) : (b.utilization ?? null);
+  return compareNullableNumber(aNum, bNum);
+}
+
+export function compareByField(
   a: AccountRowDto,
   b: AccountRowDto,
   field: string,
@@ -247,9 +292,41 @@ function compareByField(
     case "kind":
       cmp = collator.compare(a.kind, b.kind);
       break;
+    case "subtype":
+      cmp = collator.compare(a.subtype ?? "", b.subtype ?? "");
+      break;
+    case "currency":
+      cmp = collator.compare(a.currency, b.currency);
+      break;
     case "bucket":
       cmp = collator.compare(a.bucket, b.bucket);
       break;
+    case "balance": {
+      const aBal =
+        a.converted_balance_minor != null ? parseStrictBigInt(a.converted_balance_minor) : null;
+      const bBal =
+        b.converted_balance_minor != null ? parseStrictBigInt(b.converted_balance_minor) : null;
+      cmp = compareNullableBigInt(aBal, bBal);
+      break;
+    }
+    case "utilization":
+      cmp = compareRowUtilization(a, b);
+      break;
+    case "staleness":
+      cmp = (STALENESS_SORT_RANK[a.staleness] ?? 0) - (STALENESS_SORT_RANK[b.staleness] ?? 0);
+      break;
+    case "opened_on": {
+      const av = a.opened_on ?? "";
+      const bv = b.opened_on ?? "";
+      cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      break;
+    }
+    case "closed_on": {
+      const av = a.closed_on ?? "";
+      const bv = b.closed_on ?? "";
+      cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      break;
+    }
     case "last_checked": {
       const av = a.last_checked ?? "";
       const bv = b.last_checked ?? "";
@@ -266,10 +343,10 @@ function compareByField(
       cmp = collator.compare(a.notes ?? "", b.notes ?? "");
       break;
     case "due_day":
-      cmp = (a.due_day ?? -1) - (b.due_day ?? -1);
+      cmp = compareNullableNumber(a.due_day, b.due_day);
       break;
     case "statement_close_day":
-      cmp = (a.statement_close_day ?? -1) - (b.statement_close_day ?? -1);
+      cmp = compareNullableNumber(a.statement_close_day, b.statement_close_day);
       break;
     case "credit_limit":
     case "pending_amount":
@@ -286,9 +363,9 @@ function compareByField(
           : field === "pending_amount"
             ? b.pending_amount_minor
             : b.annual_fee_minor;
-      const aBig = aStr ? BigInt(aStr) : -1n;
-      const bBig = bStr ? BigInt(bStr) : -1n;
-      cmp = aBig < bBig ? -1 : aBig > bBig ? 1 : 0;
+      const aBig = aStr != null ? parseStrictBigInt(aStr) : null;
+      const bBig = bStr != null ? parseStrictBigInt(bStr) : null;
+      cmp = compareNullableBigInt(aBig, bBig);
       break;
     }
     default:
@@ -306,11 +383,12 @@ function compareByField(
  * Recomputes visible footer totals accurately when a client-side custom-column
  * filter narrows `sortedRows`, while keeping unfiltered household totals intact.
  */
-function computeFilteredFooter(
+export function computeFilteredFooter(
   rows: readonly AccountRowDto[],
   baseFooter: FooterDto,
   personId: number | null | undefined,
   reportingCurrency: string,
+  today?: string | null,
 ): FooterDto {
   let visibleTotal = 0n;
   let visibleExcluded = 0;
@@ -323,63 +401,56 @@ function computeFilteredFooter(
   const reportingUpper = reportingCurrency.trim().toUpperCase();
 
   for (const row of rows) {
-    const isClosed = Boolean(row.closed_on);
-    const isLiability = row.bucket === "liability";
+    const isClosed = Boolean(row.closed_on && (!today || row.closed_on <= today));
+    const isDebt = row.kind === "credit_card" || row.kind === "loan";
 
     if (row.kind === "credit_card" && !isClosed) {
+      // Without client-side FX rates for native credit_limit/pending/annual_fee, only
+      // sum reporting-currency cards so aggregate utilization numerator & denominator match.
       if (row.currency.trim().toUpperCase() === reportingUpper) {
-        if (row.credit_limit_minor) {
-          try {
-            cardLimit += BigInt(row.credit_limit_minor);
-          } catch {
-            // ignore malformed
-          }
+        const limitVal =
+          row.credit_limit_minor != null ? parseStrictBigInt(row.credit_limit_minor) : null;
+        if (limitVal !== null && limitVal > 0n) {
+          cardLimit += limitVal;
         }
-        if (row.pending_amount_minor) {
-          try {
-            pendingTotal += BigInt(row.pending_amount_minor);
-          } catch {
-            // ignore malformed
-          }
+        const pendingVal =
+          row.pending_amount_minor != null ? parseStrictBigInt(row.pending_amount_minor) : null;
+        if (pendingVal !== null) {
+          pendingTotal += pendingVal;
         }
-        if (row.annual_fee_minor) {
-          try {
-            annualFeeTotal += BigInt(row.annual_fee_minor);
-          } catch {
-            // ignore malformed
-          }
+        const feeVal =
+          row.annual_fee_minor != null ? parseStrictBigInt(row.annual_fee_minor) : null;
+        if (feeVal !== null) {
+          annualFeeTotal += feeVal;
         }
-      }
-      if (row.converted_balance_minor != null && row.converted_balance_minor.trim() !== "") {
-        try {
-          openCardBalanceTotal += BigInt(row.converted_balance_minor);
+        const convertedBal =
+          row.converted_balance_minor != null
+            ? parseStrictBigInt(row.converted_balance_minor)
+            : null;
+        if (convertedBal !== null && limitVal !== null && limitVal > 0n) {
+          openCardBalanceTotal += convertedBal;
           sawOpenCardBalance = true;
-        } catch {
-          // ignore malformed
         }
       }
     }
 
-    // Closed non-debt accounts never count in visible totals (SPEC.md §§6, 8).
-    if (isClosed && !isLiability) {
+    // Matches Rust FooterAccumulator: closed non-debt accounts and closed debt with
+    // zero native balance leave totals before missing-quote exclusion checks.
+    const nativeBalance =
+      row.balance_minor != null ? parseStrictBigInt(row.balance_minor) : null;
+    const closedLeavesTotals = isClosed && (!isDebt || nativeBalance === 0n);
+    if (closedLeavesTotals) {
       continue;
     }
 
-    if (row.balance_minor == null || row.converted_balance_minor == null) {
+    if (nativeBalance === null || row.converted_balance_minor == null) {
       visibleExcluded += 1;
       continue;
     }
 
-    let amt: bigint;
-    try {
-      amt = BigInt(row.converted_balance_minor);
-    } catch {
+    const amt = parseStrictBigInt(row.converted_balance_minor);
+    if (amt === null) {
       visibleExcluded += 1;
-      continue;
-    }
-
-    // Closed debt with zero balance is settled and excluded from totals.
-    if (isClosed && isLiability && amt === 0n) {
       continue;
     }
 
@@ -534,7 +605,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
 
   const utilization =
     row.utilization ??
-    computeUtilizationDecimalString(row.balance_minor, row.credit_limit_minor);
+    computeUtilizationDecimalString(row.balance_minor, row.credit_limit_minor, 3);
 
   return (
     <div
@@ -1374,8 +1445,9 @@ export const RegisterGrid = memo(function RegisterGrid({
       view.footer,
       filter.person_id,
       reportingCurrency,
+      today,
     );
-  }, [hasActiveCustomFilter, sortedRows, view.footer, filter.person_id, reportingCurrency]);
+  }, [hasActiveCustomFilter, sortedRows, view.footer, filter.person_id, reportingCurrency, today]);
 
   const updateLayout = useCallback(
     (next: RegisterLayoutDto) => {
@@ -2716,6 +2788,7 @@ export const RegisterGrid = memo(function RegisterGrid({
         isFiltered={isFiltered}
         activePersonName={activePerson?.preferred_name ?? null}
         showCardTotals={registerTab === "cards"}
+        today={today}
       />
     </div>
   );

@@ -299,6 +299,7 @@ mod engine_loyalty {
 
     fn latest_observation_by_program(
         tx: &Transaction<'_>,
+        as_of_limit: Date,
     ) -> Result<HashMap<i64, LatestLoyaltyObs>, BookError> {
         let mut latest: HashMap<i64, LatestLoyaltyObs> = HashMap::new();
         for row in tx.all_rows("loyalty_observation").map_err(map_kit_err)? {
@@ -309,6 +310,9 @@ mod engine_loyalty {
             ) else {
                 continue;
             };
+            if as_of > as_of_limit {
+                continue;
+            }
             let recorded_at = get_i64(&row, "recorded_at").unwrap_or(0);
             let balance = get_i64(&row, "balance");
             let replace = match latest.get(&prog_id) {
@@ -327,6 +331,7 @@ mod engine_loyalty {
     fn latest_observation_for_program(
         tx: &Transaction<'_>,
         program_id: i64,
+        as_of_limit: Date,
     ) -> Result<Option<LatestLoyaltyObs>, BookError> {
         let mut best: Option<LatestLoyaltyObs> = None;
         for row in tx.all_rows("loyalty_observation").map_err(map_kit_err)? {
@@ -336,6 +341,9 @@ mod engine_loyalty {
             let (Some(id), Some(as_of)) = (get_i64(&row, "id"), get_date(&row, "as_of")) else {
                 continue;
             };
+            if as_of > as_of_limit {
+                continue;
+            }
             let recorded_at = get_i64(&row, "recorded_at").unwrap_or(0);
             let balance = get_i64(&row, "balance");
             let replace = match best {
@@ -355,6 +363,7 @@ mod engine_loyalty {
         tx: &Transaction<'_>,
         prog_a: i64,
         prog_b: i64,
+        as_of_limit: Date,
     ) -> Result<(Option<LatestLoyaltyObs>, Option<LatestLoyaltyObs>), BookError> {
         let mut best_a: Option<LatestLoyaltyObs> = None;
         let mut best_b: Option<LatestLoyaltyObs> = None;
@@ -370,6 +379,9 @@ mod engine_loyalty {
             let (Some(id), Some(as_of)) = (get_i64(&row, "id"), get_date(&row, "as_of")) else {
                 continue;
             };
+            if as_of > as_of_limit {
+                continue;
+            }
             let recorded_at = get_i64(&row, "recorded_at").unwrap_or(0);
             let balance = get_i64(&row, "balance");
             let replace = match *slot {
@@ -403,6 +415,7 @@ mod engine_loyalty {
     pub(crate) fn linked_loyalty_for_account_in_txn(
         tx: &Transaction<'_>,
         account_id: i64,
+        as_of: Date,
     ) -> Result<Option<CardLoyaltySummary>, BookError> {
         let mut matched_prog_id = None;
         for link in tx.all_rows("loyalty_card_link").map_err(map_kit_err)? {
@@ -421,7 +434,7 @@ mod engine_loyalty {
         else {
             return Ok(None);
         };
-        let balance = latest_observation_for_program(tx, prog_id)?.and_then(|(b, _, _, _)| b);
+        let balance = latest_observation_for_program(tx, prog_id, as_of)?.and_then(|(b, _, _, _)| b);
         Ok(Some(CardLoyaltySummary {
             program_id: prog_id,
             program_name: row_str_or_empty(&prog, "name"),
@@ -434,12 +447,13 @@ mod engine_loyalty {
     /// Loads linked loyalty program summaries keyed by `account_id` for `Book::list_cards`.
     pub(crate) fn linked_loyalty_by_account_in_txn(
         tx: &Transaction<'_>,
+        as_of: Date,
     ) -> Result<HashMap<i64, CardLoyaltySummary>, BookError> {
         let links = tx.all_rows("loyalty_card_link").map_err(map_kit_err)?;
         if links.is_empty() {
             return Ok(HashMap::new());
         }
-        let latest = latest_observation_by_program(tx)?;
+        let latest = latest_observation_by_program(tx, as_of)?;
         let mut programs: HashMap<i64, (String, String, i64)> = HashMap::new();
         for row in tx.all_rows("loyalty_program").map_err(map_kit_err)? {
             if let Some(id) = get_i64(&row, "id") {
@@ -487,7 +501,7 @@ mod engine_loyalty {
         aging_days: i64,
     }
 
-    fn load_loyalty_context(tx: &Transaction<'_>) -> Result<LoyaltyContext, BookError> {
+    fn load_loyalty_context(tx: &Transaction<'_>, as_of: Date) -> Result<LoyaltyContext, BookError> {
         let people = load_people_display(tx)?;
 
         let mut accounts = HashMap::new();
@@ -534,7 +548,7 @@ mod engine_loyalty {
             list.sort_by(|a, b| (&a.account_name, a.account_id).cmp(&(&b.account_name, b.account_id)));
         }
 
-        let latest_obs = latest_observation_by_program(tx)?;
+        let latest_obs = latest_observation_by_program(tx, as_of)?;
         let (fresh_days, aging_days) = load_staleness_thresholds(tx)?;
 
         Ok(LoyaltyContext {
@@ -627,7 +641,7 @@ mod engine_loyalty {
             "version".to_string(),
             Value::from(next_version(current_version)?),
         );
-        if as_of >= today {
+        if as_of == today {
             patch.insert("last_checked".to_string(), Value::from(today.to_string()));
         }
         tx.update("loyalty_program", &Value::from(program_id), patch)
@@ -660,7 +674,7 @@ mod engine_loyalty {
         let (balance, balance_as_of) = match precomputed_latest {
             Some(Some((b, d))) => (b, Some(d)),
             Some(None) => (None, None),
-            None => latest_observation_for_program(tx, id)?
+            None => latest_observation_for_program(tx, id, today)?
                 .map(|(b, d, _, _)| (b, Some(d)))
                 .unwrap_or((None, None)),
         };
@@ -925,7 +939,7 @@ mod engine_loyalty {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let ctx = load_loyalty_context(&tx)?;
+            let ctx = load_loyalty_context(&tx, today)?;
             let mut out = Vec::new();
             for row in tx.all_rows("loyalty_program").map_err(map_kit_err)? {
                 out.push(build_program_row(&row, &ctx, today));
@@ -1020,8 +1034,9 @@ mod engine_loyalty {
                 return Err(BookError::Conflict);
             }
 
-            let latest = latest_observation_for_program(&tx, input.program_id)?;
-            let current_balance = latest.and_then(|(b, _, _, _)| b).unwrap_or(0);
+            let base_obs =
+                latest_observation_for_program(&tx, input.program_id, input.activity_on)?;
+            let current_balance = base_obs.and_then(|(b, _, _, _)| b).unwrap_or(0);
             let new_balance = (current_balance as i128) + (input.delta_points as i128);
             if new_balance < 0 || new_balance > (i64::MAX as i128) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
@@ -1050,12 +1065,7 @@ mod engine_loyalty {
                 input.activity_on,
                 today,
             )?;
-            let precomputed = match latest {
-                Some((_, prev_as_of, _, _)) if prev_as_of > input.activity_on => None,
-                _ => Some(Some((Some(new_balance as i64), input.activity_on))),
-            };
-            let out =
-                build_single_loyalty_program_row_in_txn(&tx, &updated, today, precomputed)?;
+            let out = build_single_loyalty_program_row_in_txn(&tx, &updated, today, None)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
@@ -1092,8 +1102,12 @@ mod engine_loyalty {
                 return Err(BookError::Conflict);
             }
 
-            let (latest_from, latest_to) =
-                latest_observations_for_pair(&tx, input.from_program_id, input.to_program_id)?;
+            let (latest_from, latest_to) = latest_observations_for_pair(
+                &tx,
+                input.from_program_id,
+                input.to_program_id,
+                input.activity_on,
+            )?;
             let from_bal = latest_from
                 .and_then(|(b, _, _, _)| b)
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
@@ -1178,18 +1192,8 @@ mod engine_loyalty {
                 today,
             )?;
 
-            let pre_from = match latest_from {
-                Some((_, prev_as_of, _, _)) if prev_as_of > input.activity_on => None,
-                _ => Some(Some((Some(next_from_bal), input.activity_on))),
-            };
-            let pre_to = match latest_to {
-                Some((_, prev_as_of, _, _)) if prev_as_of > input.activity_on => None,
-                _ => Some(Some((Some(next_to_bal as i64), input.activity_on))),
-            };
-            let out_from =
-                build_single_loyalty_program_row_in_txn(&tx, &updated_from, today, pre_from)?;
-            let out_to =
-                build_single_loyalty_program_row_in_txn(&tx, &updated_to, today, pre_to)?;
+            let out_from = build_single_loyalty_program_row_in_txn(&tx, &updated_from, today, None)?;
+            let out_to = build_single_loyalty_program_row_in_txn(&tx, &updated_to, today, None)?;
             tx.commit().map_err(map_kit_err)?;
             Ok((out_from, out_to))
         }

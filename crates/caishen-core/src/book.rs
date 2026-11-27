@@ -259,15 +259,9 @@ fn apply_balance_edit_in_txn_with_hints(
                 BalanceEdit::Correct { correction_of, .. } => Some(correction_of),
                 _ => None,
             };
-            let (prev_max_as_of, recorded_at) = if let Some(cache) = obs_cache {
-                (
-                    cache.max_as_of(cmd.account_id),
-                    now_unix_micros().max(cache.max_recorded_at.saturating_add(1)),
-                )
+            let recorded_at = if let Some(cache) = obs_cache {
+                now_unix_micros().max(cache.max_recorded_at.saturating_add(1))
             } else {
-                // Single streaming scan: compute max `recorded_at` globally while parsing
-                // `as_of` dates ONLY for rows belonging to `cmd.account_id`.
-                let mut prev_max: Option<Date> = None;
                 let mut max_rec: i64 = 0;
                 for row in tx.all_rows("balance_observation").map_err(map_kit_err)? {
                     if let Some(rec) = row_i64(&row, "recorded_at") {
@@ -275,16 +269,8 @@ fn apply_balance_edit_in_txn_with_hints(
                             max_rec = rec;
                         }
                     }
-                    if row_i64(&row, "account_id") == Some(cmd.account_id) {
-                        if let Some(d) = parse_row_date(&row, "as_of")? {
-                            if prev_max.is_none_or(|cur| d > cur) {
-                                prev_max = Some(d);
-                            }
-                        }
-                    }
                 }
-                let rec = now_unix_micros().max(max_rec.saturating_add(1));
-                (prev_max, rec)
+                now_unix_micros().max(max_rec.saturating_add(1))
             };
             let obs = insert_observation_in_txn_with_id(
                 tx,
@@ -297,8 +283,9 @@ fn apply_balance_edit_in_txn_with_hints(
                 correction_of,
             )?;
 
-            let changes_current_as_of_today =
-                as_of == today && prev_max_as_of.is_none_or(|max_d| max_d <= today);
+            // Because `latest_balance_as_of(..., today)` ignores observations with `as_of > today`,
+            // any save dated `today` always updates today's active balance and snapshot.
+            let changes_current_as_of_today = as_of == today;
 
             let mut patch = Map::new();
             patch.insert("version".to_string(), Value::from(next_version));
@@ -1647,7 +1634,12 @@ impl Book {
         let mut acc_footer = FooterAccumulator::new(None);
 
         for acc in accounts {
-            if !account_is_open_on(&acc, today)? {
+            if parse_row_date(&acc, "opened_on")?.is_some_and(|d| d > today) {
+                continue;
+            }
+            let is_closed = parse_row_date(&acc, "closed_on")?.is_some_and(|c| c <= today);
+            let kind = row_str(&acc, "kind").unwrap_or_default();
+            if is_closed && !is_debt_kind(kind) {
                 continue;
             }
 
@@ -1656,10 +1648,10 @@ impl Book {
             let counts_for_footer = !(row.business && !include_entities)
                 && !(row.kind == "expected_inflow" && received_inflows.contains(&row.id));
             if counts_for_footer {
-                acc_footer.accumulate(&row, &ctx, false, true, true)?;
+                acc_footer.accumulate(&row, &ctx, is_closed, !is_closed)?;
             }
 
-            if is_needs_review_staleness(row.staleness) {
+            if !is_closed && is_needs_review_staleness(row.staleness) {
                 rows.push(row);
             }
         }
@@ -2485,8 +2477,7 @@ impl FooterAccumulator {
         row: &AccountRow,
         ctx: &AccountRowContext,
         is_closed: bool,
-        field_matches: bool,
-        person_matches: bool,
+        row_visible: bool,
     ) -> Result<(), BookError> {
         // Per SPEC.md sections 6 & 8: closed non-debt accounts and closed debt with zero
         // balance leave totals even when `include_closed: true`. Closed debt with a known
@@ -2496,7 +2487,7 @@ impl FooterAccumulator {
             is_closed && (!is_debt_kind(&row.kind) || row.balance_minor == Some(0));
 
         // Unfiltered household total counts every eligible account in this register once
-        // (before person or column filters).
+        // (before person, column, or show-closed filters).
         if !closed_leaves_totals {
             match row.converted_balance_minor {
                 Some(converted) => {
@@ -2511,7 +2502,7 @@ impl FooterAccumulator {
             }
         }
 
-        if !field_matches || !person_matches {
+        if !row_visible {
             return Ok(());
         }
 
@@ -2538,24 +2529,29 @@ impl FooterAccumulator {
         }
 
         if row.kind == "credit_card" && !is_closed {
-            if let Some(converted_bal) = row.converted_balance_minor {
-                self.open_card_balance_total_minor = self
-                    .open_card_balance_total_minor
-                    .checked_add(converted_bal)
-                    .ok_or(MoneyError::Overflow)?;
-            }
-            if let Some(limit) = row.credit_limit {
-                if let Some((converted, _)) = convert_to_reporting_indexed(
+            // Pair `open_card_balance_total_minor` (utilization numerator) strictly with
+            // `credit_limit_total_minor` (denominator): charge cards with no preset spending
+            // limit (`None` / `<= 0`) or unconvertible limits must not inflate utilization.
+            if let Some(limit) = row.credit_limit.filter(|&l| l > 0) {
+                if let Some((converted_limit, _)) = convert_to_reporting_indexed(
                     limit,
                     &row.currency,
                     &ctx.settings.reporting_currency,
                     &ctx.scales,
                     &ctx.quotes,
                 )? {
-                    self.credit_limit_total_minor = self
-                        .credit_limit_total_minor
-                        .checked_add(converted)
-                        .ok_or(MoneyError::Overflow)?;
+                    if converted_limit > 0 {
+                        self.credit_limit_total_minor = self
+                            .credit_limit_total_minor
+                            .checked_add(converted_limit)
+                            .ok_or(MoneyError::Overflow)?;
+                        if let Some(converted_bal) = row.converted_balance_minor {
+                            self.open_card_balance_total_minor = self
+                                .open_card_balance_total_minor
+                                .checked_add(converted_bal)
+                                .ok_or(MoneyError::Overflow)?;
+                        }
+                    }
                 }
             }
             if let Some(pending) = row.pending_amount {
@@ -2650,14 +2646,15 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
         }
         let closed_on = parse_row_date(&acc, "closed_on")?;
         let is_closed = closed_on.is_some_and(|closed| closed <= as_of);
-        if is_closed && !filter.include_closed {
+        let kind = row_str(&acc, "kind").unwrap_or_default();
+        let closed_hidden = is_closed && !filter.include_closed;
+        if closed_hidden && (!want_footer || !is_debt_kind(kind)) {
             continue;
         }
         let business = row_bool(&acc, "business");
         if business && !include_entities {
             continue;
         }
-        let kind = row_str(&acc, "kind").unwrap_or_default();
         if let Some(ref kinds) = filter.kinds {
             if !kinds.iter().any(|k| k == kind) {
                 continue;
@@ -2692,12 +2689,13 @@ pub(crate) fn collect_accounts_and_footer_in_txn(
             Some(cf) => matches_field_filter_compiled(&acc, &row, cf, &mut lower_buf)?,
             None => true,
         };
+        let row_visible = !closed_hidden && person_matches && field_matches;
 
         if want_footer && !(row.kind == "expected_inflow" && received_inflows.contains(&row.id)) {
-            footer_acc.accumulate(&row, ctx, is_closed, field_matches, person_matches)?;
+            footer_acc.accumulate(&row, ctx, is_closed, row_visible)?;
         }
 
-        if want_rows && person_matches && field_matches {
+        if want_rows && row_visible {
             let name_lower = row.name.to_lowercase();
             pairs.push((acc, row, name_lower));
         }
@@ -2841,10 +2839,12 @@ fn compare_account_rows(
         "bucket" => a.bucket.as_str().cmp(b.bucket.as_str()),
         "balance" => a.converted_balance_minor.cmp(&b.converted_balance_minor),
         "staleness" => staleness_rank(a.staleness).cmp(&staleness_rank(b.staleness)),
-        "utilization" => a
-            .utilization()
-            .unwrap_or(-1.0)
-            .total_cmp(&b.utilization().unwrap_or(-1.0)),
+        "utilization" => match (a.utilization(), b.utilization()) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(ua), Some(ub)) => ua.total_cmp(&ub),
+        },
         "last_checked" => a.last_checked.cmp(&b.last_checked),
         "opened_on" => a.opened_on.cmp(&b.opened_on),
         "closed_on" => a.closed_on.cmp(&b.closed_on),

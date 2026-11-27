@@ -1831,13 +1831,24 @@ impl ClipboardManager {
                 });
             }
         }
-        reply_rx
-            .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
-            .unwrap_or(Some(CopySecretDto {
+        match reply_rx.recv_timeout(CLIPBOARD_REPLY_TIMEOUT) {
+            Ok(dto) => dto,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                // Worker exited while processing this command (e.g. panicked); join and clear
+                // the dead handle now so the next call does not race against channel unwind.
+                self.reset_worker();
+                Some(CopySecretDto {
+                    copied: false,
+                    auto_clear_supported: false,
+                    clear_after_seconds,
+                })
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Some(CopySecretDto {
                 copied: false,
                 auto_clear_supported: false,
                 clear_after_seconds,
-            }))
+            }),
+        }
     }
 
     pub fn copy_secret(&self, secret: Zeroizing<String>) -> CopySecretDto {

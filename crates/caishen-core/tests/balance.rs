@@ -1170,3 +1170,375 @@ fn scoped_single_account_row_undo_needs_review_and_uncached_edit_match_full_view
     assert_eq!(after_direct.converted_balance_minor, Some(27_500));
     assert_eq!(after_direct.last_checked, Some(today));
 }
+
+#[test]
+fn closed_debt_stays_in_household_footer_when_hidden_and_needs_review_matches() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-p1", "adult");
+
+    let open_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "open-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let open_card = insert_account(
+        &mut book,
+        json!({
+            "name": "open-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 10_000,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let closed_unpaid_card = insert_account(
+        &mut book,
+        json!({
+            "name": "closed-unpaid-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-03-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 10_000,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let _closed_unknown_card = insert_account(
+        &mut book,
+        json!({
+            "name": "closed-unknown-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-03-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let closed_cash = insert_account(
+        &mut book,
+        json!({
+            "name": "closed-cash",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-03-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    for (acc, amt) in [
+        (open_cash, 10_000),
+        (open_card, 300),
+        (closed_unpaid_card, 2_000),
+        (closed_cash, 50_000),
+    ] {
+        book.save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: Date::from_ymd(2026, 2, 1),
+            },
+        })
+        .unwrap();
+    }
+
+    let hidden = book
+        .footer(RegisterFilter {
+            include_closed: false,
+            ..Default::default()
+        })
+        .unwrap();
+    let shown = book
+        .footer(RegisterFilter {
+            include_closed: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+    // Visible totals reflect only visible rows when closed rows are hidden.
+    assert_eq!(hidden.visible_total_minor, 10_300);
+    assert_eq!(hidden.visible_excluded_count, 0);
+    // Unfiltered household totals are invariant under `include_closed`: closed unpaid debt
+    // (2_000) and closed unknown debt (1 excluded) stay counted, while closed cash (50_000) leaves.
+    assert_eq!(hidden.household_total_minor, 12_300);
+    assert_eq!(hidden.household_excluded_count, 1);
+    assert_eq!(shown.household_total_minor, hidden.household_total_minor);
+    assert_eq!(
+        shown.household_excluded_count,
+        hidden.household_excluded_count
+    );
+    assert_eq!(shown.visible_total_minor, 12_300);
+    assert_eq!(shown.visible_excluded_count, 1);
+
+    // `needs_review_view_snapshot` footer matches `footer(RegisterFilter::default())`.
+    let (_, nr_footer, _, _) = book.needs_review_view_snapshot().unwrap();
+    assert_eq!(nr_footer, hidden);
+}
+
+#[test]
+fn saving_today_balance_updates_last_checked_and_snapshot_despite_future_observation() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let future = Date::from_ymd(2026, 4, 1);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-future", "adult");
+    let acc = insert_account(
+        &mut book,
+        json!({
+            "name": "checking-with-future",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Record a future-dated observation first (must not update today's snapshot or last_checked).
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(99_000),
+            as_of: future,
+        },
+    })
+    .unwrap();
+    assert_eq!(book.snapshot_on(today).unwrap(), None);
+    assert_eq!(book.get_account_row(acc, today).unwrap().last_checked, None);
+
+    // Now save today's balance: must stamp last_checked and update today's snapshot to 25_000.
+    book.save_balance(SaveBalance {
+        account_id: acc,
+        expected_version: 2,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(25_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+    let row = book.get_account_row(acc, today).unwrap();
+    assert_eq!(row.balance_minor, Some(25_000));
+    assert_eq!(row.last_checked, Some(today));
+    let snap = book.snapshot_on(today).unwrap().expect("today snapshot");
+    assert_eq!(snap.total_minor, 25_000);
+    assert_eq!(book.live_net_worth(None, true).unwrap().total_minor, 25_000);
+}
+
+#[test]
+fn utilization_sort_places_none_before_negative_credit_balances() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-util", "adult");
+
+    let card_neg = insert_account(
+        &mut book,
+        json!({
+            "name": "card-negative-util",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 10_000,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let card_none = insert_account(
+        &mut book,
+        json!({
+            "name": "card-no-limit",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    let card_pos = insert_account(
+        &mut book,
+        json!({
+            "name": "card-positive-util",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 10_000,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    for (acc, amt) in [(card_neg, -20_000), (card_none, 5_000), (card_pos, 5_000)] {
+        book.save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    }
+
+    let asc = book
+        .list_accounts(RegisterFilter {
+            sort_by: Some("utilization".to_string()),
+            sort_dir: SortDirection::Asc,
+            ..Default::default()
+        })
+        .unwrap();
+    let asc_ids: Vec<i64> = asc.iter().map(|r| r.id).collect();
+    assert_eq!(asc_ids, vec![card_none, card_neg, card_pos]);
+
+    let desc = book
+        .list_accounts(RegisterFilter {
+            sort_by: Some("utilization".to_string()),
+            sort_dir: SortDirection::Desc,
+            ..Default::default()
+        })
+        .unwrap();
+    let desc_ids: Vec<i64> = desc.iter().map(|r| r.id).collect();
+    assert_eq!(desc_ids, vec![card_pos, card_neg, card_none]);
+}
+
+#[test]
+fn open_card_utilization_numerator_excludes_charge_cards_without_positive_limit() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-card-util", "adult");
+    book.upsert_currency("JPY", 0).unwrap();
+
+    // Standard revolving card with $10,000 limit and $2,500 balance -> 25% utilization.
+    let revolving = insert_account(
+        &mut book,
+        json!({
+            "name": "revolving-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 1_000_000,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Charge card with no preset spending limit (`credit_limit: None`) and $5,000 balance.
+    let charge_card = insert_account(
+        &mut book,
+        json!({
+            "name": "charge-card-no-limit",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Card with explicit zero limit and $1,000 balance.
+    let zero_limit_card = insert_account(
+        &mut book,
+        json!({
+            "name": "zero-limit-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 0,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    // Foreign-currency card with positive limit and balance but no JPY->USD quote.
+    let unquoted_jpy_card = insert_account(
+        &mut book,
+        json!({
+            "name": "unquoted-jpy-card",
+            "kind": "credit_card",
+            "currency": "JPY",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "credit_limit": 500_000,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    for (acc, amt) in [
+        (revolving, 250_000),
+        (charge_card, 500_000),
+        (zero_limit_card, 100_000),
+        (unquoted_jpy_card, 50_000),
+    ] {
+        book.save_balance(SaveBalance {
+            account_id: acc,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(amt),
+                as_of: today,
+            },
+        })
+        .unwrap();
+    }
+
+    let f = book.footer(RegisterFilter::default()).unwrap();
+    // All three USD cards count toward visible & household debt totals: 250k + 500k + 100k = 850k.
+    assert_eq!(f.visible_total_minor, 850_000);
+    assert_eq!(f.household_total_minor, 850_000);
+    assert_eq!(f.visible_excluded_count, 1);
+    assert_eq!(f.household_excluded_count, 1);
+    // Utilization numerator & denominator include ONLY the revolving card with positive converted limit.
+    assert_eq!(f.credit_limit_total_minor, 1_000_000);
+    assert_eq!(f.open_card_balance_total_minor, 250_000);
+}

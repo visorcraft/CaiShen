@@ -500,3 +500,251 @@ fn pinned_link_before_tax_payment_in_import_still_links_tax_year() {
     assert_eq!(tax_years[0].pinned_links[0].tax_year_id, Some(tax_years[0].id));
     assert_eq!(tax_years[0].pinned_links[0].label, "1098-T Portal");
 }
+
+fn set_reporting_currency(book: &mut Book, code: &str) {
+    book.run_txn(|tx| {
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            "reporting_currency".to_string(),
+            serde_json::Value::from(code),
+        );
+        tx.update("book_settings", &serde_json::Value::from(1), patch)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn non_usd_book_commit_import_assigns_reporting_currency_to_cards_and_retirement() {
+    use caishen_core::{
+        ImportCardPayload, ImportPlan, ImportRetirementPayload, ImportRow, ImportRowPayload,
+    };
+
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, mut book) = open_empty_migrated_book(today);
+    book.upsert_currency("JPY", 0).unwrap();
+    set_reporting_currency(&mut book, "JPY");
+
+    let plan = ImportPlan {
+        source_file_name: "jpy-import.xlsx".to_string(),
+        rows: vec![
+            ImportRow {
+                row_index: 0,
+                sheet_name: "Cards".to_string(),
+                source_row: 2,
+                state: ImportRowState::Mapped,
+                payload: ImportRowPayload::Card(ImportCardPayload {
+                    name: "Tokyo Card".to_string(),
+                    institution: Some("Tokyo Bank".to_string()),
+                    primary_owner: "Ken".to_string(),
+                    due_day: Some(25),
+                    credit_limit_minor: Some(500_000),
+                    balance_minor: Some(12_000),
+                    last_checked: Some(today),
+                    opened_on: None,
+                    pending_minor: None,
+                    annual_fee_minor: None,
+                    autopay_kind: None,
+                    full_number: None,
+                    last4: None,
+                    expiration: None,
+                    cvv: None,
+                    points_balance: None,
+                    score_secret_note: None,
+                    login_username: None,
+                    login_password: None,
+                    login_url: None,
+                    business: false,
+                    notes: None,
+                    login_conflict_key: None,
+                    login_resolution: None,
+                }),
+            },
+            ImportRow {
+                row_index: 1,
+                sheet_name: "Retirement".to_string(),
+                source_row: 2,
+                state: ImportRowState::Mapped,
+                payload: ImportRowPayload::Retirement(ImportRetirementPayload {
+                    name: "iDeCo Plan".to_string(),
+                    kind: "retirement".to_string(),
+                    subtype: Some("other".to_string()),
+                    institution: None,
+                    primary_owner: "Ken".to_string(),
+                    balance_minor: Some(1_000_000),
+                    notes: None,
+                }),
+            },
+        ],
+    };
+
+    let report = book.commit_import(plan).expect("commit jpy import");
+    assert_eq!(report.rows_imported, 2);
+
+    let accounts = book.list_accounts(RegisterFilter::default()).unwrap();
+    let card = accounts.iter().find(|a| a.name == "Tokyo Card").unwrap();
+    assert_eq!(card.currency, "JPY");
+    assert_eq!(card.currency_scale, 0);
+    assert_eq!(card.balance_minor, Some(12_000));
+    assert_eq!(card.converted_balance_minor, Some(12_000));
+
+    let ret = accounts.iter().find(|a| a.name == "iDeCo Plan").unwrap();
+    assert_eq!(ret.currency, "JPY");
+    assert_eq!(ret.currency_scale, 0);
+    assert_eq!(ret.balance_minor, Some(1_000_000));
+    assert_eq!(ret.converted_balance_minor, Some(1_000_000));
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if (crc & 1) != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn write_stored_zip(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for &(name, data) in entries {
+        let offset = out.len() as u32;
+        let c = crc32(data);
+        let len = data.len() as u32;
+        let nlen = name.len() as u16;
+
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0_u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0_u16.to_le_bytes()); // compression: store
+        out.extend_from_slice(&0_u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0_u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&c.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&nlen.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        // Central directory header
+        central.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&c.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&nlen.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len() as u16;
+    out.extend_from_slice(&central);
+
+    // End of central directory record
+    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn preview_ods_rejects_out_of_range_due_days_and_handles_float_artifacts_and_jpy_default() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let (dir, mut book) = open_empty_migrated_book(today);
+    book.upsert_currency("JPY", 0).unwrap();
+    set_reporting_currency(&mut book, "JPY");
+
+    let content_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">"#,
+        r#"<office:body><office:spreadsheet>"#,
+        r#"<table:table table:name="Cards">"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>Provider Name</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>DA</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Balance</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>Bad Day Card</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="32"><text:p>32</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="1000"><text:p>1000</text:p></table:table-cell></table:table-row>"#,
+        r#"</table:table>"#,
+        r#"<table:table table:name="Budget">"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>Name</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Category</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Cadence</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Amount</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Due Day</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>Bad Budget Due</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>utility</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>monthly</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="5000"><text:p>5000</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="0"><text:p>0</text:p></table:table-cell></table:table-row>"#,
+        r#"</table:table>"#,
+        r#"<table:table table:name="Cash">"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>Bank Name</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Currency</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Balance</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>MUFG Checking</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p></text:p></table:table-cell><table:table-cell office:value-type="float" office:value="12345"><text:p>12345</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>USD Float Noise</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>USD</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="19.979999999999997"><text:p>19.98</text:p></table:table-cell></table:table-row>"#,
+        r#"</table:table>"#,
+        r#"</office:spreadsheet></office:body></office:document-content>"#,
+    );
+    let manifest_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">"#,
+        r#"<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>"#,
+        r#"<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>"#,
+        r#"</manifest:manifest>"#,
+    );
+
+    let ods_path = dir.path().join("edge-cases.ods");
+    write_stored_zip(
+        &ods_path,
+        &[
+            ("mimetype", b"application/vnd.oasis.opendocument.spreadsheet"),
+            ("META-INF/manifest.xml", manifest_xml.as_bytes()),
+            ("content.xml", content_xml.as_bytes()),
+        ],
+    );
+
+    let plan = book.preview_import(&ods_path).expect("preview synthetic ods");
+    assert_eq!(plan.rows.len(), 4);
+
+    // Card due_day=32 -> Invalid
+    assert!(matches!(
+        &plan.rows[0].state,
+        ImportRowState::Invalid { reason } if reason.contains("due_day")
+    ));
+    // Budget due_day=0 -> Invalid
+    assert!(matches!(
+        &plan.rows[1].state,
+        ImportRowState::Invalid { reason } if reason.contains("due_day")
+    ));
+    // Blank currency defaults to book's JPY (scale 0) -> 12_345 minor units
+    assert_eq!(plan.rows[2].state, ImportRowState::Mapped);
+    match &plan.rows[2].payload {
+        caishen_core::ImportRowPayload::Cash(c) => {
+            assert_eq!(c.currency, "JPY");
+            assert_eq!(c.currency_scale, 0);
+            assert_eq!(c.balance_minor, Some(12_345));
+        }
+        other => panic!("expected Cash row, got {other:?}"),
+    }
+    // Float noise 19.979999999999997 in USD -> cleanly parsed as 1998 cents
+    assert_eq!(plan.rows[3].state, ImportRowState::Mapped);
+    match &plan.rows[3].payload {
+        caishen_core::ImportRowPayload::Cash(c) => {
+            assert_eq!(c.currency, "USD");
+            assert_eq!(c.balance_minor, Some(1_998));
+        }
+        other => panic!("expected Cash row, got {other:?}"),
+    }
+}

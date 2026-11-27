@@ -1,8 +1,17 @@
 import type { useI18n } from "@/i18n/I18nProvider";
-import { parseSanitizedDecimalToMinor, trySanitizeMoneyInput } from "@/i18n/format";
+import {
+  normalizeThaiDigits,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { IpcClientError } from "@/ipc/client";
 import type { CadenceCode } from "@/ipc/types";
+
+const I64_MIN = -9223372036854775808n;
+const I64_MAX = 9223372036854775807n;
+const STRICT_POINTS_COMMA_GROUPS = /^\d{1,3}(?:,\d{3})+$/;
+const STRICT_POINTS_SPACE_GROUPS = /^\d{1,3}(?:[ \u00A0\u202F_]\d{3})+$/;
 
 export const STANDARD_CADENCES: readonly {
   readonly code: CadenceCode;
@@ -29,11 +38,15 @@ export function formatBpsPercent(bps: number | null | undefined): string {
  * Formats integer basis points into an editable decimal percent string without `%`.
  */
 export function bpsToEditablePercent(bps: number | null | undefined): string {
-  if (bps === null || bps === undefined) {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) {
     return "";
   }
-  const sign = bps < 0 ? "-" : "";
-  const abs = Math.abs(bps);
+  const rounded = Math.round(bps);
+  if (rounded === 0) {
+    return "0";
+  }
+  const sign = rounded < 0 ? "-" : "";
+  const abs = Math.abs(rounded);
   const whole = Math.trunc(abs / 100);
   const rem = abs % 100;
   if (rem === 0) {
@@ -45,24 +58,105 @@ export function bpsToEditablePercent(bps: number | null | undefined): string {
 
 /**
  * Parses a decimal percentage string into integer basis points (`0..=maxBps`).
- * Returns `null` for blank strings and `NaN` for invalid inputs.
+ * Accepts optional trailing `%`, leading-dot decimals (`.5`), and Thai digits.
+ * Returns `null` for blank strings and `NaN` for invalid or out-of-range inputs.
  */
 export function parsePercentToBps(raw: string, maxBps = 10000): number | null {
-  const trimmed = raw.trim();
+  let trimmed = normalizeThaiDigits(raw.trim());
   if (!trimmed) {
     return null;
   }
-  const match = /^(\d{1,4})(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (trimmed.endsWith("%")) {
+    trimmed = trimmed.slice(0, -1).trim();
+    if (!trimmed) {
+      return NaN;
+    }
+  }
+  const match = /^(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))$/.exec(trimmed);
   if (!match) {
     return NaN;
   }
-  const whole = Number(match[1]);
-  const frac = Number((match[2] ?? "").padEnd(2, "0"));
+  const wholeStr = match[1] ?? "0";
+  const fracStr = match[2] ?? match[3] ?? "";
+  if (wholeStr.length > 9) {
+    return NaN;
+  }
+  const whole = Number(wholeStr);
+  const frac = Number(fracStr.padEnd(2, "0"));
   const bps = whole * 100 + frac;
-  if (bps < 0 || bps > maxBps) {
+  if (!Number.isSafeInteger(bps) || bps < 0 || bps > maxBps) {
     return NaN;
   }
   return bps;
+}
+
+/**
+ * Strictly parses an optional base-10 integer string within `[min, max]`.
+ * Returns `null` when blank, the parsed integer when valid, or `"INVALID"` when malformed or out of range.
+ */
+export function parseOptionalInt(
+  raw: string,
+  min: number,
+  max: number,
+): number | null | "INVALID" {
+  const trimmed = normalizeThaiDigits(raw.trim());
+  if (!trimmed) {
+    return null;
+  }
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    return "INVALID";
+  }
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < min || num > max) {
+    return "INVALID";
+  }
+  return num === 0 ? 0 : num;
+}
+
+/**
+ * Strictly parses a loyalty points integer string into canonical signed 64-bit integer string.
+ * Rejects multi-cell pastes (`\t`, `\r`, `\n`), decimals, malformed grouping (e.g. `"1,23"`),
+ * and out-of-range i64 integers. Returns `null` when blank or `"INVALID"` when malformed.
+ */
+export function parseStrictPointsInteger(
+  raw: string,
+  options?: { allowNegative?: boolean },
+): string | null | "INVALID" {
+  if (raw.includes("\t") || raw.includes("\r") || raw.includes("\n")) {
+    return "INVALID";
+  }
+  const trimmed = normalizeThaiDigits(raw.trim().replace(/\u2212/g, "-"));
+  if (!trimmed) {
+    return null;
+  }
+  let negative = false;
+  let core = trimmed;
+  if (core.startsWith("-") || core.startsWith("+")) {
+    negative = core.startsWith("-");
+    core = core.slice(1).trim();
+  }
+  if (!core) {
+    return "INVALID";
+  }
+  if (negative && options?.allowNegative === false) {
+    return "INVALID";
+  }
+  let cleanDigits: string;
+  if (/^\d+$/.test(core)) {
+    cleanDigits = core;
+  } else if (STRICT_POINTS_COMMA_GROUPS.test(core)) {
+    cleanDigits = core.replaceAll(",", "");
+  } else if (STRICT_POINTS_SPACE_GROUPS.test(core)) {
+    cleanDigits = core.replace(/[ \u00A0\u202F_]/g, "");
+  } else {
+    return "INVALID";
+  }
+  const mag = BigInt(cleanDigits);
+  const signed = negative && mag > 0n ? -mag : mag;
+  if (signed < I64_MIN || signed > I64_MAX) {
+    return "INVALID";
+  }
+  return signed.toString();
 }
 
 /**
@@ -101,24 +195,27 @@ export function parseRequiredMoneyMinor(
 }
 
 /**
- * Formats byte lengths into localized B / KB / MB labels using integer arithmetic.
+ * Formats byte lengths into localized B / KB / MB labels using rounded integer arithmetic.
  */
 export function formatByteSize(
   byteLen: number,
   t: ReturnType<typeof useI18n>["t"],
   numFmt: Intl.NumberFormat,
 ): string {
-  if (byteLen >= 1024 * 1024) {
-    const whole = Math.floor(byteLen / (1024 * 1024));
-    const tenths = Math.floor(((byteLen % (1024 * 1024)) * 10) / (1024 * 1024));
-    return t("att-size-mb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
+  const safeBytes = !Number.isFinite(byteLen) || byteLen <= 0 ? 0 : Math.round(byteLen);
+  if (safeBytes < 1024) {
+    return t("att-size-bytes", { value: numFmt.format(safeBytes) });
   }
-  if (byteLen >= 1024) {
-    const whole = Math.floor(byteLen / 1024);
-    const tenths = Math.floor(((byteLen % 1024) * 10) / 1024);
+  const kbTenths = Math.round((safeBytes * 10) / 1024);
+  if (kbTenths < 10240) {
+    const whole = Math.floor(kbTenths / 10);
+    const tenths = kbTenths % 10;
     return t("att-size-kb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
   }
-  return t("att-size-bytes", { value: numFmt.format(byteLen) });
+  const mbTenths = Math.round((safeBytes / (1024 * 1024)) * 10);
+  const whole = Math.floor(mbTenths / 10);
+  const tenths = mbTenths % 10;
+  return t("att-size-mb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
 }
 
 export function ownerAccentColor(

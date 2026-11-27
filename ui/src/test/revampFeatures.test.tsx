@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -607,5 +609,110 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     );
     curtain = screen.getByTestId("lock-privacy-curtain");
     expect(curtain.querySelector(".curtain-detail")).toHaveTextContent(/left the foreground/i);
+  });
+
+  it("places Back to ledger / Back button in .settings-topbar at top right (outside .settings-sidebar) with exact 34px utility styling across all Settings blades and About/Licenses/Credits", async () => {
+    const user = userEvent.setup();
+
+    const assertBackInSettingsTopbar = (expectedLabel: string) => {
+      const settingsPage = screen.getByTestId("settings-page");
+      const sidebar = settingsPage.querySelector(".settings-sidebar") as HTMLElement;
+      const sidebarTop = sidebar.querySelector(".settings-sidebar-top") as HTMLElement;
+      const main = settingsPage.querySelector(".settings-main") as HTMLElement;
+      const topbar = within(main).getByTestId("settings-topbar");
+
+      expect(sidebar).not.toBeNull();
+      expect(sidebarTop).not.toBeNull();
+      expect(within(sidebar).queryByTestId("settings-back-btn")).not.toBeInTheDocument();
+      expect(sidebarTop.querySelector("button")).toBeNull();
+      expect(sidebarTop.querySelector(".settings-brand-lockup")).not.toBeNull();
+
+      expect(topbar).toHaveClass("settings-topbar");
+      expect(main.firstElementChild).toBe(topbar);
+
+      const backBtn = within(topbar).getByTestId("settings-back-btn");
+      expect(backBtn).toHaveClass("settings-back-btn");
+      expect(backBtn.closest(".topbar-actions")).not.toBeNull();
+      expect(backBtn).toHaveTextContent(expectedLabel);
+      return backBtn;
+    };
+
+    // 1. Verify exact CSS height/alignment parity with .topbar & .utility-standalone-btn
+    const appCss = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
+    expect(appCss).toMatch(
+      /\.settings-topbar\s*\{[^}]*justify-content:\s*flex-end;[^}]*padding:\s*var\(--space-m\)\s+var\(--space-l\);/s,
+    );
+    expect(appCss).toMatch(
+      /\.settings-back-btn\s*\{[^}]*display:\s*inline-flex;[^}]*width:\s*auto;[^}]*height:\s*34px;[^}]*box-sizing:\s*border-box;[^}]*border-radius:\s*9px;/s,
+    );
+    expect(appCss).not.toMatch(/\.settings-back-btn\s*\{[^}]*width:\s*100%;/s);
+    expect(appCss).toMatch(/\.settings-back-btn:hover:not\(:disabled\)/);
+    expect(appCss).toMatch(/\.settings-back-btn:active:not\(:disabled\)/);
+
+    // 2. Unlocked: visible at top right across ALL 5 Settings blades + About / Licenses / Credits
+    const unlockedBackend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+    const { unmount: unmountUnlocked } = render(<App client={unlockedBackend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // Navigate to Budget so Back must restore Budget specifically
+    await user.click(screen.getByRole("button", { name: /^Budget/i }));
+    await screen.findByRole("heading", { name: "Budget" });
+
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await screen.findByTestId("settings-page");
+
+    const unlockedBlades = [
+      "settings-blade-appearance",
+      "settings-blade-language",
+      "settings-blade-ledger-security",
+      "settings-blade-backup-export",
+      "settings-blade-ai-mcp",
+      "settings-blade-about",
+    ] as const;
+
+    for (const bladeTestId of unlockedBlades) {
+      await user.click(screen.getByTestId(bladeTestId));
+      assertBackInSettingsTopbar("Back to ledger");
+    }
+
+    // About -> Licenses sub-view keeps Back to ledger in .settings-topbar
+    await user.click(screen.getByTestId("about-open-licenses-btn"));
+    await screen.findByTestId("licenses-page");
+    assertBackInSettingsTopbar("Back to ledger");
+
+    // Licenses -> About -> Credits sub-view keeps Back to ledger in .settings-topbar
+    await user.click(screen.getByTestId("licenses-back-btn"));
+    await screen.findByTestId("about-page");
+    await user.click(screen.getByTestId("about-open-credits-btn"));
+    await screen.findByTestId("credits-page");
+    const backFromCredits = assertBackInSettingsTopbar("Back to ledger");
+
+    // Clicking Back directly from Credits restores exact previous screen (Budget)
+    await user.click(backFromCredits);
+    expect(await screen.findByRole("heading", { name: "Budget" })).toBeInTheDocument();
+    unmountUnlocked();
+
+    // 3. Locked: shows "Back" in .settings-topbar across Appearance, Language, About, Licenses, Credits
+    const lockedBackend = createMockBackend({ unlocked: false, today: "2026-11-26" });
+    render(<App client={lockedBackend.client} />);
+    await screen.findByTestId("unlock-screen");
+
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await screen.findByTestId("settings-page");
+    assertBackInSettingsTopbar("Back");
+
+    await user.click(screen.getByTestId("settings-blade-language"));
+    assertBackInSettingsTopbar("Back");
+
+    await user.click(screen.getByTestId("settings-blade-about"));
+    await screen.findByTestId("about-page");
+    assertBackInSettingsTopbar("Back");
+
+    await user.click(screen.getByTestId("about-open-licenses-btn"));
+    await screen.findByTestId("licenses-page");
+    const backFromLockedLicenses = assertBackInSettingsTopbar("Back");
+
+    await user.click(backFromLockedLicenses);
+    expect(await screen.findByTestId("unlock-screen")).toBeInTheDocument();
   });
 });

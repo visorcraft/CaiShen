@@ -370,13 +370,6 @@ mod engine_snapshot {
             }
         }
 
-        pub fn max_as_of(&self, account_id: i64) -> Option<Date> {
-            self.by_account
-                .get(&account_id)
-                .and_then(|list| list.last())
-                .map(|obs| obs.as_of)
-        }
-
         pub fn balances_as_of(&self, target_date: Date) -> HashMap<i64, Option<i64>> {
             let mut map = HashMap::with_capacity(self.by_account.len());
             for (&account_id, list) in &self.by_account {
@@ -428,12 +421,14 @@ mod engine_snapshot {
     #[derive(Debug, Clone)]
     struct IndexedQuote {
         quote: QuoteRecord,
+        inverted: bool,
         ratio: Option<(i128, i128)>,
     }
 
-    /// Pre-indexed latest quote per `base_code` for a fixed `(reporting_currency, target_date)`,
-    /// with pre-reduced minor-unit ratios enabling O(1) zero-allocation lookups without repeating
-    /// `gcd` / power-of-10 reduction per account.
+    /// Pre-indexed latest quote per foreign currency for a fixed `(reporting_currency, target_date)`,
+    /// supporting both direct (`base -> reporting`) and inverse (`reporting -> base`) quotes with
+    /// pre-reduced minor-unit ratios for O(1) lookups without repeating `gcd` / power-of-10
+    /// reduction per account.
     #[derive(Debug, Clone, Default)]
     pub(crate) struct QuoteIndex {
         by_base: HashMap<String, IndexedQuote>,
@@ -450,32 +445,47 @@ mod engine_snapshot {
             let quote_scale = scales.get(reporting_currency).copied();
             let mut by_base: HashMap<String, IndexedQuote> = HashMap::new();
             for row in rows {
+                let base_code = row_req_str(&row, "quote", "base_code")?;
                 let quote_currency = row_req_str(&row, "quote", "quote_currency")?;
-                if quote_currency != reporting_currency {
-                    continue;
-                }
+                let (target_currency, inverted) =
+                    if quote_currency == reporting_currency && base_code != reporting_currency {
+                        (base_code, false)
+                    } else if base_code == reporting_currency && quote_currency != reporting_currency
+                    {
+                        (quote_currency, true)
+                    } else {
+                        continue;
+                    };
                 let as_of = parse_row_date(&row, "as_of")?
                     .ok_or_else(|| BookError::Other("quote.as_of missing".to_string()))?;
                 if as_of > target_date {
                     continue;
                 }
+                let numerator = row_req_i64(&row, "quote", "numerator")?;
+                let denominator = row_req_i64(&row, "quote", "denominator")?;
+                if denominator <= 0 || numerator < 0 || (inverted && numerator == 0) {
+                    continue;
+                }
                 let id = row_req_i64(&row, "quote", "id")?;
-                let base_code = row_req_str(&row, "quote", "base_code")?;
-                let replace = match by_base.get(base_code) {
+                let is_direct = !inverted;
+                let replace = match by_base.get(target_currency) {
                     None => true,
-                    Some(prev) => (as_of, id) > (prev.quote.as_of, prev.quote.id),
+                    Some(prev) => {
+                        (as_of, is_direct, id) > (prev.quote.as_of, !prev.inverted, prev.quote.id)
+                    }
                 };
                 if replace {
-                    let numerator = row_req_i64(&row, "quote", "numerator")?;
-                    let denominator = row_req_i64(&row, "quote", "denominator")?;
-                    let ratio = match (scales.get(base_code).copied(), quote_scale) {
-                        (Some(bs), Some(qs)) => {
-                            minor_ratio(numerator as i128, denominator as i128, bs, qs).ok()
-                        }
+                    let (eff_num, eff_den) = if inverted {
+                        (denominator as i128, numerator as i128)
+                    } else {
+                        (numerator as i128, denominator as i128)
+                    };
+                    let ratio = match (scales.get(target_currency).copied(), quote_scale) {
+                        (Some(bs), Some(qs)) => minor_ratio(eff_num, eff_den, bs, qs).ok(),
                         _ => None,
                     };
                     by_base.insert(
-                        base_code.to_string(),
+                        target_currency.to_string(),
                         IndexedQuote {
                             quote: QuoteRecord {
                                 id,
@@ -485,6 +495,7 @@ mod engine_snapshot {
                                 denominator,
                                 as_of,
                             },
+                            inverted,
                             ratio,
                         },
                     );
@@ -520,12 +531,18 @@ mod engine_snapshot {
                 let quote_scale = *scales.get(reporting_currency).ok_or_else(|| {
                     BookError::Other(format!("unknown currency scale: {reporting_currency}"))
                 })?;
-                minor_ratio(
-                    indexed.quote.numerator as i128,
-                    indexed.quote.denominator as i128,
-                    base_scale,
-                    quote_scale,
-                )?
+                let (eff_num, eff_den) = if indexed.inverted {
+                    (
+                        indexed.quote.denominator as i128,
+                        indexed.quote.numerator as i128,
+                    )
+                } else {
+                    (
+                        indexed.quote.numerator as i128,
+                        indexed.quote.denominator as i128,
+                    )
+                };
+                minor_ratio(eff_num, eff_den, base_scale, quote_scale)?
             }
         };
         let converted = convert_minor(native_minor, num, den)?;
