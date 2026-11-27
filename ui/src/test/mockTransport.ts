@@ -171,6 +171,7 @@ export interface MockCall {
 export interface MockBackendOptions {
   unlocked?: boolean;
   today?: string;
+  bookPath?: string;
   idleMinutes?: number;
   autoClearSupported?: boolean;
   mode?: BookMode;
@@ -256,7 +257,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const calls: MockCall[] = [];
   let unlocked = opts.unlocked ?? true;
   const today = opts.today ?? "2026-11-26";
-  let bookPath = "/tmp/qa-verify-book";
+  let bookPath = opts.bookPath ?? "/tmp/qa-verify-book";
   let timeZone = "UTC";
   const idleMinutes = opts.idleMinutes ?? 5;
   let autoClearSupported = opts.autoClearSupported ?? true;
@@ -1935,11 +1936,17 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       let cardLimit = 0n;
       let pending = 0n;
       let fee = 0n;
+      let openCardBalance = 0n;
+      let sawOpenCardBalance = false;
       for (const r of subset) {
         if (r.kind === "credit_card" && !r.closed_on) {
           if (r.credit_limit_minor) cardLimit += BigInt(r.credit_limit_minor);
           if (r.pending_amount_minor) pending += BigInt(r.pending_amount_minor);
           if (r.annual_fee_minor) fee += BigInt(r.annual_fee_minor);
+          if (r.converted_balance_minor != null && r.converted_balance_minor.trim() !== "") {
+            openCardBalance += BigInt(r.converted_balance_minor);
+            sawOpenCardBalance = true;
+          }
         }
         if (isReceivedInflow(r)) {
           continue;
@@ -1956,7 +1963,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         const amt = BigInt(converted);
         total += r.bucket === "liability" ? -amt : amt;
       }
-      return { total, excluded, cardLimit, pending, fee };
+      return { total, excluded, cardLimit, pending, fee, openCardBalance, sawOpenCardBalance };
     };
 
     const vis = computeSum(rows);
@@ -2023,6 +2030,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         credit_limit_total_minor: vis.cardLimit.toString(),
         pending_total_minor: vis.pending.toString(),
         annual_fee_total_minor: vis.fee.toString(),
+        open_card_balance_total_minor: vis.sawOpenCardBalance
+          ? vis.openCardBalance.toString()
+          : null,
       },
       snapshot: {
         id: 1,
@@ -2172,9 +2182,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         }
 
         case "unlock_from_keychain": {
-          const confirmed = Boolean(args?.os_unlock_confirmed);
-          if (!confirmed) {
-            throw new IpcClientError("keychain_unlock_required");
+          if (args && "os_unlock_confirmed" in args) {
+            throw new IpcClientError("invalid_constraint");
           }
           if (!keychainHasToken) {
             throw new IpcClientError("unauthorized");
@@ -4938,7 +4947,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
               .filter((s) => s.length > 0)
               .pop() ?? "caishen";
           if (req.include_secrets) {
-            const typed = (req.typed_book_name ?? "").trim();
+            const typed = req.typed_book_name ?? "";
             if (!req.plaintext_confirmed || !typed || typed !== baseName) {
               throw new IpcClientError("secrets_export_confirmation_required");
             }
@@ -4995,5 +5004,15 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     setSchemaMismatch: (val: SchemaMismatchDto | null) => {
       schemaMismatch = val;
     },
+    mutateAccountExternal: (
+      accountId: number,
+      patch: Partial<Pick<AccountRowDto, "balance_minor" | "converted_balance_minor" | "version" | "staleness">>,
+    ) => {
+      const target = accounts.find((a) => a.id === accountId);
+      if (target) {
+        Object.assign(target, patch);
+      }
+    },
+    transport,
   };
 }

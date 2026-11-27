@@ -1,10 +1,16 @@
-import { useI18n, type LocaleCode } from "@/i18n/I18nProvider";
+import { useRef } from "react";
+import {
+  getLocaleDisplayName,
+  resolveLocale,
+  useI18n,
+} from "@/i18n/I18nProvider";
 import type { DeviceSettingsDto } from "@/ipc/types";
 import {
   GREXA_THEMES,
   type DensityMode,
   type ThemeId,
 } from "@/themes/themes";
+import { useDialogA11y } from "./useDialogA11y";
 
 export interface SettingsUpdateHandlers {
   settings: DeviceSettingsDto;
@@ -16,16 +22,19 @@ export function QuickAppearanceBar({
   onUpdateSettings,
   onOpenFullSettings,
 }: SettingsUpdateHandlers & { onOpenFullSettings?: () => void }) {
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale, supportedLocales, setLocale } = useI18n();
 
   const handleThemeChange = (theme: ThemeId) => {
     onUpdateSettings({ ...settings, theme });
   };
 
-  const handleLanguageChange = (nextLang: LocaleCode) => {
-    setLocale(nextLang);
+  const handleLanguageChange = (nextLang: string) => {
+    setLocale(resolveLocale(nextLang));
     onUpdateSettings({ ...settings, language: nextLang });
   };
+
+  const selectedLanguageValue =
+    settings.language === "system" ? "system" : locale;
 
   return (
     <div className="quick-appearance-bar" role="region" aria-label={t("settings-title")}>
@@ -48,11 +57,15 @@ export function QuickAppearanceBar({
         <span>{t("settings-language")}</span>
         <select
           aria-label={t("settings-language")}
-          value={locale}
-          onChange={(e) => handleLanguageChange(e.target.value as LocaleCode)}
+          value={selectedLanguageValue}
+          onChange={(e) => handleLanguageChange(e.target.value)}
         >
-          <option value="en">{t("settings-language-en")}</option>
-          <option value="th">{t("settings-language-th")}</option>
+          <option value="system">{t("settings-language-system")}</option>
+          {supportedLocales.map((code) => (
+            <option key={code} value={code}>
+              {getLocaleDisplayName(code, locale)}
+            </option>
+          ))}
         </select>
       </label>
 
@@ -76,21 +89,33 @@ export function SettingsModal({
   onUpdateSettings,
   onClose,
 }: SettingsModalProps) {
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale, supportedLocales, setLocale } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({
+    open,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   if (!open) {
     return null;
   }
 
   const update = (patch: Partial<DeviceSettingsDto>) => {
-    if (patch.language === "en" || patch.language === "th") {
-      setLocale(patch.language);
+    if (patch.language !== undefined) {
+      setLocale(resolveLocale(patch.language));
     }
     onUpdateSettings({ ...settings, ...patch });
   };
 
+  const selectedLanguageValue =
+    settings.language === "system" ? "system" : locale;
+
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
@@ -113,11 +138,15 @@ export function SettingsModal({
           </label>
           <select
             id="settings-language-select"
-            value={locale}
-            onChange={(e) => update({ language: e.target.value as LocaleCode })}
+            value={selectedLanguageValue}
+            onChange={(e) => update({ language: e.target.value })}
           >
-            <option value="en">{t("settings-language-en")}</option>
-            <option value="th">{t("settings-language-th")}</option>
+            <option value="system">{t("settings-language-system")}</option>
+            {supportedLocales.map((code) => (
+              <option key={code} value={code}>
+                {getLocaleDisplayName(code, locale)}
+              </option>
+            ))}
           </select>
         </div>
 

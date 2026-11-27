@@ -67,6 +67,7 @@
   --accent-mute: color-mix(in srgb, var(--accent) 18%, transparent);
   --accent-mute-strong: color-mix(in srgb, var(--accent) 28%, transparent);
   --accent-ring: color-mix(in srgb, var(--accent) 55%, transparent);
+  --focus-ring: var(--accent);
 
   /* ---- Owner & Joint Accents (SPEC.md sec 3, 4, 6) ---- */
   --owner-bar-width: 4px;
@@ -222,20 +223,23 @@
   --surface-2: #00478F;
   --text-primary: #FFFFFF;
   --accent: #0078D4;
+  --accent-hover: #005EA6;
   --color-on-accent: #FFFFFF;
+  --focus-ring: #66BFFF;
 }
 
 /* ---- 5: Diamond ---- */
 :root[data-theme="diamond"] {
   color-scheme: dark;
   --surface-0: #2D5B67;
-  --surface-sidebar: #4F7F8C;
+  --surface-sidebar: #224650;
   --surface-1: #4F7F8C;
   --surface-2: #7CA2B1;
   --text-primary: #B9DAE9;
   --accent: #A5C5D5;
   --color-on-accent: #0B0B14;
-  /* Safeguard: keep readable contrast inside cards & inputs on mid-teal surfaces */
+  --focus-ring: #B9DAE9;
+  /* Safeguard: keep readable contrast inside sidebar, cards & inputs on mid-teal surfaces */
   --surface-card: #244C57;
   --surface-input: #1E404A;
 }
@@ -244,12 +248,14 @@
 :root[data-theme="dreams"] {
   color-scheme: dark;
   --surface-0: #210B4B;
-  --surface-sidebar: #3F1C6D;
+  --surface-sidebar: #2A1058;
   --surface-1: #3F1C6D;
   --surface-2: #6A2A98;
   --text-primary: #FF3D94;
   --accent: #B5307E;
+  --accent-hover: #942466;
   --color-on-accent: #FFFFFF;
+  --focus-ring: #FF7AB8;
   --surface-card: #2A1058;
   --surface-input: #1B083F;
 }
@@ -362,10 +368,46 @@
   --separator-strong: rgba(0, 0, 0, 0.56);
 }
 
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"][data-contrast="high"] {
+    --text-primary: #000000;
+    --text-secondary: #111111;
+    --text-muted: #222222;
+    --surface-0: #FFFFFF;
+    --surface-sidebar: #F0F2F5;
+    --surface-1: #F2F2F2;
+    --surface-card: #FFFFFF;
+    --surface-input: #FFFFFF;
+    --separator: rgba(0, 0, 0, 0.32);
+    --separator-strong: rgba(0, 0, 0, 0.56);
+  }
+}
+
 @media (prefers-contrast: more) {
   :root:not([data-contrast="normal"]) {
-    --separator: color-mix(in srgb, var(--text-primary) 34%, transparent);
-    --separator-strong: color-mix(in srgb, var(--text-primary) 54%, transparent);
+    --text-primary: #FFFFFF;
+    --text-secondary: #F2F5FA;
+    --text-muted: #DCE4F0;
+    --separator: rgba(255, 255, 255, 0.36);
+    --separator-strong: rgba(255, 255, 255, 0.62);
+  }
+
+  :root[data-theme="light"]:not([data-contrast="normal"]) {
+    --text-primary: #000000;
+    --text-secondary: #111111;
+    --text-muted: #222222;
+    --separator: rgba(0, 0, 0, 0.32);
+    --separator-strong: rgba(0, 0, 0, 0.56);
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: light) {
+  :root[data-theme="system"]:not([data-contrast="normal"]) {
+    --text-primary: #000000;
+    --text-secondary: #111111;
+    --text-muted: #222222;
+    --separator: rgba(0, 0, 0, 0.32);
+    --separator-strong: rgba(0, 0, 0, 0.56);
   }
 }
 

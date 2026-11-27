@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,7 +10,7 @@ import {
   minorUnitsToDecimalString,
   sanitizeMoneyInputForParse,
 } from "@/i18n/format";
-import { GREXA_THEMES, THEME_IDS } from "@/themes/themes";
+import { applyVisualPreferences, GREXA_THEMES, THEME_IDS } from "@/themes/themes";
 import { createMockBackend } from "./mockTransport";
 
 function relativeLuminance(hex: string): number {
@@ -26,6 +28,37 @@ function contrastRatio(hexA: string, hexB: string): number {
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
   return (lighter + 0.05) / (darker + 0.05);
+}
+
+function mixHex(hexA: string, hexB: string, weightA: number): string {
+  const cleanA = hexA.replace("#", "");
+  const cleanB = hexB.replace("#", "");
+  const channels = [0, 2, 4].map((offset) => {
+    const a = parseInt(cleanA.slice(offset, offset + 2), 16);
+    const b = parseInt(cleanB.slice(offset, offset + 2), 16);
+    return Math.round(a * weightA + b * (1 - weightA))
+      .toString(16)
+      .padStart(2, "0");
+  });
+  return `#${channels.join("")}`;
+}
+
+function parseThemeCssTokens(css: string): Record<string, Record<string, string>> {
+  const result: Record<string, Record<string, string>> = {};
+  const blockRe = /:root\[data-theme="([^"]+)"\]\s*\{([^}]+)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = blockRe.exec(css)) !== null) {
+    const themeId = match[1]!;
+    const body = match[2]!;
+    const tokens = result[themeId] ?? {};
+    const propRe = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi;
+    let pMatch: RegExpExecArray | null;
+    while ((pMatch = propRe.exec(body)) !== null) {
+      tokens[pMatch[1]!] = pMatch[2]!.trim();
+    }
+    result[themeId] = tokens;
+  }
+  return result;
 }
 
 describe("All 13 Grexa themes and WCAG contrast safeguards", () => {
@@ -48,11 +81,80 @@ describe("All 13 Grexa themes and WCAG contrast safeguards", () => {
     expect(GREXA_THEMES).toHaveLength(13);
   });
 
-  it("achieves WCAG 2.1 AA (>= 4.5:1) for --color-on-accent on every theme", () => {
+  it("achieves WCAG 2.1 AA across all 13 themes for text, buttons, button hover, sidebar, and focus rings", () => {
+    const tokensCss = readFileSync(
+      path.resolve(__dirname, "../styles/tokens.css"),
+      "utf-8",
+    );
+    const parsedCss = parseThemeCssTokens(tokensCss);
+
     for (const theme of GREXA_THEMES) {
-      const ratio = contrastRatio(theme.swatch.accent, theme.swatch.onAccent);
-      expect(ratio, `theme ${theme.id} contrast`).toBeGreaterThanOrEqual(4.5);
+      const cssVars = parsedCss[theme.id] ?? {};
+      const accent = cssVars["--accent"] ?? theme.swatch.accent;
+      const onAccent = cssVars["--color-on-accent"] ?? theme.swatch.onAccent;
+      const accentHover =
+        cssVars["--accent-hover"] ??
+        theme.swatch.accentHover ??
+        mixHex(accent, "#FFFFFF", 0.85);
+      const surface0 = cssVars["--surface-0"] ?? theme.swatch.surface0;
+      const surfaceSidebar = cssVars["--surface-sidebar"] ?? theme.swatch.surfaceSidebar;
+      const textPrimary = cssVars["--text-primary"] ?? theme.swatch.textPrimary;
+      const focusRing = cssVars["--focus-ring"] ?? theme.swatch.focusRing ?? accent;
+
+      expect(contrastRatio(accent, onAccent), `${theme.id} btn-primary`).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(accentHover, onAccent),
+        `${theme.id} btn-primary:hover`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(textPrimary, surface0),
+        `${theme.id} text on surface-0`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(textPrimary, surfaceSidebar),
+        `${theme.id} text on sidebar`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(focusRing, surface0),
+        `${theme.id} focus ring on surface-0`,
+      ).toBeGreaterThanOrEqual(3.0);
+      expect(
+        contrastRatio(focusRing, surfaceSidebar),
+        `${theme.id} focus ring on sidebar`,
+      ).toBeGreaterThanOrEqual(3.0);
     }
+  });
+
+  it("removes data-contrast when highContrast toggle is off so OS prefers-contrast: more activates", () => {
+    applyVisualPreferences({
+      theme: "dark",
+      highContrast: true,
+      reducedMotion: false,
+      density: "normal",
+    });
+    expect(document.documentElement.getAttribute("data-contrast")).toBe("high");
+
+    applyVisualPreferences({
+      theme: "dark",
+      highContrast: false,
+      reducedMotion: false,
+      density: "normal",
+    });
+    expect(document.documentElement.hasAttribute("data-contrast")).toBe(false);
+
+    // Ensure default `system` theme under OS Light + high-contrast / prefers-contrast: more
+    // overrides dark-mode white text with black text (>= 4.5:1 on #F5F5F5 / #FFFFFF).
+    const tokensCss = readFileSync(
+      path.resolve(__dirname, "../styles/tokens.css"),
+      "utf-8",
+    );
+    expect(tokensCss).toMatch(
+      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{[\s\S]*?:root\[data-theme="system"\]\[data-contrast="high"\][\s\S]*?--text-primary:\s*#000000;/i,
+    );
+    expect(tokensCss).toMatch(
+      /@media\s*\(prefers-contrast:\s*more\)\s*and\s*\(prefers-color-scheme:\s*light\)\s*\{[\s\S]*?:root\[data-theme="system"\]:not\(\[data-contrast="normal"\]\)[\s\S]*?--text-primary:\s*#000000;/i,
+    );
+    expect(contrastRatio("#000000", "#F5F5F5")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("switches all 13 themes, high-contrast, reduced-motion, and density LIVE without restart", async () => {

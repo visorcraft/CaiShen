@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -10,6 +10,7 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { localizeBucket, localizeKind } from "./StalenessBadge";
+import { useDialogA11y } from "./useDialogA11y";
 
 const ACCOUNT_KINDS: readonly AccountKind[] = [
   "credit_card",
@@ -78,7 +79,10 @@ export function AddAccountDialog({
   onLockedError,
 }: AddAccountDialogProps) {
   const { t, formatError, sanitizeMoneyInput } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const activePeople = people.filter((p) => !p.archived);
+
+  useDialogA11y({ open, containerRef: dialogRef, onClose });
 
   const [name, setName] = useState("");
   const [kind, setKind] = useState<AccountKind>("credit_card");
@@ -209,6 +213,8 @@ export function AddAccountDialog({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"

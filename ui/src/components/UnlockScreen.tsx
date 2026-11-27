@@ -263,8 +263,8 @@ export function UnlockScreen({
     setSubmitting(true);
     setErrorCode(null);
     try {
-      // Explicit OS unlock prompt required; silent resume is never an unlock.
-      const status = await client.unlockFromKeychain(true);
+      // Explicit OS unlock prompt happens natively in the OS keychain backend.
+      const status = await client.unlockFromKeychain();
       onUnlocked(status);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);

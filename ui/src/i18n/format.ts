@@ -119,86 +119,205 @@ export function minorUnitsToEditableString(
   return minorUnitsToDecimalString(minorUnits, scale);
 }
 
+export type MoneySanitizeFailureReason =
+  | "multi_cell"
+  | "invalid_grouping"
+  | "invalid_format";
+
+export type MoneySanitizeResult =
+  | { ok: true; value: string }
+  | { ok: false; raw: string; reason: MoneySanitizeFailureReason };
+
+const STRICT_COMMA_GROUPS = /^\d{1,3}(?:,\d{3})+$/;
+const STRICT_DOT_GROUPS = /^\d{1,3}(?:\.\d{3})+$/;
+const STRICT_SPACE_GROUPS = /^\d{1,3}(?:[ \u00A0\u202F_]\d{3})+$/;
+
+function detectLocaleDecimalSeparator(uiLocale: string): string {
+  try {
+    const parts = new Intl.NumberFormat(uiLocale).formatToParts(1234.5);
+    const dec = parts.find((p) => p.type === "decimal")?.value;
+    if (dec) {
+      return dec;
+    }
+  } catch {
+    // Fall back to '.'
+  }
+  return ".";
+}
+
+function trimHorizontalSpaces(s: string): string {
+  return s.replace(/^[ \u00A0\u202F]+|[ \u00A0\u202F]+$/g, "");
+}
+
 /**
- * Sanitizes pasted or typed money input by stripping currency symbols, currency codes,
- * whitespace, and locale thousands separators before calling `parse_money_input` in Rust.
+ * Validates and sanitizes pasted or typed money input by stripping currency
+ * symbols, currency codes, and valid locale thousands separators before
+ * calling `parse_money_input` in Rust.
  *
- * Examples:
- *   "$1,234.56"      -> "1234.56"
- *   "฿12,500.00"     -> "12500.00"
- *   "($1,000.00)"    -> "-1000.00"
- *   "EUR 1.234,56"   -> "1234.56"
- *   "USD 10 000.50"  -> "10000.50"
+ * Strictly rejects:
+ * - Multi-cell pastes containing `\t`, `\r`, or `\n` (never concatenated into one number)
+ * - Malformed thousands grouping (e.g. `"12,34"` in `en-US`/`th`, `"1,23,456.78"`, `"12 34"`)
  */
-export function sanitizeMoneyInputForParse(raw: string, uiLocale: string): string {
-  let text = raw.trim();
+export function trySanitizeMoneyInput(
+  raw: string,
+  uiLocale: string,
+): MoneySanitizeResult {
+  if (/[\t\r\n]/.test(raw)) {
+    return { ok: false, raw, reason: "multi_cell" };
+  }
+
+  let text = trimHorizontalSpaces(raw);
   if (!text) {
-    return "";
+    return { ok: true, value: "" };
   }
 
   // Handle accounting negatives like "($1,000.00)"
   let accountingNegative = false;
   if (text.startsWith("(") && text.endsWith(")")) {
     accountingNegative = true;
-    text = text.slice(1, -1).trim();
+    text = trimHorizontalSpaces(text.slice(1, -1));
+    if (!text || text.includes("(") || text.includes(")")) {
+      return { ok: false, raw, reason: "invalid_format" };
+    }
+  } else if (text.includes("(") || text.includes(")")) {
+    return { ok: false, raw, reason: "invalid_format" };
   }
-
-  // Strip unicode currency symbols ($, ฿, €, £, ¥, etc.) and leading/trailing ISO codes.
-  text = text.replace(/\p{Sc}/gu, "");
-  text = text.replace(/^[A-Za-z]{2,5}\s+/u, "").replace(/\s+[A-Za-z]{2,5}$/u, "");
-  // Strip whitespace / non-breaking spaces / thin spaces / underscores used as grouping.
-  text = text.replace(/[\s\u00A0\u202F_]+/g, "");
 
   // Normalize unicode minus signs (U+2212, en/em dash) to ASCII hyphen.
   text = text.replace(/[\u2212\u2013\u2014]/g, "-");
 
-  // Detect active locale's decimal/group separators.
-  let localeDecimal = ".";
-  try {
-    const parts = new Intl.NumberFormat(uiLocale).formatToParts(1234.5);
-    const dec = parts.find((p) => p.type === "decimal")?.value;
-    if (dec) {
-      localeDecimal = dec;
-    }
-  } catch {
-    localeDecimal = ".";
+  // Extract optional leading sign before currency code/symbol.
+  let explicitSign: "+" | "-" | null = null;
+  if (text.startsWith("-") || text.startsWith("+")) {
+    explicitSign = text[0] as "+" | "-";
+    text = trimHorizontalSpaces(text.slice(1));
   }
 
+  // Strip leading/trailing ISO currency codes separated by horizontal spaces.
+  text = text
+    .replace(/^[A-Za-z]{2,5}[ \u00A0\u202F]+/u, "")
+    .replace(/[ \u00A0\u202F]+[A-Za-z]{2,5}$/u, "");
+  // Strip unicode currency symbols ($, ฿, €, £, ¥, etc.) and trim edges.
+  text = trimHorizontalSpaces(text.replace(/\p{Sc}/gu, ""));
+
+  // Also allow sign immediately after currency symbol/code (e.g. "USD -1,000.00", "$-50").
+  if (!explicitSign && (text.startsWith("-") || text.startsWith("+"))) {
+    explicitSign = text[0] as "+" | "-";
+    text = trimHorizontalSpaces(text.slice(1));
+  }
+
+  if (accountingNegative && explicitSign !== null) {
+    return { ok: false, raw, reason: "invalid_format" };
+  }
+
+  if (!text || /[^0-9,.\u00A0\u202F _]/.test(text)) {
+    return { ok: false, raw, reason: "invalid_format" };
+  }
+
+  const localeDecimal = detectLocaleDecimalSeparator(uiLocale);
   const hasComma = text.includes(",");
   const hasDot = text.includes(".");
+  const hasSpaceGroup = /[ \u00A0\u202F_]/.test(text);
+
+  let cleanCore: string;
 
   if (hasComma && hasDot) {
-    // Whichever separator appears last is the decimal separator.
+    if (hasSpaceGroup) {
+      return { ok: false, raw, reason: "invalid_grouping" };
+    }
     const lastComma = text.lastIndexOf(",");
     const lastDot = text.lastIndexOf(".");
     if (lastComma > lastDot) {
-      // European style: 1.234,56
-      text = text.replaceAll(".", "").replace(",", ".");
+      // European style: 1.234,56 -> exactly one comma, strict 3-digit dot groups
+      if (text.indexOf(",") !== lastComma) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      const [intPart = "", fracPart = ""] = text.split(",");
+      if (!STRICT_DOT_GROUPS.test(intPart) || !/^\d+$/.test(fracPart)) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      cleanCore = `${intPart.replaceAll(".", "")}.${fracPart}`;
     } else {
-      // Anglo / Thai style: 1,234.56
-      text = text.replaceAll(",", "");
+      // Anglo / Thai style: 1,234.56 -> exactly one dot, strict 3-digit comma groups
+      if (text.indexOf(".") !== lastDot) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      const [intPart = "", fracPart = ""] = text.split(".");
+      if (!STRICT_COMMA_GROUPS.test(intPart) || !/^\d+$/.test(fracPart)) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      cleanCore = `${intPart.replaceAll(",", "")}.${fracPart}`;
     }
   } else if (hasComma) {
     const commaParts = text.split(",");
-    const looksLikeThousands =
-      commaParts.length > 2 ||
-      (commaParts.length === 2 &&
-        (commaParts[1]?.length ?? 0) === 3 &&
-        localeDecimal !== ",");
-    if (looksLikeThousands) {
-      text = text.replaceAll(",", "");
-    } else if (localeDecimal === "," && commaParts.length === 2) {
-      text = text.replace(",", ".");
+    if (localeDecimal === ",") {
+      // In comma-decimal locales, comma is the decimal separator (only one allowed).
+      if (commaParts.length !== 2) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      const [intPart = "", fracPart = ""] = commaParts;
+      const validInt = /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
+      if (!validInt || !/^\d+$/.test(fracPart)) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      cleanCore = `${intPart.replace(/[ \u00A0\u202F_]/g, "")}.${fracPart}`;
     } else {
-      text = text.replaceAll(",", "");
+      // In dot-decimal locales (en, th, etc.), comma is strictly a 3-digit thousands separator.
+      if (hasSpaceGroup || !STRICT_COMMA_GROUPS.test(text)) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      cleanCore = text.replaceAll(",", "");
+    }
+  } else if (hasDot) {
+    const dotParts = text.split(".");
+    if (dotParts.length > 2) {
+      if (localeDecimal === "," && !hasSpaceGroup && STRICT_DOT_GROUPS.test(text)) {
+        cleanCore = text.replaceAll(".", "");
+      } else {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+    } else {
+      const [intPart = "", fracPart = ""] = dotParts;
+      const validInt = /^\d+$/.test(intPart) || STRICT_SPACE_GROUPS.test(intPart);
+      if (!validInt || !/^\d+$/.test(fracPart)) {
+        return { ok: false, raw, reason: "invalid_grouping" };
+      }
+      cleanCore = `${intPart.replace(/[ \u00A0\u202F_]/g, "")}.${fracPart}`;
+    }
+  } else {
+    if (/^\d+$/.test(text)) {
+      cleanCore = text;
+    } else if (STRICT_SPACE_GROUPS.test(text)) {
+      cleanCore = text.replace(/[ \u00A0\u202F_]/g, "");
+    } else {
+      return { ok: false, raw, reason: "invalid_grouping" };
     }
   }
 
-  if (accountingNegative && !text.startsWith("-")) {
-    text = `-${text}`;
-  }
+  const isNegative = accountingNegative || explicitSign === "-";
+  return { ok: true, value: isNegative ? `-${cleanCore}` : cleanCore };
+}
 
-  return text;
+/**
+ * Formats an invalid pasted string for display in a single-line `<input type="text">`
+ * so newlines/CRs are visibly preserved instead of silently stripped by the HTML
+ * input value sanitization algorithm.
+ */
+export function formatInvalidPasteForInput(raw: string): string {
+  return raw.replace(/\r\n|\r|\n/g, " ↵ ");
+}
+
+/**
+ * Sanitizes pasted or typed money input by stripping currency symbols, currency codes,
+ * whitespace, and valid locale thousands separators before calling `parse_money_input` in Rust.
+ *
+ * Invalid inputs (multi-cell pastes containing `\t`/`\r`/`\n` or malformed thousands
+ * grouping such as `"12,34"` in `en-US`) are returned UNMODIFIED so callers and Rust
+ * reject them rather than silently corrupting the number.
+ */
+export function sanitizeMoneyInputForParse(raw: string, uiLocale: string): string {
+  const result = trySanitizeMoneyInput(raw, uiLocale);
+  return result.ok ? result.value : raw;
 }
 
 /**
@@ -232,47 +351,91 @@ export function formatCivilDate(
 }
 
 /**
- * Formats credit utilization (0..1+) as a localized percentage string without
- * showing anything when credit limit is absent or zero.
+ * Formats credit utilization (0..1+ as an exact decimal ratio string or finite number)
+ * as a localized percentage string without showing anything when absent.
+ * Uses ES2023 `Intl.NumberFormat.format(StringNumericLiteral)` when given a BigInt-derived
+ * decimal string so precision is never lost through IEEE-754 float narrowing.
  */
 export function formatUtilization(
-  utilization: number | null | undefined,
+  utilization: number | string | null | undefined,
   locale: string,
   emptyFallback = "—",
 ): string {
-  if (utilization === null || utilization === undefined || !Number.isFinite(utilization)) {
+  if (utilization === null || utilization === undefined) {
     return emptyFallback;
   }
-  return new Intl.NumberFormat(locale, {
+  const formatter = new Intl.NumberFormat(locale, {
     style: "percent",
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
-  }).format(utilization);
+  });
+  if (typeof utilization === "string") {
+    const trimmed = utilization.trim();
+    if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      return emptyFallback;
+    }
+    return formatter.format(trimmed as unknown as number);
+  }
+  if (!Number.isFinite(utilization)) {
+    return emptyFallback;
+  }
+  return formatter.format(utilization);
 }
 
 /**
- * Computes exact utilization ratio from BigInt minor units when backend omits it,
- * returning null when credit limit is absent or <= 0 (`SPEC.md` section 8).
+ * Computes exact utilization ratio as a decimal string scaled to basis points
+ * (4 decimal places, rounded half-away-from-zero in BigInt) without EVER narrowing
+ * through JS `number`. Returns null when credit limit is absent or <= 0.
+ *
+ * Example: balance "5000", limit "10000" -> "0.5000" (formats as "50.0%").
  */
-export function computeUtilizationRatio(
+export function computeUtilizationDecimalString(
   balanceMinor: MinorUnitsString | null | undefined,
   creditLimitMinor: MinorUnitsString | null | undefined,
-): number | null {
+): string | null {
   if (!balanceMinor || !creditLimitMinor) {
     return null;
   }
   try {
-    const balance = BigInt(balanceMinor);
-    const limit = BigInt(creditLimitMinor);
+    const balance = BigInt(balanceMinor.trim());
+    const limit = BigInt(creditLimitMinor.trim());
     if (limit <= 0n) {
       return null;
     }
-    // Scale by 10_000 in BigInt first to compute basis points accurately for display.
-    const basisPoints = (balance * 10000n) / limit;
-    return Number(basisPoints) / 10000;
+    const negative = balance < 0n;
+    const absBalance = negative ? -balance : balance;
+    // Exact half-away-from-zero rounding to basis points (scale 4) in BigInt.
+    const basisPoints = (absBalance * 10000n * 2n + limit) / (limit * 2n);
+    const signedBp = negative && basisPoints > 0n ? -basisPoints : basisPoints;
+    return minorUnitsToDecimalString(signedBp.toString(), 4);
   } catch {
     return null;
   }
+}
+
+/**
+ * Formats an exact BigInt basis-points utilization ratio directly as a localized
+ * percentage string without narrowing through JS `number`.
+ */
+export function formatUtilizationFromMinorUnits(
+  balanceMinor: MinorUnitsString | null | undefined,
+  creditLimitMinor: MinorUnitsString | null | undefined,
+  locale: string,
+  emptyFallback = "—",
+): string {
+  const ratioStr = computeUtilizationDecimalString(balanceMinor, creditLimitMinor);
+  return formatUtilization(ratioStr, locale, emptyFallback);
+}
+
+/**
+ * Computes exact utilization ratio from BigInt minor units, returning an exact
+ * basis-points decimal string (never narrowed through JS `number`).
+ */
+export function computeUtilizationRatio(
+  balanceMinor: MinorUnitsString | null | undefined,
+  creditLimitMinor: MinorUnitsString | null | undefined,
+): string | null {
+  return computeUtilizationDecimalString(balanceMinor, creditLimitMinor);
 }
 
 function gcdBigInt(a: bigint, b: bigint): bigint {

@@ -50,8 +50,20 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring, var(--accent));
   outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 button:disabled {
@@ -752,9 +764,21 @@ input[type="checkbox"] {
 }
 
 .grid-cell--selected {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring, var(--accent));
   outline-offset: -2px;
   background: var(--surface-cell-focus);
+}
+
+.grid-cell--invalid {
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+  box-shadow: inset 0 0 0 1px var(--status-stale-border);
+}
+
+.grid-cell-invalid-draft {
+  color: var(--status-stale-text);
+  font-weight: 600;
+  text-decoration: underline wavy var(--status-stale-border);
 }
 
 .grid-cell-editor {

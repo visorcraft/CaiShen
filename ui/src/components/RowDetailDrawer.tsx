@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, SecretFieldReq } from "@/ipc/types";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
+import { useDialogA11y } from "./useDialogA11y";
 
 export interface RowDetailDrawerProps {
   client: CaiShenClient;
@@ -25,12 +26,40 @@ export function RowDetailDrawer({
   onLockedError,
 }: RowDetailDrawerProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const contextGenRef = useRef(0);
+  const keyGenRef = useRef<Record<string, number>>({});
+  const activeRowIdRef = useRef<number | null>(row?.id ?? null);
+  const lockEpochRef = useRef(lockEpoch);
+  const mountedRef = useRef(true);
+
+  if (activeRowIdRef.current !== (row?.id ?? null) || lockEpochRef.current !== lockEpoch) {
+    contextGenRef.current += 1;
+    keyGenRef.current = {};
+    activeRowIdRef.current = row?.id ?? null;
+    lockEpochRef.current = lockEpoch;
+  }
+
   const [revealed, setRevealed] = useState<Record<string, string | null>>({});
   const [clipboardNotice, setClipboardNotice] = useState<{
     kind: "success" | "warning" | "error";
     text: string;
   } | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      contextGenRef.current += 1;
+    };
+  }, []);
+
+  useDialogA11y({
+    open: Boolean(row),
+    containerRef: dialogRef,
+    onClose,
+  });
 
   // Immediately clear revealed secrets whenever row changes or book locks.
   useEffect(() => {
@@ -46,6 +75,11 @@ export function RowDetailDrawer({
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
 
   const toggleReveal = async (key: string, req: SecretFieldReq) => {
+    const targetRowId = row.id;
+    const ctxGen = contextGenRef.current;
+    const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
+    keyGenRef.current[key] = nextKeyGen;
+
     if (key in revealed) {
       setRevealed((prev) => {
         const next = { ...prev };
@@ -57,8 +91,24 @@ export function RowDetailDrawer({
     setErrorText(null);
     try {
       const res = await client.revealSecret(req);
+      if (
+        !mountedRef.current ||
+        contextGenRef.current !== ctxGen ||
+        activeRowIdRef.current !== targetRowId ||
+        keyGenRef.current[key] !== nextKeyGen
+      ) {
+        return;
+      }
       setRevealed((prev) => ({ ...prev, [key]: res.value }));
     } catch (err) {
+      if (
+        !mountedRef.current ||
+        contextGenRef.current !== ctxGen ||
+        activeRowIdRef.current !== targetRowId ||
+        keyGenRef.current[key] !== nextKeyGen
+      ) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -69,10 +119,19 @@ export function RowDetailDrawer({
   };
 
   const handleCopy = async (req: SecretFieldReq) => {
+    const targetRowId = row.id;
+    const ctxGen = contextGenRef.current;
     setErrorText(null);
     setClipboardNotice(null);
     try {
       const res = await client.copySecretToClipboard(req);
+      if (
+        !mountedRef.current ||
+        contextGenRef.current !== ctxGen ||
+        activeRowIdRef.current !== targetRowId
+      ) {
+        return;
+      }
       if (!res.copied) {
         setClipboardNotice({ kind: "error", text: t("secret-copy-failed") });
       } else if (res.auto_clear_supported) {
@@ -87,6 +146,13 @@ export function RowDetailDrawer({
         });
       }
     } catch (err) {
+      if (
+        !mountedRef.current ||
+        contextGenRef.current !== ctxGen ||
+        activeRowIdRef.current !== targetRowId
+      ) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -107,6 +173,8 @@ export function RowDetailDrawer({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="drawer-backdrop"
       role="dialog"
       aria-modal="true"

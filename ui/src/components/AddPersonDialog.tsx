@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { PersonDto, PersonKind } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
+import { useDialogA11y } from "./useDialogA11y";
 
 export interface AddPersonDialogProps {
   open: boolean;
@@ -20,7 +21,10 @@ export function AddPersonDialog({
   onLockedError,
 }: AddPersonDialogProps) {
   const { t, formatError } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [legalName, setLegalName] = useState("");
+
+  useDialogA11y({ open, containerRef: dialogRef, onClose });
   const [preferredName, setPreferredName] = useState("");
   const [kind, setKind] = useState<PersonKind>("adult");
   const [relationship, setRelationship] = useState("");
@@ -66,6 +70,8 @@ export function AddPersonDialog({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"

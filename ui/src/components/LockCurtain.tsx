@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { useDialogA11y } from "./useDialogA11y";
 
 export interface LockCurtainProps {
   reason: "idle" | "manual" | "background";
@@ -14,6 +16,13 @@ export function LockCurtain({
   onProceedToUnlock,
 }: LockCurtainProps) {
   const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({
+    open: true,
+    containerRef: dialogRef,
+    allowEscape: false,
+  });
 
   const reasonText =
     reason === "idle"
@@ -24,6 +33,8 @@ export function LockCurtain({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="lock-curtain"
       role="dialog"
       aria-modal="true"

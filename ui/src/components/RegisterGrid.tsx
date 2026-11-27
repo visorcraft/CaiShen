@@ -10,10 +10,13 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/i18n/I18nProvider";
+import { localizeFieldName } from "@/i18n/fieldLabels";
 import {
-  computeUtilizationRatio,
+  computeUtilizationDecimalString,
   defaultCurrencyScale,
+  formatInvalidPasteForInput,
   minorUnitsToEditableString,
+  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -23,6 +26,7 @@ import type {
   AttachmentMetaDto,
   CustomColumnDefDto,
   CustomColumnValueDto,
+  FooterDto,
   PersonDto,
   RegisterFilterDto,
   RegisterLayoutDto,
@@ -63,6 +67,18 @@ function parseCustomColumnId(id: string): number | null {
   }
   const num = Number(id.slice(CUSTOM_COL_PREFIX.length));
   return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function balanceDraftKey(rowId: number): string {
+  return `balance:${rowId}`;
+}
+
+function customDraftKey(defId: number, rowId: number): string {
+  return `custom:${defId}:${rowId}`;
+}
+
+function cellElementId(rowId: number, colId: string): string {
+  return `register-cell-${rowId}-${colId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 }
 
 const ALL_COLUMNS: readonly ColumnDef[] = [
@@ -268,9 +284,121 @@ function compareByField(
   return a.name.localeCompare(b.name, locale);
 }
 
+/**
+ * Recomputes visible footer totals accurately when a client-side custom-column
+ * filter narrows `sortedRows`, while keeping unfiltered household totals intact.
+ */
+function computeFilteredFooter(
+  rows: readonly AccountRowDto[],
+  baseFooter: FooterDto,
+  personId: number | null | undefined,
+  reportingCurrency: string,
+): FooterDto {
+  let visibleTotal = 0n;
+  let visibleExcluded = 0;
+  let cardLimit = 0n;
+  let pendingTotal = 0n;
+  let annualFeeTotal = 0n;
+  let openCardBalanceTotal = 0n;
+  let sawOpenCardBalance = false;
+  let personShareTotal = 0n;
+  const reportingUpper = reportingCurrency.trim().toUpperCase();
+
+  for (const row of rows) {
+    const isClosed = Boolean(row.closed_on);
+    const isLiability = row.bucket === "liability";
+
+    if (row.kind === "credit_card" && !isClosed) {
+      if (row.currency.trim().toUpperCase() === reportingUpper) {
+        if (row.credit_limit_minor) {
+          try {
+            cardLimit += BigInt(row.credit_limit_minor);
+          } catch {
+            // ignore malformed
+          }
+        }
+        if (row.pending_amount_minor) {
+          try {
+            pendingTotal += BigInt(row.pending_amount_minor);
+          } catch {
+            // ignore malformed
+          }
+        }
+        if (row.annual_fee_minor) {
+          try {
+            annualFeeTotal += BigInt(row.annual_fee_minor);
+          } catch {
+            // ignore malformed
+          }
+        }
+      }
+      if (row.converted_balance_minor != null && row.converted_balance_minor.trim() !== "") {
+        try {
+          openCardBalanceTotal += BigInt(row.converted_balance_minor);
+          sawOpenCardBalance = true;
+        } catch {
+          // ignore malformed
+        }
+      }
+    }
+
+    // Closed non-debt accounts never count in visible totals (SPEC.md §§6, 8).
+    if (isClosed && !isLiability) {
+      continue;
+    }
+
+    if (row.balance_minor == null || row.converted_balance_minor == null) {
+      visibleExcluded += 1;
+      continue;
+    }
+
+    let amt: bigint;
+    try {
+      amt = BigInt(row.converted_balance_minor);
+    } catch {
+      visibleExcluded += 1;
+      continue;
+    }
+
+    // Closed debt with zero balance is settled and excluded from totals.
+    if (isClosed && isLiability && amt === 0n) {
+      continue;
+    }
+
+    // Matches Book::footer(): sum reporting-currency converted_balance_minor directly
+    // without negating liabilities.
+    visibleTotal += amt;
+
+    if (personId != null && row.owner_ids.includes(personId)) {
+      const ownerCount = BigInt(Math.max(1, row.owner_ids.length));
+      const base = amt / ownerCount;
+      const leftover = amt - base * ownerCount;
+      personShareTotal += row.owner_ids[0] === personId ? base + leftover : base;
+    }
+  }
+
+  return {
+    visible_total_minor: visibleTotal.toString(),
+    person_share_minor: personId != null ? personShareTotal.toString() : null,
+    household_total_minor: baseFooter.household_total_minor,
+    visible_excluded_count: visibleExcluded,
+    household_excluded_count: baseFooter.household_excluded_count,
+    credit_limit_total_minor: cardLimit.toString(),
+    pending_total_minor: pendingTotal.toString(),
+    annual_fee_total_minor: annualFeeTotal.toString(),
+    open_card_balance_total_minor: sawOpenCardBalance ? openCardBalanceTotal.toString() : null,
+  };
+}
+
+interface InvalidDraftEntry {
+  value: string;
+  baseVersion: number;
+}
+
 interface EditingState {
   rowId: number;
   value: string;
+  baseVersion: number;
   invalid: boolean;
 }
 
@@ -278,6 +406,7 @@ interface CustomEditingState {
   rowId: number;
   defId: number;
   value: string;
+  baseVersion: number;
   invalid: boolean;
 }
 
@@ -334,13 +463,17 @@ export function RegisterGrid({
   onOpenCustomColumns,
   onOpenAttachments,
 }: RegisterGridProps) {
-  const { locale, t, formatMoney, formatDate, formatPercent, formatError, sanitizeMoneyInput } =
-    useI18n();
+  const { locale, t, formatMoney, formatDate, formatPercent, formatError } = useI18n();
+  const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const cancelBlurRef = useRef(false);
   const cancelCustomBlurRef = useRef(false);
   const editorInputRef = useRef<HTMLInputElement | null>(null);
   const customEditorRef = useRef<HTMLInputElement | null>(null);
+  const activeRowIdRef = useRef<number | null>(null);
+
+  const [headerHeight, setHeaderHeight] = useState(36);
 
   const accountCustomDefs = useMemo(
     () => customColumnDefs.filter((d) => d.register === "account"),
@@ -377,11 +510,33 @@ export function RegisterGrid({
   });
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [customEditing, setCustomEditing] = useState<CustomEditingState | null>(null);
+  const [invalidDrafts, setInvalidDrafts] = useState<Map<string, InvalidDraftEntry>>(
+    () => new Map(),
+  );
   const [customSort, setCustomSort] = useState<{ defId: number; desc: boolean } | null>(null);
   const [customFilter, setCustomFilter] = useState<{ defId: number; query: string } | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
+
+  const setInvalidDraft = useCallback((key: string, entry: InvalidDraftEntry) => {
+    setInvalidDrafts((prev) => {
+      const next = new Map(prev);
+      next.set(key, entry);
+      return next;
+    });
+  }, []);
+
+  const clearInvalidDraft = useCallback((key: string) => {
+    setInvalidDrafts((prev) => {
+      if (!prev.has(key)) {
+        return prev;
+      }
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
+  }, []);
 
   // Allowed non-secret filterable columns (defense-in-depth alongside Rust validation).
   const safeFilterableFields = useMemo(() => {
@@ -413,6 +568,10 @@ export function RegisterGrid({
   const activeCustomFilterDef = useMemo(
     () => (customFilter ? accountCustomDefs.find((d) => d.id === customFilter.defId) ?? null : null),
     [accountCustomDefs, customFilter],
+  );
+
+  const hasActiveCustomFilter = Boolean(
+    activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0,
   );
 
   const sortedRows = useMemo(() => {
@@ -470,6 +629,14 @@ export function RegisterGrid({
     t,
   ]);
 
+  // Measure sticky header height for accurate scrollMargin & scrollPaddingStart.
+  useEffect(() => {
+    const h = headerRef.current?.offsetHeight ?? 0;
+    if (h > 0 && h !== headerHeight) {
+      setHeaderHeight(h);
+    }
+  }, [headerHeight, visibleColumns.length]);
+
   const rowHeight = DENSITY_ROW_HEIGHTS[density];
 
   const rowVirtualizer = useVirtualizer({
@@ -477,19 +644,126 @@ export function RegisterGrid({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
     overscan: 8,
+    scrollMargin: headerHeight,
+    scrollPaddingStart: headerHeight,
     initialRect: { width: 1200, height: 600 },
   });
 
   useEffect(() => {
     rowVirtualizer.measure();
-  }, [rowHeight, rowVirtualizer]);
+  }, [rowHeight, headerHeight, rowVirtualizer]);
+
+  const virtualItems = rowVirtualizer.getVirtualItems();
+
+  // Clamp activeCell whenever filtered rows or visible columns shrink, preserving
+  // the selected row ID when it remains present in the filtered list.
+  useEffect(() => {
+    setActiveCell((prev) => {
+      const maxCol = Math.max(0, visibleColumns.length - 1);
+      const nextCol = Math.max(0, Math.min(prev.colIndex, maxCol));
+      if (sortedRows.length === 0) {
+        activeRowIdRef.current = null;
+        if (prev.rowIndex === 0 && prev.colIndex === 0) {
+          return prev;
+        }
+        return { rowIndex: 0, colIndex: 0 };
+      }
+
+      let nextRow = prev.rowIndex;
+      if (activeRowIdRef.current !== null) {
+        const foundIdx = sortedRows.findIndex((r) => r.id === activeRowIdRef.current);
+        if (foundIdx >= 0) {
+          nextRow = foundIdx;
+        } else {
+          nextRow = Math.min(prev.rowIndex, sortedRows.length - 1);
+        }
+      } else {
+        nextRow = Math.min(prev.rowIndex, sortedRows.length - 1);
+      }
+      nextRow = Math.max(0, nextRow);
+      activeRowIdRef.current = sortedRows[nextRow]?.id ?? null;
+
+      if (nextRow === prev.rowIndex && nextCol === prev.colIndex) {
+        return prev;
+      }
+      return { rowIndex: nextRow, colIndex: nextCol };
+    });
+  }, [sortedRows, visibleColumns.length]);
+
+  // If virtual scroll unmounts the currently edited row (or filter hides it),
+  // preserve any invalid/in-progress draft and clear active editing so keyboard nav never deadlocks.
+  useEffect(() => {
+    if (!editing && !customEditing) {
+      return;
+    }
+    const mountedRowIds = new Set<number>();
+    for (const vItem of virtualItems) {
+      const row = sortedRows[vItem.index];
+      if (row) {
+        mountedRowIds.add(row.id);
+      }
+    }
+    if (editing && !mountedRowIds.has(editing.rowId)) {
+      if (editing.invalid) {
+        setInvalidDraft(balanceDraftKey(editing.rowId), {
+          value: editing.value,
+          baseVersion: editing.baseVersion,
+        });
+      }
+      setEditing(null);
+    }
+    if (customEditing && !mountedRowIds.has(customEditing.rowId)) {
+      if (customEditing.invalid) {
+        setInvalidDraft(customDraftKey(customEditing.defId, customEditing.rowId), {
+          value: customEditing.value,
+          baseVersion: customEditing.baseVersion,
+        });
+      }
+      setCustomEditing(null);
+    }
+  }, [virtualItems, sortedRows, editing, customEditing, setInvalidDraft]);
+
+  const scrollColumnIntoView = useCallback(
+    (colIndex: number) => {
+      const scroller = scrollRef.current;
+      if (!scroller || colIndex < 0 || colIndex >= visibleColumns.length) {
+        return;
+      }
+      if (colIndex === 0) {
+        // Column 0 is sticky/frozen on the left.
+        return;
+      }
+      let colLeft = 0;
+      for (let i = 0; i < colIndex; i += 1) {
+        const c = visibleColumns[i]!;
+        colLeft += layout.widths[c.id] ?? c.defaultWidth;
+      }
+      const targetCol = visibleColumns[colIndex]!;
+      const colWidth = layout.widths[targetCol.id] ?? targetCol.defaultWidth;
+      const colRight = colLeft + colWidth;
+      const frozenCol = visibleColumns[0];
+      const frozenWidth = frozenCol
+        ? (layout.widths[frozenCol.id] ?? frozenCol.defaultWidth)
+        : 0;
+      const visibleLeft = scroller.scrollLeft + frozenWidth;
+      const visibleRight = scroller.scrollLeft + scroller.clientWidth;
+
+      if (colLeft < visibleLeft) {
+        scroller.scrollLeft = Math.max(0, colLeft - frozenWidth);
+      } else if (scroller.clientWidth > 0 && colRight > visibleRight) {
+        scroller.scrollLeft = Math.max(0, colRight - scroller.clientWidth);
+      }
+    },
+    [layout.widths, visibleColumns],
+  );
 
   useEffect(() => {
     if (highlightedRowId !== null && highlightedRowId !== undefined) {
       const idx = sortedRows.findIndex((r) => r.id === highlightedRowId);
       if (idx >= 0) {
+        activeRowIdRef.current = highlightedRowId;
         setActiveCell((prev) => ({ rowIndex: idx, colIndex: prev.colIndex }));
-        rowVirtualizer.scrollToIndex(idx);
+        rowVirtualizer.scrollToIndex(idx, { align: "auto" });
       }
     }
   }, [highlightedRowId, sortedRows, rowVirtualizer]);
@@ -514,11 +788,23 @@ export function RegisterGrid({
   const isFiltered = Boolean(
     filter.person_id != null ||
       (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
-      (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) ||
+      hasActiveCustomFilter ||
       (filter.kinds && filter.kinds.length > 0) ||
       filter.include_closed ||
       filter.include_entities === false,
   );
+
+  const effectiveFooter = useMemo<FooterDto>(() => {
+    if (!hasActiveCustomFilter) {
+      return view.footer;
+    }
+    return computeFilteredFooter(
+      sortedRows,
+      view.footer,
+      filter.person_id,
+      reportingCurrency,
+    );
+  }, [hasActiveCustomFilter, sortedRows, view.footer, filter.person_id, reportingCurrency]);
 
   const updateLayout = (next: RegisterLayoutDto) => {
     onSaveLayout(registerKey, next);
@@ -590,18 +876,32 @@ export function RegisterGrid({
       if (readOnly) {
         return;
       }
+      const key = customDraftKey(def.id, row.id);
+      const preserved = invalidDrafts.get(key);
       const currentRaw = customValueMap.get(`${def.id}:${row.id}`) ?? "";
       const initial =
         seedValue !== undefined
           ? seedValue
-          : def.col_type === "money" && currentRaw
-            ? minorUnitsToEditableString(currentRaw, reportingScale)
-            : currentRaw;
+          : preserved !== undefined
+            ? preserved.value
+            : def.col_type === "money" && currentRaw
+              ? minorUnitsToEditableString(currentRaw, reportingScale)
+              : currentRaw;
+      const baseVersion =
+        seedValue === undefined && preserved !== undefined
+          ? preserved.baseVersion
+          : row.version;
       setEditing(null);
-      setCustomEditing({ rowId: row.id, defId: def.id, value: initial, invalid: false });
+      setCustomEditing({
+        rowId: row.id,
+        defId: def.id,
+        value: initial,
+        baseVersion,
+        invalid: seedValue === undefined && preserved !== undefined,
+      });
       setBanner(null);
     },
-    [customValueMap, readOnly, reportingScale],
+    [customValueMap, invalidDrafts, readOnly, reportingScale],
   );
 
   const commitCustomEdit = useCallback(
@@ -609,33 +909,79 @@ export function RegisterGrid({
       row: AccountRowDto,
       def: CustomColumnDefDto,
       rawValue: string,
+      baseVersion: number,
+      opts?: { closeOnInvalid?: boolean; restoreGridFocus?: boolean },
     ): Promise<boolean> => {
+      const key = customDraftKey(def.id, row.id);
       const trimmed = rawValue.trim();
       let payloadText: string | null = null;
 
-      if (trimmed.length > 0) {
+      if (rawValue.length > 0 && trimmed.length > 0) {
         if (def.col_type === "money") {
-          const sanitized = sanitizeMoneyInput(trimmed);
+          const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
+          if (!sanitizedRes.ok) {
+            setInvalidDraft(key, { value: rawValue, baseVersion });
+            if (opts?.closeOnInvalid) {
+              setCustomEditing(null);
+            } else {
+              setCustomEditing({
+                rowId: row.id,
+                defId: def.id,
+                value: rawValue,
+                baseVersion,
+                invalid: true,
+              });
+            }
+            setBanner({
+              kind: "error",
+              text:
+                sanitizedRes.reason === "multi_cell"
+                  ? t("register-invalid-money-multicell")
+                  : t("ccol-value-invalid", { column: def.name }),
+            });
+            return false;
+          }
           try {
-            payloadText = await client.parseMoneyInput(sanitized, reportingCurrency);
+            payloadText = await client.parseMoneyInput(sanitizedRes.value, reportingCurrency);
           } catch (err) {
             const ipcErr = normalizeIpcError(err);
             if (ipcErr.code === "locked") {
               onLockedError();
               return false;
             }
-            setCustomEditing({
-              rowId: row.id,
-              defId: def.id,
-              value: rawValue,
-              invalid: true,
-            });
+            setInvalidDraft(key, { value: rawValue, baseVersion });
+            if (opts?.closeOnInvalid) {
+              setCustomEditing(null);
+            } else {
+              setCustomEditing({
+                rowId: row.id,
+                defId: def.id,
+                value: rawValue,
+                baseVersion,
+                invalid: true,
+              });
+            }
             setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
             return false;
           }
         } else {
           payloadText = trimmed;
         }
+      } else if (def.col_type === "money" && /[\t\r\n]/.test(rawValue)) {
+        setInvalidDraft(key, { value: rawValue, baseVersion });
+        if (opts?.closeOnInvalid) {
+          setCustomEditing(null);
+        } else {
+          setCustomEditing({
+            rowId: row.id,
+            defId: def.id,
+            value: rawValue,
+            baseVersion,
+            invalid: true,
+          });
+        }
+        setBanner({ kind: "error", text: t("register-invalid-money-multicell") });
+        return false;
       }
 
       try {
@@ -643,7 +989,9 @@ export function RegisterGrid({
           column_def_id: def.id,
           record_id: row.id,
           value_text: payloadText,
+          expected_version: baseVersion,
         });
+        clearInvalidDraft(key);
         setCustomEditing(null);
         setBanner({
           kind: "success",
@@ -653,6 +1001,9 @@ export function RegisterGrid({
               : t("ccol-value-saved", { column: def.name, row: row.name }),
         });
         await onDataUpdated();
+        if (opts?.restoreGridFocus) {
+          gridRef.current?.focus();
+        }
         return true;
       } catch (err) {
         const ipcErr = normalizeIpcError(err);
@@ -660,17 +1011,45 @@ export function RegisterGrid({
           onLockedError();
           return false;
         }
-        setCustomEditing({
-          rowId: row.id,
-          defId: def.id,
-          value: rawValue,
-          invalid: true,
-        });
+        if (ipcErr.code === "conflict") {
+          setBanner({
+            kind: "warning",
+            text: t("register-conflict-banner", {
+              name: row.name,
+              version: row.version,
+            }),
+          });
+          setInvalidDraft(key, { value: rawValue, baseVersion: row.version });
+          setCustomEditing(null);
+          await onDataUpdated();
+          return false;
+        }
+        setInvalidDraft(key, { value: rawValue, baseVersion });
+        if (opts?.closeOnInvalid) {
+          setCustomEditing(null);
+        } else {
+          setCustomEditing({
+            rowId: row.id,
+            defId: def.id,
+            value: rawValue,
+            baseVersion,
+            invalid: true,
+          });
+        }
         setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
         return false;
       }
     },
-    [client, onDataUpdated, onLockedError, reportingCurrency, sanitizeMoneyInput, t],
+    [
+      clearInvalidDraft,
+      client,
+      locale,
+      onDataUpdated,
+      onLockedError,
+      reportingCurrency,
+      setInvalidDraft,
+      t,
+    ],
   );
 
   const startBalanceEdit = useCallback(
@@ -678,24 +1057,68 @@ export function RegisterGrid({
       if (readOnly) {
         return;
       }
+      const key = balanceDraftKey(row.id);
+      const preserved = invalidDrafts.get(key);
       const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
       const initial =
-        seedValue !== undefined ? seedValue : minorUnitsToEditableString(row.balance_minor, scale);
-      setEditing({ rowId: row.id, value: initial, invalid: false });
+        seedValue !== undefined
+          ? seedValue
+          : preserved !== undefined
+            ? preserved.value
+            : minorUnitsToEditableString(row.balance_minor, scale);
+      const baseVersion =
+        seedValue === undefined && preserved !== undefined
+          ? preserved.baseVersion
+          : row.version;
+      setCustomEditing(null);
+      setEditing({
+        rowId: row.id,
+        value: initial,
+        baseVersion,
+        invalid: seedValue === undefined && preserved !== undefined,
+      });
       setBanner(null);
     },
-    [readOnly],
+    [invalidDrafts, readOnly],
   );
 
   const commitBalanceEdit = useCallback(
-    async (row: AccountRowDto, rawValue: string): Promise<boolean> => {
+    async (
+      row: AccountRowDto,
+      rawValue: string,
+      baseVersion: number,
+      opts?: { closeOnInvalid?: boolean; restoreGridFocus?: boolean },
+    ): Promise<boolean> => {
+      const key = balanceDraftKey(row.id);
       const trimmed = rawValue.trim();
       let amountMinor: string | null = null;
 
-      if (trimmed.length > 0) {
-        const sanitized = sanitizeMoneyInput(trimmed);
+      if (rawValue.length > 0 && trimmed.length > 0) {
+        const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
+        if (!sanitizedRes.ok) {
+          // SPEC.md sec 6: invalid money stays in cell without writing.
+          setInvalidDraft(key, { value: rawValue, baseVersion });
+          if (opts?.closeOnInvalid) {
+            setEditing(null);
+          } else {
+            setEditing({
+              rowId: row.id,
+              value: rawValue,
+              baseVersion,
+              invalid: true,
+            });
+          }
+          setBanner({
+            kind: "error",
+            text:
+              sanitizedRes.reason === "multi_cell"
+                ? t("register-invalid-money-multicell")
+                : t("register-invalid-money"),
+          });
+          return false;
+        }
         try {
-          amountMinor = await client.parseMoneyInput(sanitized, row.currency);
+          amountMinor = await client.parseMoneyInput(sanitizedRes.value, row.currency);
         } catch (err) {
           const ipcErr = normalizeIpcError(err);
           if (ipcErr.code === "locked") {
@@ -703,16 +1126,40 @@ export function RegisterGrid({
             return false;
           }
           // SPEC.md sec 6 / PLAN.md Task 7 Step 3: invalid money stays in cell without writing.
-          setEditing({ rowId: row.id, value: rawValue, invalid: true });
+          setInvalidDraft(key, { value: rawValue, baseVersion });
+          if (opts?.closeOnInvalid) {
+            setEditing(null);
+          } else {
+            setEditing({
+              rowId: row.id,
+              value: rawValue,
+              baseVersion,
+              invalid: true,
+            });
+          }
           setBanner({ kind: "error", text: t("register-invalid-money") });
           return false;
         }
+      } else if (/[\t\r\n]/.test(rawValue)) {
+        setInvalidDraft(key, { value: rawValue, baseVersion });
+        if (opts?.closeOnInvalid) {
+          setEditing(null);
+        } else {
+          setEditing({
+            rowId: row.id,
+            value: rawValue,
+            baseVersion,
+            invalid: true,
+          });
+        }
+        setBanner({ kind: "error", text: t("register-invalid-money-multicell") });
+        return false;
       }
 
       try {
         const res = await client.saveBalance({
           account_id: row.id,
-          expected_version: row.version,
+          expected_version: baseVersion,
           idempotency_key: createIdempotencyKey(),
           edit: {
             kind: "set",
@@ -720,21 +1167,35 @@ export function RegisterGrid({
             as_of: today,
           },
         });
-        setEditing(null);
         if (res.outcome === "conflict") {
+          const refreshedVersion = res.current_version ?? res.row.version;
+          // Retain the user's draft for explicit retry against the refreshed version.
+          setInvalidDraft(key, { value: rawValue, baseVersion: refreshedVersion });
+          setEditing(null);
           setBanner({
             kind: "warning",
             text: t("register-conflict-banner", {
               name: row.name,
-              version: res.current_version ?? res.row.version,
+              version: refreshedVersion,
             }),
           });
-        } else if (amountMinor === null) {
+          await onDataUpdated();
+          if (opts?.restoreGridFocus) {
+            gridRef.current?.focus();
+          }
+          return false;
+        }
+        clearInvalidDraft(key);
+        setEditing(null);
+        if (amountMinor === null) {
           setBanner({ kind: "success", text: t("review-saved-cleared", { name: row.name }) });
         } else {
           setBanner({ kind: "success", text: t("review-saved-applied", { name: row.name }) });
         }
         await onDataUpdated();
+        if (opts?.restoreGridFocus) {
+          gridRef.current?.focus();
+        }
         return true;
       } catch (err) {
         const ipcErr = normalizeIpcError(err);
@@ -746,7 +1207,17 @@ export function RegisterGrid({
         return false;
       }
     },
-    [client, formatError, onDataUpdated, onLockedError, sanitizeMoneyInput, t, today],
+    [
+      clearInvalidDraft,
+      client,
+      formatError,
+      locale,
+      onDataUpdated,
+      onLockedError,
+      setInvalidDraft,
+      t,
+      today,
+    ],
   );
 
   const handleConfirmUnchanged = useCallback(
@@ -823,20 +1294,47 @@ export function RegisterGrid({
       }
       const clampedRow = Math.max(0, Math.min(sortedRows.length - 1, nextRow));
       const clampedCol = Math.max(0, Math.min(visibleColumns.length - 1, nextCol));
+      activeRowIdRef.current = sortedRows[clampedRow]?.id ?? null;
       setActiveCell({ rowIndex: clampedRow, colIndex: clampedCol });
-      rowVirtualizer.scrollToIndex(clampedRow);
+      rowVirtualizer.scrollToIndex(clampedRow, { align: "auto" });
+      scrollColumnIntoView(clampedCol);
     },
-    [sortedRows.length, visibleColumns.length, rowVirtualizer],
+    [sortedRows, visibleColumns.length, rowVirtualizer, scrollColumnIntoView],
   );
 
+  const safeRowIndex =
+    sortedRows.length > 0
+      ? Math.max(0, Math.min(activeCell.rowIndex, sortedRows.length - 1))
+      : 0;
+  const safeColIndex =
+    visibleColumns.length > 0
+      ? Math.max(0, Math.min(activeCell.colIndex, visibleColumns.length - 1))
+      : 0;
+
+  const activeRow = sortedRows[safeRowIndex] ?? null;
+  const activeCol = visibleColumns[safeColIndex] ?? null;
+  const activeCellId =
+    activeRow && activeCol ? cellElementId(activeRow.id, activeCol.id) : undefined;
+
   const handleGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (sortedRows.length === 0) {
+    if (sortedRows.length === 0 || visibleColumns.length === 0) {
       return;
     }
 
-    const activeRow = sortedRows[activeCell.rowIndex];
-    const activeCol = visibleColumns[activeCell.colIndex];
-    if (!activeRow || !activeCol) {
+    // Ignore events originating from child interactive controls (header sort buttons,
+    // row inspect/attachment/login buttons, inputs, selects) so native Enter/Space/Tab
+    // behavior works cleanly without bubbling into grid cell actions.
+    if (
+      e.target !== e.currentTarget &&
+      e.target instanceof HTMLElement &&
+      e.target.closest("button, input, select, textarea, a, [contenteditable='true']")
+    ) {
+      return;
+    }
+
+    const row = sortedRows[safeRowIndex];
+    const col = visibleColumns[safeColIndex];
+    if (!row || !col) {
       return;
     }
 
@@ -856,9 +1354,9 @@ export function RegisterGrid({
 
     // Open login URL shortcut: Ctrl+Shift+O / Cmd+Shift+O
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") {
-      if (activeRow.login_url) {
+      if (row.login_url) {
         e.preventDefault();
-        void handleOpenLogin(activeRow.login_url);
+        void handleOpenLogin(row.login_url);
       }
       return;
     }
@@ -871,25 +1369,49 @@ export function RegisterGrid({
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        moveSelection(activeCell.rowIndex + 1, activeCell.colIndex);
+        moveSelection(safeRowIndex + 1, safeColIndex);
         return;
       case "ArrowUp":
         e.preventDefault();
-        moveSelection(activeCell.rowIndex - 1, activeCell.colIndex);
+        moveSelection(safeRowIndex - 1, safeColIndex);
         return;
       case "ArrowRight":
         e.preventDefault();
-        moveSelection(activeCell.rowIndex, activeCell.colIndex + 1);
+        moveSelection(safeRowIndex, safeColIndex + 1);
         return;
       case "ArrowLeft":
         e.preventDefault();
-        moveSelection(activeCell.rowIndex, activeCell.colIndex - 1);
+        moveSelection(safeRowIndex, safeColIndex - 1);
+        return;
+      case "Home":
+        e.preventDefault();
+        if (e.ctrlKey || e.metaKey) {
+          moveSelection(0, 0);
+        } else {
+          moveSelection(safeRowIndex, 0);
+        }
+        return;
+      case "End":
+        e.preventDefault();
+        if (e.ctrlKey || e.metaKey) {
+          moveSelection(sortedRows.length - 1, visibleColumns.length - 1);
+        } else {
+          moveSelection(safeRowIndex, visibleColumns.length - 1);
+        }
         return;
       case "Tab": {
+        const atFirstCell = safeRowIndex === 0 && safeColIndex === 0;
+        const atLastCell =
+          safeRowIndex === sortedRows.length - 1 &&
+          safeColIndex === visibleColumns.length - 1;
+        // WCAG 2.1.2: NEVER trap focus at grid boundaries; allow Tab/Shift+Tab to exit cleanly.
+        if ((!e.shiftKey && atLastCell) || (e.shiftKey && atFirstCell)) {
+          return;
+        }
         e.preventDefault();
         const delta = e.shiftKey ? -1 : 1;
-        let nextCol = activeCell.colIndex + delta;
-        let nextRow = activeCell.rowIndex;
+        let nextCol = safeColIndex + delta;
+        let nextRow = safeRowIndex;
         if (nextCol >= visibleColumns.length) {
           nextCol = 0;
           nextRow = Math.min(sortedRows.length - 1, nextRow + 1);
@@ -902,19 +1424,21 @@ export function RegisterGrid({
       }
       case "Enter": {
         e.preventDefault();
-        if (activeCol.id === "balance") {
-          startBalanceEdit(activeRow);
-        } else if (activeCol.customDef && activeCol.customDef.col_type !== "boolean") {
-          startCustomEdit(activeRow, activeCol.customDef);
-        } else if (activeCol.id === "login" && activeRow.login_url) {
-          void handleOpenLogin(activeRow.login_url);
-        } else if (activeCol.id === "name") {
-          onSelectRow(activeRow);
+        if (col.id === "balance") {
+          rowVirtualizer.scrollToIndex(safeRowIndex, { align: "auto" });
+          startBalanceEdit(row);
+        } else if (col.customDef && col.customDef.col_type !== "boolean") {
+          rowVirtualizer.scrollToIndex(safeRowIndex, { align: "auto" });
+          startCustomEdit(row, col.customDef);
+        } else if (col.id === "login" && row.login_url) {
+          void handleOpenLogin(row.login_url);
+        } else if (col.id === "name") {
+          onSelectRow(row);
         } else {
           const balColIdx = visibleColumns.findIndex((c) => c.id === "balance");
           if (balColIdx >= 0) {
-            setActiveCell({ rowIndex: activeCell.rowIndex, colIndex: balColIdx });
-            startBalanceEdit(activeRow);
+            moveSelection(safeRowIndex, balColIdx);
+            startBalanceEdit(row);
           }
         }
         return;
@@ -922,18 +1446,20 @@ export function RegisterGrid({
       default: {
         // Printable key starts inline edit (spreadsheet interaction).
         if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
-          if (activeCol.id === "balance") {
+          if (col.id === "balance") {
             e.preventDefault();
-            startBalanceEdit(activeRow, e.key);
-          } else if (activeCol.customDef && activeCol.customDef.col_type !== "boolean") {
+            rowVirtualizer.scrollToIndex(safeRowIndex, { align: "auto" });
+            startBalanceEdit(row, e.key);
+          } else if (col.customDef && col.customDef.col_type !== "boolean") {
             e.preventDefault();
-            startCustomEdit(activeRow, activeCol.customDef, e.key);
+            rowVirtualizer.scrollToIndex(safeRowIndex, { align: "auto" });
+            startCustomEdit(row, col.customDef, e.key);
           } else if (/^[0-9\-.$฿€£¥]$/.test(e.key)) {
             const balColIdx = visibleColumns.findIndex((c) => c.id === "balance");
             if (balColIdx >= 0) {
               e.preventDefault();
-              setActiveCell({ rowIndex: activeCell.rowIndex, colIndex: balColIdx });
-              startBalanceEdit(activeRow, e.key);
+              moveSelection(safeRowIndex, balColIdx);
+              startBalanceEdit(row, e.key);
             }
           }
         }
@@ -947,11 +1473,29 @@ export function RegisterGrid({
       return;
     }
     e.preventDefault();
-    const cleaned = sanitizeMoneyInput(pasted);
-    setEditing((prev) => (prev ? { ...prev, value: cleaned, invalid: false } : null));
+    const res = trySanitizeMoneyInput(pasted, locale);
+    if (res.ok) {
+      setEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
+      setBanner(null);
+    } else {
+      const preserved = formatInvalidPasteForInput(pasted);
+      setEditing((prev) => {
+        if (!prev) return null;
+        setInvalidDraft(balanceDraftKey(prev.rowId), {
+          value: preserved,
+          baseVersion: prev.baseVersion,
+        });
+        return { ...prev, value: preserved, invalid: true };
+      });
+      setBanner({
+        kind: "error",
+        text:
+          res.reason === "multi_cell"
+            ? t("register-invalid-money-multicell")
+            : t("register-invalid-money"),
+      });
+    }
   };
-
-  const activeRow = sortedRows[activeCell.rowIndex] ?? null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
@@ -1081,7 +1625,7 @@ export function RegisterGrid({
             <option value="">{t("register-filter-none")}</option>
             {safeFilterableFields.map((field) => (
               <option key={field} value={field}>
-                {field}
+                {localizeFieldName(field, t, "register")}
               </option>
             ))}
             {accountCustomDefs.map((def) => (
@@ -1249,11 +1793,13 @@ export function RegisterGrid({
       )}
 
       <div
+        ref={gridRef}
         className="grid-shell"
         role="grid"
         aria-label={t("register-title")}
         aria-rowcount={sortedRows.length + 1}
         aria-colcount={visibleColumns.length}
+        aria-activedescendant={activeCellId}
         tabIndex={0}
         onKeyDown={handleGridKeyDown}
         data-testid="register-grid"
@@ -1261,7 +1807,7 @@ export function RegisterGrid({
         <div ref={scrollRef} className="grid-scroll">
           <div className="grid-canvas" style={{ width: `${totalWidth}px` }}>
             {/* Header row */}
-            <div className="grid-header" role="row" aria-rowindex={1}>
+            <div ref={headerRef} className="grid-header" role="row" aria-rowindex={1}>
               {visibleColumns.map((col, colIndex) => {
                 const width = layout.widths[col.id] ?? col.defaultWidth;
                 const colLabel = col.labelKey ? t(col.labelKey) : (col.customLabel ?? col.id);
@@ -1319,18 +1865,18 @@ export function RegisterGrid({
                   width: `${totalWidth}px`,
                 }}
               >
-                {rowVirtualizer.getVirtualItems().map((vRow) => {
+                {virtualItems.map((vRow) => {
                   const row = sortedRows[vRow.index];
                   if (!row) {
                     return null;
                   }
                   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
-                  const isActiveRow = activeCell.rowIndex === vRow.index;
+                  const isActiveRow = safeRowIndex === vRow.index;
                   const ownerAccent = row.is_joint
                     ? "var(--color-joint-accent)"
                     : row.primary_owner_color || "var(--accent)";
                   const rowStyle = {
-                    transform: `translateY(${vRow.start}px)`,
+                    transform: `translateY(${vRow.start - headerHeight}px)`,
                     width: `${totalWidth}px`,
                     height: `${rowHeight}px`,
                     "--row-owner-accent": ownerAccent,
@@ -1338,7 +1884,7 @@ export function RegisterGrid({
 
                   const utilization =
                     row.utilization ??
-                    computeUtilizationRatio(row.balance_minor, row.credit_limit_minor);
+                    computeUtilizationDecimalString(row.balance_minor, row.credit_limit_minor);
 
                   return (
                     <div
@@ -1352,27 +1898,43 @@ export function RegisterGrid({
                     >
                       {visibleColumns.map((col, colIndex) => {
                         const width = layout.widths[col.id] ?? col.defaultWidth;
-                        const isSelected = isActiveRow && activeCell.colIndex === colIndex;
+                        const isSelected = isActiveRow && safeColIndex === colIndex;
                         const isEditingBalance =
                           col.id === "balance" && editing?.rowId === row.id;
+                        const balanceInvalidDraft =
+                          col.id === "balance"
+                            ? invalidDrafts.get(balanceDraftKey(row.id))
+                            : undefined;
+                        const customInvalidDraft = col.customDef
+                          ? invalidDrafts.get(customDraftKey(col.customDef.id, row.id))
+                          : undefined;
+                        const cellHasInvalidDraft = Boolean(
+                          balanceInvalidDraft || customInvalidDraft,
+                        );
 
                         return (
                           <div
                             key={col.id}
+                            id={cellElementId(row.id, col.id)}
                             role="gridcell"
                             aria-colindex={colIndex + 1}
                             aria-selected={isSelected}
+                            aria-invalid={cellHasInvalidDraft || undefined}
+                            data-invalid-draft={cellHasInvalidDraft ? "true" : undefined}
                             className={[
                               "grid-cell",
                               col.frozen ? "grid-cell--frozen" : "",
                               col.numeric ? "grid-cell--numeric" : "",
                               isSelected ? "grid-cell--selected" : "",
+                              cellHasInvalidDraft ? "grid-cell--invalid" : "",
                             ]
                               .filter(Boolean)
                               .join(" ")}
                             style={{ width: `${width}px` }}
                             onClick={() => {
+                              activeRowIdRef.current = row.id;
                               setActiveCell({ rowIndex: vRow.index, colIndex });
+                              scrollColumnIntoView(colIndex);
                               if (isMobile && col.id === "name") {
                                 onSelectRow(row);
                               }
@@ -1467,7 +2029,10 @@ export function RegisterGrid({
                                       return;
                                     }
                                     if (editing && editing.rowId === row.id) {
-                                      void commitBalanceEdit(row, editing.value);
+                                      void commitBalanceEdit(row, editing.value, editing.baseVersion, {
+                                        closeOnInvalid: true,
+                                        restoreGridFocus: false,
+                                      });
                                     }
                                   }}
                                   onKeyDown={(e) => {
@@ -1475,22 +2040,44 @@ export function RegisterGrid({
                                     if (e.key === "Escape") {
                                       e.preventDefault();
                                       cancelBlurRef.current = true;
+                                      clearInvalidDraft(balanceDraftKey(row.id));
                                       setEditing(null);
                                       setBanner(null);
+                                      gridRef.current?.focus();
                                     } else if (e.key === "Enter") {
                                       e.preventDefault();
-                                      void commitBalanceEdit(row, editing.value);
+                                      cancelBlurRef.current = true;
+                                      void commitBalanceEdit(row, editing.value, editing.baseVersion, {
+                                        closeOnInvalid: false,
+                                        restoreGridFocus: true,
+                                      }).finally(() => {
+                                        cancelBlurRef.current = false;
+                                      });
                                     } else if (e.key === "Tab") {
                                       e.preventDefault();
+                                      cancelBlurRef.current = true;
                                       const delta = e.shiftKey ? -1 : 1;
-                                      void commitBalanceEdit(row, editing.value).then((ok) => {
+                                      void commitBalanceEdit(row, editing.value, editing.baseVersion, {
+                                        closeOnInvalid: true,
+                                        restoreGridFocus: true,
+                                      }).then((ok) => {
+                                        cancelBlurRef.current = false;
                                         if (ok) {
                                           moveSelection(vRow.index, colIndex + delta);
+                                          gridRef.current?.focus();
                                         }
                                       });
                                     }
                                   }}
                                 />
+                              ) : balanceInvalidDraft ? (
+                                <span
+                                  className="grid-cell-invalid-draft"
+                                  data-testid={`balance-cell-${row.id}`}
+                                  data-invalid-draft="true"
+                                >
+                                  {balanceInvalidDraft.value}
+                                </span>
                               ) : (
                                 <span data-testid={`balance-cell-${row.id}`}>
                                   {formatMoney(row.balance_minor, row.currency, scale)}
@@ -1567,7 +2154,7 @@ export function RegisterGrid({
                                     value={rawVal ?? ""}
                                     onClick={(e) => e.stopPropagation()}
                                     onChange={(e) =>
-                                      void commitCustomEdit(row, def, e.target.value)
+                                      void commitCustomEdit(row, def, e.target.value, row.version)
                                     }
                                   >
                                     <option value="">{t("ccol-bool-unset")}</option>
@@ -1600,10 +2187,32 @@ export function RegisterGrid({
                                       const pasted = e.clipboardData.getData("text");
                                       if (!pasted) return;
                                       e.preventDefault();
-                                      const cleaned = sanitizeMoneyInput(pasted);
-                                      setCustomEditing((prev) =>
-                                        prev ? { ...prev, value: cleaned, invalid: false } : null,
-                                      );
+                                      const res = trySanitizeMoneyInput(pasted, locale);
+                                      if (res.ok) {
+                                        setCustomEditing((prev) =>
+                                          prev
+                                            ? { ...prev, value: res.value, invalid: false }
+                                            : null,
+                                        );
+                                        setBanner(null);
+                                      } else {
+                                        const preserved = formatInvalidPasteForInput(pasted);
+                                        setCustomEditing((prev) => {
+                                          if (!prev) return null;
+                                          setInvalidDraft(customDraftKey(def.id, row.id), {
+                                            value: preserved,
+                                            baseVersion: prev.baseVersion,
+                                          });
+                                          return { ...prev, value: preserved, invalid: true };
+                                        });
+                                        setBanner({
+                                          kind: "error",
+                                          text:
+                                            res.reason === "multi_cell"
+                                              ? t("register-invalid-money-multicell")
+                                              : t("ccol-value-invalid", { column: def.name }),
+                                        });
+                                      }
                                     }}
                                     onBlur={() => {
                                       if (cancelCustomBlurRef.current) {
@@ -1615,7 +2224,13 @@ export function RegisterGrid({
                                         customEditing.rowId === row.id &&
                                         customEditing.defId === def.id
                                       ) {
-                                        void commitCustomEdit(row, def, customEditing.value);
+                                        void commitCustomEdit(
+                                          row,
+                                          def,
+                                          customEditing.value,
+                                          customEditing.baseVersion,
+                                          { closeOnInvalid: true, restoreGridFocus: false },
+                                        );
                                       }
                                     }}
                                     onKeyDown={(e) => {
@@ -1623,24 +2238,54 @@ export function RegisterGrid({
                                       if (e.key === "Escape") {
                                         e.preventDefault();
                                         cancelCustomBlurRef.current = true;
+                                        clearInvalidDraft(customDraftKey(def.id, row.id));
                                         setCustomEditing(null);
                                         setBanner(null);
+                                        gridRef.current?.focus();
                                       } else if (e.key === "Enter") {
                                         e.preventDefault();
-                                        void commitCustomEdit(row, def, customEditing.value);
+                                        cancelCustomBlurRef.current = true;
+                                        void commitCustomEdit(
+                                          row,
+                                          def,
+                                          customEditing.value,
+                                          customEditing.baseVersion,
+                                          { closeOnInvalid: false, restoreGridFocus: true },
+                                        ).finally(() => {
+                                          cancelCustomBlurRef.current = false;
+                                        });
                                       } else if (e.key === "Tab") {
                                         e.preventDefault();
+                                        cancelCustomBlurRef.current = true;
                                         const delta = e.shiftKey ? -1 : 1;
-                                        void commitCustomEdit(row, def, customEditing.value).then(
-                                          (ok) => {
-                                            if (ok) {
-                                              moveSelection(vRow.index, colIndex + delta);
-                                            }
-                                          },
-                                        );
+                                        void commitCustomEdit(
+                                          row,
+                                          def,
+                                          customEditing.value,
+                                          customEditing.baseVersion,
+                                          { closeOnInvalid: true, restoreGridFocus: true },
+                                        ).then((ok) => {
+                                          cancelCustomBlurRef.current = false;
+                                          if (ok) {
+                                            moveSelection(vRow.index, colIndex + delta);
+                                            gridRef.current?.focus();
+                                          }
+                                        });
                                       }
                                     }}
                                   />
+                                );
+                              }
+
+                              if (customInvalidDraft) {
+                                return (
+                                  <span
+                                    className="grid-cell-invalid-draft"
+                                    data-testid={`custom-cell-${def.id}-${row.id}`}
+                                    data-invalid-draft="true"
+                                  >
+                                    {customInvalidDraft.value}
+                                  </span>
                                 );
                               }
 
@@ -1718,7 +2363,7 @@ export function RegisterGrid({
       </div>
 
       <FooterAndSnapshot
-        footer={view.footer}
+        footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={sortedRows}
         reportingCurrency={reportingCurrency}

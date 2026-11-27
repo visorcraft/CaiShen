@@ -35,7 +35,9 @@ export interface ThemeDefinition {
     readonly surface2: string;
     readonly textPrimary: string;
     readonly accent: string;
+    readonly accentHover?: string;
     readonly onAccent: string;
+    readonly focusRing?: string;
   };
 }
 
@@ -131,7 +133,9 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
       surface2: "#00478F",
       textPrimary: "#FFFFFF",
       accent: "#0078D4",
+      accentHover: "#005EA6",
       onAccent: "#FFFFFF",
+      focusRing: "#66BFFF",
     },
   },
   {
@@ -141,12 +145,13 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     mode: "dark",
     swatch: {
       surface0: "#2D5B67",
-      surfaceSidebar: "#4F7F8C",
+      surfaceSidebar: "#224650",
       surface1: "#4F7F8C",
       surface2: "#7CA2B1",
       textPrimary: "#B9DAE9",
       accent: "#A5C5D5",
       onAccent: "#0B0B14",
+      focusRing: "#B9DAE9",
     },
   },
   {
@@ -156,12 +161,14 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     mode: "dark",
     swatch: {
       surface0: "#210B4B",
-      surfaceSidebar: "#3F1C6D",
+      surfaceSidebar: "#2A1058",
       surface1: "#3F1C6D",
       surface2: "#6A2A98",
       textPrimary: "#FF3D94",
       accent: "#B5307E",
+      accentHover: "#942466",
       onAccent: "#FFFFFF",
+      focusRing: "#FF7AB8",
     },
   },
   {
@@ -294,7 +301,11 @@ export function applyVisualPreferences(prefs: VisualPreferences): void {
   }
   const root = document.documentElement;
   root.dataset.theme = normalizeThemeId(prefs.theme);
-  root.dataset.contrast = prefs.highContrast ? "high" : "normal";
+  if (prefs.highContrast) {
+    root.dataset.contrast = "high";
+  } else {
+    delete root.dataset.contrast;
+  }
   root.dataset.motion = prefs.reducedMotion ? "reduced" : "normal";
   root.dataset.density = normalizeDensity(prefs.density);
 }

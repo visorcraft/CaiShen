@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AttachmentMetaDto } from "@/ipc/types";
+import { useDialogA11y } from "./useDialogA11y";
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -76,6 +85,7 @@ export interface AttachmentsDrawerProps {
   client: CaiShenClient;
   target: AttachmentTarget | null;
   lockEpoch: number;
+  sessionGenRef?: MutableRefObject<number>;
   onClose: () => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -85,6 +95,7 @@ export function AttachmentsDrawer({
   client,
   target,
   lockEpoch,
+  sessionGenRef,
   onClose,
   onDataUpdated,
   onLockedError,
@@ -92,6 +103,50 @@ export function AttachmentsDrawer({
   const { locale, t, formatError } = useI18n();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const localGenRef = useRef(0);
+  const prevLockEpochRef = useRef(lockEpoch);
+  const mountedRef = useRef(true);
+  const activeTargetKey = target ? `${target.recordTable}:${target.recordId}` : null;
+  const activeTargetKeyRef = useRef<string | null>(activeTargetKey);
+  activeTargetKeyRef.current = activeTargetKey;
+
+  if (prevLockEpochRef.current !== lockEpoch) {
+    prevLockEpochRef.current = lockEpoch;
+    localGenRef.current += 1;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      localGenRef.current += 1;
+    };
+  }, []);
+
+  useDialogA11y({
+    open: Boolean(target),
+    containerRef: dialogRef,
+    onClose,
+  });
+
+  const captureSessionToken = useCallback(
+    () => ({
+      sessionGen: sessionGenRef?.current ?? 0,
+      localGen: localGenRef.current,
+      targetKey: activeTargetKeyRef.current,
+    }),
+    [sessionGenRef],
+  );
+
+  const isSessionTokenValid = useCallback(
+    (token: { sessionGen: number; localGen: number; targetKey: string | null }) =>
+      mountedRef.current &&
+      (sessionGenRef ? sessionGenRef.current === token.sessionGen : true) &&
+      localGenRef.current === token.localGen &&
+      activeTargetKeyRef.current === token.targetKey,
+    [sessionGenRef],
+  );
 
   const [items, setItems] = useState<AttachmentMetaDto[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -132,10 +187,17 @@ export function AttachmentsDrawer({
     if (!target) {
       return;
     }
+    const token = captureSessionToken();
     try {
       const metaList = await client.listAttachmentsMeta(target.recordTable, target.recordId);
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setItems(metaList);
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -143,7 +205,7 @@ export function AttachmentsDrawer({
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
     }
-  }, [client, formatError, onLockedError, target]);
+  }, [captureSessionToken, client, formatError, isSessionTokenValid, onLockedError, target]);
 
   useEffect(() => {
     setBanner(null);
@@ -168,10 +230,14 @@ export function AttachmentsDrawer({
     if (!selectedFile) {
       return;
     }
+    const token = captureSessionToken();
     setBusy(true);
     setBanner(null);
     try {
       const bytes = await readFileAsBytes(selectedFile);
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const bytesBase64 = uint8ToBase64(bytes);
       const saved = await client.addAttachment({
         record_table: target.recordTable,
@@ -181,15 +247,27 @@ export function AttachmentsDrawer({
         bytes_base64: bytesBase64,
         notes: notesInput.trim() || null,
       });
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setSelectedFile(null);
       setNotesInput("");
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
       await loadMeta();
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       await onDataUpdated();
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setBanner({ kind: "success", text: t("att-uploaded", { filename: saved.filename }) });
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -197,16 +275,22 @@ export function AttachmentsDrawer({
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
   // Explicit single-item blob read ONLY on user download click.
   const handleDownload = async (meta: AttachmentMetaDto) => {
+    const token = captureSessionToken();
     setBusy(true);
     setBanner(null);
     try {
       const payload = await client.readAttachmentBytes(meta.id);
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const bytes = base64ToUint8(payload.bytes_base64);
       const blob = new Blob([bytes], {
         type: payload.meta.mime_type || "application/octet-stream",
@@ -214,6 +298,9 @@ export function AttachmentsDrawer({
       if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
         const objectUrl = URL.createObjectURL(blob);
         try {
+          if (!isSessionTokenValid(token)) {
+            return;
+          }
           const anchor = document.createElement("a");
           anchor.href = objectUrl;
           anchor.download = payload.meta.filename;
@@ -226,6 +313,9 @@ export function AttachmentsDrawer({
           }
         }
       }
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setBanner({
         kind: "success",
         text: t("att-downloaded", {
@@ -234,6 +324,9 @@ export function AttachmentsDrawer({
         }),
       });
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -241,19 +334,34 @@ export function AttachmentsDrawer({
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
   const handleDelete = async (meta: AttachmentMetaDto) => {
+    const token = captureSessionToken();
     setBusy(true);
     setBanner(null);
     try {
       await client.deleteAttachment(meta.id);
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       await loadMeta();
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       await onDataUpdated();
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setBanner({ kind: "success", text: t("att-deleted", { filename: meta.filename }) });
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -261,12 +369,16 @@ export function AttachmentsDrawer({
       }
       setBanner({ kind: "error", text: formatError(ipcErr.code) });
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="drawer-backdrop"
       role="dialog"
       aria-modal="true"

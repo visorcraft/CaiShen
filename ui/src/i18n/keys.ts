@@ -74,6 +74,7 @@ export interface MessageVariableMap {
   "settings-subtitle": undefined;
   "settings-theme": undefined;
   "settings-language": undefined;
+  "settings-language-system": undefined;
   "settings-language-en": undefined;
   "settings-language-th": undefined;
   "settings-high-contrast": undefined;
@@ -142,6 +143,7 @@ export interface MessageVariableMap {
   "register-open-login": undefined;
   "register-inspect-row": undefined;
   "register-invalid-money": undefined;
+  "register-invalid-money-multicell": undefined;
   "register-conflict-banner": { name: string; version: number };
   "register-undo-success": { name: string };
   "register-undo-empty": undefined;
@@ -1273,6 +1275,31 @@ export interface MessageVariableMap {
   "bk-hosted-backup-failed": undefined;
 
   "mobile-nav-label": undefined;
+
+  "field-id": undefined;
+  "field-name": undefined;
+  "field-institution": undefined;
+  "field-opened-on": undefined;
+  "field-closed-on": undefined;
+  "field-counts-toward-net-worth": undefined;
+  "field-autopay-kind": undefined;
+  "field-pay-from-account": undefined;
+  "field-program-name": undefined;
+  "field-nickname": undefined;
+  "field-carrier-name": undefined;
+  "field-policy-type": undefined;
+  "field-make": undefined;
+  "field-model": undefined;
+  "field-plate": undefined;
+  "field-vin-last": undefined;
+  "field-provider-name": undefined;
+  "field-unit": undefined;
+  "field-doc-type": undefined;
+  "field-issuing-region": undefined;
+  "field-name-on-document": undefined;
+  "ag-notif-due-prefix": undefined;
+  "ag-notif-miles-remaining": undefined;
+  "ag-notif-percent-used": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

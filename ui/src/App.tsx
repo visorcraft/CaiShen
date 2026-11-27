@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
+import { listen } from "@tauri-apps/api/event";
+import {
+  I18nProvider,
+  normalizeLanguagePreference,
+  resolveLocale,
+  useI18n,
+} from "@/i18n/I18nProvider";
+import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import { defaultCurrencyScale } from "@/i18n/format";
 import { defaultClient, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -340,6 +347,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   const idleTimerRef = useRef<number | null>(null);
+  const sessionGenRef = useRef(0);
 
   const effectiveFilter = useMemo<RegisterFilterDto>(() => {
     const tabSpec = REGISTER_TABS.find((tb) => tb.id === registerTab);
@@ -430,15 +438,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
 
   const performLock = useCallback(
     async (reason: "idle" | "manual" | "background") => {
+      // Increment monotonic session generation SYNCHRONOUSLY so any in-flight reads
+      // or downloads abort immediately and can never restore state after lock.
+      sessionGenRef.current += 1;
+      const lockGen = sessionGenRef.current;
+
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
       }
-      try {
-        await client.lockBook();
-      } catch {
-        // Always lock UI and purge secrets even if backend is already locked.
-      }
+
+      // Purge all secrets/book data and mount the solid privacy curtain SYNCHRONOUSLY
+      // BEFORE awaiting IPC lock_book() so an in-flight RPC can never stall masking.
       purgeBookMemory();
       setBookStatus((prev) => ({
         ...prev,
@@ -446,9 +457,21 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         disconnected: false,
       }));
       setLockCurtain({ reason });
+
+      try {
+        await client.lockBook();
+      } catch {
+        // Always remain locked with purged UI state even if backend is already locked.
+      }
+      if (sessionGenRef.current !== lockGen) {
+        return;
+      }
       // Refresh keychain status metadata while staying locked.
       try {
         const fresh = await client.bookStatus();
+        if (sessionGenRef.current !== lockGen) {
+          return;
+        }
         setBookStatus((prev) => ({
           ...prev,
           unlocked: false,
@@ -469,6 +492,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   }, [performLock]);
 
   const refreshBookData = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const notifLabels = buildAgendaNotificationLabels(t);
     try {
       const [
         status,
@@ -531,13 +556,17 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client.listCreditScores(),
         client.listLatestCreditScores(),
         client.getAgenda(),
-        client.syncAgendaNotifications(),
+        client.syncAgendaNotifications(null, notifLabels),
         client.listCustomColumnDefs(),
         client.listCustomColumnValues("account"),
         client.listAttachmentsMeta("account"),
         client.listExportableRegisters(),
       ]);
+      if (sessionGenRef.current !== gen) {
+        return;
+      }
       if (!status.unlocked || status.disconnected) {
+        sessionGenRef.current += 1;
         purgeBookMemory();
         setBookStatus(status);
         return;
@@ -582,12 +611,16 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
       setExportableRegisters(exportableRegs);
       setGlobalError(null);
     } catch (err) {
+      if (sessionGenRef.current !== gen) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         handleLockedError();
         return;
       }
       if (ipcErr.code === "disconnected") {
+        sessionGenRef.current += 1;
         purgeBookMemory();
         setBookStatus((prev) => ({
           ...prev,
@@ -608,15 +641,17 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     formatError,
     handleLockedError,
     purgeBookMemory,
+    t,
   ]);
 
   // Initial status probe.
   useEffect(() => {
     let cancelled = false;
+    const gen = sessionGenRef.current;
     void client
       .bookStatus()
       .then((status) => {
-        if (cancelled) {
+        if (cancelled || sessionGenRef.current !== gen) {
           return;
         }
         setBookStatus(status);
@@ -679,7 +714,8 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   }, [bookStatus.unlocked, bookStatus.idle_minutes, performLock]);
 
   // Mobile background/app-switcher lock (`SPEC.md` sec 5, `PLAN.md` Task 12 Step 4):
-  // leaving the foreground immediately locks, wipes secrets/token, and masks the window.
+  // leaving the foreground or losing window focus immediately locks, wipes secrets/token,
+  // and masks the window synchronously.
   useEffect(() => {
     if (!bookStatus.unlocked || !bookStatus.is_mobile) {
       return;
@@ -692,13 +728,55 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
     const handlePageHide = () => {
       void performLock("background");
     };
+    const handleWindowBlur = () => {
+      void performLock("background");
+    };
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("blur", handleWindowBlur);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("blur", handleWindowBlur);
     };
   }, [bookStatus.unlocked, bookStatus.is_mobile, performLock]);
+
+  // Native Tauri force-lock event (`apps/mobile/src/lib.rs` & `platform.rs`):
+  // whenever the native shell locks on resign-active / focus-loss, synchronously purge
+  // WebView memory and mount the solid privacy curtain.
+  useEffect(() => {
+    if (
+      !bookStatus.unlocked ||
+      typeof window === "undefined" ||
+      !("__TAURI_INTERNALS__" in window)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void listen("caishen://force-lock", () => {
+      if (!cancelled) {
+        void performLock("background");
+      }
+    })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore event subscription error outside full Tauri runtime.
+      });
+    return () => {
+      cancelled = true;
+      if (unlisten) {
+        unlisten();
+        unlisten = null;
+      }
+    };
+  }, [bookStatus.unlocked, performLock]);
 
   const reportingCurrency = bookStatus.reporting_currency || "USD";
   const reportingScale =
@@ -761,8 +839,12 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
   const isReadOnlyMismatch = schemaMismatch !== null;
 
   const handleRetryDisconnected = useCallback(async () => {
+    const gen = sessionGenRef.current;
     try {
       const status = await client.bookStatus();
+      if (sessionGenRef.current !== gen) {
+        return;
+      }
       setBookStatus(status);
       if (status.host_url) {
         setLastHostUrl(status.host_url);
@@ -771,6 +853,9 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         await refreshBookData();
       }
     } catch (err) {
+      if (sessionGenRef.current !== gen) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "disconnected") {
         setBookStatus((prev) => ({ ...prev, unlocked: false, disconnected: true }));
@@ -800,17 +885,18 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
           onOpenAbout={() => setAboutOpen(true)}
           onRetry={handleRetryDisconnected}
           onChangeHost={async () => {
-            try {
-              await client.lockBook();
-            } catch {
-              // Proceed to unlock/connect screen cleanly.
-            }
+            sessionGenRef.current += 1;
             purgeBookMemory();
             setBookStatus((prev) => ({
               ...prev,
               unlocked: false,
               disconnected: false,
             }));
+            try {
+              await client.lockBook();
+            } catch {
+              // Proceed to unlock/connect screen cleanly.
+            }
           }}
         />
         <SettingsModal
@@ -845,6 +931,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
             setBookStatus((prev) => ({ ...prev, keychain_has_token: false }));
           }}
           onUnlocked={(status) => {
+            sessionGenRef.current += 1;
             setBookStatus(status);
             if (status.path) {
               setLastPath(status.path);
@@ -1335,6 +1422,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
               mode={bookMode}
               readOnly={isReadOnlyMismatch}
               lockEpoch={lockEpoch}
+              sessionGenRef={sessionGenRef}
               onLockedError={handleLockedError}
             />
           ) : (
@@ -1410,6 +1498,7 @@ function AppInner({ client, settings, onUpdateSettings }: AppInnerProps) {
         client={client}
         target={attachmentTarget}
         lockEpoch={lockEpoch}
+        sessionGenRef={sessionGenRef}
         onClose={() => setAttachmentTarget(null)}
         onDataUpdated={refreshBookData}
         onLockedError={handleLockedError}
@@ -1473,14 +1562,14 @@ export function App({ client = defaultClient }: AppProps) {
         }
         const normalized: DeviceSettingsDto = {
           theme: normalizeThemeId(loaded.theme),
-          language: resolveLocale(loaded.language),
+          language: normalizeLanguagePreference(loaded.language),
           high_contrast: Boolean(loaded.high_contrast),
           reduced_motion: Boolean(loaded.reduced_motion),
           density: normalizeDensity(loaded.density),
           register_layouts: loaded.register_layouts ?? {},
         };
         setSettings(normalized);
-        setLocaleReady(normalized.language);
+        setLocaleReady(resolveLocale(normalized.language));
         applyVisualPreferences({
           theme: normalized.theme,
           highContrast: normalized.high_contrast,
@@ -1506,14 +1595,14 @@ export function App({ client = defaultClient }: AppProps) {
     (next: DeviceSettingsDto) => {
       const normalized: DeviceSettingsDto = {
         theme: normalizeThemeId(next.theme),
-        language: resolveLocale(next.language),
+        language: normalizeLanguagePreference(next.language),
         high_contrast: Boolean(next.high_contrast),
         reduced_motion: Boolean(next.reduced_motion),
         density: normalizeDensity(next.density),
         register_layouts: next.register_layouts ?? {},
       };
       setSettings(normalized);
-      setLocaleReady(normalized.language);
+      setLocaleReady(resolveLocale(normalized.language));
       applyVisualPreferences({
         theme: normalized.theme,
         highContrast: normalized.high_contrast,

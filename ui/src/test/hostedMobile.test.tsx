@@ -142,11 +142,9 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
 
     await user.click(within(keychainCard).getByTestId("mobile-os-unlock-btn"));
     await waitFor(() => {
-      expect(
-        backend.calls.some(
-          (c) => c.command === "unlock_from_keychain" && c.args?.os_unlock_confirmed === true,
-        ),
-      ).toBe(true);
+      const unlockCalls = backend.calls.filter((c) => c.command === "unlock_from_keychain");
+      expect(unlockCalls).toHaveLength(1);
+      expect(unlockCalls[0]?.args).toBeUndefined();
       expect(screen.getByTestId("book-status-hosted")).toHaveTextContent(
         "https://phone.home.arpa:8443",
       );

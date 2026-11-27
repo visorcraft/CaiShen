@@ -1,15 +1,8 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import type { StaticMessageId } from "@/i18n/keys";
+import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { SearchHitDto } from "@/ipc/types";
-
-const TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
-  person: "search-table-person",
-  institution: "search-table-institution",
-  account: "search-table-account",
-  login: "search-table-login",
-};
 
 export interface SearchBarProps {
   client: CaiShenClient;
@@ -81,6 +74,15 @@ export function SearchBar({
     };
   }, [query, client, formatError, onLockedError]);
 
+  const liveSummary =
+    !open
+      ? ""
+      : errorText
+        ? errorText
+        : hits.length === 0
+          ? t("search-no-results", { query: searchedQuery })
+          : t("search-result-count", { count: hits.length });
+
   return (
     <div className="search-box" role="search" aria-label={t("search-label")}>
       <div className="search-input-row">
@@ -111,8 +113,16 @@ export function SearchBar({
         )}
       </div>
 
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveSummary}
+      </div>
+
       {open && (
-        <div className="search-popover" data-testid="search-results">
+        <div
+          className="search-popover"
+          aria-live="polite"
+          data-testid="search-results"
+        >
           {errorText ? (
             <div className="banner banner--error">{errorText}</div>
           ) : hits.length === 0 ? (
@@ -120,28 +130,27 @@ export function SearchBar({
           ) : (
             <>
               <div className="field-hint">{t("search-result-count", { count: hits.length })}</div>
-              {hits.map((hit, idx) => {
-                const tableKey = TABLE_LABEL_MAP[hit.table];
-                return (
-                  <button
-                    key={`${hit.table}-${hit.record_id}-${hit.field}-${idx}`}
-                    type="button"
-                    className="search-hit-item"
-                    onClick={() => {
-                      setOpen(false);
-                      onSelectHit(hit);
-                    }}
-                  >
-                    <span>
-                      <strong>{hit.label}</strong>{" "}
-                      <span className="field-hint">({hit.field})</span>
+              {hits.map((hit, idx) => (
+                <button
+                  key={`${hit.table}-${hit.record_id}-${hit.field}-${idx}`}
+                  type="button"
+                  className="search-hit-item"
+                  onClick={() => {
+                    setOpen(false);
+                    onSelectHit(hit);
+                  }}
+                >
+                  <span>
+                    <strong>{hit.label}</strong>{" "}
+                    <span className="field-hint">
+                      ({localizeFieldName(hit.field, t, "search")})
                     </span>
-                    <span className="tag-badge">
-                      {tableKey ? t(tableKey) : hit.table}
-                    </span>
-                  </button>
-                );
-              })}
+                  </span>
+                  <span className="tag-badge">
+                    {localizeSearchTableName(hit.table, t)}
+                  </span>
+                </button>
+              ))}
             </>
           )}
         </div>

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
+import { useDialogA11y } from "./useDialogA11y";
 
 const CUSTOM_REGISTERS: readonly {
   readonly code: string;
@@ -52,7 +53,10 @@ export function CustomColumnsModal({
   onLockedError,
 }: CustomColumnsModalProps) {
   const { t, formatError } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [selectedRegister, setSelectedRegister] = useState(defaultRegister);
+
+  useDialogA11y({ open, containerRef: dialogRef, onClose });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingVersion, setEditingVersion] = useState(1);
   const [nameInput, setNameInput] = useState("");
@@ -187,6 +191,8 @@ export function CustomColumnsModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AboutInfoDto } from "@/ipc/types";
+import { useDialogA11y } from "./useDialogA11y";
 
 const FALLBACK_ABOUT: AboutInfoDto = {
   product_name: "Cai Shen",
@@ -22,7 +23,10 @@ export interface AboutModalProps {
 
 export function AboutModal({ open, client, onClose }: AboutModalProps) {
   const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [info, setInfo] = useState<AboutInfoDto>(FALLBACK_ABOUT);
+
+  useDialogA11y({ open, containerRef: dialogRef, onClose });
 
   useEffect(() => {
     if (!open) {
@@ -50,6 +54,8 @@ export function AboutModal({ open, client, onClose }: AboutModalProps) {
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"

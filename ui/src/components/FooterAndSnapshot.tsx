@@ -1,5 +1,5 @@
 import { useI18n } from "@/i18n/I18nProvider";
-import { computeUtilizationRatio } from "@/i18n/format";
+import { computeUtilizationDecimalString } from "@/i18n/format";
 import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
 import { localizeSnapshotBucket } from "./StalenessBadge";
 
@@ -14,13 +14,23 @@ export interface FooterAndSnapshotProps {
   showCardTotals?: boolean;
 }
 
-function sumOpenCardBalancesMinor(rows: AccountRowDto[]): string | null {
+/**
+ * Sums reporting-currency converted balances of open credit cards (NEVER native
+ * `balance_minor`) so multi-currency utilization matches `footer.credit_limit_total_minor`.
+ */
+function sumOpenCardConvertedBalancesMinor(rows: AccountRowDto[]): string | null {
   let total = 0n;
   let sawAny = false;
   for (const row of rows) {
-    if (row.kind === "credit_card" && !row.closed_on && row.balance_minor) {
+    if (
+      row.kind === "credit_card" &&
+      !row.closed_on &&
+      row.converted_balance_minor !== null &&
+      row.converted_balance_minor !== undefined &&
+      row.converted_balance_minor.trim() !== ""
+    ) {
       try {
-        total += BigInt(row.balance_minor);
+        total += BigInt(row.converted_balance_minor);
         sawAny = true;
       } catch {
         // Ignore malformed string
@@ -49,8 +59,14 @@ export function FooterAndSnapshot({
     footer.annual_fee_total_minor !== "0" ||
     rows.some((r) => r.kind === "credit_card");
 
-  const openCardBalanceMinor = sumOpenCardBalancesMinor(rows);
-  const aggregateUtilization = computeUtilizationRatio(
+  const summedOpenCardBalance = sumOpenCardConvertedBalancesMinor(rows);
+  const openCardBalanceMinor =
+    footer.open_card_balance_total_minor !== undefined &&
+    footer.open_card_balance_total_minor !== null &&
+    (summedOpenCardBalance !== null || footer.open_card_balance_total_minor !== "0")
+      ? footer.open_card_balance_total_minor
+      : summedOpenCardBalance;
+  const aggregateUtilization = computeUtilizationDecimalString(
     openCardBalanceMinor,
     footer.credit_limit_total_minor,
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -180,7 +181,10 @@ export function AgendaScreen({
     setSyncBusy(true);
     setBanner(null);
     try {
-      const result = await client.syncAgendaNotifications();
+      const result = await client.syncAgendaNotifications(
+        null,
+        buildAgendaNotificationLabels(t),
+      );
       onNotificationSynced(result);
       if (!result.notifications_enabled) {
         setBanner({

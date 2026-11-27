@@ -8,8 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { FluentBundle, FluentResource, type FluentVariable } from "@fluent/bundle";
-import enFtl from "@locales/en/caishen.ftl?raw";
-import thFtl from "@locales/th/caishen.ftl?raw";
 import type { MessageArgs, MessageId } from "./keys";
 import {
   formatCivilDate,
@@ -19,55 +17,161 @@ import {
 } from "./format";
 import type { MinorUnitsString } from "@/ipc/types";
 
-export const SUPPORTED_LOCALES = ["en", "th"] as const;
-export type LocaleCode = (typeof SUPPORTED_LOCALES)[number];
+const RTL_LANGUAGE_SUBTAGS = new Set(["ar", "dv", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi"]);
+
+function detectDirectionForLocale(tag: string): "ltr" | "rtl" {
+  const primary = tag.trim().toLowerCase().replace(/_/g, "-").split("-")[0] ?? "en";
+  return RTL_LANGUAGE_SUBTAGS.has(primary) ? "rtl" : "ltr";
+}
+
+// Dynamically discover every Fluent locale catalog under `locales/<bcp47>/caishen.ftl`.
+const DISCOVERED_CATALOGS = import.meta.glob<string>("../../../locales/*/caishen.ftl", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
 
 interface LocaleSpec {
-  readonly code: LocaleCode;
+  readonly code: string;
   readonly dir: "ltr" | "rtl";
   readonly ftl: string;
 }
 
-const LOCALE_SPECS: Record<LocaleCode, LocaleSpec> = {
-  en: { code: "en", dir: "ltr", ftl: enFtl },
-  th: { code: "th", dir: "ltr", ftl: thFtl },
-};
-
-function buildBundle(code: LocaleCode): FluentBundle {
-  const bundle = new FluentBundle(code, { useIsolating: false });
-  const resource = new FluentResource(LOCALE_SPECS[code].ftl);
-  const errors = bundle.addResource(resource);
-  if (errors.length > 0) {
-    throw new Error(`Fluent parse error in locale '${code}': ${errors[0]?.message ?? "unknown"}`);
+function loadLocaleSpecs(): {
+  codes: readonly string[];
+  specs: Record<string, LocaleSpec>;
+  bundles: Record<string, FluentBundle>;
+} {
+  const specs: Record<string, LocaleSpec> = {};
+  for (const [filePath, ftl] of Object.entries(DISCOVERED_CATALOGS)) {
+    const match = /\/locales\/([^/]+)\/caishen\.ftl$/i.exec(filePath.replace(/\\/g, "/"));
+    if (!match?.[1]) {
+      continue;
+    }
+    const code = match[1].trim();
+    if (!code) {
+      continue;
+    }
+    specs[code] = {
+      code,
+      dir: detectDirectionForLocale(code),
+      ftl,
+    };
   }
-  return bundle;
+
+  const codes = Object.keys(specs).sort((a, b) => {
+    if (a === "en") return -1;
+    if (b === "en") return 1;
+    return a.localeCompare(b);
+  });
+
+  const bundles: Record<string, FluentBundle> = {};
+  for (const code of codes) {
+    const bundle = new FluentBundle(code, { useIsolating: false });
+    const resource = new FluentResource(specs[code]!.ftl);
+    const errors = bundle.addResource(resource);
+    if (errors.length > 0) {
+      throw new Error(`Fluent parse error in locale '${code}': ${errors[0]?.message ?? "unknown"}`);
+    }
+    bundles[code] = bundle;
+  }
+
+  return { codes, specs, bundles };
 }
 
-const BUNDLES: Record<LocaleCode, FluentBundle> = {
-  en: buildBundle("en"),
-  th: buildBundle("th"),
-};
+const { codes: DISCOVERED_LOCALE_CODES, specs: LOCALE_SPECS, bundles: BUNDLES } =
+  loadLocaleSpecs();
+
+export const SUPPORTED_LOCALES: readonly string[] = DISCOVERED_LOCALE_CODES;
+export type LocaleCode = string;
+
+function matchDiscoveredLocale(tag: string): LocaleCode | null {
+  const normalized = tag.trim().toLowerCase().replace(/_/g, "-");
+  if (!normalized) {
+    return null;
+  }
+  // 1. Exact case-insensitive match
+  const exact = SUPPORTED_LOCALES.find((c) => c.toLowerCase() === normalized);
+  if (exact) {
+    return exact;
+  }
+  // 2. Primary language subtag match (e.g. "th-TH" -> "th", "en-US" -> "en")
+  const primarySubtag = normalized.split("-")[0] ?? "";
+  if (primarySubtag) {
+    const bySubtag = SUPPORTED_LOCALES.find(
+      (c) => c.toLowerCase().split("-")[0] === primarySubtag,
+    );
+    if (bySubtag) {
+      return bySubtag;
+    }
+  }
+  return null;
+}
 
 export function resolveLocale(tag: string | null | undefined): LocaleCode {
-  if (!tag || tag === "system") {
-    const navLang =
-      typeof navigator !== "undefined" && navigator.language
-        ? navigator.language.toLowerCase()
-        : "en";
-    if (navLang.startsWith("th")) {
-      return "th";
+  if (!tag || tag.trim().toLowerCase() === "system") {
+    if (typeof navigator !== "undefined") {
+      const candidates = [
+        ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+        ...(navigator.language ? [navigator.language] : []),
+      ];
+      for (const candidate of candidates) {
+        const matched = matchDiscoveredLocale(candidate);
+        if (matched) {
+          return matched;
+        }
+      }
     }
-    return "en";
+    return SUPPORTED_LOCALES.includes("en") ? "en" : (SUPPORTED_LOCALES[0] ?? "en");
   }
-  const normalized = tag.trim().toLowerCase().replace("_", "-");
-  if (normalized === "th" || normalized.startsWith("th-")) {
-    return "th";
+  return (
+    matchDiscoveredLocale(tag) ??
+    (SUPPORTED_LOCALES.includes("en") ? "en" : (SUPPORTED_LOCALES[0] ?? "en"))
+  );
+}
+
+/**
+ * Normalizes a persisted language preference while preserving `"system"`
+ * instead of overwriting it with the currently resolved OS locale.
+ */
+export function normalizeLanguagePreference(tag: string | null | undefined): string {
+  if (!tag || tag.trim().toLowerCase() === "system") {
+    return "system";
   }
-  return "en";
+  return resolveLocale(tag);
 }
 
 export function getLocaleDirection(code: LocaleCode): "ltr" | "rtl" {
-  return LOCALE_SPECS[code].dir;
+  return LOCALE_SPECS[code]?.dir ?? detectDirectionForLocale(code);
+}
+
+/**
+ * Formats a Fluent message from `primary`, falling back to `fallback` whenever
+ * the message is missing OR `formatPattern` emits any runtime errors.
+ */
+export function formatMessageFromBundles(
+  primary: FluentBundle | undefined,
+  fallback: FluentBundle | undefined,
+  id: string,
+  vars?: Record<string, FluentVariable>,
+): string {
+  const formatFrom = (bundle: FluentBundle | undefined): string | null => {
+    if (!bundle) {
+      return null;
+    }
+    const msg = bundle.getMessage(id);
+    if (!msg?.value) {
+      return null;
+    }
+    const errors: Error[] = [];
+    const formatted = bundle.formatPattern(msg.value, vars, errors);
+    if (errors.length > 0) {
+      return null;
+    }
+    return formatted;
+  };
+
+  return formatFrom(primary) ?? formatFrom(fallback) ?? id;
 }
 
 export function translateMessage<K extends MessageId>(
@@ -77,28 +181,43 @@ export function translateMessage<K extends MessageId>(
 ): string {
   const primary = BUNDLES[locale];
   const fallback = BUNDLES.en;
+  return formatMessageFromBundles(
+    primary,
+    fallback,
+    id,
+    vars as Record<string, FluentVariable> | undefined,
+  );
+}
 
-  const formatFrom = (bundle: FluentBundle): string | null => {
-    const msg = bundle.getMessage(id);
-    if (!msg?.value) {
-      return null;
+/**
+ * Returns a localized display label for any dynamically discovered locale code.
+ * Uses `settings-language-<code>` when present in the Fluent catalog, otherwise
+ * falls back to `Intl.DisplayNames`.
+ */
+export function getLocaleDisplayName(code: LocaleCode, activeLocale: LocaleCode): string {
+  const msgId = `settings-language-${code.toLowerCase()}`;
+  const activeBundle = BUNDLES[activeLocale];
+  const enBundle = BUNDLES.en;
+  if (activeBundle?.hasMessage(msgId) || enBundle?.hasMessage(msgId)) {
+    return formatMessageFromBundles(activeBundle, enBundle, msgId);
+  }
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+      const display = new Intl.DisplayNames([code], { type: "language" }).of(code);
+      if (display) {
+        return display;
+      }
     }
-    const errors: Error[] = [];
-    const formatted = bundle.formatPattern(
-      msg.value,
-      vars as Record<string, FluentVariable> | undefined,
-      errors,
-    );
-    return formatted;
-  };
-
-  return formatFrom(primary) ?? formatFrom(fallback) ?? id;
+  } catch {
+    // Fall back to raw BCP-47 tag
+  }
+  return code;
 }
 
 export function errorCodeToMessageId(code: string): MessageId | null {
   const kebab = code.trim().toLowerCase().replace(/_/g, "-");
   const candidate = `error-${kebab}` as MessageId;
-  if (BUNDLES.en.hasMessage(candidate)) {
+  if (BUNDLES.en?.hasMessage(candidate)) {
     return candidate;
   }
   return null;
@@ -107,6 +226,7 @@ export function errorCodeToMessageId(code: string): MessageId | null {
 export interface I18nContextValue {
   locale: LocaleCode;
   dir: "ltr" | "rtl";
+  supportedLocales: readonly LocaleCode[];
   setLocale: (next: LocaleCode) => void;
   t: <K extends MessageId>(
     id: K,
@@ -119,7 +239,7 @@ export interface I18nContextValue {
     scale: number,
   ) => string;
   formatDate: (isoDate: string | null | undefined) => string;
-  formatPercent: (ratio: number | null | undefined) => string;
+  formatPercent: (ratio: number | string | null | undefined) => string;
   sanitizeMoneyInput: (raw: string) => string;
 }
 
@@ -149,8 +269,9 @@ export function I18nProvider({
 
   const setLocale = useCallback(
     (next: LocaleCode) => {
-      setLocaleState(next);
-      onLocaleChange?.(next);
+      const resolved = resolveLocale(next);
+      setLocaleState(resolved);
+      onLocaleChange?.(resolved);
     },
     [onLocaleChange],
   );
@@ -193,7 +314,7 @@ export function I18nProvider({
   );
 
   const formatPercent = useCallback(
-    (ratio: number | null | undefined) =>
+    (ratio: number | string | null | undefined) =>
       formatUtilization(ratio, locale, translateMessage(locale, "balance-unknown-dash")),
     [locale],
   );
@@ -207,6 +328,7 @@ export function I18nProvider({
     () => ({
       locale,
       dir,
+      supportedLocales: SUPPORTED_LOCALES,
       setLocale,
       t,
       formatError,
@@ -215,7 +337,17 @@ export function I18nProvider({
       formatPercent,
       sanitizeMoneyInput,
     }),
-    [locale, dir, setLocale, t, formatError, formatMoney, formatDate, formatPercent, sanitizeMoneyInput],
+    [
+      locale,
+      dir,
+      setLocale,
+      t,
+      formatError,
+      formatMoney,
+      formatDate,
+      formatPercent,
+      sanitizeMoneyInput,
+    ],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

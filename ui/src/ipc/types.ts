@@ -177,6 +177,7 @@ export interface FooterDto {
   credit_limit_total_minor: MinorUnitsString;
   pending_total_minor: MinorUnitsString;
   annual_fee_total_minor: MinorUnitsString;
+  open_card_balance_total_minor?: MinorUnitsString | null;
 }
 
 export interface SnapshotBucketDto {
@@ -1964,6 +1965,7 @@ export interface SetCustomColumnValueReq {
   column_def_id: number;
   record_id: number;
   value_text?: string | null;
+  expected_version?: number | null;
 }
 
 export interface AttachmentMetaDto {

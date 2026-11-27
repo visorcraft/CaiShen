@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -47,6 +54,7 @@ export interface BackupExportScreenProps {
   mode?: "embedded" | "hosted";
   readOnly?: boolean;
   lockEpoch: number;
+  sessionGenRef?: MutableRefObject<number>;
   onLockedError: () => void;
 }
 
@@ -56,11 +64,38 @@ export function BackupExportScreen({
   mode = "embedded",
   readOnly = false,
   lockEpoch,
+  sessionGenRef,
   onLockedError,
 }: BackupExportScreenProps) {
   const { locale, t, formatError } = useI18n();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const isHosted = mode === "hosted";
+  const localGenRef = useRef(0);
+  const prevLockEpochRef = useRef(lockEpoch);
+  const mountedRef = useRef(true);
+
+  if (prevLockEpochRef.current !== lockEpoch) {
+    prevLockEpochRef.current = lockEpoch;
+    localGenRef.current += 1;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      localGenRef.current += 1;
+    };
+  }, []);
+
+  const captureSessionToken = () => ({
+    sessionGen: sessionGenRef?.current ?? 0,
+    localGen: localGenRef.current,
+  });
+
+  const isSessionTokenValid = (token: { sessionGen: number; localGen: number }) =>
+    mountedRef.current &&
+    (sessionGenRef ? sessionGenRef.current === token.sessionGen : true) &&
+    localGenRef.current === token.localGen;
 
   // Encrypted backup state
   const [destPath, setDestPath] = useState("");
@@ -126,12 +161,13 @@ export function BackupExportScreen({
   };
 
   // SPEC.md §19 & PLAN.md Task 9:
-  // Export button stays disabled until typed book name matches AND plaintext confirmation is accepted.
+  // Export button stays disabled until typed book name matches EXACTLY (no `.trim()`)
+  // AND plaintext confirmation is accepted.
   const secretsGuardSatisfied =
     !includeSecrets ||
     (plaintextConfirmed &&
-      exportable.book_name.trim().length > 0 &&
-      typedBookName.trim() === exportable.book_name);
+      exportable.book_name.length > 0 &&
+      typedBookName === exportable.book_name);
   const canExportCsv = !csvBusy && selectedRegister.length > 0 && secretsGuardSatisfied;
 
   const handleRunBackup = async (e: FormEvent) => {
@@ -140,13 +176,20 @@ export function BackupExportScreen({
     if (!trimmed || backupBusy || readOnly) {
       return;
     }
+    const token = captureSessionToken();
     setBackupBusy(true);
     setBackupError(null);
     setBackupResult(null);
     try {
       const res = await client.backupBook(trimmed);
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setBackupResult(res);
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -154,7 +197,9 @@ export function BackupExportScreen({
       }
       setBackupError(formatError(ipcErr.code));
     } finally {
-      setBackupBusy(false);
+      if (mountedRef.current) {
+        setBackupBusy(false);
+      }
     }
   };
 
@@ -162,17 +207,24 @@ export function BackupExportScreen({
     if (backupBusy || readOnly) {
       return;
     }
+    const token = captureSessionToken();
     setBackupBusy(true);
     setBackupError(null);
     setHostedBackupDone(null);
     try {
       const res = await client.hostedRequestBackup();
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       if (res.backup_completed) {
         setHostedBackupDone(true);
       } else {
         setBackupError(t("bk-hosted-backup-failed"));
       }
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -180,7 +232,9 @@ export function BackupExportScreen({
       }
       setBackupError(formatError(ipcErr.code));
     } finally {
-      setBackupBusy(false);
+      if (mountedRef.current) {
+        setBackupBusy(false);
+      }
     }
   };
 
@@ -201,11 +255,12 @@ export function BackupExportScreen({
     }
     if (
       includeSecrets &&
-      (!plaintextConfirmed || typedBookName.trim() !== exportable.book_name)
+      (!plaintextConfirmed || typedBookName !== exportable.book_name)
     ) {
       return;
     }
 
+    const token = captureSessionToken();
     setCsvBusy(true);
     setCsvError(null);
     setCsvResult(null);
@@ -214,10 +269,13 @@ export function BackupExportScreen({
       const res = await client.exportRegisterCsv({
         register: selectedRegister,
         include_secrets: includeSecrets,
-        typed_book_name: includeSecrets ? typedBookName.trim() : null,
+        typed_book_name: includeSecrets ? typedBookName : null,
         plaintext_confirmed: includeSecrets ? plaintextConfirmed : false,
         output_path: trimmedOut.length > 0 ? trimmedOut : null,
       });
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       setCsvResult(res);
 
       // Browser/WebView download fallback when no desktop file path was specified.
@@ -229,6 +287,9 @@ export function BackupExportScreen({
         const blob = new Blob([res.csv], { type: "text/csv;charset=utf-8" });
         const objectUrl = URL.createObjectURL(blob);
         try {
+          if (!isSessionTokenValid(token)) {
+            return;
+          }
           const anchor = document.createElement("a");
           anchor.href = objectUrl;
           anchor.download = `${res.register}.csv`;
@@ -242,6 +303,9 @@ export function BackupExportScreen({
         }
       }
     } catch (err) {
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       if (ipcErr.code === "locked") {
         onLockedError();
@@ -249,7 +313,9 @@ export function BackupExportScreen({
       }
       setCsvError(formatError(ipcErr.code));
     } finally {
-      setCsvBusy(false);
+      if (mountedRef.current) {
+        setCsvBusy(false);
+      }
     }
   };
 

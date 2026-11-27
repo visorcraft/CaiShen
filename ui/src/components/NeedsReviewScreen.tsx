@@ -1,10 +1,21 @@
 import { useEffect, useState, type CSSProperties, type ClipboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale, minorUnitsToEditableString } from "@/i18n/format";
+import {
+  defaultCurrencyScale,
+  formatInvalidPasteForInput,
+  minorUnitsToEditableString,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
 import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, NeedsReviewDto, SaveBalanceResponseDto } from "@/ipc/types";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
+
+interface ReviewDraft {
+  value: string;
+  baseVersion: number;
+  dirty: boolean;
+}
 
 export interface NeedsReviewScreenProps {
   client: CaiShenClient;
@@ -27,8 +38,8 @@ export function NeedsReviewScreen({
   onLockedError,
   onSelectRow,
 }: NeedsReviewScreenProps) {
-  const { t, formatMoney, formatDate, formatError, sanitizeMoneyInput } = useI18n();
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const [drafts, setDrafts] = useState<Record<number, ReviewDraft>>({});
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
@@ -37,13 +48,20 @@ export function NeedsReviewScreen({
 
   useEffect(() => {
     setDrafts((prev) => {
-      const next: Record<number, string> = {};
+      const next: Record<number, ReviewDraft> = {};
       for (const row of data.rows) {
-        if (row.id in prev) {
-          next[row.id] = prev[row.id] ?? "";
+        const existing = prev[row.id];
+        if (existing && existing.dirty) {
+          // Preserve in-progress user draft AND the original baseVersion observed when editing started
+          // so a background refresh never silently bypasses optimistic concurrency conflict detection.
+          next[row.id] = existing;
         } else {
           const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
-          next[row.id] = minorUnitsToEditableString(row.balance_minor, scale);
+          next[row.id] = {
+            value: minorUnitsToEditableString(row.balance_minor, scale),
+            baseVersion: row.version,
+            dirty: false,
+          };
         }
       }
       return next;
@@ -56,14 +74,36 @@ export function NeedsReviewScreen({
     cleared: boolean,
   ) => {
     if (res.outcome === "conflict") {
+      const refreshedVersion = res.current_version ?? res.row.version;
       setBanner({
         kind: "warning",
         text: t("register-conflict-banner", {
           name: row.name,
-          version: res.current_version ?? res.row.version,
+          version: refreshedVersion,
         }),
       });
-    } else if (res.outcome === "confirmed") {
+      // Keep the user's draft value for explicit retry after inspecting the refreshed row,
+      // advancing its baseVersion to the latest acknowledged version.
+      setDrafts((prev) => {
+        const current = prev[row.id];
+        if (!current || !current.dirty) {
+          const next = { ...prev };
+          delete next[row.id];
+          return next;
+        }
+        return {
+          ...prev,
+          [row.id]: {
+            ...current,
+            baseVersion: refreshedVersion,
+          },
+        };
+      });
+      await onDataUpdated();
+      return;
+    }
+
+    if (res.outcome === "confirmed") {
       setBanner({
         kind: "success",
         text: t("review-saved-confirmed", { name: row.name }),
@@ -101,16 +141,28 @@ export function NeedsReviewScreen({
     if (readOnly) {
       return;
     }
-    const raw = forceClear ? "" : (drafts[row.id] ?? "").trim();
+    const draft = drafts[row.id];
+    const rawValue = forceClear ? "" : (draft?.value ?? "");
+    const expectedVersion = draft?.baseVersion ?? row.version;
     setBusyRowId(row.id);
     setBanner(null);
 
     try {
       let amountMinor: string | null = null;
-      if (raw.length > 0) {
-        const sanitized = sanitizeMoneyInput(raw);
+      if (rawValue.length > 0 && rawValue.trim().length > 0) {
+        const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
+        if (!sanitizedRes.ok) {
+          setRowErrors((prev) => ({
+            ...prev,
+            [row.id]:
+              sanitizedRes.reason === "multi_cell"
+                ? t("register-invalid-money-multicell")
+                : t("register-invalid-money"),
+          }));
+          return;
+        }
         try {
-          amountMinor = await client.parseMoneyInput(sanitized, row.currency);
+          amountMinor = await client.parseMoneyInput(sanitizedRes.value, row.currency);
         } catch (parseErr) {
           const ipcErr = normalizeIpcError(parseErr);
           if (ipcErr.code === "locked") {
@@ -123,11 +175,17 @@ export function NeedsReviewScreen({
           }));
           return;
         }
+      } else if (!forceClear && /[\t\r\n]/.test(rawValue)) {
+        setRowErrors((prev) => ({
+          ...prev,
+          [row.id]: t("register-invalid-money-multicell"),
+        }));
+        return;
       }
 
       const res = await client.saveBalance({
         account_id: row.id,
-        expected_version: row.version,
+        expected_version: expectedVersion,
         idempotency_key: createIdempotencyKey(),
         edit: {
           kind: "set",
@@ -152,12 +210,13 @@ export function NeedsReviewScreen({
     if (readOnly) {
       return;
     }
+    const expectedVersion = drafts[row.id]?.baseVersion ?? row.version;
     setBusyRowId(row.id);
     setBanner(null);
     try {
       const res = await client.saveBalance({
         account_id: row.id,
-        expected_version: row.version,
+        expected_version: expectedVersion,
         idempotency_key: createIdempotencyKey(),
         edit: { kind: "confirm_unchanged" },
       });
@@ -180,8 +239,41 @@ export function NeedsReviewScreen({
       return;
     }
     e.preventDefault();
-    const cleaned = sanitizeMoneyInput(pasted);
-    setDrafts((prev) => ({ ...prev, [row.id]: cleaned }));
+    const res = trySanitizeMoneyInput(pasted, locale);
+    if (res.ok) {
+      setDrafts((prev) => ({
+        ...prev,
+        [row.id]: {
+          value: res.value,
+          baseVersion: prev[row.id]?.baseVersion ?? row.version,
+          dirty: true,
+        },
+      }));
+      if (rowErrors[row.id]) {
+        setRowErrors((prev) => {
+          const next = { ...prev };
+          delete next[row.id];
+          return next;
+        });
+      }
+    } else {
+      const preserved = formatInvalidPasteForInput(pasted);
+      setDrafts((prev) => ({
+        ...prev,
+        [row.id]: {
+          value: preserved,
+          baseVersion: prev[row.id]?.baseVersion ?? row.version,
+          dirty: true,
+        },
+      }));
+      setRowErrors((prev) => ({
+        ...prev,
+        [row.id]:
+          res.reason === "multi_cell"
+            ? t("register-invalid-money-multicell")
+            : t("register-invalid-money"),
+      }));
+    }
   };
 
   const handleOpenLogin = async (url: string) => {
@@ -226,7 +318,8 @@ export function NeedsReviewScreen({
               ? "var(--color-joint-accent)"
               : row.primary_owner_color || "var(--accent)";
             const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-            const draftValue = drafts[row.id] ?? "";
+            const draftValue =
+              drafts[row.id]?.value ?? minorUnitsToEditableString(row.balance_minor, scale);
             const isBusy = busyRowId === row.id;
 
             return (
@@ -270,11 +363,20 @@ export function NeedsReviewScreen({
                       type="text"
                       className="mono-num"
                       aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
+                      aria-invalid={Boolean(rowErrors[row.id])}
                       placeholder={t("review-balance-placeholder")}
                       value={draftValue}
                       disabled={isBusy || readOnly}
                       onChange={(e) => {
-                        setDrafts((prev) => ({ ...prev, [row.id]: e.target.value }));
+                        const nextVal = e.target.value;
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [row.id]: {
+                            value: nextVal,
+                            baseVersion: prev[row.id]?.baseVersion ?? row.version,
+                            dirty: true,
+                          },
+                        }));
                         if (rowErrors[row.id]) {
                           setRowErrors((prev) => {
                             const next = { ...prev };

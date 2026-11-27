@@ -337,7 +337,10 @@ export interface CaiShenClient {
   getAgenda(asOf?: string | null, personId?: number | null): Promise<AgendaViewDto>;
   getAgendaSettings(): Promise<AgendaSettingsDto>;
   updateAgendaSettings(req: UpdateAgendaSettingsReq): Promise<AgendaSettingsDto>;
-  syncAgendaNotifications(asOf?: string | null): Promise<NotificationSyncDto>;
+  syncAgendaNotifications(
+    asOf?: string | null,
+    labels?: Record<string, string> | null,
+  ): Promise<NotificationSyncDto>;
   listCustomColumnDefs(register?: string | null): Promise<CustomColumnDefDto[]>;
   createCustomColumnDef(req: CreateCustomColumnDefReq): Promise<CustomColumnDefDto>;
   updateCustomColumnDef(req: UpdateCustomColumnDefReq): Promise<CustomColumnDefDto>;
@@ -359,7 +362,7 @@ export interface CaiShenClient {
   listExportableRegisters(): Promise<ExportableRegistersDto>;
   exportRegisterCsv(req: ExportRegisterCsvReq): Promise<ExportRegisterCsvDto>;
   connectHosted(req: ConnectHostedReq): Promise<BookStatusDto>;
-  unlockFromKeychain(osUnlockConfirmed: boolean): Promise<BookStatusDto>;
+  unlockFromKeychain(): Promise<BookStatusDto>;
   clearMobileKeychainToken(): Promise<void>;
   hostedRequestBackup(): Promise<HostedBackupResultDto>;
 }
@@ -547,8 +550,11 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       }),
     getAgendaSettings: () => call<AgendaSettingsDto>("get_agenda_settings"),
     updateAgendaSettings: (req) => call<AgendaSettingsDto>("update_agenda_settings", { req }),
-    syncAgendaNotifications: (asOf) =>
-      call<NotificationSyncDto>("sync_agenda_notifications", { as_of: asOf ?? null }),
+    syncAgendaNotifications: (asOf, labels) =>
+      call<NotificationSyncDto>("sync_agenda_notifications", {
+        as_of: asOf ?? null,
+        ...(labels ? { labels } : {}),
+      }),
     listCustomColumnDefs: (register) =>
       call<CustomColumnDefDto[]>("list_custom_column_defs", { register: register ?? null }),
     createCustomColumnDef: (req) =>
@@ -579,10 +585,7 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<ExportableRegistersDto>("list_exportable_registers"),
     exportRegisterCsv: (req) => call<ExportRegisterCsvDto>("export_register_csv", { req }),
     connectHosted: (req) => call<BookStatusDto>("connect_hosted", { req }),
-    unlockFromKeychain: (osUnlockConfirmed) =>
-      call<BookStatusDto>("unlock_from_keychain", {
-        os_unlock_confirmed: osUnlockConfirmed,
-      }),
+    unlockFromKeychain: () => call<BookStatusDto>("unlock_from_keychain"),
     clearMobileKeychainToken: () => call<void>("clear_mobile_keychain_token"),
     hostedRequestBackup: () => call<HostedBackupResultDto>("hosted_request_backup"),
   };
