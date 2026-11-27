@@ -204,6 +204,48 @@ mod engine_backup {
         out
     }
 
+    fn reject_symlink_in_path(path: &Path) -> Result<(), BookError> {
+        let mut cur = PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::Prefix(p) => cur.push(p.as_os_str()),
+                Component::RootDir => cur.push(comp.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                Component::Normal(part) => {
+                    cur.push(part);
+                    match fs::symlink_metadata(&cur) {
+                        Ok(meta) => {
+                            if meta.file_type().is_symlink() {
+                                // Allow OS root aliases on macOS (/var -> /private/var, /tmp -> /private/tmp).
+                                #[cfg(target_os = "macos")]
+                                if cur == Path::new("/var") || cur == Path::new("/tmp") {
+                                    continue;
+                                }
+                                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(BookError::Other(e.to_string())),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_parent_dirs_no_symlink(parent: &Path) -> Result<(), BookError> {
+        if parent.as_os_str().is_empty() {
+            return Ok(());
+        }
+        reject_symlink_in_path(parent)?;
+        fs::create_dir_all(parent).map_err(|e| BookError::Other(e.to_string()))?;
+        reject_symlink_in_path(parent)?;
+        Ok(())
+    }
+
     fn resolve_for_prefix_check(path: &Path) -> PathBuf {
         if let Ok(canon) = fs::canonicalize(path) {
             return canon;
@@ -348,49 +390,76 @@ mod engine_backup {
                 return Err(BookError::Locked);
             }
 
+            // Acquire the exclusive backup gate BEFORE inspecting or creating `dest` so
+            // concurrent backups to the same destination serialize cleanly and can never race
+            // on existence checks or delete a completed sibling backup on error.
+            let _backup_guard = self.backup_gate.enter_backup();
+            if self.db.is_none() {
+                return Err(BookError::Locked);
+            }
+
+            // Reject parent traversal (`..`) and any pre-existing symlink on `dest` or ancestors.
+            reject_symlink_in_path(dest)?;
+
             let src_resolved = resolve_for_prefix_check(&self.book_path);
             let dst_resolved = resolve_for_prefix_check(dest);
             if dst_resolved == src_resolved || dst_resolved.starts_with(&src_resolved) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
-            let existed_before = dest.exists();
-            if existed_before {
-                if !dest.is_dir() {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-                let mut iter = fs::read_dir(dest).map_err(|e| BookError::Other(e.to_string()))?;
-                if iter.next().is_some() {
+            // Refuse any pre-existing path at `dest` (file, symlink, or directory) and create
+            // `dest` atomically via `create_dir` so two backups can never collide.
+            if fs::symlink_metadata(dest).is_ok() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            if let Some(parent) = dest.parent() {
+                ensure_parent_dirs_no_symlink(parent)?;
+                let parent_canon = fs::canonicalize(parent)
+                    .map_err(|e| BookError::Other(e.to_string()))?;
+                let candidate = match dest.file_name() {
+                    Some(name) => parent_canon.join(name),
+                    None => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+                };
+                if candidate == src_resolved || candidate.starts_with(&src_resolved) {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
-
-            // Drain all in-flight writes and block any new writes or compactions until copy ends.
-            let _backup_guard = self.backup_gate.enter_backup();
-            self.checkpoint_for_backup()?;
-
-            let hook = self
-                .backup_copy_hook
-                .lock()
-                .expect("backup_copy_hook lock poisoned")
-                .clone();
-            if let Some(cb) = hook {
-                cb();
+            match fs::create_dir(dest) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                Err(e) => return Err(BookError::Other(e.to_string())),
             }
 
-            let mut report = BackupReport {
-                files_copied: 0,
-                bytes_copied: 0,
-            };
-            if let Err(err) = copy_dir_filtered(&self.book_path, &self.book_path, dest, &mut report)
-            {
-                if !existed_before {
+            let backup_res = (|| -> Result<BackupReport, BookError> {
+                self.checkpoint_for_backup()?;
+
+                let hook = self
+                    .backup_copy_hook
+                    .lock()
+                    .expect("backup_copy_hook lock poisoned")
+                    .clone();
+                if let Some(cb) = hook {
+                    cb();
+                }
+
+                let mut report = BackupReport {
+                    files_copied: 0,
+                    bytes_copied: 0,
+                };
+                copy_dir_filtered(&self.book_path, &self.book_path, dest, &mut report)?;
+                Ok(report)
+            })();
+
+            match backup_res {
+                Ok(report) => Ok(report),
+                Err(err) => {
+                    // Safe to remove `dest` because THIS call exclusively created it above.
                     let _ = fs::remove_dir_all(dest);
+                    Err(err)
                 }
-                return Err(err);
             }
-
-            Ok(report)
         }
 
         /// Returns the product register names eligible for per-register CSV export.

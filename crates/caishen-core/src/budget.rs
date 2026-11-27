@@ -2146,6 +2146,7 @@ mod engine_budget {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             sync_budget_line_policies(&mut tx, id, &[])?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "budget_line", id)?;
             tx.delete("budget_line", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -2391,6 +2392,7 @@ mod engine_budget {
                     }
                 }
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "employment", id)?;
             tx.delete("employment", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -2596,6 +2598,7 @@ mod engine_budget {
         pub fn delete_income_line(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "income_line", id)?;
             tx.delete("income_line", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -2748,6 +2751,7 @@ mod engine_budget {
         pub fn delete_service(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "service", id)?;
             tx.delete("service", &Value::from(id)).map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
         }

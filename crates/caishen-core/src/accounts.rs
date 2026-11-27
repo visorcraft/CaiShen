@@ -1220,6 +1220,7 @@ mod engine_accounts {
             {
                 return Err(BookError::Other(format!("benefits_record {id} not found")));
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "benefits_record", id)?;
             tx.delete("benefits_record", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)

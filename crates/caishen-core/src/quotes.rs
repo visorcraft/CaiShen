@@ -107,7 +107,7 @@ mod engine_quotes {
     use serde_json::{Map, Value};
 
     use crate::book::{load_settings_in_txn, map_kit_err, Book};
-    use crate::money::MoneyError;
+    use crate::money::{iso4217_currency_scale, MoneyError, MAX_CURRENCY_SCALE};
     use crate::schema::INVESTMENT_KINDS;
     use crate::snapshot::{load_quotes, parse_row_date, replace_snapshot_in_txn};
     use crate::time::Date;
@@ -117,8 +117,6 @@ mod engine_quotes {
         is_investment_kind, CurrencyRecord, ExpectedInflowDetail, ExpectedInflowStatus,
         InvestmentRow, NewQuote, QuoteEntry, ReceivableDetail,
     };
-
-    const MAX_CURRENCY_SCALE: u32 = 18;
 
     /// Returns the set of `expected_inflow` account IDs that are marked `received` on or before
     /// `as_of` and therefore excluded from totals and snapshots.
@@ -176,7 +174,11 @@ mod engine_quotes {
             Ok(out)
         }
 
-        /// Registers or updates a currency or user-defined unit (e.g. `EUR`, `BTC`, `THB`).
+        /// Registers a currency or user-defined unit (e.g. `EUR`, `BTC`, `THB`).
+        ///
+        /// Once a currency is registered, changing its scale is refused with
+        /// [`BookError::InvalidConstraint`] so stored minor-unit balances are never silently
+        /// rescaled. Re-registering an existing currency with the same scale is idempotent.
         pub fn upsert_currency(&mut self, code: &str, scale: u32) -> Result<CurrencyRecord, BookError> {
             let normalized = code.trim().to_uppercase();
             if normalized.is_empty()
@@ -188,22 +190,35 @@ mod engine_quotes {
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            if let Some(canonical_scale) = iso4217_currency_scale(&normalized) {
+                if scale != canonical_scale {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+            }
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("currency", &Value::from(normalized.as_str()))
                 .map_err(map_kit_err)?;
-            if existing.is_some() {
-                let mut patch = Map::new();
-                patch.insert("scale".to_string(), Value::from(i64::from(scale)));
-                tx.update("currency", &Value::from(normalized.as_str()), patch)
-                    .map_err(map_kit_err)?;
-            } else {
-                let mut row = Map::new();
-                row.insert("code".to_string(), Value::from(normalized.as_str()));
-                row.insert("scale".to_string(), Value::from(i64::from(scale)));
-                tx.insert("currency", row).map_err(map_kit_err)?;
+            if let Some(existing_row) = existing {
+                let existing_scale = existing_row
+                    .values
+                    .get("scale")
+                    .and_then(Value::as_i64)
+                    .and_then(|s| u32::try_from(s).ok())
+                    .ok_or_else(|| BookError::Other("currency.scale invalid".to_string()))?;
+                if existing_scale != scale {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
+                return Ok(CurrencyRecord {
+                    code: normalized,
+                    scale: existing_scale,
+                });
             }
+            let mut row = Map::new();
+            row.insert("code".to_string(), Value::from(normalized.as_str()));
+            row.insert("scale".to_string(), Value::from(i64::from(scale)));
+            tx.insert("currency", row).map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(CurrencyRecord {
                 code: normalized,
@@ -298,6 +313,7 @@ mod engine_quotes {
             {
                 return Err(BookError::Other(format!("quote {quote_id} not found")));
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "quote", quote_id)?;
             tx.delete("quote", &Value::from(quote_id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)

@@ -710,6 +710,7 @@ mod engine_tax {
             for row in tx.all_rows("tax_payment").map_err(map_kit_err)? {
                 if get_i64(&row, "tax_year_id") == Some(id) {
                     if let Some(pid) = get_i64(&row, "id") {
+                        crate::custom::delete_record_sidecars_in_txn(&mut tx, "tax_payment", pid)?;
                         tx.delete("tax_payment", &Value::from(pid))
                             .map_err(map_kit_err)?;
                     }
@@ -718,6 +719,11 @@ mod engine_tax {
             for row in tx.all_rows("tax_installment").map_err(map_kit_err)? {
                 if get_i64(&row, "tax_year_id") == Some(id) {
                     if let Some(iid) = get_i64(&row, "id") {
+                        crate::custom::delete_record_sidecars_in_txn(
+                            &mut tx,
+                            "tax_installment",
+                            iid,
+                        )?;
                         tx.delete("tax_installment", &Value::from(iid))
                             .map_err(map_kit_err)?;
                     }
@@ -726,11 +732,13 @@ mod engine_tax {
             for row in tx.all_rows("pinned_link").map_err(map_kit_err)? {
                 if get_i64(&row, "tax_year_id") == Some(id) {
                     if let Some(lid) = get_i64(&row, "id") {
+                        crate::custom::delete_record_sidecars_in_txn(&mut tx, "pinned_link", lid)?;
                         tx.delete("pinned_link", &Value::from(lid))
                             .map_err(map_kit_err)?;
                     }
                 }
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "tax_year", id)?;
             tx.delete("tax_year", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -892,6 +900,7 @@ mod engine_tax {
         pub fn delete_tax_installment(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "tax_installment", id)?;
             tx.delete("tax_installment", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -1084,6 +1093,7 @@ mod engine_tax {
         pub fn delete_tax_payment(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "tax_payment", id)?;
             tx.delete("tax_payment", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -1209,6 +1219,7 @@ mod engine_tax {
         pub fn delete_pinned_link(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "pinned_link", id)?;
             tx.delete("pinned_link", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)

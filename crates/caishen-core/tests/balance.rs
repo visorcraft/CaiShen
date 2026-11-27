@@ -702,45 +702,57 @@ fn session_undo_keeps_50_edits_and_refuses_version_mismatch() {
     assert_eq!(ver, 52);
     assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 6_000);
 
-    // Undo all 50 edits -> restores baseline (1_000, version 2).
+    // Undo all 50 edits -> restores baseline (1_000) while bumping version monotonically (52 -> 102).
+    let mut undone_version = ver;
     for _ in 0..50 {
         let outcome = book.undo_last(&session).unwrap();
-        assert!(matches!(outcome, UndoOutcome::Undone(_)));
+        match outcome {
+            UndoOutcome::Undone(row) => {
+                assert_eq!(row.version, undone_version + 1);
+                undone_version = row.version;
+            }
+            other => panic!("expected Undone, got {other:?}"),
+        }
     }
+    assert_eq!(undone_version, 102);
     assert_eq!(book.snapshot_on(today).unwrap().unwrap().total_minor, 1_000);
 
     // Undo #51 is refused (Empty).
     assert_eq!(book.undo_last(&session).unwrap(), UndoOutcome::Empty);
 
-    // Make one session edit (version 2 -> 3), then an external write (version 3 -> 4).
-    book.save_balance_in_session(
-        &session,
-        SaveBalance {
+    // Make one session edit (version 102 -> 103), then an external write (version 103 -> 104).
+    let applied_after_undo = book
+        .save_balance_in_session(
+            &session,
+            SaveBalance {
+                account_id: acc,
+                expected_version: undone_version,
+                idempotency_key: Uuid::new_v4(),
+                edit: BalanceEdit::Set {
+                    amount: Some(2_000),
+                    as_of: today,
+                },
+            },
+        )
+        .unwrap();
+    assert!(matches!(applied_after_undo, SaveOutcome::Applied(_)));
+    let external = book
+        .save_balance(SaveBalance {
             account_id: acc,
-            expected_version: 2,
+            expected_version: undone_version + 1,
             idempotency_key: Uuid::new_v4(),
             edit: BalanceEdit::Set {
-                amount: Some(2_000),
+                amount: Some(3_000),
                 as_of: today,
             },
-        },
-    )
-    .unwrap();
-    book.save_balance(SaveBalance {
-        account_id: acc,
-        expected_version: 3,
-        idempotency_key: Uuid::new_v4(),
-        edit: BalanceEdit::Set {
-            amount: Some(3_000),
-            as_of: today,
-        },
-    })
-    .unwrap();
+        })
+        .unwrap();
+    assert!(matches!(external, SaveOutcome::Applied(_)));
 
     // Undo must refuse due to version mismatch and return the refreshed current row.
     match book.undo_last(&session).unwrap() {
         UndoOutcome::VersionMismatch { current_row } => {
-            assert_eq!(current_row.version, 4);
+            assert_eq!(current_row.version, undone_version + 2);
             assert_eq!(current_row.balance_minor, Some(3_000));
         }
         other => panic!("expected VersionMismatch, got {other:?}"),

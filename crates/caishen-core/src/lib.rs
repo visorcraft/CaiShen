@@ -48,7 +48,10 @@ pub use backup::{
     ABOUT_PRONUNCIATION, ABOUT_TECHNICAL_ID,
 };
 #[cfg(feature = "engine")]
-pub use book::{apply_balance_edit_in_txn, insert_observation_in_txn, AppliedBalanceEdit, Book};
+pub use book::{
+    apply_balance_edit_in_txn, insert_observation_in_txn,
+    insert_observation_with_correction_in_txn, AppliedBalanceEdit, Book,
+};
 pub use budget::{
     cadence_from_str, cadence_monthly_share, employment_counts, prepaid_skips_month,
     BudgetContributionFactRow, BudgetLineRow, BudgetLinkItem, BudgetView, EmploymentRow,
@@ -67,7 +70,7 @@ pub use custom::{
     decode_base64, encode_base64, validate_custom_column_type, validate_custom_column_value,
     validate_register_name, AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow,
     CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
-    UpdateCustomColumnDef,
+    SetCustomColumnValueChecked, UpdateCustomColumnDef,
 };
 pub use identity::{
     CreditScoreRow, IdentityDocumentRow, NewCreditScore, NewIdentityDocument, UpdateCreditScore,
@@ -77,16 +80,17 @@ pub use import::{
     parse_obvious_credit_score, ImportBudgetPayload, ImportCardPayload, ImportCashPayload,
     ImportInvestmentPayload, ImportPinnedLinkPayload, ImportPlan, ImportPolicyPayload,
     ImportReport, ImportRetirementPayload, ImportRow, ImportRowPayload, ImportRowState,
-    ImportSnapshotPayload, ImportTaxPaymentPayload, LoginConflictResolution,
-    SnapshotUnallocatedReport,
+    ImportSnapshotPayload, ImportTaxPaymentPayload, ImportUnmappedPayload,
+    LoginConflictResolution, SnapshotUnallocatedReport,
 };
 pub use loyalty::{
     LinkedAccountSummary, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit,
     LoyaltyProgramRow, LoyaltyTransferInput, NewLoyaltyProgram, UpdateLoyaltyProgram,
 };
 pub use money::{
-    convert_minor, credit_utilization, format_minor_units, minor_ratio, monthly_share,
-    parse_minor_units, round_half_away, split_joint, Cadence, MoneyError,
+    convert_minor, credit_utilization, format_minor_units, iso4217_currency_scale, minor_ratio,
+    monthly_share, parse_minor_units, round_half_away, split_joint, try_format_minor_units,
+    Cadence, MoneyError, MAX_CURRENCY_SCALE,
 };
 pub use passphrase::{passphrase_accepted, PassphraseReject, MIN_PASSPHRASE_CHARS};
 pub use policies::{
@@ -148,6 +152,13 @@ pub const MAX_UNDO_HISTORY: usize = 50;
 pub enum BalanceEdit {
     /// Appends a balance observation (`None` appends an unknown observation).
     Set { amount: Option<i64>, as_of: Date },
+    /// Appends a balance observation marked as a correction of an existing observation on the
+    /// same account (`SPEC.md` section 8).
+    Correct {
+        amount: Option<i64>,
+        as_of: Date,
+        correction_of: i64,
+    },
     /// Stamps `last_checked` to the book's civil today without writing an observation.
     ConfirmUnchanged,
 }
@@ -170,6 +181,8 @@ pub struct Observation {
     pub as_of: Date,
     pub recorded_at: i64,
     pub version: i64,
+    #[serde(default)]
+    pub correction_of: Option<i64>,
 }
 
 /// Result of [`Book::save_balance`].
@@ -266,6 +279,9 @@ pub struct Footer {
     pub credit_limit_total_minor: i64,
     pub pending_total_minor: i64,
     pub annual_fee_total_minor: i64,
+    /// Reporting-currency balance sum for visible open credit cards (exact utilization numerator).
+    #[serde(default)]
+    pub open_card_balance_total_minor: i64,
 }
 
 /// Non-secret owner display summary attached to an [`AccountRow`].
@@ -379,7 +395,7 @@ impl AccountRow {
 }
 
 /// One reversible edit recorded by a [`Session`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionEdit {
     pub account_id: i64,
     pub previous_version: i64,
@@ -393,10 +409,94 @@ pub struct SessionEdit {
     pub previous_secret_note: Option<Option<String>>,
 }
 
+impl fmt::Debug for SessionEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_secret = match &self.previous_secret_note {
+            None => "None",
+            Some(None) => "Some(None)",
+            Some(Some(_)) => "Some(Some(\"[REDACTED]\"))",
+        };
+        f.debug_struct("SessionEdit")
+            .field("account_id", &self.account_id)
+            .field("previous_version", &self.previous_version)
+            .field("written_version", &self.written_version)
+            .field("previous_last_checked", &self.previous_last_checked)
+            .field("inserted_observation_id", &self.inserted_observation_id)
+            .field("edit_as_of", &self.edit_as_of)
+            .field("previous_notes", &self.previous_notes)
+            .field("previous_secret_note", &redacted_secret)
+            .finish()
+    }
+}
+
+#[cfg_attr(not(feature = "engine"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CustomColumnSessionEdit {
+    pub account_id: i64,
+    pub previous_version: i64,
+    pub written_version: i64,
+    pub column_def_id: i64,
+    pub previous_value: Option<String>,
+}
+
+#[cfg_attr(not(feature = "engine"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SessionEntry {
+    Account(SessionEdit),
+    CustomColumn(CustomColumnSessionEdit),
+}
+
+#[cfg(feature = "engine")]
+impl SessionEntry {
+    pub(crate) fn account_id(&self) -> i64 {
+        match self {
+            SessionEntry::Account(e) => e.account_id,
+            SessionEntry::CustomColumn(e) => e.account_id,
+        }
+    }
+
+    pub(crate) fn previous_version(&self) -> i64 {
+        match self {
+            SessionEntry::Account(e) => e.previous_version,
+            SessionEntry::CustomColumn(e) => e.previous_version,
+        }
+    }
+
+    pub(crate) fn written_version(&self) -> i64 {
+        match self {
+            SessionEntry::Account(e) => e.written_version,
+            SessionEntry::CustomColumn(e) => e.written_version,
+        }
+    }
+
+    pub(crate) fn set_written_version(&mut self, version: i64) {
+        match self {
+            SessionEntry::Account(e) => e.written_version = version,
+            SessionEntry::CustomColumn(e) => e.written_version = version,
+        }
+    }
+}
+
 /// Per-session bounded undo history (keeps up to [`MAX_UNDO_HISTORY`] edits).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Session {
-    edits: Mutex<VecDeque<SessionEdit>>,
+    edits: Mutex<VecDeque<SessionEntry>>,
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.edits.lock() {
+            Ok(guard) => f
+                .debug_struct("Session")
+                .field("len", &guard.len())
+                .field("edits", &*guard)
+                .finish(),
+            Err(_) => f
+                .debug_struct("Session")
+                .field("edits", &"<poisoned>")
+                .finish(),
+        }
+    }
 }
 
 impl Session {
@@ -412,13 +512,71 @@ impl Session {
         if guard.len() >= MAX_UNDO_HISTORY {
             guard.pop_front();
         }
-        guard.push_back(edit);
+        guard.push_back(SessionEntry::Account(edit));
+    }
+
+    #[cfg(feature = "engine")]
+    pub(crate) fn note_custom_column_edit(&self, edit: CustomColumnSessionEdit) {
+        let mut guard = self.edits.lock().expect("session lock poisoned");
+        if guard.len() >= MAX_UNDO_HISTORY {
+            guard.pop_front();
+        }
+        guard.push_back(SessionEntry::CustomColumn(edit));
+    }
+
+    /// Peeks at the most recent account session edit, if the latest entry is an account edit.
+    pub fn peek_last(&self) -> Option<SessionEdit> {
+        let guard = self.edits.lock().expect("session lock poisoned");
+        match guard.back() {
+            Some(SessionEntry::Account(edit)) => Some(edit.clone()),
+            _ => None,
+        }
     }
 
     /// Pops the most recent session edit, if any.
     pub fn pop_last(&self) -> Option<SessionEdit> {
         let mut guard = self.edits.lock().expect("session lock poisoned");
+        match guard.back() {
+            Some(SessionEntry::Account(_)) => match guard.pop_back() {
+                Some(SessionEntry::Account(edit)) => Some(edit),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "engine")]
+    pub(crate) fn peek_last_entry(&self) -> Option<SessionEntry> {
+        let guard = self.edits.lock().expect("session lock poisoned");
+        guard.back().cloned()
+    }
+
+    #[cfg(feature = "engine")]
+    pub(crate) fn pop_last_entry(&self) -> Option<SessionEntry> {
+        let mut guard = self.edits.lock().expect("session lock poisoned");
         guard.pop_back()
+    }
+
+    /// Pops the committed undone entry and updates the most recent earlier entry for `account_id`
+    /// whose `written_version` matched `undone_previous_version` so consecutive undos continue to
+    /// match the monotonically incremented account version.
+    #[cfg(feature = "engine")]
+    pub(crate) fn commit_pop_and_rechain(
+        &self,
+        account_id: i64,
+        undone_previous_version: i64,
+        new_version: i64,
+    ) {
+        let mut guard = self.edits.lock().expect("session lock poisoned");
+        guard.pop_back();
+        for entry in guard.iter_mut().rev() {
+            if entry.account_id() == account_id
+                && entry.written_version() == undone_previous_version
+            {
+                entry.set_written_version(new_version);
+                break;
+            }
+        }
     }
 
     pub fn len(&self) -> usize {

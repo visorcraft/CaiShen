@@ -239,9 +239,9 @@ mod engine_snapshot {
     use crate::BookError;
 
     use super::{
-        contributor_status, imported_unallocated, is_debt_kind, signed_bucket_contribution,
-        snapshot_write_action, Bucket, ContributorInput, ContributorStatus, LiveNetWorth,
-        SnapshotDetail, SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
+        contributor_status, is_debt_kind, signed_bucket_contribution, snapshot_write_action,
+        Bucket, ContributorInput, ContributorStatus, LiveNetWorth, SnapshotDetail, SnapshotGapRow,
+        SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
     };
 
     #[derive(Debug, Clone)]
@@ -625,10 +625,11 @@ mod engine_snapshot {
             .collect();
         buckets.sort_by(|a, b| a.0.cmp(&b.0));
 
-        let mut total: i64 = unallocated;
+        let mut total: i128 = i128::from(unallocated);
         for (_, amount) in &buckets {
-            total = total.checked_add(*amount).ok_or(MoneyError::Overflow)?;
+            total += i128::from(*amount);
         }
+        let total = i64::try_from(total).map_err(|_| MoneyError::Overflow)?;
 
         let mut gaps: Vec<SnapshotGapRow> = tx
             .all_rows("snapshot_gap")
@@ -1204,10 +1205,11 @@ mod engine_snapshot {
         }
 
         let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
-        let mut total_minor = 0i64;
+        let mut total_acc: i128 = 0;
         for (_, amt) in &buckets {
-            total_minor = total_minor.checked_add(*amt).ok_or(MoneyError::Overflow)?;
+            total_acc += i128::from(*amt);
         }
+        let total_minor = i64::try_from(total_acc).map_err(|_| MoneyError::Overflow)?;
 
         Ok(Some(SnapshotDetail {
             id: snapshot_id,
@@ -1234,16 +1236,18 @@ mod engine_snapshot {
         components: &[(Bucket, i64)],
         recorded_total: i64,
     ) -> Result<SnapshotDetail, BookError> {
-        let mut bucket_map: BTreeMap<String, i64> = BTreeMap::new();
-        let mut components_sum = 0i64;
+        let mut bucket_acc: BTreeMap<String, i128> = BTreeMap::new();
+        let mut components_sum: i128 = 0;
         for &(bucket, amount) in components {
-            let entry = bucket_map.entry(bucket.as_str().to_string()).or_insert(0);
-            *entry = entry.checked_add(amount).ok_or(MoneyError::Overflow)?;
-            components_sum = components_sum
-                .checked_add(amount)
-                .ok_or(MoneyError::Overflow)?;
+            *bucket_acc.entry(bucket.as_str().to_string()).or_insert(0) += i128::from(amount);
+            components_sum += i128::from(amount);
         }
-        let unallocated = imported_unallocated(recorded_total, components_sum)?;
+        let mut bucket_map: BTreeMap<String, i64> = BTreeMap::new();
+        for (name, sum) in bucket_acc {
+            bucket_map.insert(name, i64::try_from(sum).map_err(|_| MoneyError::Overflow)?);
+        }
+        let unallocated = i64::try_from(i128::from(recorded_total) - components_sum)
+            .map_err(|_| MoneyError::Overflow)?;
 
         let mut snap_row = Map::new();
         snap_row.insert("as_of".to_string(), Value::from(as_of.to_string()));
@@ -1389,6 +1393,7 @@ mod engine_snapshot {
                 }
             }
 
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "snapshot", snapshot_id)?;
             tx.delete("snapshot", &Value::from(snapshot_id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -1502,10 +1507,11 @@ mod engine_snapshot {
                 let mut buckets = buckets_by_snap.remove(&id).unwrap_or_default();
                 buckets.sort_by(|a, b| a.0.cmp(&b.0));
 
-                let mut total_minor = unallocated;
+                let mut total_acc: i128 = i128::from(unallocated);
                 for (_, amt) in &buckets {
-                    total_minor = total_minor.checked_add(*amt).ok_or(MoneyError::Overflow)?;
+                    total_acc += i128::from(*amt);
                 }
+                let total_minor = i64::try_from(total_acc).map_err(|_| MoneyError::Overflow)?;
 
                 let mut gaps = gaps_by_snap.remove(&id).unwrap_or_default();
                 gaps.sort_by(|a, b| {
@@ -1874,10 +1880,11 @@ mod engine_snapshot {
                     .cmp(&(b.account_id, b.property_id, &b.reason))
             });
             let buckets: Vec<(String, i64)> = bucket_totals.into_iter().collect();
-            let mut total_minor = 0i64;
+            let mut total_acc: i128 = 0;
             for (_, amt) in &buckets {
-                total_minor = total_minor.checked_add(*amt).ok_or(MoneyError::Overflow)?;
+                total_acc += i128::from(*amt);
             }
+            let total_minor = i64::try_from(total_acc).map_err(|_| MoneyError::Overflow)?;
 
             Ok(LiveNetWorth {
                 as_of,

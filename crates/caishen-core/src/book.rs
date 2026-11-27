@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mongreldb_kit::{Database, KitError, Row, Transaction};
 use serde_json::{Map, Value};
 
-use crate::money::{split_joint, MoneyError};
+use crate::money::{format_minor_units, parse_minor_units, split_joint, MoneyError};
 use crate::passphrase::passphrase_accepted;
 use crate::schema::{book_schema, migrations, PROOF_TABLE, REGISTER_NAMES};
 pub use crate::schema::{proof_schema, KitSchema};
@@ -122,9 +122,42 @@ pub fn insert_observation_in_txn(
     recorded_at: i64,
     new_version: i64,
 ) -> Result<Observation, BookError> {
-    insert_observation_in_txn_with_id(tx, None, account_id, amount, as_of, recorded_at, new_version)
+    insert_observation_in_txn_with_id(
+        tx,
+        None,
+        account_id,
+        amount,
+        as_of,
+        recorded_at,
+        new_version,
+        None,
+    )
 }
 
+/// Inserts a single balance observation row with optional validated `correction_of` lineage inside
+/// an open Kit transaction. Does not commit `tx`.
+pub fn insert_observation_with_correction_in_txn(
+    tx: &mut Transaction<'_>,
+    account_id: i64,
+    amount: Option<i64>,
+    as_of: Date,
+    recorded_at: i64,
+    new_version: i64,
+    correction_of: Option<i64>,
+) -> Result<Observation, BookError> {
+    insert_observation_in_txn_with_id(
+        tx,
+        None,
+        account_id,
+        amount,
+        as_of,
+        recorded_at,
+        new_version,
+        correction_of,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn insert_observation_in_txn_with_id(
     tx: &mut Transaction<'_>,
     preallocated_id: Option<i64>,
@@ -133,7 +166,19 @@ fn insert_observation_in_txn_with_id(
     as_of: Date,
     recorded_at: i64,
     new_version: i64,
+    correction_of: Option<i64>,
 ) -> Result<Observation, BookError> {
+    if let Some(target_id) = correction_of {
+        let target_row = tx
+            .get_by_pk("balance_observation", &Value::from(target_id))
+            .map_err(map_kit_err)?
+            .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+        let target_account_id = target_row.values.get("account_id").and_then(Value::as_i64);
+        if target_account_id != Some(account_id) {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+    }
+
     let mut row = Map::new();
     if let Some(id) = preallocated_id {
         row.insert("id".to_string(), Value::from(id));
@@ -146,7 +191,10 @@ fn insert_observation_in_txn_with_id(
     row.insert("as_of".to_string(), Value::from(as_of.to_string()));
     row.insert("recorded_at".to_string(), Value::from(recorded_at));
     row.insert("source".to_string(), Value::from("manual"));
-    row.insert("correction_of".to_string(), Value::Null);
+    row.insert(
+        "correction_of".to_string(),
+        correction_of.map_or(Value::Null, Value::from),
+    );
 
     let inserted = tx
         .insert("balance_observation", row)
@@ -164,6 +212,7 @@ fn insert_observation_in_txn_with_id(
         as_of,
         recorded_at,
         version: new_version,
+        correction_of,
     })
 }
 
@@ -271,6 +320,71 @@ fn apply_balance_edit_in_txn_with_hints(
                 as_of,
                 recorded_at,
                 next_version,
+                None,
+            )?;
+
+            let changes_current_as_of_today =
+                as_of == today && prev_max_as_of.is_none_or(|max_d| max_d <= today);
+
+            let mut patch = Map::new();
+            patch.insert("version".to_string(), Value::from(next_version));
+            if changes_current_as_of_today {
+                patch.insert("last_checked".to_string(), Value::from(today.to_string()));
+            }
+            tx.update("account", &Value::from(cmd.account_id), patch)
+                .map_err(map_kit_err)?;
+
+            let obs_id = obs.id;
+            Ok(AppliedBalanceEdit {
+                outcome: SaveOutcome::Applied(obs),
+                session_edit: Some(SessionEdit {
+                    account_id: cmd.account_id,
+                    previous_version: current_version,
+                    written_version: next_version,
+                    previous_last_checked,
+                    inserted_observation_id: Some(obs_id),
+                    edit_as_of: Some(as_of),
+                    previous_notes: None,
+                    previous_secret_note: None,
+                }),
+                should_replace_today_snapshot: changes_current_as_of_today,
+                edit_as_of: Some(as_of),
+            })
+        }
+        BalanceEdit::Correct {
+            amount,
+            as_of,
+            correction_of,
+        } => {
+            let (prev_max_as_of, recorded_at) = if let Some(cache) = obs_cache {
+                (
+                    cache.max_as_of(cmd.account_id),
+                    now_micros_i64().max(cache.max_recorded_at.saturating_add(1)),
+                )
+            } else {
+                let existing_obs = load_observations(tx)?;
+                let prev_max = existing_obs
+                    .iter()
+                    .filter(|obs| obs.account_id == cmd.account_id)
+                    .map(|obs| obs.as_of)
+                    .max();
+                let max_rec = existing_obs
+                    .iter()
+                    .map(|obs| obs.recorded_at)
+                    .max()
+                    .unwrap_or(0);
+                let rec = now_micros_i64().max(max_rec.saturating_add(1));
+                (prev_max, rec)
+            };
+            let obs = insert_observation_in_txn_with_id(
+                tx,
+                preallocated_obs_id,
+                cmd.account_id,
+                amount,
+                as_of,
+                recorded_at,
+                next_version,
+                Some(correction_of),
             )?;
 
             let changes_current_as_of_today =
@@ -620,9 +734,11 @@ pub struct Book {
     time_zone: String,
     today_override: Option<Date>,
     fail_after_observation_insert: bool,
+    fail_before_undo_commit: bool,
     pub(crate) fail_after_loyalty_transfer_debit: bool,
     pub(crate) fail_last_import_insert: bool,
     pub(crate) attachment_blob_reads: AtomicUsize,
+    pub(crate) attachments_dirty_wal: AtomicBool,
     pub(crate) backup_gate: Arc<crate::backup::BackupGate>,
     pub(crate) obs_cache: RwLock<Option<Arc<ObservationCache>>>,
     pub(crate) obs_cache_epoch: AtomicU64,
@@ -677,9 +793,11 @@ impl Book {
             time_zone: time_zone.to_string(),
             today_override: None,
             fail_after_observation_insert: false,
+            fail_before_undo_commit: false,
             fail_after_loyalty_transfer_debit: false,
             fail_last_import_insert: false,
             attachment_blob_reads: AtomicUsize::new(0),
+            attachments_dirty_wal: AtomicBool::new(false),
             backup_gate: Arc::new(crate::backup::BackupGate::new()),
             obs_cache: RwLock::new(None),
             obs_cache_epoch: AtomicU64::new(0),
@@ -704,9 +822,11 @@ impl Book {
             time_zone,
             today_override: None,
             fail_after_observation_insert: false,
+            fail_before_undo_commit: false,
             fail_after_loyalty_transfer_debit: false,
             fail_last_import_insert: false,
             attachment_blob_reads: AtomicUsize::new(0),
+            attachments_dirty_wal: AtomicBool::new(false),
             backup_gate: Arc::new(crate::backup::BackupGate::new()),
             obs_cache: RwLock::new(None),
             obs_cache_epoch: AtomicU64::new(0),
@@ -821,6 +941,12 @@ impl Book {
     /// committing so callers can verify atomicity.
     pub fn set_fail_after_observation_insert(&mut self, fail: bool) {
         self.fail_after_observation_insert = fail;
+    }
+
+    /// Test-only failure hook: aborts `undo_last` before committing so callers can verify that
+    /// the session undo stack is not popped on transactional failure.
+    pub fn set_fail_before_undo_commit(&mut self, fail: bool) {
+        self.fail_before_undo_commit = fail;
     }
 
     /// Test-only failure hook: aborts `transfer_loyalty_points` after writing the debit side and
@@ -1031,6 +1157,16 @@ impl Book {
         Ok(outcome)
     }
 
+    /// Concurrent `&self` variant of [`Book::save_balance`] that also returns the committed
+    /// [`SessionEdit`] so server-side undo ledgers can track reversible edits without trusting
+    /// client-supplied rollback payloads.
+    pub fn save_balance_shared_with_edit(
+        &self,
+        cmd: SaveBalance,
+    ) -> Result<(SaveOutcome, Option<SessionEdit>), BookError> {
+        self.save_balance_internal(cmd)
+    }
+
     /// Saves a balance edit and records reversible history in `session` when applied or confirmed.
     pub fn save_balance_in_session(
         &mut self,
@@ -1106,7 +1242,9 @@ impl Book {
 
             let settings = load_settings_in_txn(&tx)?;
             let preallocated_obs_id = match cmd.edit {
-                BalanceEdit::Set { .. } => Some(self.next_obs_sequence_id(db)?),
+                BalanceEdit::Set { .. } | BalanceEdit::Correct { .. } => {
+                    Some(self.next_obs_sequence_id(db)?)
+                }
                 BalanceEdit::ConfirmUnchanged => None,
             };
             let applied = apply_balance_edit_in_txn_with_hints(
@@ -1250,20 +1388,27 @@ impl Book {
 
     /// Undoes the most recent edit in `session` if the account's current version still matches the
     /// version written by this session. Otherwise refuses and returns the refreshed current row.
+    ///
+    /// Versions increment monotonically on undo (`current_version + 1`) to prevent ABA stale-save
+    /// overwrites, and the undone entry is popped from `session` only after commit succeeds.
     pub fn undo_last(&mut self, session: &Session) -> Result<UndoOutcome, BookError> {
         let _write_guard = self.backup_gate.enter_write();
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let today = self.today()?;
-        let Some(edit) = session.pop_last() else {
+        let Some(entry) = session.peek_last_entry() else {
             return Ok(UndoOutcome::Empty);
         };
+
+        let account_id = entry.account_id();
+        let expected_written_version = entry.written_version();
+        let previous_version = entry.previous_version();
 
         let mut tx = db.begin().map_err(map_kit_err)?;
         let settings = load_settings_in_txn(&tx)?;
         let acc_row = tx
-            .get_by_pk("account", &Value::from(edit.account_id))
+            .get_by_pk("account", &Value::from(account_id))
             .map_err(map_kit_err)?
-            .ok_or_else(|| BookError::Other(format!("account {} not found", edit.account_id)))?;
+            .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
 
         let current_version = acc_row
             .values
@@ -1271,48 +1416,95 @@ impl Book {
             .and_then(Value::as_i64)
             .ok_or_else(|| BookError::Other("account.version missing".to_string()))?;
 
-        if current_version != edit.written_version {
+        if current_version != expected_written_version {
             let ctx = load_row_context(&tx)?;
             let current_row = build_account_row(&acc_row, &ctx, today)?;
             drop(tx);
+            // Pop superseded entry once version mismatch is confirmed.
+            let _ = session.pop_last_entry();
             return Ok(UndoOutcome::VersionMismatch { current_row });
         }
 
-        if let Some(obs_id) = edit.inserted_observation_id {
-            tx.delete("balance_observation", &Value::from(obs_id))
-                .map_err(map_kit_err)?;
-        }
+        let next_version = current_version
+            .checked_add(1)
+            .ok_or(BookError::Money(MoneyError::Overflow))?;
 
-        let mut patch = Map::new();
-        patch.insert("version".to_string(), Value::from(edit.previous_version));
-        patch.insert(
-            "last_checked".to_string(),
-            edit.previous_last_checked
-                .map_or(Value::Null, |d| Value::from(d.to_string())),
-        );
-        if let Some(prev_notes) = edit.previous_notes {
-            patch.insert(
-                "notes".to_string(),
-                prev_notes.map_or(Value::Null, Value::from),
-            );
-        }
-        if let Some(prev_secret_note) = edit.previous_secret_note {
-            patch.insert(
-                "secret_note".to_string(),
-                prev_secret_note.map_or(Value::Null, Value::from),
-            );
-        }
-        let updated_acc = tx
-            .update("account", &Value::from(edit.account_id), patch)
-            .map_err(map_kit_err)?;
+        let updated_acc = match &entry {
+            crate::SessionEntry::Account(edit) => {
+                if let Some(obs_id) = edit.inserted_observation_id {
+                    let obs_row = tx
+                        .get_by_pk("balance_observation", &Value::from(obs_id))
+                        .map_err(map_kit_err)?
+                        .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
+                    let obs_account_id =
+                        obs_row.values.get("account_id").and_then(Value::as_i64);
+                    if obs_account_id != Some(edit.account_id) {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    tx.delete("balance_observation", &Value::from(obs_id))
+                        .map_err(map_kit_err)?;
+                }
 
-        if edit.edit_as_of == Some(today) {
-            replace_snapshot_in_txn(&mut tx, today, settings.include_entities, false, today, today)?;
+                let mut patch = Map::new();
+                patch.insert("version".to_string(), Value::from(next_version));
+                patch.insert(
+                    "last_checked".to_string(),
+                    edit.previous_last_checked
+                        .map_or(Value::Null, |d| Value::from(d.to_string())),
+                );
+                if let Some(ref prev_notes) = edit.previous_notes {
+                    patch.insert(
+                        "notes".to_string(),
+                        prev_notes.as_deref().map_or(Value::Null, Value::from),
+                    );
+                }
+                if let Some(ref prev_secret_note) = edit.previous_secret_note {
+                    patch.insert(
+                        "secret_note".to_string(),
+                        prev_secret_note.as_deref().map_or(Value::Null, Value::from),
+                    );
+                }
+                let updated = tx
+                    .update("account", &Value::from(edit.account_id), patch)
+                    .map_err(map_kit_err)?;
+
+                if edit.edit_as_of == Some(today) {
+                    replace_snapshot_in_txn(
+                        &mut tx,
+                        today,
+                        settings.include_entities,
+                        false,
+                        today,
+                        today,
+                    )?;
+                }
+                updated
+            }
+            crate::SessionEntry::CustomColumn(cc_edit) => {
+                crate::custom::restore_custom_column_value_in_txn(
+                    &mut tx,
+                    cc_edit.column_def_id,
+                    cc_edit.account_id,
+                    cc_edit.previous_value.as_deref(),
+                )?;
+                let mut patch = Map::new();
+                patch.insert("version".to_string(), Value::from(next_version));
+                tx.update("account", &Value::from(cc_edit.account_id), patch)
+                    .map_err(map_kit_err)?
+            }
+        };
+
+        if self.fail_before_undo_commit {
+            drop(tx);
+            return Err(BookError::Other(
+                "injected failure before undo commit".to_string(),
+            ));
         }
 
         let ctx = load_row_context(&tx)?;
         let restored = build_account_row(&updated_acc, &ctx, today)?;
         tx.commit().map_err(map_kit_err)?;
+        session.commit_pop_and_rechain(account_id, previous_version, next_version);
         self.invalidate_obs_cache();
         Ok(UndoOutcome::Undone(restored))
     }
@@ -1380,6 +1572,7 @@ impl Book {
         let mut credit_limit_total_minor = 0i64;
         let mut pending_total_minor = 0i64;
         let mut annual_fee_total_minor = 0i64;
+        let mut open_card_balance_total_minor = 0i64;
 
         for acc in accounts {
             let row = build_account_row(&acc, &ctx, as_of)?;
@@ -1409,25 +1602,36 @@ impl Book {
                     continue;
                 }
             }
-            // Unfiltered household total counts every account in this register once
+
+            // Per SPEC.md sections 6 & 8: closed non-debt accounts and closed debt with zero
+            // balance leave totals even when `include_closed: true`. Closed debt with a known
+            // non-zero balance still counts; closed debt with an unknown balance (or missing
+            // quote on a known non-zero balance) counts as excluded.
+            let closed_leaves_totals = is_closed
+                && (!is_debt_kind(&row.kind) || row.balance_minor == Some(0));
+
+            // Unfiltered household total counts every eligible account in this register once
             // (before person or column filters).
-            match row.converted_balance_minor {
-                Some(converted) => {
-                    household_total_minor = household_total_minor
-                        .checked_add(converted)
-                        .ok_or(MoneyError::Overflow)?;
-                }
-                None => {
-                    household_excluded_count += 1;
+            if !closed_leaves_totals {
+                match row.converted_balance_minor {
+                    Some(converted) => {
+                        household_total_minor = household_total_minor
+                            .checked_add(converted)
+                            .ok_or(MoneyError::Overflow)?;
+                    }
+                    None => {
+                        household_excluded_count += 1;
+                    }
                 }
             }
 
             // Apply person and column filters for visible totals and attributed share.
             if !matches_field_filter(
+                &acc,
                 &row,
                 filter.filter_field.as_deref(),
                 filter.filter_value.as_deref(),
-            ) {
+            )? {
                 continue;
             }
             if let Some(pid) = filter.person_id {
@@ -1436,28 +1640,35 @@ impl Book {
                 }
             }
 
-            match row.converted_balance_minor {
-                Some(converted) => {
-                    visible_total_minor = visible_total_minor
-                        .checked_add(converted)
-                        .ok_or(MoneyError::Overflow)?;
-                    if let Some(pid) = filter.person_id {
-                        let owners = ctx.owners_map.get(&row.id).expect("filtered owner exists");
-                        let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
-                        let parts = split_joint(converted, &weights)?;
-                        if let Some(idx) = owners.iter().position(|o| o.person_id == pid) {
-                            person_share_total = person_share_total
-                                .checked_add(parts[idx])
-                                .ok_or(MoneyError::Overflow)?;
+            if !closed_leaves_totals {
+                match row.converted_balance_minor {
+                    Some(converted) => {
+                        visible_total_minor = visible_total_minor
+                            .checked_add(converted)
+                            .ok_or(MoneyError::Overflow)?;
+                        if let Some(pid) = filter.person_id {
+                            let owners = ctx.owners_map.get(&row.id).expect("filtered owner exists");
+                            let weights: Vec<i64> = owners.iter().map(|o| o.share_weight).collect();
+                            let parts = split_joint(converted, &weights)?;
+                            if let Some(idx) = owners.iter().position(|o| o.person_id == pid) {
+                                person_share_total = person_share_total
+                                    .checked_add(parts[idx])
+                                    .ok_or(MoneyError::Overflow)?;
+                            }
                         }
                     }
-                }
-                None => {
-                    visible_excluded_count += 1;
+                    None => {
+                        visible_excluded_count += 1;
+                    }
                 }
             }
 
             if row.kind == "credit_card" && !is_closed {
+                if let Some(converted_bal) = row.converted_balance_minor {
+                    open_card_balance_total_minor = open_card_balance_total_minor
+                        .checked_add(converted_bal)
+                        .ok_or(MoneyError::Overflow)?;
+                }
                 if let Some(limit) = row.credit_limit {
                     if let Some((converted, _)) = convert_to_reporting(
                         limit,
@@ -1512,6 +1723,7 @@ impl Book {
             credit_limit_total_minor,
             pending_total_minor,
             annual_fee_total_minor,
+            open_card_balance_total_minor,
         })
     }
 
@@ -1716,7 +1928,7 @@ impl Book {
             .unwrap_or(ctx.settings.include_entities);
         let accounts = tx.all_rows("account").map_err(map_kit_err)?;
 
-        let mut rows = Vec::new();
+        let mut pairs: Vec<(Row, AccountRow)> = Vec::new();
         for acc in accounts {
             let row = build_account_row(&acc, &ctx, as_of)?;
             if let Some(opened_on) = row.opened_on {
@@ -1747,26 +1959,27 @@ impl Book {
                 }
             }
             if !matches_field_filter(
+                &acc,
                 &row,
                 filter.filter_field.as_deref(),
                 filter.filter_value.as_deref(),
-            ) {
+            )? {
                 continue;
             }
-            rows.push(row);
+            pairs.push((acc, row));
         }
 
         let sort_col = filter.sort_by.as_deref().unwrap_or("name");
         let desc = filter.sort_dir == SortDirection::Desc;
-        rows.sort_by(|a, b| {
-            let ord = compare_account_rows(a, b, sort_col);
+        pairs.sort_by(|(acc_a, a), (acc_b, b)| {
+            let ord = compare_account_rows(acc_a, a, acc_b, b, sort_col);
             let directed = if desc { ord.reverse() } else { ord };
             directed
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.id.cmp(&b.id))
         });
 
-        Ok(rows)
+        Ok(pairs.into_iter().map(|(_, row)| row).collect())
     }
 
     /// Creates a new account/card row with owners and optional login credentials/URL.
@@ -2195,16 +2408,21 @@ impl Book {
         Ok(())
     }
 
-    /// Locks the book by closing (best-effort) and dropping the underlying Kit database handle so
-    /// directory locks release immediately and no query can run until reopened.
+    /// Locks the book by checkpointing any dirty attachment WAL (best-effort), closing, and
+    /// dropping the underlying Kit database handle so directory locks release immediately and no
+    /// query can run until reopened.
     pub fn lock(&mut self) {
         if let Some(db) = self.db.take() {
+            if self.attachments_dirty_wal.swap(false, Ordering::AcqRel) {
+                let _ = db.checkpoint();
+            }
             let _ = db.close();
             drop(db);
         }
         self.invalidate_obs_cache();
         *self.obs_id_pool.lock().expect("obs_id_pool lock poisoned") = (0, 0);
         self.fail_after_observation_insert = false;
+        self.fail_before_undo_commit = false;
         self.fail_last_import_insert = false;
         *self
             .in_flight_write_hook
@@ -2219,17 +2437,22 @@ impl Book {
     /// Flushes all tables and rotates the WAL to a clean segment so a directory copy is stable.
     pub fn checkpoint_for_backup(&self) -> Result<(), BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
-        db.checkpoint().map_err(map_kit_err)
+        db.checkpoint().map_err(map_kit_err)?;
+        self.attachments_dirty_wal.store(false, Ordering::Release);
+        Ok(())
     }
 
-    /// Flushes and closes the underlying database, dropping the handle so directory locks release
-    /// immediately.
+    /// Flushes and closes the underlying database, checkpointing any pending attachment WAL
+    /// writes first and dropping the handle so directory locks release immediately.
     pub fn close(mut self) -> Result<(), BookError> {
         self.invalidate_obs_cache();
         *self.obs_id_pool.lock().expect("obs_id_pool lock poisoned") = (0, 0);
         let Some(db) = self.db.take() else {
             return Ok(());
         };
+        if self.attachments_dirty_wal.swap(false, Ordering::AcqRel) {
+            db.checkpoint().map_err(map_kit_err)?;
+        }
         let result = db.close().map_err(map_kit_err);
         drop(db);
         result
@@ -2290,43 +2513,127 @@ fn replay_from_row(row: &Row) -> Result<SaveOutcome, BookError> {
     })
 }
 
-fn matches_field_filter(row: &AccountRow, field: Option<&str>, value: Option<&str>) -> bool {
-    let (Some(field), Some(raw_val)) = (field, value) else {
+fn matches_money_filter(opt_minor: Option<i64>, scale: u32, needle: &str) -> bool {
+    let Some(minor) = opt_minor else {
+        return false;
+    };
+    if minor.to_string() == needle {
         return true;
+    }
+    let formatted = format_minor_units(minor, scale);
+    if formatted.contains(needle) {
+        return true;
+    }
+    let cleaned: String = needle
+        .trim_start_matches(['$', '€', '£', '¥', '฿'])
+        .trim_end_matches(['$', '€', '£', '¥', '฿'])
+        .replace([',', ' '], "");
+    parse_minor_units(&cleaned, scale).ok() == Some(minor)
+}
+
+fn staleness_label(s: crate::Staleness) -> &'static str {
+    match s {
+        crate::Staleness::Unknown => "unknown",
+        crate::Staleness::Stale => "stale",
+        crate::Staleness::Aging => "aging",
+        crate::Staleness::Fresh => "fresh",
+    }
+}
+
+fn matches_field_filter(
+    acc: &Row,
+    row: &AccountRow,
+    field: Option<&str>,
+    value: Option<&str>,
+) -> Result<bool, BookError> {
+    let (Some(field), Some(raw_val)) = (field, value) else {
+        return Ok(true);
     };
     let needle = raw_val.trim().to_lowercase();
     if needle.is_empty() {
-        return true;
+        return Ok(true);
     }
-    match field {
+    let matched = match field {
+        "id" => row.id.to_string() == needle,
         "name" => row.name.to_lowercase().contains(&needle),
         "kind" => row.kind.to_lowercase().contains(&needle),
         "subtype" => row
             .subtype
             .as_deref()
             .is_some_and(|s| s.to_lowercase().contains(&needle)),
+        "institution_id" => acc
+            .values
+            .get("institution_id")
+            .and_then(Value::as_i64)
+            .is_some_and(|v| v.to_string() == needle),
+        "login_id" => row.login_id.is_some_and(|v| v.to_string() == needle),
         "currency" => row.currency.to_lowercase().contains(&needle),
+        "opened_on" => row
+            .opened_on
+            .is_some_and(|d| d.to_string().to_lowercase().contains(&needle)),
+        "closed_on" => row
+            .closed_on
+            .is_some_and(|d| d.to_string().to_lowercase().contains(&needle)),
+        "last_checked" => row
+            .last_checked
+            .is_some_and(|d| d.to_string().to_lowercase().contains(&needle)),
+        "counts_toward_net_worth" => row.counts_toward_net_worth.to_string() == needle,
         "bucket" => row.bucket.as_str().contains(&needle),
+        "business" => row.business.to_string() == needle,
         "notes" => row
             .notes
             .as_deref()
             .is_some_and(|s| s.to_lowercase().contains(&needle)),
+        "version" => row.version.to_string() == needle,
         "last4" => row
             .last4
             .as_deref()
             .is_some_and(|s| s.to_lowercase().contains(&needle)),
-        "business" => row.business.to_string() == needle,
-        "counts_toward_net_worth" => row.counts_toward_net_worth.to_string() == needle,
-        "id" => row.id.to_string() == needle,
-        _ => true,
-    }
+        "due_day" => row.due_day.is_some_and(|v| v.to_string() == needle),
+        "statement_close_day" => row
+            .statement_close_day
+            .is_some_and(|v| v.to_string() == needle),
+        "credit_limit" => matches_money_filter(row.credit_limit, row.currency_scale, &needle),
+        "pending_amount" => matches_money_filter(row.pending_amount, row.currency_scale, &needle),
+        "annual_fee" => matches_money_filter(row.annual_fee, row.currency_scale, &needle),
+        "autopay_kind" => acc
+            .values
+            .get("autopay_kind")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.to_lowercase().contains(&needle)),
+        "pay_from_account_id" => acc
+            .values
+            .get("pay_from_account_id")
+            .and_then(Value::as_i64)
+            .is_some_and(|v| v.to_string() == needle),
+        "balance" => matches_money_filter(row.balance_minor, row.currency_scale, &needle),
+        "staleness" => staleness_label(row.staleness).contains(&needle),
+        "utilization" => row.utilization().is_some_and(|u| {
+            let pct = u * 100.0;
+            format!("{pct:.1}%").contains(&needle) || format!("{pct:.0}%").contains(&needle)
+        }),
+        _ => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+    };
+    Ok(matched)
 }
 
-fn compare_account_rows(a: &AccountRow, b: &AccountRow, sort_col: &str) -> std::cmp::Ordering {
+fn compare_account_rows(
+    acc_a: &Row,
+    a: &AccountRow,
+    acc_b: &Row,
+    b: &AccountRow,
+    sort_col: &str,
+) -> std::cmp::Ordering {
     match sort_col {
         "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
         "kind" => a.kind.cmp(&b.kind),
         "subtype" => a.subtype.cmp(&b.subtype),
+        "institution_id" => acc_a
+            .values
+            .get("institution_id")
+            .and_then(Value::as_i64)
+            .cmp(&acc_b.values.get("institution_id").and_then(Value::as_i64)),
+        "login_id" => a.login_id.cmp(&b.login_id),
         "currency" => a.currency.cmp(&b.currency),
         "bucket" => a.bucket.as_str().cmp(b.bucket.as_str()),
         "balance" => a.converted_balance_minor.cmp(&b.converted_balance_minor),
@@ -2338,11 +2645,23 @@ fn compare_account_rows(a: &AccountRow, b: &AccountRow, sort_col: &str) -> std::
         "last_checked" => a.last_checked.cmp(&b.last_checked),
         "opened_on" => a.opened_on.cmp(&b.opened_on),
         "closed_on" => a.closed_on.cmp(&b.closed_on),
+        "counts_toward_net_worth" => a.counts_toward_net_worth.cmp(&b.counts_toward_net_worth),
+        "notes" => a.notes.cmp(&b.notes),
         "credit_limit" => a.credit_limit.cmp(&b.credit_limit),
         "pending_amount" => a.pending_amount.cmp(&b.pending_amount),
         "annual_fee" => a.annual_fee.cmp(&b.annual_fee),
         "due_day" => a.due_day.cmp(&b.due_day),
         "statement_close_day" => a.statement_close_day.cmp(&b.statement_close_day),
+        "autopay_kind" => acc_a
+            .values
+            .get("autopay_kind")
+            .and_then(Value::as_str)
+            .cmp(&acc_b.values.get("autopay_kind").and_then(Value::as_str)),
+        "pay_from_account_id" => acc_a
+            .values
+            .get("pay_from_account_id")
+            .and_then(Value::as_i64)
+            .cmp(&acc_b.values.get("pay_from_account_id").and_then(Value::as_i64)),
         "last4" => a.last4.cmp(&b.last4),
         "version" => a.version.cmp(&b.version),
         "business" => a.business.cmp(&b.business),

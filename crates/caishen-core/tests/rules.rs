@@ -654,4 +654,71 @@ fn parse_and_format_minor_units_exact_integers_without_floats() {
         let formatted = format_minor_units(sample, 2);
         assert_eq!(parse_minor_units(&formatted, 2), Ok(sample));
     }
+
+    // M16: scale > MAX_CURRENCY_SCALE (18) must be rejected upfront (no loop DoS or huge alloc).
+    assert_eq!(parse_minor_units("0", MAX_CURRENCY_SCALE), Ok(0));
+    assert_eq!(parse_minor_units("0", MAX_CURRENCY_SCALE + 1), Err(MoneyError::BadRatio));
+    assert_eq!(parse_minor_units("0", u32::MAX), Err(MoneyError::BadRatio));
+    assert_eq!(try_format_minor_units(0, MAX_CURRENCY_SCALE + 1), Err(MoneyError::BadRatio));
+    assert_eq!(try_format_minor_units(0, u32::MAX), Err(MoneyError::BadRatio));
+    assert_eq!(minor_ratio(1, 1, 0, MAX_CURRENCY_SCALE + 1), Err(MoneyError::Overflow));
+    assert_eq!(minor_ratio(1, 1, MAX_CURRENCY_SCALE + 1, 0), Err(MoneyError::Overflow));
+    assert_eq!(iso4217_currency_scale("JPY"), Some(0));
+    assert_eq!(iso4217_currency_scale("KRW"), Some(0));
+    assert_eq!(iso4217_currency_scale("VND"), Some(0));
+    assert_eq!(iso4217_currency_scale("KWD"), Some(3));
+    assert_eq!(iso4217_currency_scale("BHD"), Some(3));
+    assert_eq!(iso4217_currency_scale("USD"), Some(2));
+    assert_eq!(iso4217_currency_scale("BTC"), None);
+}
+
+#[test]
+fn credit_score_parser_never_promotes_preceding_pin_and_session_debug_redacts_secrets() {
+    // M2: 3-digit PIN appearing before FICO must never become a credit_score.
+    assert_eq!(
+        parse_obvious_credit_score("PIN 456; FICO 720 on 2026-03-01"),
+        Some(("FICO".to_string(), 720, Date::from_ymd(2026, 3, 1)))
+    );
+    assert_eq!(
+        parse_obvious_credit_score("PIN 456 FICO 720 on 2026-03-01"),
+        Some(("FICO".to_string(), 720, Date::from_ymd(2026, 3, 1)))
+    );
+    assert_eq!(parse_obvious_credit_score("PIN 456; FICO on 2026-03-01"), None);
+    assert_eq!(parse_obvious_credit_score("FICO PIN 456 on 2026-03-01"), None);
+    assert_eq!(parse_obvious_credit_score("FICO on 2026-03-01; PIN 456"), None);
+    assert_eq!(
+        parse_obvious_credit_score("Experian score 805 (03/15/2026)"),
+        Some(("Experian".to_string(), 805, Date::from_ymd(2026, 3, 15)))
+    );
+    assert_eq!(
+        parse_obvious_credit_score("FICO 8: 795 on 2026-03-01; pin 4821"),
+        Some(("FICO".to_string(), 795, Date::from_ymd(2026, 3, 1)))
+    );
+
+    // M1: Debug on Session, SessionEdit, and LoginConflictResolution redacts secrets.
+    let session = Session::new();
+    let edit = SessionEdit {
+        account_id: 1,
+        previous_version: 1,
+        written_version: 2,
+        previous_last_checked: None,
+        inserted_observation_id: None,
+        edit_as_of: None,
+        previous_notes: Some(Some("public-note".to_string())),
+        previous_secret_note: Some(Some("TOP-SECRET-PIN-9944".to_string())),
+    };
+    let edit_dbg = format!("{edit:?}");
+    assert!(!edit_dbg.contains("TOP-SECRET-PIN-9944"));
+    assert!(edit_dbg.contains("[REDACTED]"));
+    session.note_edit(edit);
+    let sess_dbg = format!("{session:?}");
+    assert!(!sess_dbg.contains("TOP-SECRET-PIN-9944"));
+    assert!(sess_dbg.contains("[REDACTED]"));
+
+    let res = LoginConflictResolution::UsePassword {
+        password: "SUPER-SECRET-PW-7788".to_string(),
+    };
+    let res_dbg = format!("{res:?}");
+    assert!(!res_dbg.contains("SUPER-SECRET-PW-7788"));
+    assert!(res_dbg.contains("[REDACTED]"));
 }

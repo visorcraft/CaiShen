@@ -3,6 +3,39 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// Maximum supported decimal scale for any currency or user-defined unit.
+pub const MAX_CURRENCY_SCALE: u32 = 18;
+
+/// Returns the canonical ISO 4217 decimal scale for known fiat currency codes, or `None` for
+/// user-defined units (such as `BTC`, `ETH`, or custom commodities).
+pub fn iso4217_currency_scale(code: &str) -> Option<u32> {
+    match code.trim().to_ascii_uppercase().as_str() {
+        // 0-decimal ISO 4217 currencies.
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF"
+        | "UGX" | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => Some(0),
+        // 3-decimal ISO 4217 currencies.
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => Some(3),
+        // 4-decimal ISO 4217 unit of account codes.
+        "CLF" | "UYW" => Some(4),
+        // Standard 2-decimal ISO 4217 currencies.
+        "AED" | "AFN" | "ALL" | "AMD" | "ANG" | "AOA" | "ARS" | "AUD" | "AWG" | "AZN"
+        | "BAM" | "BBD" | "BDT" | "BGN" | "BMD" | "BND" | "BOB" | "BRL" | "BSD" | "BTN"
+        | "BWP" | "BYN" | "BZD" | "CAD" | "CDF" | "CHF" | "CNY" | "COP" | "CRC" | "CUP"
+        | "CVE" | "CZK" | "DKK" | "DOP" | "DZD" | "EGP" | "ERN" | "ETB" | "EUR" | "FJD"
+        | "FKP" | "GBP" | "GEL" | "GHS" | "GIP" | "GMD" | "GTQ" | "GYD" | "HKD" | "HNL"
+        | "HRK" | "HTG" | "HUF" | "IDR" | "ILS" | "INR" | "IRR" | "JMD" | "KES" | "KGS"
+        | "KHR" | "KPW" | "KYD" | "KZT" | "LAK" | "LBP" | "LKR" | "LRD" | "LSL" | "MAD"
+        | "MDL" | "MGA" | "MKD" | "MMK" | "MNT" | "MOP" | "MRU" | "MUR" | "MVR" | "MWK"
+        | "MXN" | "MYR" | "MZN" | "NAD" | "NGN" | "NIO" | "NOK" | "NPR" | "NZD" | "PAB"
+        | "PEN" | "PGK" | "PHP" | "PKR" | "PLN" | "QAR" | "RON" | "RSD" | "RUB" | "SAR"
+        | "SBD" | "SCR" | "SDG" | "SEK" | "SGD" | "SHP" | "SLE" | "SLL" | "SOS" | "SRD"
+        | "SSP" | "STN" | "SVC" | "SYP" | "SZL" | "THB" | "TJS" | "TMT" | "TOP" | "TRY"
+        | "TTD" | "TWD" | "TZS" | "UAH" | "USD" | "UYU" | "UZS" | "VES" | "WST" | "XCD"
+        | "YER" | "ZAR" | "ZMW" | "ZWL" => Some(2),
+        _ => None,
+    }
+}
+
 /// Errors returned by exact minor-unit money calculations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MoneyError {
@@ -116,6 +149,9 @@ pub fn minor_ratio(
     if rate_den <= 0 || rate_num < 0 {
         return Err(MoneyError::BadRatio);
     }
+    if base_scale > MAX_CURRENCY_SCALE || quote_scale > MAX_CURRENCY_SCALE {
+        return Err(MoneyError::Overflow);
+    }
     if rate_num == 0 {
         return Ok((0, 1));
     }
@@ -224,6 +260,9 @@ pub fn credit_utilization(
 /// fractional digits (`MoneyError::BadRatio`), or values outside `i64::MIN..=i64::MAX`
 /// (`MoneyError::Overflow`).
 pub fn parse_minor_units(input: &str, scale: u32) -> Result<i64, MoneyError> {
+    if scale > MAX_CURRENCY_SCALE {
+        return Err(MoneyError::BadRatio);
+    }
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(MoneyError::BadRatio);
@@ -307,20 +346,32 @@ pub fn parse_minor_units(input: &str, scale: u32) -> Result<i64, MoneyError> {
 }
 
 /// Formats exact `i64` minor units as a canonical ASCII decimal string with `scale` fractional
-/// digits, without using binary floats.
-pub fn format_minor_units(amount: i64, scale: u32) -> String {
+/// digits, without using binary floats. Rejects `scale > MAX_CURRENCY_SCALE`.
+pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyError> {
+    if scale > MAX_CURRENCY_SCALE {
+        return Err(MoneyError::BadRatio);
+    }
     if scale == 0 {
-        return amount.to_string();
+        return Ok(amount.to_string());
     }
     let sign = if amount < 0 { "-" } else { "" };
     let digits = amount.unsigned_abs().to_string();
     let scale_usize = scale as usize;
     if digits.len() <= scale_usize {
         let zeros = "0".repeat(scale_usize - digits.len());
-        format!("{sign}0.{zeros}{digits}")
+        Ok(format!("{sign}0.{zeros}{digits}"))
     } else {
         let split_at = digits.len() - scale_usize;
         let (whole, frac) = digits.split_at(split_at);
-        format!("{sign}{whole}.{frac}")
+        Ok(format!("{sign}{whole}.{frac}"))
     }
+}
+
+/// Formats exact `i64` minor units as a canonical ASCII decimal string with `scale` fractional
+/// digits, without using binary floats.
+///
+/// Panics if `scale > MAX_CURRENCY_SCALE` (`18`) to prevent unbounded zero-padding allocation.
+pub fn format_minor_units(amount: i64, scale: u32) -> String {
+    try_format_minor_units(amount, scale)
+        .expect("currency scale must not exceed MAX_CURRENCY_SCALE")
 }

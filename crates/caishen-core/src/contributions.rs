@@ -873,6 +873,7 @@ mod engine_contributions {
         pub fn delete_contribution_limit(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "contribution_limit", id)?;
             tx.delete("contribution_limit", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -997,6 +998,7 @@ mod engine_contributions {
         pub fn delete_contribution_entry(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "contribution_entry", id)?;
             tx.delete("contribution_entry", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)

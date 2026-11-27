@@ -1,15 +1,41 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
+use crate::money::{iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE};
 use crate::snapshot::Bucket;
 use crate::time::Date;
 use crate::{BookError, ConstraintKind};
 
+fn default_scale_two() -> u32 {
+    2
+}
+
+fn redacted_opt(opt: &Option<String>) -> &'static str {
+    if opt.is_some() {
+        "Some(\"[REDACTED]\")"
+    } else {
+        "None"
+    }
+}
+
 /// Resolution chosen by the user when multiple imported rows share `(institution, username, owner)`
 /// with disagreeing secrets (`SPEC.md` section 7, `PLAN.md` Task 10).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoginConflictResolution {
     KeepSeparateLogins,
     UsePassword { password: String },
+}
+
+impl fmt::Debug for LoginConflictResolution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoginConflictResolution::KeepSeparateLogins => f.write_str("KeepSeparateLogins"),
+            LoginConflictResolution::UsePassword { .. } => {
+                f.write_str("UsePassword { password: \"[REDACTED]\" }")
+            }
+        }
+    }
 }
 
 /// Classification/conflict state of one parsed row in an [`ImportPlan`].
@@ -19,15 +45,23 @@ pub enum ImportRowState {
     NeedsKind {
         suggestion: Option<String>,
     },
+    NeedsCurrencyScale {
+        currency: String,
+        reason: String,
+    },
+    Invalid {
+        reason: String,
+    },
     Conflict {
         conflict_key: String,
         detail: String,
+        #[serde(skip_serializing, default)]
         resolution: Option<LoginConflictResolution>,
     },
     Dropped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportCardPayload {
     pub name: String,
     pub institution: Option<String>,
@@ -40,42 +74,116 @@ pub struct ImportCardPayload {
     pub pending_minor: Option<i64>,
     pub annual_fee_minor: Option<i64>,
     pub autopay_kind: Option<String>,
+    #[serde(skip_serializing, default)]
     pub full_number: Option<String>,
     pub last4: Option<String>,
+    #[serde(skip_serializing, default)]
     pub expiration: Option<String>,
+    #[serde(skip_serializing, default)]
     pub cvv: Option<String>,
     pub points_balance: Option<i64>,
+    #[serde(skip_serializing, default)]
     pub score_secret_note: Option<String>,
     pub login_username: Option<String>,
+    #[serde(skip_serializing, default)]
     pub login_password: Option<String>,
     pub login_url: Option<String>,
     pub business: bool,
     pub notes: Option<String>,
     pub login_conflict_key: Option<String>,
+    #[serde(skip_serializing, default)]
     pub login_resolution: Option<LoginConflictResolution>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for ImportCardPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportCardPayload")
+            .field("name", &self.name)
+            .field("institution", &self.institution)
+            .field("primary_owner", &self.primary_owner)
+            .field("due_day", &self.due_day)
+            .field("credit_limit_minor", &self.credit_limit_minor)
+            .field("balance_minor", &self.balance_minor)
+            .field("last_checked", &self.last_checked)
+            .field("opened_on", &self.opened_on)
+            .field("pending_minor", &self.pending_minor)
+            .field("annual_fee_minor", &self.annual_fee_minor)
+            .field("autopay_kind", &self.autopay_kind)
+            .field("full_number", &redacted_opt(&self.full_number))
+            .field("last4", &self.last4)
+            .field("expiration", &redacted_opt(&self.expiration))
+            .field("cvv", &redacted_opt(&self.cvv))
+            .field("points_balance", &self.points_balance)
+            .field("score_secret_note", &redacted_opt(&self.score_secret_note))
+            .field("login_username", &self.login_username)
+            .field("login_password", &redacted_opt(&self.login_password))
+            .field("login_url", &self.login_url)
+            .field("business", &self.business)
+            .field("notes", &self.notes)
+            .field("login_conflict_key", &self.login_conflict_key)
+            .field("login_resolution", &self.login_resolution)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportCashPayload {
     pub name: String,
     pub kind: String,
     pub institution: Option<String>,
     pub primary_owner: String,
     pub currency: String,
+    #[serde(default = "default_scale_two")]
+    pub currency_scale: u32,
     pub apy_bps: Option<i64>,
     pub balance_minor: Option<i64>,
+    #[serde(skip_serializing, default)]
+    pub raw_balance: Option<String>,
     pub last_checked: Option<Date>,
+    #[serde(skip_serializing, default)]
     pub account_number: Option<String>,
     pub last4: Option<String>,
     pub routing_number: Option<String>,
+    #[serde(skip_serializing, default)]
     pub member_number: Option<String>,
     pub min_balance_waive_fee: Option<i64>,
+    #[serde(skip_serializing, default)]
+    pub raw_min_balance: Option<String>,
     pub login_username: Option<String>,
+    #[serde(skip_serializing, default)]
     pub login_password: Option<String>,
     pub login_url: Option<String>,
     pub notes: Option<String>,
     pub login_conflict_key: Option<String>,
+    #[serde(skip_serializing, default)]
     pub login_resolution: Option<LoginConflictResolution>,
+}
+
+impl fmt::Debug for ImportCashPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportCashPayload")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("institution", &self.institution)
+            .field("primary_owner", &self.primary_owner)
+            .field("currency", &self.currency)
+            .field("currency_scale", &self.currency_scale)
+            .field("apy_bps", &self.apy_bps)
+            .field("balance_minor", &self.balance_minor)
+            .field("last_checked", &self.last_checked)
+            .field("account_number", &redacted_opt(&self.account_number))
+            .field("last4", &self.last4)
+            .field("routing_number", &self.routing_number)
+            .field("member_number", &redacted_opt(&self.member_number))
+            .field("min_balance_waive_fee", &self.min_balance_waive_fee)
+            .field("login_username", &self.login_username)
+            .field("login_password", &redacted_opt(&self.login_password))
+            .field("login_url", &self.login_url)
+            .field("notes", &self.notes)
+            .field("login_conflict_key", &self.login_conflict_key)
+            .field("login_resolution", &self.login_resolution)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +194,11 @@ pub struct ImportInvestmentPayload {
     pub institution: Option<String>,
     pub primary_owner: String,
     pub currency: String,
+    #[serde(default = "default_scale_two")]
+    pub currency_scale: u32,
     pub balance_minor: Option<i64>,
+    #[serde(skip_serializing, default)]
+    pub raw_balance: Option<String>,
     pub last_checked: Option<Date>,
     pub notes: Option<String>,
 }
@@ -138,17 +250,38 @@ pub struct ImportBudgetPayload {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportTaxPaymentPayload {
     pub year: i32,
     pub paid_on: Date,
     pub amount_minor: i64,
     pub processor_fee_minor: i64,
     pub processor_name: Option<String>,
+    #[serde(skip_serializing, default)]
     pub confirmation_number: Option<String>,
+    #[serde(skip_serializing, default)]
     pub eft_number: Option<String>,
     pub site_url: Option<String>,
     pub notes: Option<String>,
+}
+
+impl fmt::Debug for ImportTaxPaymentPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportTaxPaymentPayload")
+            .field("year", &self.year)
+            .field("paid_on", &self.paid_on)
+            .field("amount_minor", &self.amount_minor)
+            .field("processor_fee_minor", &self.processor_fee_minor)
+            .field("processor_name", &self.processor_name)
+            .field(
+                "confirmation_number",
+                &redacted_opt(&self.confirmation_number),
+            )
+            .field("eft_number", &redacted_opt(&self.eft_number))
+            .field("site_url", &self.site_url)
+            .field("notes", &self.notes)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +290,13 @@ pub struct ImportPinnedLinkPayload {
     pub label: String,
     pub url: String,
     pub notes: Option<String>,
+}
+
+/// Non-secret summary payload for an unrecognized sheet row or invalid/incomplete row that
+/// cannot be silently dropped (`SPEC.md` section 19).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportUnmappedPayload {
+    pub summary: String,
 }
 
 /// Strongly-typed target payload for one parsed workbook row.
@@ -171,6 +311,7 @@ pub enum ImportRowPayload {
     BudgetLine(ImportBudgetPayload),
     TaxPayment(ImportTaxPaymentPayload),
     PinnedLink(ImportPinnedLinkPayload),
+    Unmapped(ImportUnmappedPayload),
 }
 
 /// One row parsed by [`Book::preview_import`](crate::Book::preview_import).
@@ -209,7 +350,250 @@ pub struct ImportReport {
     pub unallocated_per_snapshot: Vec<SnapshotUnallocatedReport>,
 }
 
+fn is_blank_or_dash(raw: &str) -> bool {
+    let t = raw.trim();
+    t.is_empty() || matches!(t, "-" | "—" | "–" | "N/A" | "n/a")
+}
+
+/// Parses an optional money cell into exact `i64` minor units for `scale`.
+///
+/// Returns `Ok(None)` ONLY for blank or dash markers (`""`, `"-"`, `"—"`, `"–"`, `"N/A"`).
+/// Any malformed, non-numeric, badly grouped, or overflowing input returns `Err(BookError::ImportParse)`.
+fn parse_money_opt(raw: &str, scale: u32) -> Result<Option<i64>, BookError> {
+    if is_blank_or_dash(raw) {
+        return Ok(None);
+    }
+    let mut s = raw.trim().to_string();
+    let mut negative = false;
+    if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+        negative = true;
+        s = s[1..s.len() - 1].trim().to_string();
+    }
+    if let Some(rest) = s.strip_prefix('-') {
+        negative = !negative;
+        s = rest.trim().to_string();
+    } else if let Some(rest) = s.strip_prefix('+') {
+        s = rest.trim().to_string();
+    }
+    s = s
+        .trim_start_matches(['$', '€', '£', '¥', '฿'])
+        .trim()
+        .to_string();
+    if let Some(rest) = s.strip_prefix('-') {
+        negative = !negative;
+        s = rest.trim().to_string();
+    }
+    s = s
+        .trim_end_matches(['$', '€', '£', '¥', '฿'])
+        .trim()
+        .to_string();
+    if s.is_empty() || s.chars().any(char::is_whitespace) {
+        return Err(BookError::ImportParse(format!(
+            "invalid money value '{raw}'"
+        )));
+    }
+
+    let mut dot_parts = s.split('.');
+    let int_part = dot_parts.next().unwrap_or("");
+    let frac_part = dot_parts.next();
+    if dot_parts.next().is_some() {
+        return Err(BookError::ImportParse(format!(
+            "invalid money value '{raw}'"
+        )));
+    }
+    if let Some(frac) = frac_part {
+        if frac.contains(',') || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(BookError::ImportParse(format!(
+                "invalid money value '{raw}'"
+            )));
+        }
+    }
+    let clean_int = if int_part.contains(',') {
+        let groups: Vec<&str> = int_part.split(',').collect();
+        if groups.is_empty()
+            || groups[0].is_empty()
+            || groups[0].len() > 3
+            || !groups[0].bytes().all(|b| b.is_ascii_digit())
+            || groups[1..]
+                .iter()
+                .any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(BookError::ImportParse(format!(
+                "invalid thousands grouping in money value '{raw}'"
+            )));
+        }
+        groups.concat()
+    } else {
+        int_part.to_string()
+    };
+
+    let number = match frac_part {
+        Some(frac) => format!("{clean_int}.{frac}"),
+        None => clean_int,
+    };
+    let canonical = if negative {
+        format!("-{number}")
+    } else {
+        number
+    };
+    parse_minor_units(&canonical, scale)
+        .map(Some)
+        .map_err(|e| BookError::ImportParse(format!("invalid money '{raw}' (scale {scale}): {e}")))
+}
+
 impl ImportPlan {
+    /// Returns a clone of this import plan with all secret fields cleared, suitable for safe
+    /// display or logging without exposing plaintext credentials or card numbers.
+    pub fn redacted(&self) -> ImportPlan {
+        let rows = self
+            .rows
+            .iter()
+            .map(|r| {
+                let state = match &r.state {
+                    ImportRowState::Conflict {
+                        conflict_key,
+                        detail,
+                        ..
+                    } => ImportRowState::Conflict {
+                        conflict_key: conflict_key.clone(),
+                        detail: detail.clone(),
+                        resolution: None,
+                    },
+                    other => other.clone(),
+                };
+                let payload = match &r.payload {
+                    ImportRowPayload::Card(c) => {
+                        let mut clean = c.clone();
+                        clean.full_number = None;
+                        clean.expiration = None;
+                        clean.cvv = None;
+                        clean.score_secret_note = None;
+                        clean.login_password = None;
+                        clean.login_resolution = None;
+                        ImportRowPayload::Card(clean)
+                    }
+                    ImportRowPayload::Cash(c) => {
+                        let mut clean = c.clone();
+                        clean.account_number = None;
+                        clean.member_number = None;
+                        clean.login_password = None;
+                        clean.login_resolution = None;
+                        ImportRowPayload::Cash(clean)
+                    }
+                    ImportRowPayload::TaxPayment(t) => {
+                        let mut clean = t.clone();
+                        clean.confirmation_number = None;
+                        clean.eft_number = None;
+                        ImportRowPayload::TaxPayment(clean)
+                    }
+                    other => other.clone(),
+                };
+                ImportRow {
+                    row_index: r.row_index,
+                    sheet_name: r.sheet_name.clone(),
+                    source_row: r.source_row,
+                    state,
+                    payload,
+                }
+            })
+            .collect();
+        ImportPlan {
+            source_file_name: self.source_file_name.clone(),
+            rows,
+        }
+    }
+
+    /// Explicitly confirms the decimal scale for a custom currency/unit (e.g. `BTC` -> `8`)
+    /// across all matching rows in this plan, re-parsing their raw money cells with `scale`.
+    pub fn set_currency_scale(&mut self, currency: &str, scale: u32) -> Result<(), BookError> {
+        let code = currency.trim().to_ascii_uppercase();
+        if code.is_empty() || scale > MAX_CURRENCY_SCALE {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+        if let Some(canonical) = iso4217_currency_scale(&code) {
+            if scale != canonical {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        }
+
+        for row in &mut self.rows {
+            if row.state == ImportRowState::Dropped {
+                continue;
+            }
+            match &mut row.payload {
+                ImportRowPayload::Cash(cash) if cash.currency.eq_ignore_ascii_case(&code) => {
+                    cash.currency_scale = scale;
+                    if let Some(ref raw_bal) = cash.raw_balance {
+                        match parse_money_opt(raw_bal, scale) {
+                            Ok(val) => cash.balance_minor = val,
+                            Err(err) => {
+                                row.state = ImportRowState::Invalid {
+                                    reason: err.to_string(),
+                                };
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(ref raw_min) = cash.raw_min_balance {
+                        match parse_money_opt(raw_min, scale) {
+                            Ok(val) => cash.min_balance_waive_fee = val,
+                            Err(_) if raw_min.chars().any(char::is_alphabetic) => {
+                                cash.min_balance_waive_fee = None;
+                                if !cash
+                                    .notes
+                                    .as_deref()
+                                    .is_some_and(|n| n.contains(raw_min.as_str()))
+                                {
+                                    cash.notes = Some(match cash.notes.take() {
+                                        Some(prev) => format!("{prev} | {raw_min}"),
+                                        None => raw_min.clone(),
+                                    });
+                                }
+                            }
+                            Err(err) => {
+                                row.state = ImportRowState::Invalid {
+                                    reason: err.to_string(),
+                                };
+                                continue;
+                            }
+                        }
+                    }
+                    if matches!(row.state, ImportRowState::NeedsCurrencyScale { .. }) {
+                        row.state = ImportRowState::Mapped;
+                    }
+                }
+                ImportRowPayload::Investment(inv) if inv.currency.eq_ignore_ascii_case(&code) => {
+                    inv.currency_scale = scale;
+                    if let Some(ref raw_bal) = inv.raw_balance {
+                        match parse_money_opt(raw_bal, scale) {
+                            Ok(val) => inv.balance_minor = val,
+                            Err(err) => {
+                                row.state = ImportRowState::Invalid {
+                                    reason: err.to_string(),
+                                };
+                                continue;
+                            }
+                        }
+                    }
+                    if matches!(row.state, ImportRowState::NeedsCurrencyScale { .. }) {
+                        if inv.kind.is_none() {
+                            let suggestion = if inv.currency != "USD" {
+                                Some("checking".to_string())
+                            } else {
+                                Some("brokerage".to_string())
+                            };
+                            row.state = ImportRowState::NeedsKind { suggestion };
+                        } else {
+                            row.state = ImportRowState::Mapped;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Explicitly assigns an account kind to an unclassified (`NeedsKind`) row and marks it
     /// `Mapped`. Suggestions are never applied automatically.
     pub fn assign_kind(&mut self, row_index: usize, kind: &str) -> Result<(), BookError> {
@@ -239,7 +623,9 @@ impl ImportPlan {
             ImportRowPayload::Investment(inv) => {
                 inv.kind = Some(target_kind);
                 inv.bucket = Some(target_bucket);
-                row.state = ImportRowState::Mapped;
+                if matches!(row.state, ImportRowState::NeedsKind { .. }) {
+                    row.state = ImportRowState::Mapped;
+                }
                 Ok(())
             }
             _ => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
@@ -288,8 +674,9 @@ impl ImportPlan {
 /// (`SPEC.md` sections 8, 17, 19).
 ///
 /// Requires ALL three components:
-/// 1. Explicit keyword `"FICO"`, `"Experian"`, `"Equifax"`, or `"TransUnion"`,
-/// 2. A plausible credit score integer in `300..=850`, and
+/// 1. Explicit standalone keyword `"FICO"`, `"Experian"`, `"Equifax"`, or `"TransUnion"`,
+/// 2. A plausible credit score integer in `300..=850` immediately following that bureau keyword
+///    (never promoting a PIN or preceding 3-digit token), and
 /// 3. An explicit civil date (`YYYY-MM-DD` or `M/D/YYYY`).
 ///
 /// Never guesses PIN tokens or invents dates.
@@ -298,52 +685,69 @@ pub fn parse_obvious_credit_score(cell: &str) -> Option<(String, i64, Date)> {
     if trimmed.is_empty() {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let bureau = if lower.contains("fico") {
-        "FICO"
-    } else if lower.contains("experian") {
-        "Experian"
-    } else if lower.contains("equifax") {
-        "Equifax"
-    } else if lower.contains("transunion") {
-        "TransUnion"
-    } else {
-        return None;
-    };
 
     let mut found_date: Option<Date> = None;
-    let mut found_score: Option<i64> = None;
-    let mut saw_bureau = false;
+    let mut found_bureau_score: Option<(&'static str, i64)> = None;
 
-    for raw_tok in trimmed.split(|c: char| {
-        c.is_whitespace() || matches!(c, ';' | ',' | '(' | ')' | '[' | ']' | ':' | '|')
-    }) {
-        let tok = raw_tok.trim_matches(|c: char| matches!(c, '.' | '!' | '?'));
-        if tok.is_empty() {
-            continue;
-        }
-        let tl = tok.to_ascii_lowercase();
-        if matches!(tl.as_str(), "fico" | "experian" | "equifax" | "transunion") {
-            saw_bureau = true;
-            continue;
-        }
-        if found_date.is_none() {
-            if let Some(d) = parse_civil_date_str(tok) {
-                found_date = Some(d);
+    for clause in trimmed.split([';', '|', '\n']) {
+        let mut active_bureau: Option<(&'static str, usize)> = None;
+
+        for raw_tok in clause.split(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | '(' | ')' | '[' | ']' | ':' | '=')
+        }) {
+            let tok = raw_tok.trim_matches(|c: char| matches!(c, '.' | '!' | '?'));
+            if tok.is_empty() {
                 continue;
             }
-        }
-        if found_score.is_none() && tok.chars().all(|c| c.is_ascii_digit()) {
-            if let Ok(n) = tok.parse::<i64>() {
-                if (300..=850).contains(&n) && (saw_bureau || lower.contains(&tl)) {
-                    found_score = Some(n);
+            let tl = tok.to_ascii_lowercase();
+
+            if let Some(canonical_bureau) = match tl.as_str() {
+                "fico" => Some("FICO"),
+                "experian" => Some("Experian"),
+                "equifax" => Some("Equifax"),
+                "transunion" => Some("TransUnion"),
+                _ => None,
+            } {
+                active_bureau = Some((canonical_bureau, 0));
+                continue;
+            }
+
+            if matches!(
+                tl.as_str(),
+                "pin" | "cvv" | "csv" | "code" | "passcode" | "last4" | "min" | "pay" | "payment"
+            ) {
+                active_bureau = None;
+                continue;
+            }
+
+            if found_date.is_none() {
+                if let Some(d) = parse_civil_date_str(tok) {
+                    found_date = Some(d);
+                    continue;
+                }
+            }
+
+            if let Some((bureau, dist)) = active_bureau {
+                if found_bureau_score.is_none() && tok.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(n) = tok.parse::<i64>() {
+                        if (300..=850).contains(&n) && dist <= 2 {
+                            found_bureau_score = Some((bureau, n));
+                            active_bureau = None;
+                            continue;
+                        }
+                    }
+                }
+                if dist < 2 {
+                    active_bureau = Some((bureau, dist + 1));
+                } else {
+                    active_bureau = None;
                 }
             }
         }
     }
 
-    match (found_score, found_date) {
-        (Some(score), Some(date)) => Some((bureau.to_string(), score, date)),
+    match (found_bureau_score, found_date) {
+        (Some((bureau, score)), Some(date)) => Some((bureau.to_string(), score, date)),
         _ => None,
     }
 }
@@ -373,20 +777,21 @@ mod engine_import {
     use mongreldb_kit::Transaction;
     use serde_json::{Map, Value};
 
-    use crate::book::{insert_observation_in_txn, map_kit_err};
-    use crate::money::parse_minor_units;
+    use crate::book::{insert_observation_in_txn, load_settings_in_txn, map_kit_err};
+    use crate::money::{iso4217_currency_scale, parse_minor_units, MAX_CURRENCY_SCALE};
     use crate::schema::INVESTMENT_KINDS;
-    use crate::snapshot::{save_imported_snapshot_in_txn, Bucket};
+    use crate::snapshot::{load_currency_scales, save_imported_snapshot_in_txn, Bucket};
     use crate::tax::starter_us_tax_installments;
     use crate::time::Date;
-    use crate::{Book, BookError};
+    use crate::{Book, BookError, ConstraintKind};
 
     use super::{
-        parse_civil_date_str, parse_obvious_credit_score, ImportBudgetPayload, ImportCardPayload,
-        ImportCashPayload, ImportInvestmentPayload, ImportPinnedLinkPayload, ImportPlan,
-        ImportPolicyPayload, ImportReport, ImportRetirementPayload, ImportRow, ImportRowPayload,
-        ImportRowState, ImportSnapshotPayload, ImportTaxPaymentPayload, LoginConflictResolution,
-        SnapshotUnallocatedReport,
+        is_blank_or_dash, parse_civil_date_str, parse_money_opt, parse_obvious_credit_score,
+        ImportBudgetPayload, ImportCardPayload, ImportCashPayload, ImportInvestmentPayload,
+        ImportPinnedLinkPayload, ImportPlan, ImportPolicyPayload, ImportReport,
+        ImportRetirementPayload, ImportRow, ImportRowPayload, ImportRowState,
+        ImportSnapshotPayload, ImportTaxPaymentPayload, ImportUnmappedPayload,
+        LoginConflictResolution, SnapshotUnallocatedReport,
     };
 
     fn is_valid_investment_kind(kind: &str) -> bool {
@@ -417,8 +822,14 @@ mod engine_import {
         "quote",
         "pinned_link",
         "contribution_entry",
+        "contribution_limit",
         "institution",
         "login",
+        "custom_column_def",
+        "custom_column_value",
+        "attachment_meta",
+        "attachment_blob",
+        "attachment_chunk",
     ];
 
     fn now_unix_secs() -> i64 {
@@ -444,7 +855,9 @@ mod engine_import {
             Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
             Data::Int(i) => i.to_string(),
             Data::Float(f) => {
-                if f.fract() == 0.0 && *f >= (i64::MIN as f64) && *f <= (i64::MAX as f64) {
+                if !f.is_finite() {
+                    "<invalid-float>".to_string()
+                } else if f.fract() == 0.0 && *f >= (i64::MIN as f64) && *f <= (i64::MAX as f64) {
                     (*f as i64).to_string()
                 } else {
                     format!("{f}")
@@ -452,32 +865,19 @@ mod engine_import {
             }
             Data::Bool(b) => b.to_string(),
             Data::DateTime(dt) => {
-                // Convert Excel serial date (days since 1899-12-30) to civil ISO Date.
-                let days = dt.as_f64().floor() as i64;
-                if let Some(d) = excel_serial_to_date(days) {
-                    d.to_string()
-                } else {
-                    String::new()
+                let raw = dt.as_f64();
+                if dt.is_duration() || !raw.is_finite() || !(0.0..2_958_466.0).contains(&raw) {
+                    return "<invalid-excel-date>".to_string();
+                }
+                // Respect workbook 1900 vs 1904 date epoch via calamine's epoch-aware decoder.
+                let (y, m, d, _, _, _, _) = dt.to_ymd_hms_milli();
+                match Date::try_from_ymd(i32::from(y), m, d) {
+                    Some(date) => date.to_string(),
+                    None => "<invalid-excel-date>".to_string(),
                 }
             }
-            Data::Error(_) => String::new(),
+            Data::Error(e) => format!("<excel-error:{e:?}>"),
         }
-    }
-
-    fn excel_serial_to_date(serial_days: i64) -> Option<Date> {
-        // 1899-12-30 is Unix epoch day -25569.
-        let unix_days = serial_days - 25569;
-        let z = unix_days + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097) as u64;
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-        let y = (yoe as i64) + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = (y + i64::from(m <= 2)) as i32;
-        Date::try_from_ymd(year, m as u8, d as u8)
     }
 
     fn clean_cell(raw: &str) -> Option<String> {
@@ -489,52 +889,28 @@ mod engine_import {
         }
     }
 
-    fn is_blank_or_dash(raw: &str) -> bool {
-        let t = raw.trim();
-        t.is_empty() || matches!(t, "-" | "—" | "–" | "N/A" | "n/a")
-    }
-
-    fn parse_money_opt(raw: &str, scale: u32) -> Option<i64> {
+    fn parse_civil_date_opt(raw: &str) -> Result<Option<Date>, BookError> {
         if is_blank_or_dash(raw) {
-            return None;
+            return Ok(None);
         }
-        let mut s = raw.trim().to_string();
-        let mut negative = false;
-        if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
-            negative = true;
-            s = s[1..s.len() - 1].trim().to_string();
-        }
-        if let Some(rest) = s.strip_prefix('-') {
-            negative = !negative;
-            s = rest.trim().to_string();
-        } else if let Some(rest) = s.strip_prefix('+') {
-            s = rest.trim().to_string();
-        }
-        // Strip leading/trailing common currency symbols and thousands separators.
-        s = s
-            .trim_start_matches(['$', '€', '£', '¥', '฿'])
-            .trim()
-            .to_string();
-        if let Some(rest) = s.strip_prefix('-') {
-            negative = !negative;
-            s = rest.trim().to_string();
-        }
-        s = s
-            .trim_end_matches(['$', '€', '£', '¥', '฿'])
-            .replace([',', ' '], "");
-        if s.is_empty() {
-            return None;
-        }
-        let canonical = if negative { format!("-{s}") } else { s };
-        parse_minor_units(&canonical, scale).ok()
+        parse_civil_date_str(raw)
+            .map(Some)
+            .ok_or_else(|| BookError::ImportParse(format!("invalid date value '{raw}'")))
     }
 
-    fn parse_percent_bps(raw: &str) -> Option<i64> {
+    fn parse_percent_bps(raw: &str) -> Result<Option<i64>, BookError> {
+        if is_blank_or_dash(raw) {
+            return Ok(None);
+        }
         let t = raw.trim().trim_end_matches('%').trim();
         if t.is_empty() {
-            return None;
+            return Err(BookError::ImportParse(format!(
+                "invalid percent value '{raw}'"
+            )));
         }
-        parse_minor_units(t, 2).ok()
+        parse_minor_units(t, 2)
+            .map(Some)
+            .map_err(|e| BookError::ImportParse(format!("invalid percent '{raw}': {e}")))
     }
 
     fn parse_bool_flag(raw: &str) -> bool {
@@ -544,16 +920,42 @@ mod engine_import {
         )
     }
 
-    fn parse_i64_opt(raw: &str) -> Option<i64> {
-        let t: String = raw
-            .trim()
-            .chars()
-            .filter(|c| !matches!(c, ',' | ' '))
-            .collect();
-        if t.is_empty() || matches!(t.as_str(), "-" | "—" | "–") {
-            return None;
+    fn parse_i64_opt(raw: &str) -> Result<Option<i64>, BookError> {
+        if is_blank_or_dash(raw) {
+            return Ok(None);
         }
-        t.parse::<i64>().ok()
+        let trimmed = raw.trim();
+        let clean = if trimmed.contains(',') {
+            let groups: Vec<&str> = trimmed.split(',').collect();
+            let first = groups[0].strip_prefix('-').unwrap_or(groups[0]);
+            if first.is_empty()
+                || first.len() > 3
+                || !first.bytes().all(|b| b.is_ascii_digit())
+                || groups[1..]
+                    .iter()
+                    .any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(BookError::ImportParse(format!(
+                    "invalid integer grouping '{raw}'"
+                )));
+            }
+            groups.concat()
+        } else {
+            trimmed.to_string()
+        };
+        clean
+            .parse::<i64>()
+            .map(Some)
+            .map_err(|_| BookError::ImportParse(format!("invalid integer value '{raw}'")))
+    }
+
+    fn resolve_currency_scale(code: &str, book_scales: &HashMap<String, u32>) -> Option<u32> {
+        let norm = code.trim().to_ascii_uppercase();
+        let eff = if norm.is_empty() { "USD" } else { norm.as_str() };
+        if let Some(&s) = book_scales.get(eff) {
+            return Some(s);
+        }
+        iso4217_currency_scale(eff)
     }
 
     fn norm_header(raw: &str) -> String {
@@ -643,10 +1045,11 @@ mod engine_import {
         if u.is_empty() {
             return None;
         }
-        let i = inst.as_deref().unwrap_or("").trim();
-        if i.is_empty() {
-            return None;
-        }
+        let i = inst
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Imported Institution");
         Some(format!(
             "{}|{}|{}",
             i.to_ascii_lowercase(),
@@ -657,10 +1060,20 @@ mod engine_import {
 
     fn book_has_existing_user_data_in_txn(tx: &Transaction<'_>) -> Result<bool, BookError> {
         for table in USER_DATA_TABLES {
-            if let Ok(rows) = tx.all_rows(table) {
-                if !rows.is_empty() {
-                    return Ok(true);
-                }
+            let rows = tx.all_rows(table).map_err(map_kit_err)?;
+            if !rows.is_empty() {
+                return Ok(true);
+            }
+        }
+        // Check user-added custom account subtypes (ignoring migration-seeded defaults).
+        for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+            let seeded = row
+                .values
+                .get("seeded")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if !seeded {
+                return Ok(true);
             }
         }
         Ok(false)
@@ -720,31 +1133,60 @@ mod engine_import {
         Ok(id)
     }
 
-    fn ensure_currency_in_txn(tx: &mut Transaction<'_>, code: &str) -> Result<String, BookError> {
+    fn ensure_currency_in_txn(
+        tx: &mut Transaction<'_>,
+        code: &str,
+        scale: u32,
+    ) -> Result<String, BookError> {
+        if scale > MAX_CURRENCY_SCALE {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
         let upper = code.trim().to_ascii_uppercase();
         let eff = if upper.is_empty() {
             "USD".to_string()
         } else {
             upper
         };
-        if tx
+        if let Some(existing) = tx
             .get_by_pk("currency", &Value::from(eff.as_str()))
             .map_err(map_kit_err)?
-            .is_none()
         {
+            let existing_scale = existing
+                .values
+                .get("scale")
+                .and_then(Value::as_i64)
+                .and_then(|s| u32::try_from(s).ok())
+                .ok_or_else(|| BookError::Other("currency.scale invalid".into()))?;
+            if existing_scale != scale {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+        } else {
             let mut rec = Map::new();
             rec.insert("code".to_string(), Value::from(eff.as_str()));
-            rec.insert("scale".to_string(), Value::from(2));
+            rec.insert("scale".to_string(), Value::from(i64::from(scale)));
             tx.insert("currency", rec).map_err(map_kit_err)?;
         }
         Ok(eff)
     }
 
+    struct LoginGroupDefaults {
+        password: Option<String>,
+        url: Option<String>,
+    }
+
+    /// Ensures a `login` row exists and returns `(login_id, differing_row_url)`.
+    ///
+    /// - Preserves URL-only rows even when `username` is blank.
+    /// - Uses pre-resolved `group_defaults` so `[None, Some(pw)]` shared groups keep the password
+    ///   regardless of row order.
+    /// - When a row merges into a shared login whose stored URL differs from the row's own URL,
+    ///   returns `differing_row_url = Some(row_url)` so the caller preserves it on the account.
     #[allow(clippy::too_many_arguments)]
     fn ensure_login_in_txn(
         tx: &mut Transaction<'_>,
         inst_cache: &mut HashMap<String, i64>,
-        login_cache: &mut HashMap<String, i64>,
+        login_cache: &mut HashMap<String, (i64, Option<String>)>,
+        group_defaults: &HashMap<String, LoginGroupDefaults>,
         institution: Option<&str>,
         owner_id: i64,
         owner_name: &str,
@@ -752,15 +1194,49 @@ mod engine_import {
         password: Option<&str>,
         url: Option<&str>,
         resolution: Option<&LoginConflictResolution>,
-    ) -> Result<Option<i64>, BookError> {
-        let Some(u) = username.map(str::trim).filter(|s| !s.is_empty()) else {
-            return Ok(None);
+    ) -> Result<(Option<i64>, Option<String>), BookError> {
+        let clean_user = username.map(str::trim).filter(|s| !s.is_empty());
+        let clean_url = url.map(str::trim).filter(|s| !s.is_empty());
+        let row_password = match resolution {
+            Some(LoginConflictResolution::UsePassword { password: chosen }) => {
+                Some(chosen.as_str())
+            }
+            _ => password.map(str::trim).filter(|s| !s.is_empty()),
         };
+
+        if clean_user.is_none() && clean_url.is_none() && row_password.is_none() {
+            return Ok((None, None));
+        }
+
         let inst_name = institution
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Imported Institution");
         let inst_id = ensure_institution_in_txn(tx, inst_cache, inst_name)?;
+
+        // URL-only or blank-username credentials are preserved as their own login row rather
+        // than being silently dropped.
+        let Some(u) = clean_user else {
+            let mut row = Map::new();
+            row.insert("institution_id".to_string(), Value::from(inst_id));
+            row.insert("person_id".to_string(), Value::from(owner_id));
+            row.insert("username".to_string(), Value::from(""));
+            row.insert(
+                "password".to_string(),
+                row_password.map_or(Value::Null, Value::from),
+            );
+            row.insert(
+                "url".to_string(),
+                clean_url.map_or(Value::Null, Value::from),
+            );
+            let inserted = tx.insert("login", row).map_err(map_kit_err)?;
+            let id = inserted
+                .values
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| BookError::Other("login.id missing".into()))?;
+            return Ok((Some(id), None));
+        };
 
         let merge_key = format!(
             "{}|{}|{}",
@@ -770,17 +1246,14 @@ mod engine_import {
         );
 
         let keep_separate = matches!(resolution, Some(LoginConflictResolution::KeepSeparateLogins));
-        let chosen_password = match resolution {
-            Some(LoginConflictResolution::UsePassword { password: chosen }) => {
-                Some(chosen.as_str())
-            }
-            _ => password.map(str::trim).filter(|s| !s.is_empty()),
-        };
 
         if keep_separate {
-            let sep_key = format!("{merge_key}|pwd:{}", chosen_password.unwrap_or(""));
-            if let Some(&id) = login_cache.get(&sep_key) {
-                return Ok(Some(id));
+            let sep_key = format!("{merge_key}|pwd:{}", row_password.unwrap_or(""));
+            if let Some((id, stored_url)) = login_cache.get(&sep_key) {
+                let differing = clean_url
+                    .filter(|u_row| stored_url.as_deref() != Some(*u_row))
+                    .map(ToOwned::to_owned);
+                return Ok((Some(*id), differing));
             }
             let mut row = Map::new();
             row.insert("institution_id".to_string(), Value::from(inst_id));
@@ -788,13 +1261,11 @@ mod engine_import {
             row.insert("username".to_string(), Value::from(u));
             row.insert(
                 "password".to_string(),
-                chosen_password.map_or(Value::Null, Value::from),
+                row_password.map_or(Value::Null, Value::from),
             );
             row.insert(
                 "url".to_string(),
-                url.map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map_or(Value::Null, Value::from),
+                clean_url.map_or(Value::Null, Value::from),
             );
             let inserted = tx.insert("login", row).map_err(map_kit_err)?;
             let id = inserted
@@ -802,13 +1273,23 @@ mod engine_import {
                 .get("id")
                 .and_then(Value::as_i64)
                 .ok_or_else(|| BookError::Other("login.id missing".into()))?;
-            login_cache.insert(sep_key, id);
-            return Ok(Some(id));
+            login_cache.insert(sep_key, (id, clean_url.map(ToOwned::to_owned)));
+            return Ok((Some(id), None));
         }
 
-        if let Some(&id) = login_cache.get(&merge_key) {
-            return Ok(Some(id));
+        if let Some((id, stored_url)) = login_cache.get(&merge_key) {
+            let differing = clean_url
+                .filter(|u_row| stored_url.as_deref() != Some(*u_row))
+                .map(ToOwned::to_owned);
+            return Ok((Some(*id), differing));
         }
+
+        let defaults = group_defaults.get(&merge_key);
+        let merged_password = row_password
+            .or_else(|| defaults.and_then(|d| d.password.as_deref()));
+        let merged_url = defaults
+            .and_then(|d| d.url.as_deref())
+            .or(clean_url);
 
         let mut row = Map::new();
         row.insert("institution_id".to_string(), Value::from(inst_id));
@@ -816,13 +1297,11 @@ mod engine_import {
         row.insert("username".to_string(), Value::from(u));
         row.insert(
             "password".to_string(),
-            chosen_password.map_or(Value::Null, Value::from),
+            merged_password.map_or(Value::Null, Value::from),
         );
         row.insert(
             "url".to_string(),
-            url.map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map_or(Value::Null, Value::from),
+            merged_url.map_or(Value::Null, Value::from),
         );
         let inserted = tx.insert("login", row).map_err(map_kit_err)?;
         let id = inserted
@@ -830,8 +1309,26 @@ mod engine_import {
             .get("id")
             .and_then(Value::as_i64)
             .ok_or_else(|| BookError::Other("login.id missing".into()))?;
-        login_cache.insert(merge_key, id);
-        Ok(Some(id))
+        let stored_url_owned = merged_url.map(ToOwned::to_owned);
+        let differing = clean_url
+            .filter(|u_row| stored_url_owned.as_deref() != Some(*u_row))
+            .map(ToOwned::to_owned);
+        login_cache.insert(merge_key, (id, stored_url_owned));
+        Ok((Some(id), differing))
+    }
+
+    fn append_differing_url_to_notes(
+        notes: Option<String>,
+        differing_url: Option<String>,
+    ) -> Option<String> {
+        let Some(url) = differing_url else {
+            return notes;
+        };
+        let tag = format!("Login URL: {url}");
+        match notes {
+            Some(prev) if !prev.is_empty() => Some(format!("{prev} | {tag}")),
+            _ => Some(tag),
+        }
     }
 
     fn normalize_autopay_kind(raw: &str) -> Option<String> {
@@ -855,11 +1352,45 @@ mod engine_import {
         }
     }
 
+    fn push_invalid_row(
+        rows: &mut Vec<ImportRow>,
+        next_idx: &mut usize,
+        sheet_name: &str,
+        source_row: usize,
+        reason: impl Into<String>,
+        summary: impl Into<String>,
+    ) {
+        rows.push(ImportRow {
+            row_index: *next_idx,
+            sheet_name: sheet_name.to_string(),
+            source_row,
+            state: ImportRowState::Invalid {
+                reason: reason.into(),
+            },
+            payload: ImportRowPayload::Unmapped(ImportUnmappedPayload {
+                summary: summary.into(),
+            }),
+        });
+        *next_idx += 1;
+    }
+
     impl Book {
         /// Reads an `.xlsx` or `.ods` workbook and builds a reviewable [`ImportPlan`] without
         /// writing anything to the book (`SPEC.md` section 19, `PLAN.md` Task 10).
         pub fn preview_import(&self, path: &Path) -> Result<ImportPlan, BookError> {
-            let _ = self.db.as_ref().ok_or(BookError::Locked)?;
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let (book_scales, reporting_scale) = {
+                let tx = db.begin().map_err(map_kit_err)?;
+                let scales = load_currency_scales(&tx)?;
+                let settings = load_settings_in_txn(&tx)?;
+                let rep_scale = scales
+                    .get(&settings.reporting_currency)
+                    .copied()
+                    .or_else(|| iso4217_currency_scale(&settings.reporting_currency))
+                    .unwrap_or(2);
+                (scales, rep_scale)
+            };
+
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -891,14 +1422,43 @@ mod engine_import {
                 let Some(header_row) = iter.next() else {
                     continue;
                 };
+                let header_strs: Vec<String> = header_row.iter().map(cell_to_string).collect();
                 let mut headers: HashMap<String, usize> = HashMap::new();
-                for (i, cell) in header_row.iter().enumerate() {
-                    let key = norm_header(&cell_to_string(cell));
+                for (i, raw_h) in header_strs.iter().enumerate() {
+                    let key = norm_header(raw_h);
                     if !key.is_empty() {
                         headers.entry(key).or_insert(i);
                     }
                 }
                 let Some(sheet_kind) = classify_sheet(&sheet_name, &headers) else {
+                    // Never silently drop unrecognized sheets containing non-empty rows.
+                    let mut emitted_any = false;
+                    for (offset, data_row) in iter.enumerate() {
+                        let source_row = offset + 2;
+                        let str_row: Vec<String> = data_row.iter().map(cell_to_string).collect();
+                        if str_row.iter().all(|s| s.trim().is_empty()) {
+                            continue;
+                        }
+                        emitted_any = true;
+                        push_invalid_row(
+                            &mut rows,
+                            &mut next_idx,
+                            &sheet_name,
+                            source_row,
+                            format!("unrecognized sheet '{sheet_name}'"),
+                            format!("{sheet_name} row {source_row} (unrecognized sheet)"),
+                        );
+                    }
+                    if !emitted_any && header_strs.iter().any(|s| !s.trim().is_empty()) {
+                        push_invalid_row(
+                            &mut rows,
+                            &mut next_idx,
+                            &sheet_name,
+                            1,
+                            format!("unrecognized sheet '{sheet_name}'"),
+                            format!("{sheet_name} row 1 (unrecognized sheet)"),
+                        );
+                    }
                     continue;
                 };
 
@@ -913,17 +1473,168 @@ mod engine_import {
                         SheetKind::Cards => {
                             let name = get_col(&str_row, &headers, &["providername", "name"]).trim();
                             if name.is_empty() {
+                                push_invalid_row(
+                                    &mut rows,
+                                    &mut next_idx,
+                                    &sheet_name,
+                                    source_row,
+                                    "missing required card name",
+                                    format!("{sheet_name} row {source_row}: missing name"),
+                                );
                                 continue;
                             }
-                            let institution = clean_cell(get_col(&str_row, &headers, &["institution", "issuer"]));
-                            let primary_owner = clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
-                                .unwrap_or_else(|| "Household".to_string());
-                            let full_number = clean_cell(get_col(&str_row, &headers, &["fullnumber", "cardnumber"]));
+                            let due_day = match parse_i64_opt(get_col(&str_row, &headers, &["da", "dueday"])) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' due_day: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let credit_limit_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["limit", "creditlimit"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' credit_limit: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let balance_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["balance"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' balance: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let last_checked = match parse_civil_date_opt(get_col(
+                                &str_row,
+                                &headers,
+                                &["checked", "lastchecked"],
+                            )) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' last_checked: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let opened_on = match parse_civil_date_opt(get_col(
+                                &str_row,
+                                &headers,
+                                &["opened", "openedon"],
+                            )) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' opened_on: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let pending_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["auth", "pending"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' pending: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let annual_fee_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["af", "annualfee"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("card '{name}' annual_fee: {e}"),
+                                        format!("card '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let points_balance =
+                                match parse_i64_opt(get_col(&str_row, &headers, &["points"])) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        push_invalid_row(
+                                            &mut rows,
+                                            &mut next_idx,
+                                            &sheet_name,
+                                            source_row,
+                                            format!("card '{name}' points: {e}"),
+                                            format!("card '{name}'"),
+                                        );
+                                        continue;
+                                    }
+                                };
+
+                            let institution =
+                                clean_cell(get_col(&str_row, &headers, &["institution", "issuer"]));
+                            let primary_owner =
+                                clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
+                                    .unwrap_or_else(|| "Household".to_string());
+                            let full_number = clean_cell(get_col(
+                                &str_row,
+                                &headers,
+                                &["fullnumber", "cardnumber"],
+                            ));
                             let last4 = clean_cell(get_col(&str_row, &headers, &["last4"]))
                                 .or_else(|| full_number.as_deref().and_then(derive_last4));
-                            let login_username = clean_cell(get_col(&str_row, &headers, &["username", "login"]));
-                            let login_password = clean_cell(get_col(&str_row, &headers, &["password"]));
-                            let login_url = clean_cell(get_col(&str_row, &headers, &["loginwebsite", "url"]));
+                            let login_username =
+                                clean_cell(get_col(&str_row, &headers, &["username", "login"]));
+                            let login_password =
+                                clean_cell(get_col(&str_row, &headers, &["password"]));
+                            let login_url =
+                                clean_cell(get_col(&str_row, &headers, &["loginwebsite", "url"]));
                             let lkey = login_key(&institution, &login_username, &primary_owner);
 
                             rows.push(ImportRow {
@@ -935,24 +1646,40 @@ mod engine_import {
                                     name: name.to_string(),
                                     institution,
                                     primary_owner,
-                                    due_day: parse_i64_opt(get_col(&str_row, &headers, &["da", "dueday"])),
-                                    credit_limit_minor: parse_money_opt(get_col(&str_row, &headers, &["limit", "creditlimit"]), 2),
-                                    balance_minor: parse_money_opt(get_col(&str_row, &headers, &["balance"]), 2),
-                                    last_checked: parse_civil_date_str(get_col(&str_row, &headers, &["checked", "lastchecked"])),
-                                    opened_on: parse_civil_date_str(get_col(&str_row, &headers, &["opened", "openedon"])),
-                                    pending_minor: parse_money_opt(get_col(&str_row, &headers, &["auth", "pending"]), 2),
-                                    annual_fee_minor: parse_money_opt(get_col(&str_row, &headers, &["af", "annualfee"]), 2),
-                                    autopay_kind: normalize_autopay_kind(get_col(&str_row, &headers, &["autopay"])),
+                                    due_day,
+                                    credit_limit_minor,
+                                    balance_minor,
+                                    last_checked,
+                                    opened_on,
+                                    pending_minor,
+                                    annual_fee_minor,
+                                    autopay_kind: normalize_autopay_kind(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["autopay"],
+                                    )),
                                     full_number,
                                     last4,
-                                    expiration: clean_cell(get_col(&str_row, &headers, &["exp", "expiration"])),
+                                    expiration: clean_cell(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["exp", "expiration"],
+                                    )),
                                     cvv: clean_cell(get_col(&str_row, &headers, &["csv", "cvv"])),
-                                    points_balance: parse_i64_opt(get_col(&str_row, &headers, &["points"])),
-                                    score_secret_note: get_col_verbatim(&str_row, &headers, &["score"]),
+                                    points_balance,
+                                    score_secret_note: get_col_verbatim(
+                                        &str_row,
+                                        &headers,
+                                        &["score"],
+                                    ),
                                     login_username,
                                     login_password,
                                     login_url,
-                                    business: parse_bool_flag(get_col(&str_row, &headers, &["bus", "business"])),
+                                    business: parse_bool_flag(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["bus", "business"],
+                                    )),
                                     notes: get_col_verbatim(&str_row, &headers, &["notes"]),
                                     login_conflict_key: lkey,
                                     login_resolution: None,
@@ -963,55 +1690,182 @@ mod engine_import {
                         SheetKind::Cash => {
                             let name = get_col(&str_row, &headers, &["bankname", "name"]).trim();
                             if name.is_empty() {
+                                push_invalid_row(
+                                    &mut rows,
+                                    &mut next_idx,
+                                    &sheet_name,
+                                    source_row,
+                                    "missing required cash account name",
+                                    format!("{sheet_name} row {source_row}: missing name"),
+                                );
                                 continue;
                             }
-                            let institution = clean_cell(get_col(&str_row, &headers, &["institution", "bank"]))
-                                .or_else(|| Some(name.to_string()));
-                            let primary_owner = clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
-                                .unwrap_or_else(|| "Household".to_string());
+                            let currency = clean_cell(get_col(&str_row, &headers, &["currency"]))
+                                .unwrap_or_else(|| "USD".to_string())
+                                .to_ascii_uppercase();
+                            let resolved_scale = resolve_currency_scale(&currency, &book_scales);
+
+                            let apy_bps = match parse_percent_bps(get_col(
+                                &str_row,
+                                &headers,
+                                &["rate", "apy"],
+                            )) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("cash '{name}' rate: {e}"),
+                                        format!("cash '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let last_checked = match parse_civil_date_opt(get_col(
+                                &str_row,
+                                &headers,
+                                &["checked", "lastchecked"],
+                            )) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("cash '{name}' last_checked: {e}"),
+                                        format!("cash '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+
+                            let raw_balance_str =
+                                get_col(&str_row, &headers, &["balance"]).trim().to_string();
+                            let raw_min_str = get_col(
+                                &str_row,
+                                &headers,
+                                &["minbalance", "minimumbalance"],
+                            )
+                            .trim()
+                            .to_string();
+                            let mut notes = get_col_verbatim(&str_row, &headers, &["notes"]);
+
+                            let (row_state, currency_scale, balance_minor, min_balance_waive_fee) =
+                                match resolved_scale {
+                                    Some(scale) => {
+                                        let bal = match parse_money_opt(&raw_balance_str, scale) {
+                                            Ok(v) => v,
+                                            Err(e) => {
+                                                push_invalid_row(
+                                                    &mut rows,
+                                                    &mut next_idx,
+                                                    &sheet_name,
+                                                    source_row,
+                                                    format!("cash '{name}' balance: {e}"),
+                                                    format!("cash '{name}'"),
+                                                );
+                                                continue;
+                                            }
+                                        };
+                                        let min_bal = match parse_money_opt(&raw_min_str, scale) {
+                                            Ok(v) => v,
+                                            // Per SPEC.md section 8, prose fee-waiver requirements stay in notes.
+                                            Err(_) if raw_min_str.chars().any(char::is_alphabetic) => {
+                                                let merged = match notes.take() {
+                                                    Some(prev) => format!("{prev} | {raw_min_str}"),
+                                                    None => raw_min_str.clone(),
+                                                };
+                                                notes = Some(merged);
+                                                None
+                                            }
+                                            Err(e) => {
+                                                push_invalid_row(
+                                                    &mut rows,
+                                                    &mut next_idx,
+                                                    &sheet_name,
+                                                    source_row,
+                                                    format!("cash '{name}' min_balance: {e}"),
+                                                    format!("cash '{name}'"),
+                                                );
+                                                continue;
+                                            }
+                                        };
+                                        (ImportRowState::Mapped, scale, bal, min_bal)
+                                    }
+                                    None => (
+                                        ImportRowState::NeedsCurrencyScale {
+                                            currency: currency.clone(),
+                                            reason: format!(
+                                                "unknown currency/unit '{currency}': confirm decimal scale before commit"
+                                            ),
+                                        },
+                                        2,
+                                        None,
+                                        None,
+                                    ),
+                                };
+
+                            let institution =
+                                clean_cell(get_col(&str_row, &headers, &["institution", "bank"]))
+                                    .or_else(|| Some(name.to_string()));
+                            let primary_owner =
+                                clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
+                                    .unwrap_or_else(|| "Household".to_string());
                             let kind = if name.to_ascii_lowercase().contains("saving") {
                                 "savings"
                             } else {
                                 "checking"
                             };
-                            let account_number = clean_cell(get_col(&str_row, &headers, &["acc#", "accountnumber"]));
+                            let account_number = clean_cell(get_col(
+                                &str_row,
+                                &headers,
+                                &["acc#", "accountnumber"],
+                            ));
                             let last4 = clean_cell(get_col(&str_row, &headers, &["last4"]))
                                 .or_else(|| account_number.as_deref().and_then(derive_last4));
-                            let min_raw = get_col(&str_row, &headers, &["minbalance", "minimumbalance"]).trim();
-                            let min_balance_waive_fee = parse_money_opt(min_raw, 2);
-                            let mut notes = get_col_verbatim(&str_row, &headers, &["notes"]);
-                            if !min_raw.is_empty() && min_balance_waive_fee.is_none() {
-                                let merged = match notes.take() {
-                                    Some(prev) => format!("{prev} | {min_raw}"),
-                                    None => min_raw.to_string(),
-                                };
-                                notes = Some(merged);
-                            }
-                            let login_username = clean_cell(get_col(&str_row, &headers, &["username", "login"]));
-                            let login_password = clean_cell(get_col(&str_row, &headers, &["password"]));
-                            let login_url = clean_cell(get_col(&str_row, &headers, &["loginwebsite", "url"]));
+                            let login_username =
+                                clean_cell(get_col(&str_row, &headers, &["username", "login"]));
+                            let login_password =
+                                clean_cell(get_col(&str_row, &headers, &["password"]));
+                            let login_url =
+                                clean_cell(get_col(&str_row, &headers, &["loginwebsite", "url"]));
                             let lkey = login_key(&institution, &login_username, &primary_owner);
 
                             rows.push(ImportRow {
                                 row_index: next_idx,
                                 sheet_name: sheet_name.clone(),
                                 source_row,
-                                state: ImportRowState::Mapped,
+                                state: row_state,
                                 payload: ImportRowPayload::Cash(ImportCashPayload {
                                     name: name.to_string(),
                                     kind: kind.to_string(),
                                     institution,
                                     primary_owner,
-                                    currency: clean_cell(get_col(&str_row, &headers, &["currency"]))
-                                        .unwrap_or_else(|| "USD".to_string()),
-                                    apy_bps: parse_percent_bps(get_col(&str_row, &headers, &["rate", "apy"])),
-                                    balance_minor: parse_money_opt(get_col(&str_row, &headers, &["balance"]), 2),
-                                    last_checked: parse_civil_date_str(get_col(&str_row, &headers, &["checked", "lastchecked"])),
+                                    currency,
+                                    currency_scale,
+                                    apy_bps,
+                                    balance_minor,
+                                    raw_balance: (!raw_balance_str.is_empty())
+                                        .then_some(raw_balance_str),
+                                    last_checked,
                                     account_number,
                                     last4,
-                                    routing_number: clean_cell(get_col(&str_row, &headers, &["rt#", "routingnumber"])),
-                                    member_number: clean_cell(get_col(&str_row, &headers, &["mbr#", "membernumber"])),
+                                    routing_number: clean_cell(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["rt#", "routingnumber"],
+                                    )),
+                                    member_number: clean_cell(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["mbr#", "membernumber"],
+                                    )),
                                     min_balance_waive_fee,
+                                    raw_min_balance: (!raw_min_str.is_empty())
+                                        .then_some(raw_min_str),
                                     login_username,
                                     login_password,
                                     login_url,
@@ -1025,19 +1879,52 @@ mod engine_import {
                         SheetKind::Investments => {
                             let name = get_col(&str_row, &headers, &["name"]).trim();
                             if name.is_empty() {
+                                push_invalid_row(
+                                    &mut rows,
+                                    &mut next_idx,
+                                    &sheet_name,
+                                    source_row,
+                                    "missing required investment name",
+                                    format!("{sheet_name} row {source_row}: missing name"),
+                                );
                                 continue;
                             }
-                            let institution = clean_cell(get_col(&str_row, &headers, &["institution"]));
-                            let primary_owner = clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
-                                .unwrap_or_else(|| "Household".to_string());
+                            let institution =
+                                clean_cell(get_col(&str_row, &headers, &["institution"]));
+                            let primary_owner =
+                                clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
+                                    .unwrap_or_else(|| "Household".to_string());
                             let currency = clean_cell(get_col(&str_row, &headers, &["currency"]))
                                 .unwrap_or_else(|| "USD".to_string())
                                 .to_ascii_uppercase();
+                            let resolved_scale = resolve_currency_scale(&currency, &book_scales);
+
+                            let last_checked = match parse_civil_date_opt(get_col(
+                                &str_row,
+                                &headers,
+                                &["checked", "lastchecked"],
+                            )) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("investment '{name}' last_checked: {e}"),
+                                        format!("investment '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+
+                            let raw_balance_str =
+                                get_col(&str_row, &headers, &["balance"]).trim().to_string();
                             let raw_kind = get_col(&str_row, &headers, &["kind", "type"])
                                 .trim()
                                 .to_ascii_lowercase();
 
-                            let (state, mapped_kind, mapped_bucket) = match raw_kind.as_str() {
+                            let (kind_state, mapped_kind, mapped_bucket) = match raw_kind.as_str() {
                                 "foreign_bank" | "bank" | "checking" | "savings" => {
                                     let k = if raw_kind == "savings" {
                                         "savings"
@@ -1064,6 +1951,36 @@ mod engine_import {
                                 }
                             };
 
+                            let (state, currency_scale, balance_minor) = match resolved_scale {
+                                Some(scale) => {
+                                    let bal = match parse_money_opt(&raw_balance_str, scale) {
+                                        Ok(v) => v,
+                                        Err(e) => {
+                                            push_invalid_row(
+                                                &mut rows,
+                                                &mut next_idx,
+                                                &sheet_name,
+                                                source_row,
+                                                format!("investment '{name}' balance: {e}"),
+                                                format!("investment '{name}'"),
+                                            );
+                                            continue;
+                                        }
+                                    };
+                                    (kind_state, scale, bal)
+                                }
+                                None => (
+                                    ImportRowState::NeedsCurrencyScale {
+                                        currency: currency.clone(),
+                                        reason: format!(
+                                            "unknown currency/unit '{currency}': confirm decimal scale before commit"
+                                        ),
+                                    },
+                                    2,
+                                    None,
+                                ),
+                            };
+
                             rows.push(ImportRow {
                                 row_index: next_idx,
                                 sheet_name: sheet_name.clone(),
@@ -1076,8 +1993,11 @@ mod engine_import {
                                     institution,
                                     primary_owner,
                                     currency,
-                                    balance_minor: parse_money_opt(get_col(&str_row, &headers, &["balance"]), 2),
-                                    last_checked: parse_civil_date_str(get_col(&str_row, &headers, &["checked", "lastchecked"])),
+                                    currency_scale,
+                                    balance_minor,
+                                    raw_balance: (!raw_balance_str.is_empty())
+                                        .then_some(raw_balance_str),
+                                    last_checked,
                                     notes: get_col_verbatim(&str_row, &headers, &["notes"]),
                                 }),
                             });
@@ -1086,27 +2006,100 @@ mod engine_import {
                         SheetKind::RetirementAndPolicies => {
                             let name = get_col(&str_row, &headers, &["name"]).trim();
                             if name.is_empty() {
+                                push_invalid_row(
+                                    &mut rows,
+                                    &mut next_idx,
+                                    &sheet_name,
+                                    source_row,
+                                    "missing required retirement/policy name",
+                                    format!("{sheet_name} row {source_row}: missing name"),
+                                );
                                 continue;
                             }
                             let raw_type = get_col(&str_row, &headers, &["type", "subtype"])
                                 .trim()
                                 .to_ascii_lowercase();
-                            let primary_owner = clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
-                                .unwrap_or_else(|| "Household".to_string());
-                            let institution = clean_cell(get_col(&str_row, &headers, &["institution", "carrier"]));
+                            let primary_owner =
+                                clean_cell(get_col(&str_row, &headers, &["primary", "owner"]))
+                                    .unwrap_or_else(|| "Household".to_string());
+                            let institution = clean_cell(get_col(
+                                &str_row,
+                                &headers,
+                                &["institution", "carrier"],
+                            ));
                             let raw_balance = get_col(&str_row, &headers, &["balance"]).trim();
-                            let balance_minor = parse_money_opt(raw_balance, 2);
                             let mut notes = get_col_verbatim(&str_row, &headers, &["notes"]);
 
-                            if raw_type.contains("life") || raw_type.contains("policy") || raw_type.contains("insurance") {
-                                let confirmed = parse_bool_flag(get_col(&str_row, &headers, &["cashvalueconfirmed"]));
-                                if !confirmed && !is_blank_or_dash(raw_balance) {
-                                    let extra = format!("Unconfirmed balance cell: {raw_balance}");
-                                    notes = Some(match notes.take() {
-                                        Some(prev) => format!("{prev} | {extra}"),
-                                        None => extra,
-                                    });
-                                }
+                            if raw_type.contains("life")
+                                || raw_type.contains("policy")
+                                || raw_type.contains("insurance")
+                            {
+                                let confirmed = parse_bool_flag(get_col(
+                                    &str_row,
+                                    &headers,
+                                    &["cashvalueconfirmed"],
+                                ));
+                                let cash_value_minor = if confirmed {
+                                    match parse_money_opt(raw_balance, reporting_scale) {
+                                        Ok(v) => v,
+                                        Err(e) => {
+                                            push_invalid_row(
+                                                &mut rows,
+                                                &mut next_idx,
+                                                &sheet_name,
+                                                source_row,
+                                                format!("policy '{name}' cash value: {e}"),
+                                                format!("policy '{name}'"),
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                } else {
+                                    if !is_blank_or_dash(raw_balance) {
+                                        let extra =
+                                            format!("Unconfirmed balance cell: {raw_balance}");
+                                        notes = Some(match notes.take() {
+                                            Some(prev) => format!("{prev} | {extra}"),
+                                            None => extra,
+                                        });
+                                    }
+                                    None
+                                };
+                                let premium_amount_minor = match parse_money_opt(
+                                    get_col(&str_row, &headers, &["premium"]),
+                                    reporting_scale,
+                                ) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        push_invalid_row(
+                                            &mut rows,
+                                            &mut next_idx,
+                                            &sheet_name,
+                                            source_row,
+                                            format!("policy '{name}' premium: {e}"),
+                                            format!("policy '{name}'"),
+                                        );
+                                        continue;
+                                    }
+                                };
+                                let renewal_date = match parse_civil_date_opt(get_col(
+                                    &str_row,
+                                    &headers,
+                                    &["renewal", "renewaldate"],
+                                )) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        push_invalid_row(
+                                            &mut rows,
+                                            &mut next_idx,
+                                            &sheet_name,
+                                            source_row,
+                                            format!("policy '{name}' renewal_date: {e}"),
+                                            format!("policy '{name}'"),
+                                        );
+                                        continue;
+                                    }
+                                };
                                 let ptype = if raw_type.contains("life") {
                                     "life"
                                 } else {
@@ -1119,49 +2112,210 @@ mod engine_import {
                                     state: ImportRowState::Mapped,
                                     payload: ImportRowPayload::Policy(ImportPolicyPayload {
                                         policy_type: ptype.to_string(),
-                                        carrier_name: institution.unwrap_or_else(|| name.to_string()),
+                                        carrier_name: institution
+                                            .unwrap_or_else(|| name.to_string()),
                                         primary_owner,
-                                        premium_amount_minor: parse_money_opt(get_col(&str_row, &headers, &["premium"]), 2),
-                                        premium_cadence: clean_cell(get_col(&str_row, &headers, &["cadence"])).map(|c| normalize_cadence(&c)),
-                                        renewal_date: parse_civil_date_str(get_col(&str_row, &headers, &["renewal", "renewaldate"])),
-                                        cash_value_minor: if confirmed { balance_minor } else { None },
+                                        premium_amount_minor,
+                                        premium_cadence: clean_cell(get_col(
+                                            &str_row,
+                                            &headers,
+                                            &["cadence"],
+                                        ))
+                                        .map(|c| normalize_cadence(&c)),
+                                        renewal_date,
+                                        cash_value_minor,
                                         cash_value_confirmed: confirmed,
                                         notes,
                                     }),
                                 });
                             } else {
-                                let (acc_kind, subtype) = if raw_type == "529" || raw_type == "prepaid_tuition" {
-                                    ("education", Some(raw_type))
-                                } else if raw_type.is_empty() {
-                                    ("retirement", Some("other".to_string()))
-                                } else {
-                                    ("retirement", Some(raw_type))
-                                };
+                                let balance_minor =
+                                    match parse_money_opt(raw_balance, reporting_scale) {
+                                        Ok(v) => v,
+                                        Err(e) => {
+                                            push_invalid_row(
+                                                &mut rows,
+                                                &mut next_idx,
+                                                &sheet_name,
+                                                source_row,
+                                                format!("retirement '{name}' balance: {e}"),
+                                                format!("retirement '{name}'"),
+                                            );
+                                            continue;
+                                        }
+                                    };
+                                let (acc_kind, subtype) =
+                                    if raw_type == "529" || raw_type == "prepaid_tuition" {
+                                        ("education", Some(raw_type))
+                                    } else if raw_type.is_empty() {
+                                        ("retirement", Some("other".to_string()))
+                                    } else {
+                                        ("retirement", Some(raw_type))
+                                    };
                                 rows.push(ImportRow {
                                     row_index: next_idx,
                                     sheet_name: sheet_name.clone(),
                                     source_row,
                                     state: ImportRowState::Mapped,
-                                    payload: ImportRowPayload::Retirement(ImportRetirementPayload {
-                                        name: name.to_string(),
-                                        kind: acc_kind.to_string(),
-                                        subtype,
-                                        institution,
-                                        primary_owner,
-                                        balance_minor,
-                                        notes,
-                                    }),
+                                    payload: ImportRowPayload::Retirement(
+                                        ImportRetirementPayload {
+                                            name: name.to_string(),
+                                            kind: acc_kind.to_string(),
+                                            subtype,
+                                            institution,
+                                            primary_owner,
+                                            balance_minor,
+                                            notes,
+                                        },
+                                    ),
                                 });
                             }
                             next_idx += 1;
                         }
                         SheetKind::NetWorthHistory => {
-                            let Some(as_of) = parse_civil_date_str(get_col(&str_row, &headers, &["date", "asof"])) else {
-                                continue;
+                            let as_of = match parse_civil_date_opt(get_col(
+                                &str_row,
+                                &headers,
+                                &["date", "asof"],
+                            )) {
+                                Ok(Some(d)) => d,
+                                Ok(None) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        "missing required snapshot date",
+                                        format!("{sheet_name} row {source_row}: missing date"),
+                                    );
+                                    continue;
+                                }
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot date: {e}"),
+                                        format!("{sheet_name} row {source_row}"),
+                                    );
+                                    continue;
+                                }
                             };
-                            let Some(recorded_total_minor) = parse_money_opt(get_col(&str_row, &headers, &["total", "networth"]), 2) else {
-                                continue;
+                            let recorded_total_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["total", "networth"]),
+                                reporting_scale,
+                            ) {
+                                Ok(Some(v)) => v,
+                                Ok(None) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} missing required total"),
+                                        format!("snapshot {as_of}: missing total"),
+                                    );
+                                    continue;
+                                }
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} total: {e}"),
+                                        format!("snapshot {as_of}"),
+                                    );
+                                    continue;
+                                }
                             };
+                            let cash_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["cash"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} cash: {e}"),
+                                        format!("snapshot {as_of}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let invested_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["invested"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} invested: {e}"),
+                                        format!("snapshot {as_of}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let retirement_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["retirement"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} retirement: {e}"),
+                                        format!("snapshot {as_of}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let liability_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["loans", "liability", "debt"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} liability: {e}"),
+                                        format!("snapshot {as_of}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let other_asset_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["otherasset"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("snapshot {as_of} other_asset: {e}"),
+                                        format!("snapshot {as_of}"),
+                                    );
+                                    continue;
+                                }
+                            };
+
                             rows.push(ImportRow {
                                 row_index: next_idx,
                                 sheet_name: sheet_name.clone(),
@@ -1169,11 +2323,11 @@ mod engine_import {
                                 state: ImportRowState::Mapped,
                                 payload: ImportRowPayload::Snapshot(ImportSnapshotPayload {
                                     as_of,
-                                    cash_minor: parse_money_opt(get_col(&str_row, &headers, &["cash"]), 2),
-                                    invested_minor: parse_money_opt(get_col(&str_row, &headers, &["invested"]), 2),
-                                    retirement_minor: parse_money_opt(get_col(&str_row, &headers, &["retirement"]), 2),
-                                    liability_minor: parse_money_opt(get_col(&str_row, &headers, &["loans", "liability", "debt"]), 2),
-                                    other_asset_minor: parse_money_opt(get_col(&str_row, &headers, &["otherasset"]), 2),
+                                    cash_minor,
+                                    invested_minor,
+                                    retirement_minor,
+                                    liability_minor,
+                                    other_asset_minor,
                                     recorded_total_minor,
                                 }),
                             });
@@ -1182,9 +2336,70 @@ mod engine_import {
                         SheetKind::Budget => {
                             let name = get_col(&str_row, &headers, &["name"]).trim();
                             if name.is_empty() {
+                                push_invalid_row(
+                                    &mut rows,
+                                    &mut next_idx,
+                                    &sheet_name,
+                                    source_row,
+                                    "missing required budget line name",
+                                    format!("{sheet_name} row {source_row}: missing name"),
+                                );
                                 continue;
                             }
-                            let amount_minor = parse_money_opt(get_col(&str_row, &headers, &["amount"]), 2).unwrap_or(0);
+                            let amount_minor = match parse_money_opt(
+                                get_col(&str_row, &headers, &["amount"]),
+                                reporting_scale,
+                            ) {
+                                Ok(Some(v)) if v >= 0 => v,
+                                Ok(Some(_)) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("budget '{name}' amount must not be negative"),
+                                        format!("budget '{name}'"),
+                                    );
+                                    continue;
+                                }
+                                Ok(None) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("budget '{name}' missing required amount"),
+                                        format!("budget '{name}'"),
+                                    );
+                                    continue;
+                                }
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("budget '{name}' amount: {e}"),
+                                        format!("budget '{name}'"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let due_day =
+                                match parse_i64_opt(get_col(&str_row, &headers, &["dueday"])) {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        push_invalid_row(
+                                            &mut rows,
+                                            &mut next_idx,
+                                            &sheet_name,
+                                            source_row,
+                                            format!("budget '{name}' due_day: {e}"),
+                                            format!("budget '{name}'"),
+                                        );
+                                        continue;
+                                    }
+                                };
                             rows.push(ImportRow {
                                 row_index: next_idx,
                                 sheet_name: sheet_name.clone(),
@@ -1192,12 +2407,24 @@ mod engine_import {
                                 state: ImportRowState::Mapped,
                                 payload: ImportRowPayload::BudgetLine(ImportBudgetPayload {
                                     name: name.to_string(),
-                                    amount_minor: amount_minor.max(0),
-                                    cadence: normalize_cadence(get_col(&str_row, &headers, &["cadence"])),
-                                    category: clean_cell(get_col(&str_row, &headers, &["category"]))
-                                        .unwrap_or_else(|| "other".to_string()),
-                                    due_day: parse_i64_opt(get_col(&str_row, &headers, &["dueday"])),
-                                    autopay: parse_bool_flag(get_col(&str_row, &headers, &["autopay"])),
+                                    amount_minor,
+                                    cadence: normalize_cadence(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["cadence"],
+                                    )),
+                                    category: clean_cell(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["category"],
+                                    ))
+                                    .unwrap_or_else(|| "other".to_string()),
+                                    due_day,
+                                    autopay: parse_bool_flag(get_col(
+                                        &str_row,
+                                        &headers,
+                                        &["autopay"],
+                                    )),
                                     url: clean_cell(get_col(&str_row, &headers, &["url"])),
                                     notes: get_col_verbatim(&str_row, &headers, &["notes"]),
                                 }),
@@ -1205,52 +2432,174 @@ mod engine_import {
                             next_idx += 1;
                         }
                         SheetKind::TaxPayments => {
-                            let year_opt = parse_i64_opt(get_col(&str_row, &headers, &["year"])).map(|y| y as i32);
-                            let url = clean_cell(get_col(&str_row, &headers, &["url", "siteurl"]));
-                            let link_label = clean_cell(get_col(&str_row, &headers, &["linklabel", "label"]));
-                            let amount_opt = parse_money_opt(get_col(&str_row, &headers, &["amount"]), 2);
-                            let paid_on_opt = parse_civil_date_str(get_col(&str_row, &headers, &["paidon", "date"]));
-
-                            if let (Some(year), Some(paid_on), Some(amount_minor)) = (year_opt, paid_on_opt, amount_opt) {
-                                if amount_minor > 0 {
-                                    rows.push(ImportRow {
-                                        row_index: next_idx,
-                                        sheet_name: sheet_name.clone(),
+                            let year_opt = match parse_i64_opt(get_col(&str_row, &headers, &["year"])) {
+                                Ok(Some(y)) => match i32::try_from(y) {
+                                    Ok(v) if (1900..=9999).contains(&v) => Some(v),
+                                    _ => {
+                                        push_invalid_row(
+                                            &mut rows,
+                                            &mut next_idx,
+                                            &sheet_name,
+                                            source_row,
+                                            format!("tax row year '{y}' out of range"),
+                                            format!("{sheet_name} row {source_row}"),
+                                        );
+                                        continue;
+                                    }
+                                },
+                                Ok(None) => None,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
                                         source_row,
-                                        state: ImportRowState::Mapped,
-                                        payload: ImportRowPayload::TaxPayment(ImportTaxPaymentPayload {
-                                            year,
-                                            paid_on,
-                                            amount_minor,
-                                            processor_fee_minor: parse_money_opt(get_col(&str_row, &headers, &["fee", "processorfee"]), 2)
-                                                .unwrap_or(0)
-                                                .max(0),
-                                            processor_name: clean_cell(get_col(&str_row, &headers, &["processor"])),
-                                            confirmation_number: clean_cell(get_col(&str_row, &headers, &["confirmation", "confirmationnumber"])),
-                                            eft_number: clean_cell(get_col(&str_row, &headers, &["eft", "eftnumber"])),
-                                            site_url: url,
-                                            notes: get_col_verbatim(&str_row, &headers, &["notes"]),
-                                        }),
-                                    });
-                                    next_idx += 1;
+                                        format!("tax row year: {e}"),
+                                        format!("{sheet_name} row {source_row}"),
+                                    );
                                     continue;
                                 }
-                            }
-                            if let (Some(label), Some(link_url)) = (link_label, url) {
+                            };
+                            let url = clean_cell(get_col(&str_row, &headers, &["url", "siteurl"]));
+                            let link_label =
+                                clean_cell(get_col(&str_row, &headers, &["linklabel", "label"]));
+                            let amount_opt = match parse_money_opt(
+                                get_col(&str_row, &headers, &["amount"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("tax payment amount: {e}"),
+                                        format!("{sheet_name} row {source_row}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let paid_on_opt = match parse_civil_date_opt(get_col(
+                                &str_row,
+                                &headers,
+                                &["paidon", "date"],
+                            )) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("tax payment paid_on: {e}"),
+                                        format!("{sheet_name} row {source_row}"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let fee_opt = match parse_money_opt(
+                                get_col(&str_row, &headers, &["fee", "processorfee"]),
+                                reporting_scale,
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        format!("tax payment processor_fee: {e}"),
+                                        format!("{sheet_name} row {source_row}"),
+                                    );
+                                    continue;
+                                }
+                            };
+
+                            if let (Some(year), Some(paid_on), Some(amount_minor)) =
+                                (year_opt, paid_on_opt, amount_opt)
+                            {
+                                let processor_fee_minor = fee_opt.unwrap_or(0);
+                                if amount_minor <= 0
+                                    || processor_fee_minor < 0
+                                    || processor_fee_minor > amount_minor
+                                {
+                                    push_invalid_row(
+                                        &mut rows,
+                                        &mut next_idx,
+                                        &sheet_name,
+                                        source_row,
+                                        "tax payment amount/fee violates bounds",
+                                        format!("{sheet_name} row {source_row}"),
+                                    );
+                                    continue;
+                                }
                                 rows.push(ImportRow {
                                     row_index: next_idx,
                                     sheet_name: sheet_name.clone(),
                                     source_row,
                                     state: ImportRowState::Mapped,
-                                    payload: ImportRowPayload::PinnedLink(ImportPinnedLinkPayload {
-                                        year: year_opt,
-                                        label,
-                                        url: link_url,
-                                        notes: get_col_verbatim(&str_row, &headers, &["notes"]),
-                                    }),
+                                    payload: ImportRowPayload::TaxPayment(
+                                        ImportTaxPaymentPayload {
+                                            year,
+                                            paid_on,
+                                            amount_minor,
+                                            processor_fee_minor,
+                                            processor_name: clean_cell(get_col(
+                                                &str_row,
+                                                &headers,
+                                                &["processor"],
+                                            )),
+                                            confirmation_number: clean_cell(get_col(
+                                                &str_row,
+                                                &headers,
+                                                &["confirmation", "confirmationnumber"],
+                                            )),
+                                            eft_number: clean_cell(get_col(
+                                                &str_row,
+                                                &headers,
+                                                &["eft", "eftnumber"],
+                                            )),
+                                            site_url: url,
+                                            notes: get_col_verbatim(&str_row, &headers, &["notes"]),
+                                        },
+                                    ),
                                 });
                                 next_idx += 1;
+                                continue;
                             }
+                            if amount_opt.is_none() && paid_on_opt.is_none() {
+                                if let (Some(label), Some(link_url)) = (link_label, url) {
+                                    rows.push(ImportRow {
+                                        row_index: next_idx,
+                                        sheet_name: sheet_name.clone(),
+                                        source_row,
+                                        state: ImportRowState::Mapped,
+                                        payload: ImportRowPayload::PinnedLink(
+                                            ImportPinnedLinkPayload {
+                                                year: year_opt,
+                                                label,
+                                                url: link_url,
+                                                notes: get_col_verbatim(
+                                                    &str_row,
+                                                    &headers,
+                                                    &["notes"],
+                                                ),
+                                            },
+                                        ),
+                                    });
+                                    next_idx += 1;
+                                    continue;
+                                }
+                            }
+                            push_invalid_row(
+                                &mut rows,
+                                &mut next_idx,
+                                &sheet_name,
+                                source_row,
+                                "incomplete tax payment or pinned link row",
+                                format!("{sheet_name} row {source_row}: incomplete tax row"),
+                            );
                         }
                     }
                 }
@@ -1311,12 +2660,16 @@ mod engine_import {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
 
-            // Block before touching the book if any row is unclassified or has an unresolved conflict.
-            if plan
-                .rows
-                .iter()
-                .any(|row| matches!(row.state, ImportRowState::NeedsKind { .. }))
-            {
+            // Block before touching the book if any row is unclassified, invalid, needs a currency
+            // scale, or has an unresolved conflict.
+            if plan.rows.iter().any(|row| {
+                matches!(
+                    row.state,
+                    ImportRowState::NeedsKind { .. }
+                        | ImportRowState::NeedsCurrencyScale { .. }
+                        | ImportRowState::Invalid { .. }
+                )
+            }) {
                 return Err(BookError::ImportBlockedUnclassified);
             }
             if plan.rows.iter().any(|row| {
@@ -1331,6 +2684,87 @@ mod engine_import {
                 return Err(BookError::ImportBlockedConflict);
             }
 
+            // Re-check for unresolved disagreeing passwords across non-dropped Card/Cash rows
+            // (e.g. if a Cash row transitioned out of NeedsCurrencyScale after preview).
+            let mut commit_pwds_by_key: HashMap<String, HashSet<String>> = HashMap::new();
+            let mut group_defaults: HashMap<String, LoginGroupDefaults> = HashMap::new();
+            for row in &plan.rows {
+                if row.state == ImportRowState::Dropped {
+                    continue;
+                }
+                let info = match &row.payload {
+                    ImportRowPayload::Card(c) => Some((
+                        c.institution.as_deref(),
+                        c.login_username.as_deref(),
+                        c.primary_owner.as_str(),
+                        c.login_password.as_deref(),
+                        c.login_url.as_deref(),
+                        c.login_resolution.as_ref(),
+                    )),
+                    ImportRowPayload::Cash(c) => Some((
+                        c.institution.as_deref(),
+                        c.login_username.as_deref(),
+                        c.primary_owner.as_str(),
+                        c.login_password.as_deref(),
+                        c.login_url.as_deref(),
+                        c.login_resolution.as_ref(),
+                    )),
+                    _ => None,
+                };
+                let Some((inst, user, owner, pwd, url, res)) = info else {
+                    continue;
+                };
+                let Some(u) = user.map(str::trim).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let inst_name = inst
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Imported Institution");
+                let key = format!(
+                    "{}|{}|{}",
+                    inst_name.to_ascii_lowercase(),
+                    u.to_ascii_lowercase(),
+                    owner.trim().to_ascii_lowercase()
+                );
+                let clean_pwd = pwd.map(str::trim).filter(|s| !s.is_empty());
+                let clean_url = url.map(str::trim).filter(|s| !s.is_empty());
+                if res.is_none() {
+                    if let Some(p) = clean_pwd {
+                        commit_pwds_by_key
+                            .entry(key.clone())
+                            .or_default()
+                            .insert(p.to_string());
+                    }
+                }
+                if !matches!(res, Some(LoginConflictResolution::KeepSeparateLogins)) {
+                    let entry = group_defaults.entry(key).or_insert(LoginGroupDefaults {
+                        password: None,
+                        url: None,
+                    });
+                    match res {
+                        Some(LoginConflictResolution::UsePassword { password: chosen }) => {
+                            entry.password = Some(chosen.clone());
+                        }
+                        _ => {
+                            if entry.password.is_none() {
+                                if let Some(p) = clean_pwd {
+                                    entry.password = Some(p.to_string());
+                                }
+                            }
+                        }
+                    }
+                    if entry.url.is_none() {
+                        if let Some(u_str) = clean_url {
+                            entry.url = Some(u_str.to_string());
+                        }
+                    }
+                }
+            }
+            if commit_pwds_by_key.values().any(|s| s.len() > 1) {
+                return Err(BookError::ImportBlockedConflict);
+            }
+
             let mut tx = db.begin().map_err(map_kit_err)?;
             if book_has_existing_user_data_in_txn(&tx)? {
                 drop(tx);
@@ -1339,7 +2773,7 @@ mod engine_import {
 
             let mut people_cache: HashMap<String, i64> = HashMap::new();
             let mut inst_cache: HashMap<String, i64> = HashMap::new();
-            let mut login_cache: HashMap<String, i64> = HashMap::new();
+            let mut login_cache: HashMap<String, (i64, Option<String>)> = HashMap::new();
             let mut tax_year_cache: HashMap<i32, i64> = HashMap::new();
             let mut subtype_by_kind_code: HashMap<(String, String), i64> = HashMap::new();
             for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
@@ -1376,10 +2810,11 @@ mod engine_import {
                             Some(n) => Some(ensure_institution_in_txn(&mut tx, &mut inst_cache, n)?),
                             None => None,
                         };
-                        let login_id = ensure_login_in_txn(
+                        let (login_id, differing_url) = ensure_login_in_txn(
                             &mut tx,
                             &mut inst_cache,
                             &mut login_cache,
+                            &group_defaults,
                             card.institution.as_deref(),
                             owner_id,
                             &card.primary_owner,
@@ -1388,6 +2823,8 @@ mod engine_import {
                             card.login_url.as_deref(),
                             card.login_resolution.as_ref(),
                         )?;
+                        let effective_notes =
+                            append_differing_url_to_notes(card.notes, differing_url);
 
                         let mut acc = Map::new();
                         acc.insert("name".to_string(), Value::from(card.name.as_str()));
@@ -1406,7 +2843,7 @@ mod engine_import {
                         acc.insert("counts_toward_net_worth".to_string(), Value::from(true));
                         acc.insert("bucket".to_string(), Value::from("liability"));
                         acc.insert("business".to_string(), Value::from(card.business));
-                        acc.insert("notes".to_string(), card.notes.as_deref().map_or(Value::Null, Value::from));
+                        acc.insert("notes".to_string(), effective_notes.as_deref().map_or(Value::Null, Value::from));
                         acc.insert(
                             "secret_note".to_string(),
                             card.score_secret_note.as_deref().map_or(Value::Null, Value::from),
@@ -1515,10 +2952,11 @@ mod engine_import {
                             Some(n) => Some(ensure_institution_in_txn(&mut tx, &mut inst_cache, n)?),
                             None => None,
                         };
-                        let login_id = ensure_login_in_txn(
+                        let (login_id, differing_url) = ensure_login_in_txn(
                             &mut tx,
                             &mut inst_cache,
                             &mut login_cache,
+                            &group_defaults,
                             cash.institution.as_deref(),
                             owner_id,
                             &cash.primary_owner,
@@ -1527,7 +2965,10 @@ mod engine_import {
                             cash.login_url.as_deref(),
                             cash.login_resolution.as_ref(),
                         )?;
-                        let currency = ensure_currency_in_txn(&mut tx, &cash.currency)?;
+                        let effective_notes =
+                            append_differing_url_to_notes(cash.notes, differing_url);
+                        let currency =
+                            ensure_currency_in_txn(&mut tx, &cash.currency, cash.currency_scale)?;
 
                         let mut acc = Map::new();
                         acc.insert("name".to_string(), Value::from(cash.name.as_str()));
@@ -1542,7 +2983,7 @@ mod engine_import {
                         acc.insert("counts_toward_net_worth".to_string(), Value::from(true));
                         acc.insert("bucket".to_string(), Value::from("cash"));
                         acc.insert("business".to_string(), Value::from(false));
-                        acc.insert("notes".to_string(), cash.notes.as_deref().map_or(Value::Null, Value::from));
+                        acc.insert("notes".to_string(), effective_notes.as_deref().map_or(Value::Null, Value::from));
                         acc.insert("version".to_string(), Value::from(1));
                         acc.insert("last4".to_string(), cash.last4.as_deref().map_or(Value::Null, Value::from));
                         let inserted_acc = tx.insert("account", acc).map_err(map_kit_err)?;
@@ -1585,7 +3026,8 @@ mod engine_import {
                             Some(n) => Some(ensure_institution_in_txn(&mut tx, &mut inst_cache, n)?),
                             None => None,
                         };
-                        let currency = ensure_currency_in_txn(&mut tx, &inv.currency)?;
+                        let currency =
+                            ensure_currency_in_txn(&mut tx, &inv.currency, inv.currency_scale)?;
 
                         let mut acc = Map::new();
                         acc.insert("name".to_string(), Value::from(inv.name.as_str()));
@@ -1835,6 +3277,9 @@ mod engine_import {
                         rec.insert("version".to_string(), Value::from(1));
                         tx.insert("pinned_link", rec).map_err(map_kit_err)?;
                         rows_imported += 1;
+                    }
+                    ImportRowPayload::Unmapped(_) => {
+                        return Err(BookError::ImportBlockedUnclassified);
                     }
                 }
             }

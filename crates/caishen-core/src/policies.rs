@@ -1528,6 +1528,7 @@ mod engine_policies {
                     tx.delete(child, &Value::from(cid)).map_err(map_kit_err)?;
                 }
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "policy", policy_id)?;
             tx.delete("policy", &Value::from(policy_id))
                 .map_err(map_kit_err)?;
             refresh_today_snapshot_if_present(&mut tx, today)?;
@@ -2059,6 +2060,7 @@ mod engine_policies {
                     tx.delete(child, &Value::from(cid)).map_err(map_kit_err)?;
                 }
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "vehicle", vehicle_id)?;
             tx.delete("vehicle", &Value::from(vehicle_id))
                 .map_err(map_kit_err)?;
             refresh_today_snapshot_if_present(&mut tx, today)?;

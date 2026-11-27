@@ -797,6 +797,7 @@ mod engine_loyalty {
                     }
                 }
             }
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "loyalty_program", id)?;
             tx.delete("loyalty_program", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)

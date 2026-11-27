@@ -41,6 +41,22 @@ pub struct SetCustomColumnValue {
     pub value_text: Option<String>,
 }
 
+/// Input for setting or clearing a custom column cell with optimistic concurrency checks
+/// (`SPEC.md` section 6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetCustomColumnValueChecked {
+    pub column_def_id: i64,
+    pub record_id: i64,
+    pub value_text: Option<String>,
+    /// Optional optimistic-concurrency check on the target parent record's `version` column.
+    #[serde(default, alias = "expected_version")]
+    pub expected_record_version: Option<i64>,
+    /// Optional optimistic-concurrency check on the custom-column cell itself:
+    /// `Some(None)` expects the cell not to exist yet; `Some(Some(v))` expects version `v`.
+    #[serde(default)]
+    pub expected_cell_version: Option<Option<i64>>,
+}
+
 /// Stored custom column cell value row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomColumnValueRow {
@@ -240,17 +256,17 @@ mod engine_custom {
     use std::sync::atomic::Ordering;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use mongreldb_kit::{Expr, Literal, Query, Row, Select};
+    use mongreldb_kit::{Expr, Literal, Query, Row, Select, Transaction};
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
-    use crate::{Book, BookError, ConstraintKind};
+    use crate::{Book, BookError, ConstraintKind, CustomColumnSessionEdit, Session};
 
     use super::{
         decode_base64, encode_base64, validate_custom_column_type, validate_custom_column_value,
         validate_register_name, AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow,
         CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
-        UpdateCustomColumnDef,
+        SetCustomColumnValueChecked, UpdateCustomColumnDef,
     };
 
     /// Number of nullable `Bytes` payload columns (`p0..p31`) per `attachment_chunk` row.
@@ -363,6 +379,125 @@ mod engine_custom {
             limit: None,
             offset: None,
         })
+    }
+
+    /// Deletes all attachment rows (`attachment_meta`, `attachment_blob`, `attachment_chunk`) and
+    /// `custom_column_value` cells attached to `(record_table, record_id)` inside an open Kit
+    /// transaction. Does not commit `tx`.
+    pub(crate) fn delete_record_sidecars_in_txn(
+        tx: &mut Transaction<'_>,
+        record_table: &str,
+        record_id: i64,
+    ) -> Result<bool, BookError> {
+        let att_ids: Vec<i64> = tx
+            .all_rows("attachment_meta")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|r| {
+                get_str(r, "record_table").as_deref() == Some(record_table)
+                    && get_i64(r, "record_id") == Some(record_id)
+            })
+            .filter_map(|r| get_i64(&r, "id"))
+            .collect();
+
+        let deleted_any_attachment = !att_ids.is_empty();
+        for att_id in att_ids {
+            if tx
+                .get_by_pk("attachment_blob", &Value::from(att_id))
+                .map_err(map_kit_err)?
+                .is_some()
+            {
+                tx.delete("attachment_blob", &Value::from(att_id))
+                    .map_err(map_kit_err)?;
+            }
+            let chunk_ids: Vec<String> = tx
+                .select(&chunk_rows_for_attachment_query(att_id))
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter_map(|r| get_str(&r, "chunk_id"))
+                .collect();
+            for chunk_id in chunk_ids {
+                tx.delete("attachment_chunk", &Value::from(chunk_id))
+                    .map_err(map_kit_err)?;
+            }
+            tx.delete("attachment_meta", &Value::from(att_id))
+                .map_err(map_kit_err)?;
+        }
+
+        let def_ids: HashSet<i64> = tx
+            .all_rows("custom_column_def")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|r| get_str(r, "register").as_deref() == Some(record_table))
+            .filter_map(|r| get_i64(&r, "id"))
+            .collect();
+        if !def_ids.is_empty() {
+            let val_ids: Vec<i64> = tx
+                .all_rows("custom_column_value")
+                .map_err(map_kit_err)?
+                .into_iter()
+                .filter(|r| {
+                    get_i64(r, "record_id") == Some(record_id)
+                        && get_i64(r, "column_def_id").is_some_and(|did| def_ids.contains(&did))
+                })
+                .filter_map(|r| get_i64(&r, "id"))
+                .collect();
+            for vid in val_ids {
+                tx.delete("custom_column_value", &Value::from(vid))
+                    .map_err(map_kit_err)?;
+            }
+        }
+
+        Ok(deleted_any_attachment)
+    }
+
+    /// Restores a custom column cell for `(column_def_id, record_id)` inside an open transaction
+    /// during [`Book::undo_last`]. Does not commit `tx`.
+    pub(crate) fn restore_custom_column_value_in_txn(
+        tx: &mut Transaction<'_>,
+        column_def_id: i64,
+        record_id: i64,
+        previous_value: Option<&str>,
+    ) -> Result<(), BookError> {
+        let existing = tx
+            .all_rows("custom_column_value")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .find(|r| {
+                get_i64(r, "column_def_id") == Some(column_def_id)
+                    && get_i64(r, "record_id") == Some(record_id)
+            });
+
+        match previous_value {
+            None => {
+                if let Some(prev) = existing {
+                    if let Some(prev_id) = get_i64(&prev, "id") {
+                        tx.delete("custom_column_value", &Value::from(prev_id))
+                            .map_err(map_kit_err)?;
+                    }
+                }
+            }
+            Some(val) => {
+                if let Some(prev) = existing {
+                    let prev_id = get_i64(&prev, "id")
+                        .ok_or_else(|| BookError::Other("custom_column_value.id missing".into()))?;
+                    let next_ver = get_i64(&prev, "version").unwrap_or(1) + 1;
+                    let mut patch = Map::new();
+                    patch.insert("value_text".to_string(), Value::from(val));
+                    patch.insert("version".to_string(), Value::from(next_ver));
+                    tx.update("custom_column_value", &Value::from(prev_id), patch)
+                        .map_err(map_kit_err)?;
+                } else {
+                    let mut rec = Map::new();
+                    rec.insert("column_def_id".to_string(), Value::from(column_def_id));
+                    rec.insert("record_id".to_string(), Value::from(record_id));
+                    rec.insert("value_text".to_string(), Value::from(val));
+                    rec.insert("version".to_string(), Value::from(1));
+                    tx.insert("custom_column_value", rec).map_err(map_kit_err)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     impl Book {
@@ -521,16 +656,52 @@ mod engine_custom {
             &mut self,
             input: SetCustomColumnValue,
         ) -> Result<Option<CustomColumnValueRow>, BookError> {
+            self.set_custom_column_value_checked(
+                SetCustomColumnValueChecked {
+                    column_def_id: input.column_def_id,
+                    record_id: input.record_id,
+                    value_text: input.value_text,
+                    expected_record_version: None,
+                    expected_cell_version: None,
+                },
+                None,
+            )
+        }
+
+        /// Sets or clears a typed custom column value cell with optional optimistic-concurrency
+        /// checks on the parent record and/or cell, and optional [`Session`] undo recording.
+        ///
+        /// Passing `None` or whitespace clears (deletes) the cell row and returns `Ok(None)`.
+        pub fn set_custom_column_value_checked(
+            &mut self,
+            input: SetCustomColumnValueChecked,
+            session: Option<&Session>,
+        ) -> Result<Option<CustomColumnValueRow>, BookError> {
             if input.record_id <= 0 {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let def_row = tx
                 .get_by_pk("custom_column_def", &Value::from(input.column_def_id))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let register = get_str(&def_row, "register").unwrap_or_default();
             let col_type = get_str(&def_row, "col_type").unwrap_or_default();
+
+            let parent_row = tx
+                .get_by_pk(&register, &Value::from(input.record_id))
+                .map_err(map_kit_err)?
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let parent_version = get_i64(&parent_row, "version");
+            if let Some(expected_ver) = input.expected_record_version {
+                match parent_version {
+                    Some(actual) if actual == expected_ver => {}
+                    Some(_) => return Err(BookError::Conflict),
+                    None => return Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
+                }
+            }
 
             let existing = tx
                 .all_rows("custom_column_value")
@@ -540,41 +711,77 @@ mod engine_custom {
                     get_i64(r, "column_def_id") == Some(input.column_def_id)
                         && get_i64(r, "record_id") == Some(input.record_id)
                 });
+            let existing_cell_version = existing.as_ref().and_then(|r| get_i64(r, "version"));
+            if let Some(expected_cell) = input.expected_cell_version {
+                if existing_cell_version != expected_cell {
+                    return Err(BookError::Conflict);
+                }
+            }
+            let previous_value = existing.as_ref().and_then(|r| get_str(r, "value_text"));
 
             let cleaned = clean_opt(input.value_text);
-            let Some(raw) = cleaned else {
+            let out = if let Some(raw) = cleaned {
+                let canonical = validate_custom_column_value(&col_type, &raw)?;
+                let saved = if let Some(prev) = existing {
+                    let prev_id = get_i64(&prev, "id").ok_or_else(|| {
+                        BookError::Other("custom_column_value.id missing".into())
+                    })?;
+                    let next_ver = get_i64(&prev, "version").unwrap_or(1) + 1;
+                    let mut patch = Map::new();
+                    patch.insert("value_text".to_string(), Value::from(canonical));
+                    patch.insert("version".to_string(), Value::from(next_ver));
+                    tx.update("custom_column_value", &Value::from(prev_id), patch)
+                        .map_err(map_kit_err)?
+                } else {
+                    let mut rec = Map::new();
+                    rec.insert("column_def_id".to_string(), Value::from(input.column_def_id));
+                    rec.insert("record_id".to_string(), Value::from(input.record_id));
+                    rec.insert("value_text".to_string(), Value::from(canonical));
+                    rec.insert("version".to_string(), Value::from(1));
+                    tx.insert("custom_column_value", rec).map_err(map_kit_err)?
+                };
+                Some(build_val_row(&saved))
+            } else {
                 if let Some(prev) = existing {
                     if let Some(prev_id) = get_i64(&prev, "id") {
                         tx.delete("custom_column_value", &Value::from(prev_id))
                             .map_err(map_kit_err)?;
                     }
                 }
-                tx.commit().map_err(map_kit_err)?;
-                return Ok(None);
+                None
             };
 
-            let canonical = validate_custom_column_value(&col_type, &raw)?;
-            let saved = if let Some(prev) = existing {
-                let prev_id = get_i64(&prev, "id")
-                    .ok_or_else(|| BookError::Other("custom_column_value.id missing".into()))?;
-                let next_ver = get_i64(&prev, "version").unwrap_or(1) + 1;
+            let should_bump_parent = parent_version.is_some()
+                && (input.expected_record_version.is_some()
+                    || (session.is_some() && register == "account"));
+            let bumped_versions = if should_bump_parent {
+                let prev_ver = parent_version.expect("parent version present");
+                let next_ver = prev_ver
+                    .checked_add(1)
+                    .ok_or(BookError::Money(crate::MoneyError::Overflow))?;
                 let mut patch = Map::new();
-                patch.insert("value_text".to_string(), Value::from(canonical));
                 patch.insert("version".to_string(), Value::from(next_ver));
-                tx.update("custom_column_value", &Value::from(prev_id), patch)
-                    .map_err(map_kit_err)?
+                tx.update(&register, &Value::from(input.record_id), patch)
+                    .map_err(map_kit_err)?;
+                Some((prev_ver, next_ver))
             } else {
-                let mut rec = Map::new();
-                rec.insert("column_def_id".to_string(), Value::from(input.column_def_id));
-                rec.insert("record_id".to_string(), Value::from(input.record_id));
-                rec.insert("value_text".to_string(), Value::from(canonical));
-                rec.insert("version".to_string(), Value::from(1));
-                tx.insert("custom_column_value", rec).map_err(map_kit_err)?
+                None
             };
 
-            let out = build_val_row(&saved);
             tx.commit().map_err(map_kit_err)?;
-            Ok(Some(out))
+
+            if let (Some(s), Some((prev_ver, next_ver))) = (session, bumped_versions) {
+                if register == "account" {
+                    s.note_custom_column_edit(CustomColumnSessionEdit {
+                        account_id: input.record_id,
+                        previous_version: prev_ver,
+                        written_version: next_ver,
+                        column_def_id: input.column_def_id,
+                        previous_value,
+                    });
+                }
+            }
+            Ok(out)
         }
 
         /// Lists attachment metadata rows without ever touching `attachment_blob`.
@@ -609,7 +816,8 @@ mod engine_custom {
         }
 
         /// Stores attachment metadata and binary payload atomically across `attachment_meta` and
-        /// `attachment_chunk`.
+        /// `attachment_chunk`, verifying the parent record exists and checkpointing the WAL so
+        /// attachment chunks do not replay on subsequent clean reopens.
         pub fn add_attachment(
             &mut self,
             input: NewAttachment,
@@ -623,39 +831,62 @@ mod engine_custom {
             let byte_len = i64::try_from(input.bytes.len())
                 .map_err(|_| BookError::InvalidConstraint(ConstraintKind::Validation))?;
 
-            let db = self.db.as_ref().ok_or(BookError::Locked)?;
-            let mut tx = db.begin().map_err(map_kit_err)?;
-            let mut meta_rec = Map::new();
-            meta_rec.insert("record_table".to_string(), Value::from(record_table));
-            meta_rec.insert("record_id".to_string(), Value::from(input.record_id));
-            meta_rec.insert("filename".to_string(), Value::from(filename));
-            meta_rec.insert("mime_type".to_string(), Value::from(mime_type));
-            meta_rec.insert("byte_len".to_string(), Value::from(byte_len));
-            meta_rec.insert("created_at".to_string(), Value::from(now_unix_secs()));
-            meta_rec.insert(
-                "notes".to_string(),
-                clean_opt(input.notes).map_or(Value::Null, Value::from),
-            );
-            meta_rec.insert("version".to_string(), Value::from(1));
+            let meta = {
+                let _write_guard = self.backup_gate.enter_write();
+                let db = self.db.as_ref().ok_or(BookError::Locked)?;
+                let mut tx = db.begin().map_err(map_kit_err)?;
 
-            let inserted_meta = tx.insert("attachment_meta", meta_rec).map_err(map_kit_err)?;
-            let meta = build_att_meta_row(&inserted_meta);
-
-            for (chunk_idx, row_slice) in input.bytes.chunks(CHUNK_ROW_RAW_BYTES).enumerate() {
-                let mut chunk_rec = Map::new();
-                chunk_rec.insert("attachment_id".to_string(), Value::from(meta.id));
-                chunk_rec.insert("chunk_index".to_string(), Value::from(chunk_idx as i64));
-                for (col_idx, cell_slice) in row_slice.chunks(CHUNK_CELL_RAW_BYTES).enumerate() {
-                    chunk_rec.insert(
-                        format!("p{col_idx}"),
-                        Value::String(encode_base64(cell_slice)),
-                    );
+                // Verify target parent record exists before inserting polymorphic attachment metadata.
+                if tx
+                    .get_by_pk(&record_table, &Value::from(input.record_id))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
                 }
-                tx.insert("attachment_chunk", chunk_rec)
-                    .map_err(map_kit_err)?;
-            }
 
-            tx.commit().map_err(map_kit_err)?;
+                let mut meta_rec = Map::new();
+                meta_rec.insert("record_table".to_string(), Value::from(record_table));
+                meta_rec.insert("record_id".to_string(), Value::from(input.record_id));
+                meta_rec.insert("filename".to_string(), Value::from(filename));
+                meta_rec.insert("mime_type".to_string(), Value::from(mime_type));
+                meta_rec.insert("byte_len".to_string(), Value::from(byte_len));
+                meta_rec.insert("created_at".to_string(), Value::from(now_unix_secs()));
+                meta_rec.insert(
+                    "notes".to_string(),
+                    clean_opt(input.notes).map_or(Value::Null, Value::from),
+                );
+                meta_rec.insert("version".to_string(), Value::from(1));
+
+                let inserted_meta = tx.insert("attachment_meta", meta_rec).map_err(map_kit_err)?;
+                let meta = build_att_meta_row(&inserted_meta);
+
+                for (chunk_idx, row_slice) in input.bytes.chunks(CHUNK_ROW_RAW_BYTES).enumerate() {
+                    let mut chunk_rec = Map::new();
+                    chunk_rec.insert("attachment_id".to_string(), Value::from(meta.id));
+                    chunk_rec.insert("chunk_index".to_string(), Value::from(chunk_idx as i64));
+                    for (col_idx, cell_slice) in row_slice.chunks(CHUNK_CELL_RAW_BYTES).enumerate() {
+                        chunk_rec.insert(
+                            format!("p{col_idx}"),
+                            Value::String(encode_base64(cell_slice)),
+                        );
+                    }
+                    tx.insert("attachment_chunk", chunk_rec)
+                        .map_err(map_kit_err)?;
+                }
+
+                tx.commit().map_err(map_kit_err)?;
+                self.attachments_dirty_wal.store(true, Ordering::Release);
+                meta
+            };
+
+            // Flush attachment chunks out of the shared WAL into SSTables so clean lock/close +
+            // reopen never replays large attachment chunks from the WAL.
+            let _backup_guard = self.backup_gate.enter_backup();
+            if let Some(db) = self.db.as_ref() {
+                db.checkpoint().map_err(map_kit_err)?;
+                self.attachments_dirty_wal.store(false, Ordering::Release);
+            }
             Ok(meta)
         }
 
@@ -747,7 +978,12 @@ mod engine_custom {
             }
             tx.delete("attachment_meta", &Value::from(attachment_id))
                 .map_err(map_kit_err)?;
-            tx.commit().map_err(map_kit_err)
+            tx.commit().map_err(map_kit_err)?;
+            self.attachments_dirty_wal.store(true, Ordering::Release);
+            Ok(())
         }
     }
 }
+
+#[cfg(feature = "engine")]
+pub(crate) use engine_custom::{delete_record_sidecars_in_txn, restore_custom_column_value_in_txn};

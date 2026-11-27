@@ -413,6 +413,7 @@ mod engine_identity {
         pub fn delete_identity_document(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "identity_document", id)?;
             tx.delete("identity_document", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
@@ -555,6 +556,7 @@ mod engine_identity {
         pub fn delete_credit_score(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
+            crate::custom::delete_record_sidecars_in_txn(&mut tx, "credit_score", id)?;
             tx.delete("credit_score", &Value::from(id))
                 .map_err(map_kit_err)?;
             tx.commit().map_err(map_kit_err)
