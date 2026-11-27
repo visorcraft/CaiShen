@@ -18,6 +18,7 @@ import type {
   PersonDto,
   SignupBonusStatus,
   SignupBonusViewDto,
+  ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
@@ -37,9 +38,15 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import {
+  BankAccountsSpreadsheet,
+  CreditCardsSpreadsheet,
+  ViewModeToggle,
+} from "./spreadsheet";
+import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
   formatBpsPercent,
+  isZeroMinorBalance,
   parseOptionalMoneyMinor,
   parsePercentToBps as parseSharedPercentToBps,
   parseStrictPointsInteger,
@@ -193,6 +200,8 @@ function cashRowToDraft(row: CashAccountRowDto): CashExtrasDraft {
 
 export interface CardsCashExtrasScreenProps {
   client: CaiShenClient;
+  /** Dedicated single-section mode ("cards" for Credit Cards, "cash" for Bank Accounts). */
+  mode?: "cards" | "cash";
   cardsView: CardsViewDto;
   cashView: CashAccountsViewDto;
   allAccounts: AccountRowDto[];
@@ -202,6 +211,11 @@ export interface CardsCashExtrasScreenProps {
   onCardsStatusFilterChange?: (next: AccountStatusFilter) => void;
   cashStatusFilter?: AccountStatusFilter;
   onCashStatusFilterChange?: (next: AccountStatusFilter) => void;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
   today: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -297,6 +311,7 @@ function buildCashDrafts(
 
 export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   client,
+  mode,
   cardsView,
   cashView,
   allAccounts,
@@ -306,6 +321,11 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   onCardsStatusFilterChange,
   cashStatusFilter,
   onCashStatusFilterChange,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
   today,
   lockEpoch,
   reportingCurrency,
@@ -329,36 +349,57 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
   const displayedCards = useMemo(
     () =>
-      cardsView.rows.filter((r) =>
-        matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCardsStatus),
+      cardsView.rows.filter(
+        (r) =>
+          matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCardsStatus) &&
+          (showZeroBalances || !isZeroMinorBalance(r.account.balance_minor)),
       ),
-    [cardsView.rows, effectiveCardsStatus, today],
+    [cardsView.rows, effectiveCardsStatus, showZeroBalances, today],
   );
   const displayedCash = useMemo(
     () =>
-      cashView.rows.filter((r) =>
-        matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCashStatus),
+      cashView.rows.filter(
+        (r) =>
+          matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCashStatus) &&
+          (showZeroBalances || !isZeroMinorBalance(r.account.balance_minor)),
       ),
-    [cashView.rows, effectiveCashStatus, today],
+    [cashView.rows, effectiveCashStatus, showZeroBalances, today],
   );
   const cardAccountRows = useMemo(() => displayedCards.map((r) => r.account), [displayedCards]);
   const cashAccountRows = useMemo(() => displayedCash.map((r) => r.account), [displayedCash]);
   const effectiveCardsFooter = useMemo(
     () =>
-      effectiveCardsStatus === "closed"
+      effectiveCardsStatus === "closed" || !showZeroBalances
         ? computeFilteredFooter(cardAccountRows, cardsView.footer, null, reportingCurrency, today)
         : cardsView.footer,
-    [cardAccountRows, cardsView.footer, effectiveCardsStatus, reportingCurrency, today],
+    [
+      cardAccountRows,
+      cardsView.footer,
+      effectiveCardsStatus,
+      reportingCurrency,
+      showZeroBalances,
+      today,
+    ],
   );
   const effectiveCashFooter = useMemo(
     () =>
-      effectiveCashStatus === "closed"
+      effectiveCashStatus === "closed" || !showZeroBalances
         ? computeFilteredFooter(cashAccountRows, cashView.footer, null, reportingCurrency, today)
         : cashView.footer,
-    [cashAccountRows, cashView.footer, effectiveCashStatus, reportingCurrency, today],
+    [
+      cashAccountRows,
+      cashView.footer,
+      effectiveCashStatus,
+      reportingCurrency,
+      showZeroBalances,
+      today,
+    ],
   );
 
-  const [tab, setTab] = useState<"cards" | "cash">("cards");
+  const [tab, setTab] = useState<"cards" | "cash">(mode ?? "cards");
+  const activeTab: "cards" | "cash" = mode ?? tab;
+  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
+  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   const secretActions = useSecretActions({
@@ -737,27 +778,59 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     );
   };
 
+  const screenTestId =
+    mode === "cards"
+      ? "credit-cards-screen"
+      : mode === "cash"
+        ? "bank-accounts-screen"
+        : "cards-cash-screen";
+  const headerTitle =
+    mode === "cards"
+      ? t("cc-cards-title")
+      : mode === "cash"
+        ? t("cc-bank-title")
+        : t("cc-title");
+  const headerSubtitle =
+    mode === "cards"
+      ? t("cc-cards-subtitle")
+      : mode === "cash"
+        ? t("cc-bank-subtitle")
+        : t("cc-subtitle");
+
   return (
-    <section className="screen-shell" data-testid="cards-cash-screen">
+    <section className="screen-shell" data-testid={screenTestId}>
       <ScreenHeader
-        title={t("cc-title")}
-        subtitle={t("cc-subtitle")}
+        title={headerTitle}
+        subtitle={headerSubtitle}
         actions={
-          <TabBar
-            ariaLabel={t("cc-title")}
-            activeTab={tab}
-            tabs={[
-              { id: "cards" as const, label: t("cc-tab-cards"), count: displayedCards.length },
-              { id: "cash" as const, label: t("cc-tab-cash"), count: displayedCash.length },
-            ]}
-            onSelect={setTab}
-          />
+          <div className="row-wrap">
+            {mode == null && (
+              <TabBar
+                ariaLabel={t("cc-title")}
+                activeTab={activeTab}
+                tabs={[
+                  { id: "cards" as const, label: t("cc-tab-cards"), count: displayedCards.length },
+                  { id: "cash" as const, label: t("cc-tab-cash"), count: displayedCash.length },
+                ]}
+                onSelect={setTab}
+              />
+            )}
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId={
+                  activeTab === "cards" ? "credit-cards-view-mode" : "bank-accounts-view-mode"
+                }
+              />
+            )}
+          </div>
         }
       />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="cc-banner" />
 
-      {tab === "cards" ? (
+      {activeTab === "cards" ? (
         <>
           <div className="screen-filter-bar">
             <StatusFilterBar
@@ -770,6 +843,26 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             </span>
           </div>
 
+          {viewMode === "spreadsheet" ? (
+            <div className="nw-scroll" data-testid="cards-spreadsheet-wrap">
+              <CreditCardsSpreadsheet
+                client={client}
+                rows={displayedCards}
+                signupBonuses={signupBonuses}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onSelectRow={onSelectRow}
+                onEditCard={(row) => onSelectRow(row.account)}
+              />
+            </div>
+          ) : (
           <div className="nw-scroll" data-testid="cards-list">
             {displayedCards.length === 0 ? (
               <EmptyState
@@ -918,7 +1011,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("col-balance")}</div>
-                        <div className="mono-num text-strong">
+                        <div className={amountClass}>
                           {acc.balance_minor != null
                             ? formatMoney(acc.balance_minor, acc.currency, accScale)
                             : t("balance-unknown-dash")}
@@ -927,7 +1020,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       {acc.credit_limit_minor != null && (
                         <div>
                           <div className="metric-label">{t("col-credit-limit")}</div>
-                          <div className="mono-num">
+                          <div className={amountMonoClass}>
                             {formatMoney(acc.credit_limit_minor, acc.currency, accScale)}
                           </div>
                         </div>
@@ -941,7 +1034,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       {acc.annual_fee_minor != null && (
                         <div>
                           <div className="metric-label">{t("col-annual-fee")}</div>
-                          <div className="mono-num">
+                          <div className={amountMonoClass}>
                             {formatMoney(acc.annual_fee_minor, acc.currency, accScale)}
                             {row.annual_fee_due_on ? ` (${formatDate(row.annual_fee_due_on)})` : ""}
                           </div>
@@ -1663,6 +1756,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               })
             )}
           </div>
+          )}
 
           <FooterAndSnapshot
             footer={effectiveCardsFooter}
@@ -1670,7 +1764,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             rows={cardAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
-            isFiltered={effectiveCardsStatus !== "open"}
+            isFiltered={effectiveCardsStatus !== "open" || !showZeroBalances}
             showCardTotals={true}
             today={today}
           />
@@ -1688,6 +1782,26 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             </span>
           </div>
 
+          {viewMode === "spreadsheet" ? (
+            <div className="nw-scroll" data-testid="cash-spreadsheet-wrap">
+              <BankAccountsSpreadsheet
+                client={client}
+                rows={displayedCash}
+                signupBonuses={signupBonuses}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onSelectRow={onSelectRow}
+                onEditAccount={(row) => onSelectRow(row.account)}
+              />
+            </div>
+          ) : (
           <div className="nw-scroll" data-testid="cash-list">
             {displayedCash.length === 0 ? (
               <EmptyState
@@ -1765,7 +1879,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("col-balance")}</div>
-                        <div className="mono-num text-strong">
+                        <div className={amountClass}>
                           {acc.balance_minor != null
                             ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
                             : t("balance-unknown-dash")}
@@ -2024,6 +2138,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               })
             )}
           </div>
+          )}
 
           <FooterAndSnapshot
             footer={effectiveCashFooter}
@@ -2031,7 +2146,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             rows={cashAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
-            isFiltered={effectiveCashStatus !== "open"}
+            isFiltered={effectiveCashStatus !== "open" || !showZeroBalances}
             showCardTotals={false}
             today={today}
           />

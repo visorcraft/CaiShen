@@ -27,6 +27,7 @@ import type {
   AttachmentMetaDto,
   BenefitsRecordDto,
   BookMode,
+  BookSettingsSummaryDto,
   BookStatusDto,
   BudgetViewDto,
   CardsViewDto,
@@ -36,6 +37,7 @@ import type {
   CurrencyDto,
   CustomColumnDefDto,
   CustomColumnValueDto,
+  DeviceSettingsDto,
   EducationOverviewDto,
   ExportableRegistersDto,
   IdentityDocumentDto,
@@ -67,6 +69,8 @@ import {
   INITIAL_BOOK_STATUS,
   INITIAL_REGISTER_FILTER,
   SEARCH_TABLE_TO_SCREEN,
+  normalizeAccountStatusDefault,
+  normalizeStartScreen,
   parseYearMonth,
   serializeAccountsBackendFilter,
   serializeNetWorthFilter,
@@ -84,6 +88,7 @@ import { useScopedRefresh } from "./useScopedRefresh";
 
 export interface UseBookSessionOptions {
   client: CaiShenClient;
+  settings: DeviceSettingsDto;
   onFlushSettingsSave: () => void;
 }
 
@@ -104,6 +109,8 @@ export interface UseBookSessionResult {
   setInvestmentsStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   retirementStatusFilter: AccountStatusFilter;
   setRetirementStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  educationStatusFilter: AccountStatusFilter;
+  setEducationStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   loansStatusFilter: AccountStatusFilter;
   setLoansStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   propertiesStatusFilter: AccountStatusFilter;
@@ -167,6 +174,8 @@ export interface UseBookSessionResult {
   openSetupWizard: () => void;
   finishSetupWizard: () => void;
   refreshBackupExport: () => Promise<void>;
+  refreshAgenda: () => Promise<void>;
+  applyBookSettingsSummary: (summary: BookSettingsSummaryDto) => void;
   lockCurtain: { reason: LockReason } | null;
   dismissLockCurtain: () => void;
   lockEpoch: number;
@@ -216,34 +225,51 @@ export interface UseBookSessionResult {
  */
 export function useBookSession({
   client,
+  settings,
   onFlushSettingsSave,
 }: UseBookSessionOptions): UseBookSessionResult {
   const { t, formatError } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const userNavigatedRef = useRef(false);
 
   const [data, dispatchData] = useReducer(bookDataReducer, undefined, createEmptyBookDataState);
+
+  const defaultAccountStatus = normalizeAccountStatusDefault(settings.default_account_status);
+  const defaultStartScreen = normalizeStartScreen(settings.default_start_screen);
+  const prevDefaultAccountStatusRef = useRef<AccountStatusFilter>(defaultAccountStatus);
+  const prevDefaultStartScreenRef = useRef<ActiveScreen>(defaultStartScreen);
 
   const [bookStatus, setBookStatus] = useState<BookStatusDto>(INITIAL_BOOK_STATUS);
   const [lastPath, setLastPath] = useState<string | null>(null);
   const [lastHostUrl, setLastHostUrl] = useState<string | null>(null);
-  const [screen, setScreen] = useState<ActiveScreen>("needs-review");
+  const [screen, setScreen] = useState<ActiveScreen>(defaultStartScreen);
   const screenRef = useRef<ActiveScreen>(screen);
   screenRef.current = screen;
 
   const [registerTab, setRegisterTab] = useState<RegisterTabId>("all");
   const [registerStatusFilter, setRegisterStatusFilterState] =
-    useState<AccountStatusFilter>("open");
-  const [cardsStatusFilter, setCardsStatusFilter] = useState<AccountStatusFilter>("open");
-  const [cashStatusFilter, setCashStatusFilter] = useState<AccountStatusFilter>("open");
+    useState<AccountStatusFilter>(defaultAccountStatus);
+  const [cardsStatusFilter, setCardsStatusFilter] =
+    useState<AccountStatusFilter>(defaultAccountStatus);
+  const [cashStatusFilter, setCashStatusFilter] =
+    useState<AccountStatusFilter>(defaultAccountStatus);
   const [investmentsStatusFilter, setInvestmentsStatusFilter] =
-    useState<AccountStatusFilter>("open");
+    useState<AccountStatusFilter>(defaultAccountStatus);
   const [retirementStatusFilter, setRetirementStatusFilter] =
-    useState<AccountStatusFilter>("open");
-  const [loansStatusFilter, setLoansStatusFilter] = useState<AccountStatusFilter>("open");
+    useState<AccountStatusFilter>(defaultAccountStatus);
+  const [educationStatusFilter, setEducationStatusFilter] =
+    useState<AccountStatusFilter>(defaultAccountStatus);
+  const [loansStatusFilter, setLoansStatusFilter] =
+    useState<AccountStatusFilter>(defaultAccountStatus);
   const [propertiesStatusFilter, setPropertiesStatusFilter] =
-    useState<AccountStatusFilter>("open");
-  const [filter, setFilter] = useState<RegisterFilterDto>(INITIAL_REGISTER_FILTER);
+    useState<AccountStatusFilter>(defaultAccountStatus);
+  const [filter, setFilter] = useState<RegisterFilterDto>(() => ({
+    ...INITIAL_REGISTER_FILTER,
+    include_closed: filterNeedsClosedRows(defaultAccountStatus),
+  }));
   const [netWorthFilter, setNetWorthFilter] = useState<NetWorthFilterDto>({});
   const [budgetMonth, setBudgetMonth] = useState<{ year: number; month: number } | null>(null);
   const [contributionTaxYear, setContributionTaxYear] = useState<number | null>(null);
@@ -329,6 +355,10 @@ export function useBookSession({
   const retirementIncludeClosedRef = useRef(retirementIncludeClosed);
   retirementIncludeClosedRef.current = retirementIncludeClosed;
 
+  const educationIncludeClosed = filterNeedsClosedRows(educationStatusFilter);
+  const educationIncludeClosedRef = useRef(educationIncludeClosed);
+  educationIncludeClosedRef.current = educationIncludeClosed;
+
   const loansIncludeClosed = filterNeedsClosedRows(loansStatusFilter);
   const loansIncludeClosedRef = useRef(loansIncludeClosed);
   loansIncludeClosedRef.current = loansIncludeClosed;
@@ -378,17 +408,70 @@ export function useBookSession({
 
   const resetFetchTrackingRef = useRef<() => void>(() => {});
 
+  const applyDefaultAccountStatusToAll = useCallback((nextDefault: AccountStatusFilter) => {
+    const nextIncludeClosed = filterNeedsClosedRows(nextDefault);
+    cardsIncludeClosedRef.current = nextIncludeClosed;
+    cashIncludeClosedRef.current = nextIncludeClosed;
+    investmentsIncludeClosedRef.current = nextIncludeClosed;
+    retirementIncludeClosedRef.current = nextIncludeClosed;
+    educationIncludeClosedRef.current = nextIncludeClosed;
+    loansIncludeClosedRef.current = nextIncludeClosed;
+    propertiesIncludeClosedRef.current = nextIncludeClosed;
+    accountsBackendFilterRef.current = {
+      ...accountsBackendFilterRef.current,
+      include_closed: nextIncludeClosed,
+    };
+    setRegisterStatusFilterState(nextDefault);
+    setCardsStatusFilter(nextDefault);
+    setCashStatusFilter(nextDefault);
+    setInvestmentsStatusFilter(nextDefault);
+    setRetirementStatusFilter(nextDefault);
+    setEducationStatusFilter(nextDefault);
+    setLoansStatusFilter(nextDefault);
+    setPropertiesStatusFilter(nextDefault);
+    setFilter((prev) => ({
+      ...prev,
+      include_closed: nextIncludeClosed,
+    }));
+  }, []);
+
+  useEffect(() => {
+    if (prevDefaultAccountStatusRef.current === defaultAccountStatus) {
+      return;
+    }
+    prevDefaultAccountStatusRef.current = defaultAccountStatus;
+    applyDefaultAccountStatusToAll(defaultAccountStatus);
+  }, [applyDefaultAccountStatusToAll, defaultAccountStatus]);
+
   const purgeBookMemory = useCallback(() => {
+    const nextDefault = normalizeAccountStatusDefault(settingsRef.current.default_account_status);
+    const nextIncludeClosed = filterNeedsClosedRows(nextDefault);
+    cardsIncludeClosedRef.current = nextIncludeClosed;
+    cashIncludeClosedRef.current = nextIncludeClosed;
+    investmentsIncludeClosedRef.current = nextIncludeClosed;
+    retirementIncludeClosedRef.current = nextIncludeClosed;
+    educationIncludeClosedRef.current = nextIncludeClosed;
+    loansIncludeClosedRef.current = nextIncludeClosed;
+    propertiesIncludeClosedRef.current = nextIncludeClosed;
+    accountsBackendFilterRef.current = {
+      ...INITIAL_REGISTER_FILTER,
+      include_closed: nextIncludeClosed,
+    };
+    userNavigatedRef.current = false;
     resetFetchTrackingRef.current();
     dispatchData({ type: "PURGE_ALL" });
-    setRegisterStatusFilterState("open");
-    setCardsStatusFilter("open");
-    setCashStatusFilter("open");
-    setInvestmentsStatusFilter("open");
-    setRetirementStatusFilter("open");
-    setLoansStatusFilter("open");
-    setPropertiesStatusFilter("open");
-    setFilter(INITIAL_REGISTER_FILTER);
+    setRegisterStatusFilterState(nextDefault);
+    setCardsStatusFilter(nextDefault);
+    setCashStatusFilter(nextDefault);
+    setInvestmentsStatusFilter(nextDefault);
+    setRetirementStatusFilter(nextDefault);
+    setEducationStatusFilter(nextDefault);
+    setLoansStatusFilter(nextDefault);
+    setPropertiesStatusFilter(nextDefault);
+    setFilter({
+      ...INITIAL_REGISTER_FILTER,
+      include_closed: nextIncludeClosed,
+    });
     setNetWorthFilter({});
     setBudgetMonth(null);
     setContributionTaxYear(null);
@@ -508,6 +591,7 @@ export function useBookSession({
     cashIncludeClosedRef,
     investmentsIncludeClosedRef,
     retirementIncludeClosedRef,
+    educationIncludeClosedRef,
     loansIncludeClosedRef,
     propertiesIncludeClosedRef,
     effectiveBudgetYmRef,
@@ -653,8 +737,27 @@ export function useBookSession({
     [markDirtyExcept],
   );
 
+  const applyBookSettingsSummary = useCallback(
+    (summary: BookSettingsSummaryDto) => {
+      setBookStatus((prev) => ({
+        ...prev,
+        reporting_currency: summary.reporting_currency,
+        reporting_scale: summary.reporting_scale,
+        time_zone: summary.time_zone,
+        fresh_days: summary.fresh_days,
+        aging_days: summary.aging_days,
+        idle_minutes: summary.idle_minutes,
+        include_entities: summary.include_entities,
+      }));
+      markDirty();
+      void refreshNavCounts();
+    },
+    [markDirty, refreshNavCounts],
+  );
+
   const navigateToScreen = useCallback(
     (nextScreen: ActiveScreen, opts?: { accountsFilterOverride?: RegisterFilterDto }) => {
+      userNavigatedRef.current = true;
       if (bookUnlockedRef.current) {
         void refreshScreen(nextScreen, opts);
       }
@@ -664,6 +767,22 @@ export function useBookSession({
     },
     [refreshScreen],
   );
+
+  // If device settings hydrate with a non-default start screen before the user navigates,
+  // honor it immediately on startup (e.g. when already unlocked).
+  useEffect(() => {
+    if (prevDefaultStartScreenRef.current === defaultStartScreen) {
+      return;
+    }
+    prevDefaultStartScreenRef.current = defaultStartScreen;
+    if (!userNavigatedRef.current && screenRef.current !== defaultStartScreen) {
+      screenRef.current = defaultStartScreen;
+      setScreen(defaultStartScreen);
+      if (bookUnlockedRef.current) {
+        void refreshScreen(defaultStartScreen);
+      }
+    }
+  }, [defaultStartScreen, refreshScreen]);
 
   // Initial status probe.
   useEffect(() => {
@@ -732,7 +851,7 @@ export function useBookSession({
   }, [bookStatus.unlocked, screen, netWorthFilterKey, lastFetchedNetWorthKeyRef, refreshNetWorth]);
 
   useEffect(() => {
-    if (!bookStatus.unlocked || screen !== "cards-cash") {
+    if (!bookStatus.unlocked || screen !== "credit-cards") {
       return;
     }
     if (lastFetchedCardsClosedRef.current === cardsIncludeClosed) {
@@ -748,7 +867,7 @@ export function useBookSession({
   ]);
 
   useEffect(() => {
-    if (!bookStatus.unlocked || screen !== "cards-cash") {
+    if (!bookStatus.unlocked || screen !== "bank-accounts") {
       return;
     }
     if (lastFetchedCashClosedRef.current === cashIncludeClosed) {
@@ -796,7 +915,23 @@ export function useBookSession({
   ]);
 
   useEffect(() => {
-    if (!bookStatus.unlocked || screen !== "loans-property") {
+    if (!bookStatus.unlocked || screen !== "education") {
+      return;
+    }
+    if (lastFetchedRetirementClosedRef.current === educationIncludeClosed) {
+      return;
+    }
+    void refreshRetirementOnly(educationIncludeClosed);
+  }, [
+    bookStatus.unlocked,
+    screen,
+    educationIncludeClosed,
+    lastFetchedRetirementClosedRef,
+    refreshRetirementOnly,
+  ]);
+
+  useEffect(() => {
+    if (!bookStatus.unlocked || screen !== "assets-property") {
       return;
     }
     if (lastFetchedLoansClosedRef.current === loansIncludeClosed) {
@@ -812,7 +947,7 @@ export function useBookSession({
   ]);
 
   useEffect(() => {
-    if (!bookStatus.unlocked || screen !== "loans-property") {
+    if (!bookStatus.unlocked || screen !== "assets-property") {
       return;
     }
     if (lastFetchedPropertiesClosedRef.current === propertiesIncludeClosed) {
@@ -1018,8 +1153,14 @@ export function useBookSession({
 
   const handleBookUnlocked = useCallback(
     (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
+      const startScreen = normalizeStartScreen(settingsRef.current.default_start_screen);
+      const nextStatusDefault = normalizeAccountStatusDefault(
+        settingsRef.current.default_account_status,
+      );
+      userNavigatedRef.current = false;
       sessionGenRef.current += 1;
       resetFetchTracking();
+      applyDefaultAccountStatusToAll(nextStatusDefault);
       setBookStatus(status);
       if (status.path) {
         setLastPath(status.path);
@@ -1028,10 +1169,10 @@ export function useBookSession({
         setLastHostUrl(status.host_url);
       }
       setSetupWizardOpen(Boolean(opts?.newlyCreated));
-      screenRef.current = "needs-review";
-      setScreen("needs-review");
+      screenRef.current = startScreen;
+      setScreen(startScreen);
     },
-    [resetFetchTracking],
+    [applyDefaultAccountStatusToAll, resetFetchTracking],
   );
 
   const openSetupWizard = useCallback(() => {
@@ -1065,6 +1206,8 @@ export function useBookSession({
     setInvestmentsStatusFilter,
     retirementStatusFilter,
     setRetirementStatusFilter,
+    educationStatusFilter,
+    setEducationStatusFilter,
     loansStatusFilter,
     setLoansStatusFilter,
     propertiesStatusFilter,
@@ -1128,6 +1271,8 @@ export function useBookSession({
     openSetupWizard,
     finishSetupWizard,
     refreshBackupExport,
+    refreshAgenda,
+    applyBookSettingsSummary,
     lockCurtain,
     dismissLockCurtain,
     lockEpoch,

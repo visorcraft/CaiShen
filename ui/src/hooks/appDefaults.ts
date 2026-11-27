@@ -1,5 +1,6 @@
 import { localYearMonth } from "@/i18n/format";
 import type {
+  AccountStatusDefault,
   AccountsViewDto,
   AgendaSettingsDto,
   AgendaViewDto,
@@ -8,6 +9,7 @@ import type {
   CardsViewDto,
   CashAccountsViewDto,
   ContributionsOverviewDto,
+  DateDisplayFormat,
   DeviceSettingsDto,
   EducationOverviewDto,
   ExportableRegistersDto,
@@ -21,26 +23,87 @@ import type {
   PropertyFooterDto,
   RegisterFilterDto,
   RetirementEducationViewDto,
+  ViewMode,
 } from "@/ipc/types";
 
 export type LockReason = "idle" | "manual" | "background";
 
 export type ActiveScreen =
   | "needs-review"
-  | "agenda"
-  | "register"
   | "net-worth"
+  | "register"
+  | "credit-cards"
+  | "bank-accounts"
   | "investments"
   | "retirement"
-  | "loans-property"
-  | "insurance-vehicles"
-  | "cards-cash"
+  | "education"
+  | "benefits"
+  | "assets-property"
+  | "insurance"
   | "budget"
   | "contributions"
   | "tax"
   | "loyalty"
   | "identity"
+  | "agenda"
   | "backup-export";
+
+export const START_SCREEN_IDS: readonly Exclude<ActiveScreen, "backup-export">[] = [
+  "needs-review",
+  "net-worth",
+  "register",
+  "credit-cards",
+  "bank-accounts",
+  "investments",
+  "retirement",
+  "education",
+  "benefits",
+  "assets-property",
+  "insurance",
+  "budget",
+  "contributions",
+  "tax",
+  "loyalty",
+  "identity",
+  "agenda",
+] as const;
+
+const START_SCREEN_SET: ReadonlySet<string> = new Set(START_SCREEN_IDS);
+
+export function normalizeStartScreen(raw?: string | null): ActiveScreen {
+  if (raw && START_SCREEN_SET.has(raw)) {
+    return raw as ActiveScreen;
+  }
+  return "needs-review";
+}
+
+export function normalizeViewMode(raw?: string | null): ViewMode {
+  return raw === "spreadsheet" ? "spreadsheet" : "boxes";
+}
+
+export function normalizeAccountStatusDefault(raw?: string | null): AccountStatusDefault {
+  if (raw === "closed" || raw === "all") {
+    return raw;
+  }
+  return "open";
+}
+
+export function normalizeDateFormat(raw?: string | null): DateDisplayFormat {
+  if (raw === "iso" || raw === "us" || raw === "eu") {
+    return raw;
+  }
+  return "locale";
+}
+
+export function normalizeClipboardClearSeconds(raw?: number | null): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    if (rounded >= 5 && rounded <= 300) {
+      return rounded;
+    }
+  }
+  return 20;
+}
 
 export type DataArea =
   | "core"
@@ -49,11 +112,14 @@ export type DataArea =
   | "register-meta"
   | "agenda"
   | "net-worth"
+  | "credit-cards"
+  | "bank-accounts"
   | "investments"
   | "retirement"
-  | "loans-property"
-  | "insurance-vehicles"
-  | "cards-cash"
+  | "education"
+  | "benefits"
+  | "assets-property"
+  | "insurance"
   | "budget"
   | "contributions"
   | "tax"
@@ -68,11 +134,14 @@ export const ALL_DATA_AREAS: readonly DataArea[] = [
   "register-meta",
   "agenda",
   "net-worth",
+  "credit-cards",
+  "bank-accounts",
   "investments",
   "retirement",
-  "loans-property",
-  "insurance-vehicles",
-  "cards-cash",
+  "education",
+  "benefits",
+  "assets-property",
+  "insurance",
   "budget",
   "contributions",
   "tax",
@@ -146,6 +215,16 @@ export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   density: "normal",
   register_layouts: {},
   recent_books: [],
+  view_mode: "boxes",
+  default_start_screen: "needs-review",
+  default_account_status: "open",
+  show_zero_balances: true,
+  show_sidebar_counts: true,
+  confirm_before_delete: true,
+  inline_quick_save_on_enter: true,
+  date_format: "locale",
+  mask_amounts: false,
+  clipboard_clear_seconds: 20,
 };
 
 export const INITIAL_BOOK_STATUS: BookStatusDto = {
@@ -378,10 +457,10 @@ export const SEARCH_TABLE_TO_SCREEN: Readonly<Record<string, ActiveScreen>> = {
   person: "register",
   institution: "register",
   login: "register",
-  benefits_record: "retirement",
-  property: "loans-property",
-  policy: "insurance-vehicles",
-  vehicle: "insurance-vehicles",
+  benefits_record: "benefits",
+  property: "assets-property",
+  policy: "insurance",
+  vehicle: "assets-property",
   service: "budget",
   budget_line: "budget",
   income_line: "budget",
@@ -390,7 +469,7 @@ export const SEARCH_TABLE_TO_SCREEN: Readonly<Record<string, ActiveScreen>> = {
   tax_year: "tax",
   loyalty_program: "loyalty",
   identity_document: "identity",
-  signup_bonus: "cards-cash",
-  education_profile: "retirement",
-  education_course: "retirement",
+  signup_bonus: "credit-cards",
+  education_profile: "education",
+  education_course: "education",
 };

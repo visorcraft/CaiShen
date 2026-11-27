@@ -8,17 +8,19 @@ import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
-import type { BookStatusDto, DeviceSettingsDto, RegisterLayoutDto } from "@/ipc/types";
+import type { BookStatusDto, DeviceSettingsDto, RegisterLayoutDto, ViewMode } from "@/ipc/types";
 import { AddAccountDialog } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
 import { AttachmentsDrawer } from "./components/AttachmentsDrawer";
 import { BackupExportScreen } from "./components/BackupExportScreen";
+import { BenefitsScreen } from "./components/BenefitsScreen";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
 import { ContributionsScreen } from "./components/ContributionsScreen";
 import { CustomColumnsModal } from "./components/CustomColumnsModal";
 import { DisconnectedScreen } from "./components/DisconnectedScreen";
+import { EducationScreen } from "./components/EducationScreen";
 import { IdentityScoresScreen } from "./components/IdentityScoresScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
@@ -40,11 +42,14 @@ import { UnlockScreen } from "./components/UnlockScreen";
 
 const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>([
   "register",
-  "cards-cash",
+  "credit-cards",
+  "bank-accounts",
   "investments",
   "retirement",
-  "loans-property",
-  "insurance-vehicles",
+  "education",
+  "benefits",
+  "assets-property",
+  "insurance",
   "budget",
   "contributions",
   "tax",
@@ -77,7 +82,19 @@ function AppInner({
   const openAbout = useCallback(() => setSettingsBlade("about"), []);
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
 
-  const session = useBookSession({ client, onFlushSettingsSave });
+  const session = useBookSession({ client, settings, onFlushSettingsSave });
+  const viewMode: ViewMode = settings.view_mode ?? "boxes";
+  const maskAmounts = settings.mask_amounts ?? false;
+  const enterAdvancesRow = settings.inline_quick_save_on_enter ?? true;
+  const showZeroBalances = settings.show_zero_balances ?? true;
+  const confirmBeforeDelete = settings.confirm_before_delete ?? true;
+  const showSidebarCounts = settings.show_sidebar_counts ?? true;
+  const handleChangeViewMode = useCallback(
+    (nextMode: ViewMode) => {
+      onUpdateSettings({ ...settings, view_mode: nextMode });
+    },
+    [onUpdateSettings, settings],
+  );
   const handleBookUnlocked = useCallback(
     (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
       if (status.path && status.mode !== "hosted") {
@@ -190,28 +207,55 @@ function AppInner({
   const registerCount = session.isAreaFresh("accounts")
     ? session.accountsView.rows.length
     : (nc?.register_count ?? session.accountsView.rows.length);
+  const creditCardsCount = session.isAreaFresh("credit-cards")
+    ? session.cardsView.rows.length
+    : (nc?.credit_cards_count ?? session.cardsView.rows.length);
+  const bankAccountsCount = session.isAreaFresh("bank-accounts")
+    ? session.cashView.rows.length
+    : (nc?.bank_accounts_count ?? session.cashView.rows.length);
   const netWorthCount = session.isAreaFresh("net-worth")
     ? session.netWorthOverview.snapshots.length
     : (nc?.net_worth_count ?? session.netWorthOverview.snapshots.length);
   const investmentsCount = session.isAreaFresh("investments")
     ? session.investmentsView.rows.length
     : (nc?.investments_count ?? session.investmentsView.rows.length);
+  const liveRetirementOnlyCount = session.retirementView.rows.filter(
+    (r) => r.account.kind === "retirement",
+  ).length;
   const retirementCount = session.isAreaFresh("retirement")
-    ? session.retirementView.rows.length
-    : (nc?.retirement_count ?? session.retirementView.rows.length);
-  const loansPropertyCount = session.isAreaFresh("loans-property")
-    ? session.loansView.rows.length + session.propertiesView.rows.length
-    : (nc?.loans_property_count ??
-      session.loansView.rows.length + session.propertiesView.rows.length);
-  const insuranceVehiclesCount = session.isAreaFresh("insurance-vehicles")
-    ? session.policies.length + session.vehicles.length
-    : (nc?.insurance_vehicles_count ?? session.policies.length + session.vehicles.length);
-  const cardsCashCount = session.isAreaFresh("cards-cash")
-    ? session.cardsView.rows.length + session.cashView.rows.length
-    : (nc?.cards_cash_count ?? session.cardsView.rows.length + session.cashView.rows.length);
+    ? liveRetirementOnlyCount
+    : (nc?.retirement_count ?? liveRetirementOnlyCount);
+  const liveEducationCount =
+    session.retirementView.rows.filter((r) => r.account.kind === "education").length +
+    session.educationOverview.courses.length;
+  const educationCount = session.isAreaFresh("education")
+    ? liveEducationCount
+    : (nc?.education_count ?? liveEducationCount);
+  const benefitsCount = session.isAreaFresh("benefits")
+    ? session.benefits.length
+    : (nc?.benefits_count ?? session.benefits.length);
+  const assetsPropertyCount = session.isAreaFresh("assets-property")
+    ? session.loansView.rows.length + session.propertiesView.rows.length + session.vehicles.length
+    : (nc?.assets_property_count ??
+      session.loansView.rows.length +
+        session.propertiesView.rows.length +
+        session.vehicles.length);
+  const insuranceCount = session.isAreaFresh("insurance")
+    ? session.policies.length
+    : (nc?.insurance_count ?? session.policies.length);
+  const liveBudgetCount = (() => {
+    const linked = new Set<number>();
+    for (const line of session.budgetView.lines) {
+      if (line.linked_service_id != null) {
+        linked.add(line.linked_service_id);
+      }
+    }
+    const unlinkedServices = session.budgetView.services.filter((s) => !linked.has(s.id)).length;
+    return session.budgetView.lines.length + unlinkedServices;
+  })();
   const budgetCount = session.isAreaFresh("budget")
-    ? session.budgetView.lines.length
-    : (nc?.budget_count ?? session.budgetView.lines.length);
+    ? liveBudgetCount
+    : (nc?.budget_count ?? liveBudgetCount);
   const contributionsCount = session.isAreaFresh("contributions")
     ? session.contributionsOverview.entries.length
     : (nc?.contributions_count ?? session.contributionsOverview.entries.length);
@@ -231,12 +275,15 @@ function AppInner({
         reviewCount,
         agendaCount,
         registerCount,
+        creditCardsCount,
+        bankAccountsCount,
         netWorthCount,
         investmentsCount,
         retirementCount,
-        loansPropertyCount,
-        insuranceVehiclesCount,
-        cardsCashCount,
+        educationCount,
+        benefitsCount,
+        assetsPropertyCount,
+        insuranceCount,
         budgetCount,
         contributionsCount,
         taxCount,
@@ -247,12 +294,15 @@ function AppInner({
       reviewCount,
       agendaCount,
       registerCount,
+      creditCardsCount,
+      bankAccountsCount,
       netWorthCount,
       investmentsCount,
       retirementCount,
-      loansPropertyCount,
-      insuranceVehiclesCount,
-      cardsCashCount,
+      educationCount,
+      benefitsCount,
+      assetsPropertyCount,
+      insuranceCount,
       budgetCount,
       contributionsCount,
       taxCount,
@@ -307,7 +357,12 @@ function AppInner({
         lockEpoch={session.lockEpoch}
         sessionGenRef={session.sessionGenRef}
         exportableRegisters={session.exportableRegisters}
+        currencies={session.currencies}
+        agendaSettings={session.agendaView.settings}
         onEnsureBackupDataLoaded={session.refreshBackupExport}
+        onEnsureAgendaLoaded={session.refreshAgenda}
+        onBookSettingsUpdated={session.applyBookSettingsSummary}
+        onAgendaSettingsUpdated={session.handleAgendaDataUpdated}
         onLockBook={triggerManualLock}
         onLaunchSetupWizard={handleLaunchWizardFromSettings}
         onLockedError={session.handleLockedError}
@@ -453,7 +508,7 @@ function AppInner({
               onClick={() => session.navigateToScreen(item.id)}
             >
               <span>{t(item.labelKey)}</span>
-              {item.count !== undefined && (
+              {showSidebarCounts && item.count !== undefined && (
                 <span className="nav-count-pill" data-testid={`nav-count-${item.id}`}>
                   {formatInt(item.count)}
                 </span>
@@ -613,6 +668,58 @@ function AppInner({
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
               />
+            ) : screen === "credit-cards" ? (
+              <CardsCashExtrasScreen
+                client={client}
+                mode="cards"
+                cardsView={session.cardsView}
+                cashView={session.cashView}
+                allAccounts={session.accountsView.rows}
+                signupBonuses={session.signupBonuses}
+                people={session.people}
+                cardsStatusFilter={session.cardsStatusFilter}
+                onCardsStatusFilterChange={session.setCardsStatusFilter}
+                cashStatusFilter={session.cashStatusFilter}
+                onCashStatusFilterChange={session.setCashStatusFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "bank-accounts" ? (
+              <CardsCashExtrasScreen
+                client={client}
+                mode="cash"
+                cardsView={session.cardsView}
+                cashView={session.cashView}
+                allAccounts={session.accountsView.rows}
+                signupBonuses={session.signupBonuses}
+                people={session.people}
+                cardsStatusFilter={session.cardsStatusFilter}
+                onCardsStatusFilterChange={session.setCardsStatusFilter}
+                cashStatusFilter={session.cashStatusFilter}
+                onCashStatusFilterChange={session.setCashStatusFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
             ) : screen === "investments" ? (
               <InvestmentsQuotesScreen
                 client={client}
@@ -622,6 +729,12 @@ function AppInner({
                 signupBonuses={session.signupBonuses}
                 statusFilter={session.investmentsStatusFilter}
                 onStatusFilterChange={session.setInvestmentsStatusFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -636,11 +749,14 @@ function AppInner({
                 people={session.people}
                 allAccounts={session.accountsView.rows}
                 subtypes={session.subtypes}
-                benefits={session.benefits}
-                educationOverview={session.educationOverview}
                 signupBonuses={session.signupBonuses}
                 statusFilter={session.retirementStatusFilter}
                 onStatusFilterChange={session.setRetirementStatusFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -649,25 +765,65 @@ function AppInner({
                 onLockedError={session.handleLockedError}
                 onSelectRow={session.handleSelectRow}
               />
-            ) : screen === "loans-property" ? (
-              <LoansPropertyScreen
+            ) : screen === "education" ? (
+              <EducationScreen
                 client={client}
-                loansView={session.loansView}
-                propertiesView={session.propertiesView}
+                view={session.retirementView}
                 people={session.people}
-                policies={session.policies}
-                loansStatusFilter={session.loansStatusFilter}
-                onLoansStatusFilterChange={session.setLoansStatusFilter}
-                propertiesStatusFilter={session.propertiesStatusFilter}
-                onPropertiesStatusFilterChange={session.setPropertiesStatusFilter}
+                allAccounts={session.accountsView.rows}
+                educationOverview={session.educationOverview}
+                signupBonuses={session.signupBonuses}
+                statusFilter={session.educationStatusFilter}
+                onStatusFilterChange={session.setEducationStatusFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
                 today={today}
+                lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
                 onSelectRow={session.handleSelectRow}
               />
-            ) : screen === "insurance-vehicles" ? (
+            ) : screen === "benefits" ? (
+              <BenefitsScreen
+                client={client}
+                benefits={session.benefits}
+                people={session.people}
+                confirmBeforeDelete={confirmBeforeDelete}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+              />
+            ) : screen === "assets-property" ? (
+              <LoansPropertyScreen
+                client={client}
+                loansView={session.loansView}
+                propertiesView={session.propertiesView}
+                vehicles={session.vehicles}
+                people={session.people}
+                policies={session.policies}
+                loansStatusFilter={session.loansStatusFilter}
+                onLoansStatusFilterChange={session.setLoansStatusFilter}
+                propertiesStatusFilter={session.propertiesStatusFilter}
+                onPropertiesStatusFilterChange={session.setPropertiesStatusFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                confirmBeforeDelete={confirmBeforeDelete}
+                today={today}
+                lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                onDataUpdated={session.handleActiveScreenMutation}
+                onLockedError={session.handleLockedError}
+                onSelectRow={session.handleSelectRow}
+              />
+            ) : screen === "insurance" ? (
               <InsuranceVehiclesScreen
                 client={client}
                 policies={session.policies}
@@ -675,32 +831,16 @@ function AppInner({
                 people={session.people}
                 accounts={session.accountsView.rows}
                 properties={session.propertiesView.rows}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
-              />
-            ) : screen === "cards-cash" ? (
-              <CardsCashExtrasScreen
-                client={client}
-                cardsView={session.cardsView}
-                cashView={session.cashView}
-                allAccounts={session.accountsView.rows}
-                signupBonuses={session.signupBonuses}
-                people={session.people}
-                cardsStatusFilter={session.cardsStatusFilter}
-                onCardsStatusFilterChange={session.setCardsStatusFilter}
-                cashStatusFilter={session.cashStatusFilter}
-                onCashStatusFilterChange={session.setCashStatusFilter}
-                today={today}
-                lockEpoch={lockEpoch}
-                reportingCurrency={reportingCurrency}
-                reportingScale={reportingScale}
-                onDataUpdated={session.handleActiveScreenMutation}
-                onLockedError={session.handleLockedError}
-                onSelectRow={session.handleSelectRow}
               />
             ) : screen === "budget" ? (
               <BudgetScreen
@@ -713,6 +853,11 @@ function AppInner({
                 accounts={session.accountsView.rows}
                 properties={session.propertiesView.rows}
                 policies={session.policies}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -729,6 +874,8 @@ function AppInner({
                 people={session.people}
                 accounts={session.accountsView.rows}
                 subtypes={session.subtypes}
+                maskAmounts={maskAmounts}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -742,6 +889,10 @@ function AppInner({
                 pinnedLinks={session.pinnedLinks}
                 people={session.people}
                 accounts={session.accountsView.rows}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -756,6 +907,12 @@ function AppInner({
                 activities={session.loyaltyActivities}
                 people={session.people}
                 accounts={session.accountsView.rows}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
@@ -797,6 +954,11 @@ function AppInner({
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 density={settings.density}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
                 savedLayout={settings.register_layouts[`register:${session.registerTab}`]}
                 onSaveLayout={onSaveRegisterLayout}
                 onDataUpdated={session.handleActiveScreenMutation}
@@ -896,7 +1058,7 @@ export function App({ client = defaultClient }: AppProps) {
   } = useDevicePreferences(client);
 
   return (
-    <I18nProvider initialLocale={localeReady}>
+    <I18nProvider initialLocale={localeReady} dateFormat={settings.date_format ?? "locale"}>
       <SettingsLocaleSync language={settings.language} />
       <AppInner
         client={client}

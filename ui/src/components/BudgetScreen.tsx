@@ -20,14 +20,17 @@ import type {
   PolicyRowDto,
   PropertyRowDto,
   ServiceDto,
+  ViewMode,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { BudgetSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
   bpsToEditablePercent,
+  confirmDeleteAction,
   formatBpsPercent,
   parseOptionalInt,
   parseOptionalMoneyMinor,
@@ -115,6 +118,11 @@ export interface BudgetScreenProps {
   accounts: AccountRowDto[];
   properties: PropertyRowDto[];
   policies: PolicyRowDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -156,6 +164,11 @@ export const BudgetScreen = memo(function BudgetScreen({
   accounts,
   properties,
   policies,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  confirmBeforeDelete = true,
   today,
   lockEpoch,
   reportingCurrency,
@@ -164,6 +177,9 @@ export const BudgetScreen = memo(function BudgetScreen({
   onLockedError,
 }: BudgetScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
+  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const amountStrongClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed_on), [accounts]);
   const openCashAccounts = useMemo(
@@ -190,7 +206,28 @@ export const BudgetScreen = memo(function BudgetScreen({
     return openAccounts;
   };
 
-  const [tab, setTab] = useState<"bills" | "income" | "services" | "facts">("bills");
+  const servicesById = useMemo(
+    () => new Map(view.services.map((s) => [s.id, s])),
+    [view.services],
+  );
+  const linkedServiceIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const line of view.lines) {
+      if (line.linked_service_id != null) {
+        ids.add(line.linked_service_id);
+      }
+    }
+    return ids;
+  }, [view.lines]);
+  const unlinkedServices = useMemo(
+    () => view.services.filter((s) => !linkedServiceIds.has(s.id)),
+    [view.services, linkedServiceIds],
+  );
+  const unifiedBillsCount = view.lines.length + unlinkedServices.length;
+
+  const [tab, setTab] = useState<"bills" | "income">("bills");
+  const [billsFilter, setBillsFilter] = useState<"all" | "bills" | "services">("all");
+  const [activeBillsForm, setActiveBillsForm] = useState<"line" | "service">("line");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const secretActions = useSecretActions({
     client,
@@ -422,6 +459,8 @@ export const BudgetScreen = memo(function BudgetScreen({
   };
 
   const startEditLine = (line: BudgetLineDto) => {
+    setTab("bills");
+    setActiveBillsForm("line");
     setEditingLineId(line.id);
     setEditingLineVersion(line.version);
     setLineName(line.name);
@@ -531,6 +570,9 @@ export const BudgetScreen = memo(function BudgetScreen({
   };
 
   const handleDeleteLine = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setLineBusy(true);
     setBanner(null);
     try {
@@ -662,6 +704,9 @@ export const BudgetScreen = memo(function BudgetScreen({
   };
 
   const handleDeleteEmp = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setEmpBusy(true);
     setBanner(null);
     try {
@@ -806,6 +851,9 @@ export const BudgetScreen = memo(function BudgetScreen({
   };
 
   const handleDeleteInc = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setIncBusy(true);
     setBanner(null);
     try {
@@ -846,6 +894,8 @@ export const BudgetScreen = memo(function BudgetScreen({
   };
 
   const startEditSvc = (svc: ServiceDto) => {
+    setTab("bills");
+    setActiveBillsForm("service");
     setEditingSvcId(svc.id);
     setEditingSvcVersion(svc.version);
     setSvcName(svc.name);
@@ -932,6 +982,9 @@ export const BudgetScreen = memo(function BudgetScreen({
   };
 
   const handleDeleteSvc = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setSvcBusy(true);
     setBanner(null);
     try {
@@ -1006,6 +1059,13 @@ export const BudgetScreen = memo(function BudgetScreen({
                 })}
               </span>
             )}
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="budget-view-mode"
+              />
+            )}
           </div>
         }
       />
@@ -1017,32 +1077,32 @@ export const BudgetScreen = memo(function BudgetScreen({
         <div className="footer-metrics">
           <div className="metric-item" data-testid="budget-income-monthly">
             <span className="metric-label">{t("bgt-headline-income")}</span>
-            <span className="metric-value">
+            <span className={amountValueClass}>
               {formatMoney(view.income_monthly_minor, reportingCurrency, reportingScale)}
             </span>
           </div>
           <div className="metric-item" data-testid="budget-bills-monthly">
             <span className="metric-label">{t("bgt-headline-bills")}</span>
-            <span className="metric-value">
+            <span className={amountValueClass}>
               {formatMoney(view.bills_monthly_minor, reportingCurrency, reportingScale)}
             </span>
           </div>
           <div className="metric-item" data-testid="budget-after-bills-monthly">
             <span className="metric-label">{t("bgt-headline-after-bills")}</span>
-            <span className="metric-value">
+            <span className={amountValueClass}>
               {formatMoney(view.after_bills_monthly_minor, reportingCurrency, reportingScale)}
             </span>
           </div>
           <div className="metric-item" data-testid="budget-spending-monthly">
             <span className="metric-label">{t("bgt-headline-spending")}</span>
-            <span className="metric-value">
+            <span className={amountValueClass}>
               {formatMoney(view.spending_monthly_minor, reportingCurrency, reportingScale)}
             </span>
             <span className="field-hint">{t("bgt-headline-spending-note")}</span>
           </div>
           <div className="metric-item" data-testid="budget-after-spending-monthly">
             <span className="metric-label">{t("bgt-headline-after-spending")}</span>
-            <span className="metric-value">
+            <span className={amountValueClass}>
               {formatMoney(view.after_spending_monthly_minor, reportingCurrency, reportingScale)}
             </span>
           </div>
@@ -1064,25 +1124,25 @@ export const BudgetScreen = memo(function BudgetScreen({
             <div className="footer-metrics">
               <div className="metric-item" data-testid="budget-annualized-income">
                 <span className="metric-label">{t("bgt-annualized-income")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(view.annualized_income_minor, reportingCurrency, reportingScale)}
                 </span>
               </div>
               <div className="metric-item" data-testid="budget-annualized-bills">
                 <span className="metric-label">{t("bgt-annualized-bills")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(view.annualized_bills_minor, reportingCurrency, reportingScale)}
                 </span>
               </div>
               <div className="metric-item" data-testid="budget-annualized-after-bills">
                 <span className="metric-label">{t("bgt-annualized-after-bills")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(view.annualized_after_bills_minor, reportingCurrency, reportingScale)}
                 </span>
               </div>
               <div className="metric-item" data-testid="budget-annualized-spending">
                 <span className="metric-label">{t("bgt-annualized-spending")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(view.annualized_spending_minor, reportingCurrency, reportingScale)}
                 </span>
               </div>
@@ -1111,19 +1171,23 @@ export const BudgetScreen = memo(function BudgetScreen({
         </div>
       </div>
 
-      {/* Sub-tabs */}
+      {/* Sub-tabs: clean Bills (unified recurring bills + utilities/providers) | Income & employment */}
       <TabBar
         ariaLabel={t("bgt-title")}
         activeTab={tab}
         tabs={[
-          { id: "bills" as const, label: t("bgt-tab-bills"), count: view.lines.length },
+          {
+            id: "bills" as const,
+            label: t("bgt-tab-bills"),
+            count: unifiedBillsCount,
+            testId: "budget-tab-bills",
+          },
           {
             id: "income" as const,
             label: t("bgt-tab-income"),
             count: view.employments.length + view.income_lines.length,
+            testId: "budget-tab-income",
           },
-          { id: "services" as const, label: t("bgt-tab-services"), count: view.services.length },
-          { id: "facts" as const, label: t("bgt-tab-facts") },
         ]}
         onSelect={setTab}
       />
@@ -1131,6 +1195,100 @@ export const BudgetScreen = memo(function BudgetScreen({
       <div className="nw-scroll">
         {tab === "bills" && (
           <>
+            <div className="screen-filter-bar" data-testid="budget-bills-toolbar">
+              <div className="chip-group" role="group" aria-label={t("bgt-tab-bills")}>
+                <button
+                  type="button"
+                  className={billsFilter === "all" ? "chip chip--active" : "chip"}
+                  aria-pressed={billsFilter === "all"}
+                  data-testid="bgt-filter-all"
+                  onClick={() => setBillsFilter("all")}
+                >
+                  {t("bgt-filter-all")} ({unifiedBillsCount})
+                </button>
+                <button
+                  type="button"
+                  className={billsFilter === "bills" ? "chip chip--active" : "chip"}
+                  aria-pressed={billsFilter === "bills"}
+                  data-testid="bgt-filter-bills"
+                  onClick={() => {
+                    setBillsFilter("bills");
+                    setActiveBillsForm("line");
+                  }}
+                >
+                  {t("bgt-filter-bills")} ({view.lines.length})
+                </button>
+                <button
+                  type="button"
+                  className={billsFilter === "services" ? "chip chip--active" : "chip"}
+                  aria-pressed={billsFilter === "services"}
+                  data-testid="bgt-filter-services"
+                  onClick={() => {
+                    setBillsFilter("services");
+                    setActiveBillsForm("service");
+                  }}
+                >
+                  {t("bgt-filter-services")} ({view.services.length})
+                </button>
+              </div>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className={activeBillsForm === "line" ? "btn-sm btn-primary" : "btn-sm"}
+                  data-testid="bgt-add-bill-btn"
+                  onClick={() => {
+                    setActiveBillsForm("line");
+                    if (viewMode === "spreadsheet") {
+                      onChangeViewMode?.("boxes");
+                    }
+                  }}
+                >
+                  {t("bgt-add-bill-btn")}
+                </button>
+                <button
+                  type="button"
+                  className={activeBillsForm === "service" ? "btn-sm btn-primary" : "btn-sm"}
+                  data-testid="bgt-add-service-btn"
+                  onClick={() => {
+                    setActiveBillsForm("service");
+                    if (viewMode === "spreadsheet") {
+                      onChangeViewMode?.("boxes");
+                    }
+                  }}
+                >
+                  {t("bgt-add-service-btn")}
+                </button>
+              </div>
+            </div>
+
+            {viewMode === "spreadsheet" ? (
+              <div data-testid="budget-spreadsheet-wrap">
+                <BudgetSpreadsheet
+                  client={client}
+                  lines={view.lines}
+                  services={view.services}
+                  filterKind={billsFilter}
+                  today={today}
+                  reportingCurrency={reportingCurrency}
+                  reportingScale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  enterAdvancesRow={enterAdvancesRow}
+                  onDataUpdated={onDataUpdated}
+                  onLockedError={onLockedError}
+                  onBanner={setBanner}
+                  onEditLine={(line) => {
+                    startEditLine(line);
+                    onChangeViewMode?.("boxes");
+                  }}
+                  onEditService={(svc) => {
+                    startEditSvc(svc);
+                    onChangeViewMode?.("boxes");
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                {activeBillsForm === "line" ? (
             <form
               className="nw-chart-card"
               onSubmit={(e) => void handleSubmitLine(e)}
@@ -1457,11 +1615,187 @@ export const BudgetScreen = memo(function BudgetScreen({
                 )}
               </div>
             </form>
+                ) : (
+            <form
+              className="nw-chart-card"
+              onSubmit={(e) => void handleSubmitSvc(e)}
+              data-testid="budget-service-form"
+            >
+              <strong>
+                {editingSvcId !== null ? t("bgt-svc-edit-title") : t("bgt-svc-add-title")}
+              </strong>
+              <div className="inv-detail-editor inv-detail-editor--flush">
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-name">{t("bgt-svc-name")}</label>
+                  <input
+                    id="bgt-svc-name"
+                    type="text"
+                    required
+                    value={svcName}
+                    onChange={(e) => setSvcName(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-provider">{t("bgt-svc-provider")}</label>
+                  <input
+                    id="bgt-svc-provider"
+                    type="text"
+                    required
+                    value={svcProvider}
+                    onChange={(e) => setSvcProvider(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-acct">{t("bgt-svc-account-number-input")}</label>
+                  <input
+                    id="bgt-svc-acct"
+                    type="password"
+                    autoComplete="off"
+                    value={svcAcctNum}
+                    onChange={(e) => setSvcAcctNum(e.target.value)}
+                  />
+                  {editingSvcId !== null && (
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={svcClearAcctNum}
+                        onChange={(e) => setSvcClearAcctNum(e.target.checked)}
+                      />
+                      <span>{t("bgt-svc-account-number-clear")}</span>
+                    </label>
+                  )}
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-last4">{t("col-last4")}</label>
+                  <input
+                    id="bgt-svc-last4"
+                    type="text"
+                    value={svcLast4}
+                    onChange={(e) => setSvcLast4(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-prop">{t("bgt-svc-property")}</label>
+                  <select
+                    id="bgt-svc-prop"
+                    value={svcPropertyId}
+                    onChange={(e) => setSvcPropertyId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {properties.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.nickname}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-started">{t("bgt-svc-started-on")}</label>
+                  <input
+                    id="bgt-svc-started"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={svcStartedOn}
+                    onChange={(e) => setSvcStartedOn(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-rate-text">{t("bgt-svc-rate-text")}</label>
+                  <input
+                    id="bgt-svc-rate-text"
+                    type="text"
+                    value={svcRateText}
+                    onChange={(e) => setSvcRateText(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-rate-lock">{t("bgt-svc-rate-lock-ends")}</label>
+                  <input
+                    id="bgt-svc-rate-lock"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={svcRateLockEnds}
+                    onChange={(e) => setSvcRateLockEnds(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-prepaid">{t("bgt-line-prepaid-through")}</label>
+                  <input
+                    id="bgt-svc-prepaid"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={svcPrepaidThrough}
+                    onChange={(e) => setSvcPrepaidThrough(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-url">{t("bgt-svc-url")}</label>
+                  <input
+                    id="bgt-svc-url"
+                    type="url"
+                    value={svcUrl}
+                    onChange={(e) => setSvcUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-payfrom">{t("bgt-line-pay-from")}</label>
+                  <select
+                    id="bgt-svc-payfrom"
+                    value={svcPayFromId}
+                    onChange={(e) => setSvcPayFromId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {openAccounts.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-svc-apday">{t("bgt-svc-autopay-day")}</label>
+                  <input
+                    id="bgt-svc-apday"
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={svcAutopayDay}
+                    onChange={(e) => setSvcAutopayDay(e.target.value)}
+                  />
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={svcAutopay}
+                    onChange={(e) => setSvcAutopay(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-autopay")}</span>
+                </label>
+                <button type="submit" className="btn-primary" disabled={svcBusy}>
+                  {t("dialog-save")}
+                </button>
+                {editingSvcId !== null && (
+                  <button type="button" onClick={resetSvcForm}>
+                    {t("dialog-cancel")}
+                  </button>
+                )}
+              </div>
+            </form>
+                )}
 
-            {view.lines.length === 0 ? (
-              <EmptyState message={t("bgt-lines-empty")} />
-            ) : (
-              view.lines.map((line) => (
+            {billsFilter !== "services" && view.lines.map((line) => {
+              const linkedSvc =
+                line.linked_service_id != null
+                  ? servicesById.get(line.linked_service_id)
+                  : undefined;
+              const linkedSvcSecretReq = linkedSvc
+                ? {
+                    entity: "service" as const,
+                    id: linkedSvc.id,
+                    field: "account_number",
+                  }
+                : null;
+              return (
                 <article
                   key={line.id}
                   className="inv-card"
@@ -1472,6 +1806,15 @@ export const BudgetScreen = memo(function BudgetScreen({
                       <strong>{line.name}</strong>
                       <span className="tag-badge">{line.category}</span>
                       <span className="tag-badge">{localizeCadence(line.cadence)}</span>
+                      {linkedSvc && (
+                        <span className="tag-badge">{linkedSvc.provider_name}</span>
+                      )}
+                      {linkedSvc?.last4 && (
+                        <span className="tag-badge mono-num">•••• {linkedSvc.last4}</span>
+                      )}
+                      {line.autopay && (
+                        <span className="tag-badge">{t("bgt-line-autopay")}</span>
+                      )}
                       {line.tag && (
                         <span className="tag-badge" data-testid={`budget-line-tag-${line.id}`}>
                           {localizeTag(line.tag)}
@@ -1500,6 +1843,15 @@ export const BudgetScreen = memo(function BudgetScreen({
                       )}
                     </div>
                     <div className="btn-row">
+                      {(line.url || linkedSvc?.url) && (
+                        <button
+                          type="button"
+                          className="btn-sm btn-subtle"
+                          onClick={() => void handleOpenExternalUrl((line.url || linkedSvc?.url)!)}
+                        >
+                          {t("bgt-link-open")}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn-sm"
@@ -1521,21 +1873,20 @@ export const BudgetScreen = memo(function BudgetScreen({
                   <div className="inv-amounts-row">
                     <div>
                       <div className="metric-label">{t("bgt-line-amount")}</div>
-                      <div className="mono-num">
+                      <div className={amountMonoClass}>
                         {formatMoney(line.amount_minor, reportingCurrency, reportingScale)}
                       </div>
                     </div>
                     <div>
                       <div className="metric-label">{t("bgt-line-monthly-share")}</div>
-                      <div className="mono-num" data-testid={`budget-line-monthly-${line.id}`}>
+                      <div className={amountMonoClass} data-testid={`budget-line-monthly-${line.id}`}>
                         {formatMoney(line.monthly_share_minor, reportingCurrency, reportingScale)}
                       </div>
                     </div>
                     <div>
                       <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
                       <div
-                        className="mono-num"
-                        style={{ fontWeight: 700 }}
+                        className={amountStrongClass}
                         data-testid={`budget-line-effective-${line.id}`}
                       >
                         {formatMoney(
@@ -1592,6 +1943,23 @@ export const BudgetScreen = memo(function BudgetScreen({
                     </div>
                   )}
 
+                  {linkedSvc && linkedSvcSecretReq && (
+                    <SecretFieldControl
+                      boxed={true}
+                      layout="inline"
+                      label={t("bgt-svc-account-number")}
+                      hasSecret={linkedSvc.has_account_number}
+                      isRevealed={secretActions.isRevealed(linkedSvcSecretReq)}
+                      revealedValue={secretActions.getValue(linkedSvcSecretReq)}
+                      valueTestId={`svc-secret-${linkedSvc.id}`}
+                      revealTestId={`reveal-svc-secret-${linkedSvc.id}`}
+                      revealBusy={secretActions.isRevealBusy(linkedSvcSecretReq)}
+                      copyBusy={secretActions.isCopyBusy(linkedSvcSecretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(linkedSvcSecretReq)}
+                      onCopy={() => void secretActions.copySecret(linkedSvcSecretReq)}
+                    />
+                  )}
+
                   {line.source_differs && line.source_monthly_minor && (
                     <div
                       className="banner banner--warning"
@@ -1624,7 +1992,92 @@ export const BudgetScreen = memo(function BudgetScreen({
                     </div>
                   )}
                 </article>
-              ))
+              );
+            })}
+
+            {billsFilter !== "bills" &&
+              (billsFilter === "services" ? view.services : unlinkedServices).map((svc) => {
+                const secretReq = {
+                  entity: "service" as const,
+                  id: svc.id,
+                  field: "account_number",
+                };
+                return (
+                  <article
+                    key={svc.id}
+                    className="inv-card"
+                    data-testid={`budget-svc-row-${svc.id}`}
+                  >
+                    <div className="inv-card-header">
+                      <div className="row-wrap">
+                        <strong>{svc.name}</strong>
+                        <span className="tag-badge">{svc.provider_name}</span>
+                        {svc.last4 && <span className="tag-badge mono-num">•••• {svc.last4}</span>}
+                        {svc.rate_text && <span className="tag-badge">{svc.rate_text}</span>}
+                        {svc.rate_lock_ends_on && (
+                          <span className="tag-badge">
+                            {t("bgt-svc-rate-lock-ends")}: {formatDate(svc.rate_lock_ends_on)}
+                          </span>
+                        )}
+                        {svc.prepaid_through && (
+                          <span className="status-badge status-badge--aging">
+                            {t("bgt-line-prepaid-through")}: {formatDate(svc.prepaid_through)}
+                          </span>
+                        )}
+                        {svc.autopay && (
+                          <span className="tag-badge">{t("bgt-line-autopay")}</span>
+                        )}
+                      </div>
+                      <div className="btn-row">
+                        {(svc.url || svc.login_url) && (
+                          <button
+                            type="button"
+                            className="btn-sm btn-subtle"
+                            onClick={() => void handleOpenExternalUrl((svc.url || svc.login_url)!)}
+                          >
+                            {t("bgt-link-open")}
+                          </button>
+                        )}
+                        <button type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
+                          {t("lp-prop-edit-btn")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm btn-danger"
+                          disabled={svcBusy}
+                          onClick={() => void handleDeleteSvc(svc.id)}
+                        >
+                          {t("nw-action-delete")}
+                        </button>
+                      </div>
+                    </div>
+
+                    <SecretFieldControl
+                      boxed={true}
+                      layout="inline"
+                      label={t("bgt-svc-account-number")}
+                      hasSecret={svc.has_account_number}
+                      isRevealed={secretActions.isRevealed(secretReq)}
+                      revealedValue={secretActions.getValue(secretReq)}
+                      valueTestId={`svc-secret-${svc.id}`}
+                      revealTestId={`reveal-svc-secret-${svc.id}`}
+                      revealBusy={secretActions.isRevealBusy(secretReq)}
+                      copyBusy={secretActions.isCopyBusy(secretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
+                      onCopy={() => void secretActions.copySecret(secretReq)}
+                    />
+                  </article>
+                );
+              })}
+
+            {((billsFilter === "all" && view.lines.length === 0 && unlinkedServices.length === 0) ||
+              (billsFilter === "bills" && view.lines.length === 0) ||
+              (billsFilter === "services" && view.services.length === 0)) && (
+              <EmptyState
+                message={billsFilter === "services" ? t("bgt-svc-empty") : t("bgt-lines-empty")}
+              />
+            )}
+              </>
             )}
           </>
         )}
@@ -2201,244 +2654,12 @@ export const BudgetScreen = memo(function BudgetScreen({
           </>
         )}
 
-        {tab === "services" && (
-          <>
-            <form
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSubmitSvc(e)}
-              data-testid="budget-service-form"
-            >
-              <strong>
-                {editingSvcId !== null ? t("bgt-svc-edit-title") : t("bgt-svc-add-title")}
-              </strong>
-              <div className="inv-detail-editor inv-detail-editor--flush">
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-name">{t("bgt-svc-name")}</label>
-                  <input
-                    id="bgt-svc-name"
-                    type="text"
-                    required
-                    value={svcName}
-                    onChange={(e) => setSvcName(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-provider">{t("bgt-svc-provider")}</label>
-                  <input
-                    id="bgt-svc-provider"
-                    type="text"
-                    required
-                    value={svcProvider}
-                    onChange={(e) => setSvcProvider(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-acct">{t("bgt-svc-account-number-input")}</label>
-                  <input
-                    id="bgt-svc-acct"
-                    type="password"
-                    autoComplete="off"
-                    value={svcAcctNum}
-                    onChange={(e) => setSvcAcctNum(e.target.value)}
-                  />
-                  {editingSvcId !== null && (
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={svcClearAcctNum}
-                        onChange={(e) => setSvcClearAcctNum(e.target.checked)}
-                      />
-                      <span>{t("bgt-svc-account-number-clear")}</span>
-                    </label>
-                  )}
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-last4">{t("col-last4")}</label>
-                  <input
-                    id="bgt-svc-last4"
-                    type="text"
-                    value={svcLast4}
-                    onChange={(e) => setSvcLast4(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-prop">{t("bgt-svc-property")}</label>
-                  <select
-                    id="bgt-svc-prop"
-                    value={svcPropertyId}
-                    onChange={(e) => setSvcPropertyId(e.target.value)}
-                  >
-                    <option value="">{t("lp-loan-linked-none")}</option>
-                    {properties.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.nickname}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-started">{t("bgt-svc-started-on")}</label>
-                  <input
-                    id="bgt-svc-started"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
-                    value={svcStartedOn}
-                    onChange={(e) => setSvcStartedOn(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-rate-text">{t("bgt-svc-rate-text")}</label>
-                  <input
-                    id="bgt-svc-rate-text"
-                    type="text"
-                    value={svcRateText}
-                    onChange={(e) => setSvcRateText(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-rate-lock">{t("bgt-svc-rate-lock-ends")}</label>
-                  <input
-                    id="bgt-svc-rate-lock"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
-                    value={svcRateLockEnds}
-                    onChange={(e) => setSvcRateLockEnds(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-prepaid">{t("bgt-line-prepaid-through")}</label>
-                  <input
-                    id="bgt-svc-prepaid"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
-                    value={svcPrepaidThrough}
-                    onChange={(e) => setSvcPrepaidThrough(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-url">{t("bgt-svc-url")}</label>
-                  <input
-                    id="bgt-svc-url"
-                    type="url"
-                    value={svcUrl}
-                    onChange={(e) => setSvcUrl(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-payfrom">{t("bgt-line-pay-from")}</label>
-                  <select
-                    id="bgt-svc-payfrom"
-                    value={svcPayFromId}
-                    onChange={(e) => setSvcPayFromId(e.target.value)}
-                  >
-                    <option value="">{t("lp-loan-linked-none")}</option>
-                    {openAccounts.map((a) => (
-                      <option key={a.id} value={String(a.id)}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-svc-apday">{t("bgt-svc-autopay-day")}</label>
-                  <input
-                    id="bgt-svc-apday"
-                    type="number"
-                    min={1}
-                    max={31}
-                    value={svcAutopayDay}
-                    onChange={(e) => setSvcAutopayDay(e.target.value)}
-                  />
-                </div>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={svcAutopay}
-                    onChange={(e) => setSvcAutopay(e.target.checked)}
-                  />
-                  <span>{t("bgt-line-autopay")}</span>
-                </label>
-                <button type="submit" className="btn-primary" disabled={svcBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingSvcId !== null && (
-                  <button type="button" onClick={resetSvcForm}>
-                    {t("dialog-cancel")}
-                  </button>
-                )}
-              </div>
-            </form>
-
-            {view.services.length === 0 ? (
-              <EmptyState message={t("bgt-svc-empty")} />
-            ) : (
-              view.services.map((svc) => {
-                const secretReq = {
-                  entity: "service" as const,
-                  id: svc.id,
-                  field: "account_number",
-                };
-                return (
-                  <article
-                    key={svc.id}
-                    className="inv-card"
-                    data-testid={`budget-svc-row-${svc.id}`}
-                  >
-                    <div className="inv-card-header">
-                      <div className="row-wrap">
-                        <strong>{svc.name}</strong>
-                        <span className="tag-badge">{svc.provider_name}</span>
-                        {svc.last4 && <span className="tag-badge mono-num">•••• {svc.last4}</span>}
-                        {svc.rate_text && <span className="tag-badge">{svc.rate_text}</span>}
-                        {svc.rate_lock_ends_on && (
-                          <span className="tag-badge">
-                            {t("bgt-svc-rate-lock-ends")}: {formatDate(svc.rate_lock_ends_on)}
-                          </span>
-                        )}
-                        {svc.prepaid_through && (
-                          <span className="status-badge status-badge--aging">
-                            {t("bgt-line-prepaid-through")}: {formatDate(svc.prepaid_through)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="btn-row">
-                        <button type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
-                          {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-danger"
-                          disabled={svcBusy}
-                          onClick={() => void handleDeleteSvc(svc.id)}
-                        >
-                          {t("nw-action-delete")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <SecretFieldControl
-                      boxed={true}
-                      layout="inline"
-                      label={t("bgt-svc-account-number")}
-                      hasSecret={svc.has_account_number}
-                      isRevealed={secretActions.isRevealed(secretReq)}
-                      revealedValue={secretActions.getValue(secretReq)}
-                      valueTestId={`svc-secret-${svc.id}`}
-                      revealTestId={`reveal-svc-secret-${svc.id}`}
-                      revealBusy={secretActions.isRevealBusy(secretReq)}
-                      copyBusy={secretActions.isCopyBusy(secretReq)}
-                      onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
-                      onCopy={() => void secretActions.copySecret(secretReq)}
-                    />
-                  </article>
-                );
-              })
-            )}
-          </>
-        )}
-
-        {tab === "facts" && (
-          <>
+        {/* Collapsible Housing Facts, Contribution Facts & Quick Links */}
+        <details className="nw-chart-card" data-testid="budget-facts-details">
+          <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+            {t("bgt-facts-toggle")}
+          </summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "12px" }}>
             {/* Housing facts (read-only) */}
             <div className="nw-chart-card" data-testid="budget-housing-facts">
               <strong>{t("bgt-housing-title")}</strong>
@@ -2593,8 +2814,8 @@ export const BudgetScreen = memo(function BudgetScreen({
                 ))
               )}
             </div>
-          </>
-        )}
+          </div>
+        </details>
       </div>
     </section>
   );

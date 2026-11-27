@@ -2703,7 +2703,8 @@ mod engine_import {
                                 let processor_fee_minor = fee_opt.unwrap_or(0);
                                 if amount_minor <= 0
                                     || processor_fee_minor < 0
-                                    || processor_fee_minor > amount_minor
+                                    || (amount_minor as i128) + (processor_fee_minor as i128)
+                                        > (i64::MAX as i128)
                                 {
                                     push_invalid_row(
                                         &mut rows,

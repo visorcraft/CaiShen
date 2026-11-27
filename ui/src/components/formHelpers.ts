@@ -275,3 +275,41 @@ export function ownerAccentColor(
 ): string {
   return isJoint ? "var(--color-joint-accent)" : primaryOwnerColor || "var(--accent)";
 }
+
+/** Returns true when a balance minor-unit string is strictly equal to 0 (null/unknown is NOT zero). */
+export function isZeroMinorBalance(balanceMinor: string | null | undefined): boolean {
+  if (balanceMinor == null) {
+    return false;
+  }
+  const trimmed = balanceMinor.trim();
+  if (!trimmed || !/^[+-]?\d+$/.test(trimmed)) {
+    return false;
+  }
+  return BigInt(trimmed) === 0n;
+}
+
+/** Prompts for confirmation when `confirmBeforeDelete` is enabled; skips unimplemented jsdom stub. */
+export function confirmDeleteAction(
+  confirmBeforeDelete: boolean | undefined,
+  message: string,
+): boolean {
+  if (!confirmBeforeDelete) {
+    return true;
+  }
+  if (typeof window === "undefined" || typeof window.confirm !== "function") {
+    return true;
+  }
+  if (
+    typeof navigator !== "undefined" &&
+    /\bjsdom\b/i.test(navigator.userAgent) &&
+    window.confirm.toString().includes("notImplemented")
+  ) {
+    return true;
+  }
+  try {
+    const result = window.confirm(message);
+    return result !== false;
+  } catch {
+    return true;
+  }
+}

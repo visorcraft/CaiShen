@@ -65,6 +65,7 @@ pub struct TaxPaymentDto {
     pub amount_minor: String,
     pub processor_fee_minor: String,
     pub net_minor: String,
+    pub total_charged_minor: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method_account_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +92,7 @@ impl From<TaxPaymentRow> for TaxPaymentDto {
             amount_minor: r.amount.to_string(),
             processor_fee_minor: r.processor_fee.to_string(),
             net_minor: r.net_minor.to_string(),
+            total_charged_minor: r.total_charged_minor.to_string(),
             method_account_id: r.method_account_id,
             method_account_name: r.method_account_name,
             processor_name: r.processor_name,

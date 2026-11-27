@@ -1,0 +1,299 @@
+import { memo, useCallback, useMemo, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator } from "@/i18n/format";
+import type { StaticMessageId } from "@/i18n/keys";
+import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { EducationCourseDto, EducationCourseStatus } from "@/ipc/types";
+import type { BannerMessage } from "../StatusBanner";
+import { creditsBpsToEditable } from "../formHelpers";
+import {
+  InlineNotesCell,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareNullableNumbers,
+  compareStrings,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+
+const COURSE_STATUSES: readonly {
+  readonly code: EducationCourseStatus;
+  readonly labelKey: StaticMessageId;
+}[] = [
+  { code: "planned", labelKey: "edu-course-status-planned" },
+  { code: "in_progress", labelKey: "edu-course-status-in-progress" },
+  { code: "completed", labelKey: "edu-course-status-completed" },
+  { code: "dropped", labelKey: "edu-course-status-dropped" },
+];
+
+type CourseSortCol =
+  | "person"
+  | "grade_term"
+  | "subject"
+  | "course"
+  | "status"
+  | "est_completion"
+  | "credits"
+  | "notes";
+
+export interface EducationCoursesSpreadsheetProps {
+  client: CaiShenClient;
+  rows: readonly EducationCourseDto[];
+  today?: string;
+  enterAdvancesRow?: boolean;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onBanner?: (banner: BannerMessage | null) => void;
+  onEditCourse?: (course: EducationCourseDto) => void;
+}
+
+export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreadsheet({
+  client,
+  rows,
+  enterAdvancesRow = true,
+  onDataUpdated,
+  onLockedError,
+  onBanner,
+  onEditCourse,
+}: EducationCoursesSpreadsheetProps) {
+  const { locale, t, formatDate, formatError } = useI18n();
+  const [query, setQuery] = useState("");
+  const [busyCourseId, setBusyCourseId] = useState<number | null>(null);
+  const { sortCol, sortDir, toggleSort } = useSheetSort<CourseSortCol>("person");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const handleStatusChange = useCallback(
+    async (course: EducationCourseDto, nextStatus: EducationCourseStatus) => {
+      if (nextStatus === course.status) {
+        return;
+      }
+      setBusyCourseId(course.id);
+      try {
+        await client.updateEducationCourse(course.id, {
+          expected_version: course.version,
+          status: nextStatus,
+        });
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+      } finally {
+        setBusyCourseId(null);
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const handleSaveNotes = useCallback(
+    async (course: EducationCourseDto, nextNotes: string | null) => {
+      try {
+        await client.updateEducationCourse(course.id, {
+          expected_version: course.version,
+          notes: nextNotes,
+        });
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = rows.filter((row) => {
+      if (!q) {
+        return true;
+      }
+      const hay = [
+        row.person_name,
+        row.grade_or_term ?? "",
+        row.subject ?? "",
+        row.course_name,
+        row.status,
+        row.school_name ?? "",
+        row.notes ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "grade_term":
+          cmp = compareStrings(a.grade_or_term, b.grade_or_term, collator);
+          break;
+        case "subject":
+          cmp = compareStrings(a.subject, b.subject, collator);
+          break;
+        case "course":
+          cmp = compareStrings(a.course_name, b.course_name, collator);
+          break;
+        case "status":
+          cmp = compareStrings(a.status, b.status, collator);
+          break;
+        case "est_completion":
+          cmp = compareStrings(
+            a.estimated_completion_on ?? a.completed_on,
+            b.estimated_completion_on ?? b.completed_on,
+            collator,
+          );
+          break;
+        case "credits":
+          cmp = compareNullableNumbers(a.credits_bps, b.credits_bps);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.course_name, b.course_name, collator);
+      }
+      return cmp * dir;
+    });
+
+    return filtered;
+  }, [collator, query, rows, sortCol, sortDir]);
+
+  const totalCreditsBps = useMemo(() => {
+    let sum = 0;
+    for (const row of visibleRows) {
+      if (typeof row.credits_bps === "number" && Number.isFinite(row.credits_bps)) {
+        sum += row.credits_bps;
+      }
+    }
+    return sum;
+  }, [visibleRows]);
+
+  return (
+    <div className="spreadsheet-section" data-testid="education-courses-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        testId="edu-courses-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="education-courses">
+          <thead>
+            <tr>
+              <SortableHeader column="person" label={t("sheet-col-person")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <SortableHeader column="grade_term" label={t("sheet-col-grade-term")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="subject" label={t("sheet-col-subject")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="course" label={t("sheet-col-course")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="est_completion" label={t("sheet-col-est-completion")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="spreadsheet-empty-cell">
+                  {t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((row, idx) => {
+                const dateIso = row.estimated_completion_on ?? row.completed_on;
+                const creditsDisplay = creditsBpsToEditable(row.credits_bps) || dash;
+
+                return (
+                  <tr
+                    key={row.id}
+                    className="spreadsheet-row"
+                    data-testid={`edu-course-sheet-row-${row.id}`}
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                      {row.person_name || dash}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {row.grade_or_term?.trim() || dash}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {row.subject?.trim() || dash}
+                    </td>
+                    <td className="spreadsheet-cell-name">
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn"
+                        title={t("sheet-edit-row")}
+                        onClick={() => onEditCourse?.(row)}
+                      >
+                        <span className="spreadsheet-name-text">{row.course_name}</span>
+                      </button>
+                    </td>
+                    <td className="spreadsheet-td--editable">
+                      <select
+                        className="spreadsheet-inline-select"
+                        aria-label={`${row.course_name} ${t("sheet-col-status")}`}
+                        value={row.status}
+                        disabled={busyCourseId === row.id}
+                        data-testid={`edu-course-sheet-status-${row.id}`}
+                        onChange={(e) =>
+                          void handleStatusChange(
+                            row,
+                            e.target.value as EducationCourseStatus,
+                          )
+                        }
+                      >
+                        {COURSE_STATUSES.map((st) => (
+                          <option key={st.code} value={st.code}>
+                            {t(st.labelKey)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      {dateIso ? formatDate(dateIso) : dash}
+                    </td>
+                    <td className="spreadsheet-td--num mono-num">{creditsDisplay}</td>
+                    <td className="spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={row.notes}
+                        ariaLabel={`${row.course_name} ${t("sheet-col-notes")}`}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="notes"
+                        rowIndex={idx}
+                        testId={`edu-course-sheet-notes-${row.id}`}
+                        onSave={(nextNotes) => handleSaveNotes(row, nextNotes)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot>
+              <tr className="spreadsheet-totals-row" data-testid="edu-courses-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={6}>
+                  <strong>{t("sheet-totals")}</strong>
+                </td>
+                <td className="spreadsheet-td--num mono-num">
+                  {creditsBpsToEditable(totalCreditsBps) || "0"}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+});

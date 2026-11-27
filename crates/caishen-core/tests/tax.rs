@@ -102,13 +102,13 @@ fn empty_amount_due_is_not_settled_and_unlinked_payment_skips_it() {
         .unwrap();
     }
 
-    // Unlinked payment: $1,520.00 gross, $20.00 fee -> $1,500.00 net tax paid!
+    // Unlinked payment: $1,500.00 tax paid to IRS + $20.00 processor fee on top -> $1,520.00 charged!
     let pay = book
         .add_tax_payment(NewTaxPayment {
             tax_year_id: ty.id,
             installment_id: None,
             paid_on: Date::from_ymd(2026, 4, 10),
-            amount: 152_000,
+            amount: 150_000,
             processor_fee: 2_000,
             method_account_id: Some(checking_id),
             processor_name: Some("qa-verify-pay1040".to_string()),
@@ -118,11 +118,13 @@ fn empty_amount_due_is_not_settled_and_unlinked_payment_skips_it() {
             notes: None,
         })
         .unwrap();
+    assert_eq!(pay.amount, 150_000);
     assert_eq!(pay.net_minor, 150_000);
     assert_eq!(pay.processor_fee, 2_000);
+    assert_eq!(pay.total_charged_minor, 152_000);
 
     let updated = book.get_tax_year(ty.id).unwrap();
-    // Fees are visible and NOT counted as tax paid.
+    // Fees sit ON TOP of tax paid: full $1,500 credits IRS, $20 fee, $1,520 total out-of-pocket.
     assert_eq!(updated.total_gross_paid_minor, 152_000);
     assert_eq!(updated.total_fees_minor, 2_000);
     assert_eq!(updated.total_net_paid_minor, 150_000);
@@ -177,12 +179,12 @@ fn year_credit_is_shown_on_year_and_not_negative_remainder_on_last_installment()
         .unwrap();
     }
 
-    // Pay $4,550 gross with $50 fee -> $4,500 net paid ($500 above $4,000 total due).
+    // Pay $4,500.00 tax to IRS with $50.00 fee on top ($4,550.00 charged -> $500 above $4,000 due).
     book.add_tax_payment(NewTaxPayment {
         tax_year_id: ty.id,
         installment_id: None,
         paid_on: Date::from_ymd(2026, 4, 12),
-        amount: 455_000,
+        amount: 450_000,
         processor_fee: 5_000,
         method_account_id: Some(checking_id),
         processor_name: Some("qa-verify-eftps".to_string()),
@@ -199,6 +201,7 @@ fn year_credit_is_shown_on_year_and_not_negative_remainder_on_last_installment()
     assert_eq!(updated.total_due_minor, Some(400_000));
     assert_eq!(updated.total_fees_minor, 5_000);
     assert_eq!(updated.total_net_paid_minor, 450_000);
+    assert_eq!(updated.total_gross_paid_minor, 455_000);
     assert_eq!(updated.remaining_due_minor, Some(0));
     assert_eq!(
         updated.year_credit_minor, 50_000,
@@ -438,7 +441,10 @@ fn tax_single_record_mutations_resolve_names_and_labels_accurately() {
         pay.method_account_name.as_deref(),
         Some("qa-verify-tax-checking")
     );
-    assert_eq!(pay.net_minor, 49_000);
+    assert_eq!(pay.amount, 50_000);
+    assert_eq!(pay.net_minor, 50_000);
+    assert_eq!(pay.processor_fee, 1_000);
+    assert_eq!(pay.total_charged_minor, 51_000);
     assert!(pay.has_confirmation_number);
 
     let updated_pay = book
@@ -464,7 +470,10 @@ fn tax_single_record_mutations_resolve_names_and_labels_accurately() {
         updated_pay.method_account_name.as_deref(),
         Some("qa-verify-tax-checking")
     );
-    assert_eq!(updated_pay.net_minor, 58_000);
+    assert_eq!(updated_pay.amount, 60_000);
+    assert_eq!(updated_pay.net_minor, 60_000);
+    assert_eq!(updated_pay.processor_fee, 2_000);
+    assert_eq!(updated_pay.total_charged_minor, 62_000);
     assert!(!updated_pay.has_confirmation_number);
     assert!(updated_pay.has_eft_number);
 
@@ -492,4 +501,112 @@ fn tax_single_record_mutations_resolve_names_and_labels_accurately() {
         .unwrap();
     assert_eq!(updated_link.person_name, None);
     assert_eq!(book.get_tax_year(ty.id).unwrap().pinned_links.len(), 1);
+}
+
+#[test]
+fn processor_fee_sits_on_top_of_tax_paid_across_tax_budget_and_agenda() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, mut book, _person_id, checking_id) = open_tax_book(today);
+
+    let ty = book
+        .create_tax_year(NewTaxYear {
+            year: 2026,
+            person_id: None,
+            label: Some("qa-verify-2026-irs-fee-on-top".to_string()),
+            seed_us_quarterly: true,
+            notes: None,
+        })
+        .unwrap();
+
+    // Set every quarterly installment to $6,000 ($24,000 total year due).
+    for inst in &ty.installments {
+        book.update_tax_installment(UpdateTaxInstallment {
+            id: inst.id,
+            expected_version: inst.version,
+            period_label: inst.period_label.clone(),
+            due_date: inst.due_date,
+            amount_due: Some(600_000),
+            notes: None,
+        })
+        .unwrap();
+    }
+
+    // Pay $6,000.00 tax to IRS for Q1 with $105.00 card processor fee ON TOP ($6,105.00 charged).
+    let pay = book
+        .add_tax_payment(NewTaxPayment {
+            tax_year_id: ty.id,
+            installment_id: Some(ty.installments[0].id),
+            paid_on: Date::from_ymd(2026, 4, 1),
+            amount: 600_000,
+            processor_fee: 10_500,
+            method_account_id: Some(checking_id),
+            processor_name: Some("Pay1040".to_string()),
+            site_url: None,
+            confirmation_number: None,
+            eft_number: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(pay.amount, 600_000, "IRS tax paid must be full $6,000");
+    assert_eq!(pay.net_minor, 600_000, "IRS credit must NEVER subtract processor fee");
+    assert_eq!(pay.processor_fee, 10_500, "processor fee must be $105");
+    assert_eq!(pay.total_charged_minor, 610_500, "total out-of-pocket must be $6,105");
+
+    let refreshed = book.get_tax_year(ty.id).unwrap();
+    assert_eq!(refreshed.total_net_paid_minor, 600_000);
+    assert_eq!(refreshed.total_fees_minor, 10_500);
+    assert_eq!(refreshed.total_gross_paid_minor, 610_500);
+    assert_eq!(refreshed.remaining_due_minor, Some(1_800_000));
+    assert_eq!(refreshed.payments[0].total_charged_minor, 610_500);
+
+    // Q1 installment ($6,000 due) MUST be fully settled with $0 remaining!
+    assert_eq!(refreshed.installments[0].linked_net_minor, 600_000);
+    assert_eq!(refreshed.installments[0].allocated_net_minor, 600_000);
+    assert_eq!(refreshed.installments[0].remainder_minor, Some(0));
+    assert!(refreshed.installments[0].settled);
+
+    // Agenda MUST treat Q1 (due in 14 days <= 21d lead time) as settled, NOT overdue/remaining!
+    let agenda = book.agenda(today).unwrap();
+    assert!(
+        !agenda
+            .iter()
+            .any(|item| item.kind == AgendaKind::TaxInstallmentDue
+                && item.source_id == ty.installments[0].id),
+        "Q1 settled by $6,000 tax + $105 fee must not appear as unsettled in Agenda"
+    );
+
+    // Budget linked to tax year 2026 MUST credit full $6,000 (remaining due $18,000, NOT $18,105)!
+    let line = book
+        .create_budget_line(NewBudgetLine {
+            name: "qa-verify-tax-reserve".to_string(),
+            amount: 180_000,
+            amount_kind: "estimate".to_string(),
+            cadence: "monthly".to_string(),
+            times_per_year: None,
+            due_rule_kind: None,
+            due_day: None,
+            due_date: None,
+            pay_from_account_id: Some(checking_id),
+            autopay: false,
+            url: None,
+            category: "tax".to_string(),
+            tag: None,
+            included: true,
+            prepaid_through: None,
+            link_kind: Some("tax_year".to_string()),
+            linked_account_id: None,
+            linked_property_id: None,
+            linked_service_id: None,
+            linked_policy_ids: Vec::new(),
+            linked_tax_year: Some(2026),
+            notes: None,
+        })
+        .unwrap();
+    let bgt = book.budget_view(2026, 4).unwrap();
+    let bgt_line = bgt.lines.iter().find(|l| l.id == line.id).unwrap();
+    assert_eq!(
+        bgt_line.tax_remaining_due_minor,
+        Some(1_800_000),
+        "Budget tax remaining due must credit full $6,000 tax paid"
+    );
 }

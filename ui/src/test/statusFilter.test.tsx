@@ -324,7 +324,7 @@ describe("Open / Closed / All status filtering across every account & asset scre
     const backend = buildFullOpenClosedBackend();
 
     render(<App client={backend.client} />);
-    await user.click(await screen.findByRole("button", { name: /Cards & cash/i }));
+    await user.click(await screen.findByRole("button", { name: /^Credit cards/i }));
 
     // Credit Cards tab: defaults to Open (only qa-open-card)
     await screen.findByTestId("card-row-101");
@@ -357,8 +357,8 @@ describe("Open / Closed / All status filtering across every account & asset scre
     expect(screen.getByTestId("footer-card-limit")).toHaveTextContent("$10,000.00");
     expect(screen.getByTestId("footer-card-utilization")).toHaveTextContent("10.0%");
 
-    // Cash & Bank Accounts tab: still defaults to Open independently!
-    await user.click(screen.getByRole("tab", { name: /Cash accounts/i }));
+    // Bank Accounts screen: still defaults to Open independently!
+    await user.click(screen.getByRole("button", { name: /^Bank accounts/i }));
     await screen.findByTestId("cash-row-201");
     expect(screen.queryByTestId("cash-row-202")).not.toBeInTheDocument();
     expect(screen.getByTestId("cash-status-filter-open")).toHaveAttribute("aria-pressed", "true");
@@ -445,8 +445,8 @@ describe("Open / Closed / All status filtering across every account & asset scre
 
     render(<App client={backend.client} />);
 
-    // Loans & Property -> defaults to Property tab, Open only
-    await user.click(await screen.findByRole("button", { name: /Loans & property/i }));
+    // Assets & Property -> defaults to Properties tab, Open only
+    await user.click(await screen.findByRole("button", { name: /^Assets & property/i }));
     await screen.findByTestId("property-row-1");
     expect(screen.queryByTestId("property-row-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("properties-status-filter-open")).toHaveAttribute("aria-pressed", "true");
@@ -498,8 +498,8 @@ describe("Open / Closed / All status filtering across every account & asset scre
       expect(screen.getByTestId("loan-row-502")).toBeInTheDocument();
     });
 
-    // Insurance & Vehicles -> Policies defaults to Active (hides expired policy with term_end < today)
-    await user.click(await screen.findByRole("button", { name: /Insurance & vehicles/i }));
+    // Insurance -> Policies defaults to Active (hides expired policy with term_end < today)
+    await user.click(await screen.findByRole("button", { name: /^Insurance/i }));
     await screen.findByTestId("policy-row-1");
     expect(screen.queryByTestId("policy-row-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("policies-status-filter-open")).toHaveAttribute("aria-pressed", "true");

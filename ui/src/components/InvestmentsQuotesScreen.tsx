@@ -14,12 +14,18 @@ import type {
   InvestmentsViewDto,
   QuoteDto,
   SignupBonusViewDto,
+  ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { ownerAccentColor, parseOptionalInt } from "./formHelpers";
+import {
+  confirmDeleteAction,
+  isZeroMinorBalance,
+  ownerAccentColor,
+  parseOptionalInt,
+} from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
@@ -31,6 +37,8 @@ import {
   matchesStatusFilter,
   type AccountStatusFilter,
 } from "./StatusFilterBar";
+import { TabBar } from "./TabBar";
+import { InvestmentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 export interface InvestmentsQuotesScreenProps {
@@ -41,6 +49,12 @@ export interface InvestmentsQuotesScreenProps {
   signupBonuses?: readonly SignupBonusViewDto[];
   statusFilter?: AccountStatusFilter;
   onStatusFilterChange?: (next: AccountStatusFilter) => void;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
+  confirmBeforeDelete?: boolean;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -101,6 +115,12 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   signupBonuses = [],
   statusFilter,
   onStatusFilterChange,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
+  confirmBeforeDelete = true,
   today,
   reportingCurrency,
   reportingScale,
@@ -109,9 +129,11 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   onSelectRow,
 }: InvestmentsQuotesScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const [tab, setTab] = useState<"accounts" | "quotes">("accounts");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
+  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
 
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
@@ -285,6 +307,9 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   };
 
   const handleDeleteQuote = async (quoteId: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setBanner(null);
     try {
       await client.deleteQuote(quoteId);
@@ -297,27 +322,64 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
 
   const displayedRows = useMemo(
     () =>
-      view.rows.filter((item) =>
-        matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveStatusFilter),
+      view.rows.filter(
+        (item) =>
+          matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveStatusFilter) &&
+          (showZeroBalances || !isZeroMinorBalance(item.account.balance_minor)),
       ),
-    [view.rows, effectiveStatusFilter, today],
+    [view.rows, effectiveStatusFilter, showZeroBalances, today],
   );
   const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
   const effectiveFooter = useMemo(
     () =>
-      effectiveStatusFilter === "closed"
+      effectiveStatusFilter === "closed" || !showZeroBalances
         ? computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today)
         : view.footer,
-    [accountRows, effectiveStatusFilter, reportingCurrency, today, view.footer],
+    [accountRows, effectiveStatusFilter, reportingCurrency, showZeroBalances, today, view.footer],
   );
 
   return (
-    <section className="screen-shell screen-shell--fixed">
+    <section className="screen-shell screen-shell--fixed" data-testid="investments-screen">
       <ScreenHeader
         title={t("inv-title")}
         subtitle={t("inv-subtitle")}
         actions={
           <div className="row-wrap">
+            <TabBar
+              ariaLabel={t("inv-title")}
+              activeTab={tab}
+              tabs={[
+                {
+                  id: "accounts" as const,
+                  label: t("inv-tab-accounts"),
+                  count: displayedRows.length,
+                  testId: "inv-tab-accounts",
+                },
+                {
+                  id: "quotes" as const,
+                  label: t("inv-tab-quotes"),
+                  count: quotes.length,
+                  testId: "inv-tab-quotes",
+                },
+              ]}
+              onSelect={setTab}
+            />
+            {tab === "accounts" && onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="investments-view-mode"
+              />
+            )}
+          </div>
+        }
+      />
+
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="inv-banner" />
+
+      {tab === "accounts" ? (
+        <>
+          <div className="screen-filter-bar">
             <StatusFilterBar
               value={effectiveStatusFilter}
               onChange={handleStatusFilterChange}
@@ -327,14 +389,30 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               {t("register-row-count", { count: displayedRows.length })}
             </span>
           </div>
-        }
-      />
 
-      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="inv-banner" />
-
-      <div className="investments-layout">
-        {/* Left/Top: Investment Rows */}
-        <section className="investments-list" aria-label={t("inv-title")} data-testid="investments-list">
+          {viewMode === "spreadsheet" ? (
+            <div className="nw-scroll" data-testid="investments-spreadsheet-wrap">
+              <InvestmentsSpreadsheet
+                client={client}
+                rows={displayedRows}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onSelectRow={onSelectRow}
+              />
+            </div>
+          ) : (
+            <section
+              className="nw-scroll"
+              aria-label={t("inv-title")}
+              data-testid="investments-list"
+            >
           {displayedRows.length === 0 ? (
             <EmptyState
               message={
@@ -442,7 +520,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       <span className="metric-label">
                         {t("inv-col-native-balance")} ({acct.currency})
                       </span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {formatMoney(acct.balance_minor, acct.currency, scale)}
                       </span>
                     </div>
@@ -451,7 +529,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       <span className="metric-label">
                         {t("inv-col-converted-balance", { currency: reportingCurrency })}
                       </span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {item.missing_quote
                           ? t("balance-unknown-dash")
                           : formatMoney(
@@ -610,9 +688,12 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             })
           )}
         </section>
-
-        {/* Right/Bottom: Currencies & Manual Quotes Panel */}
-        <aside className="quotes-panel" aria-label={t("inv-quotes-title")} data-testid="quotes-panel">
+          )}
+        </>
+      ) : (
+        <div className="nw-scroll">
+          {/* Currencies & Manual Quotes Panel */}
+          <section className="quotes-panel" aria-label={t("inv-quotes-title")} data-testid="quotes-panel">
           <div className="field-hint">{t("inv-fx-checking-note")}</div>
 
           {/* Currencies / Units */}
@@ -752,8 +833,9 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               </div>
             )}
           </section>
-        </aside>
-      </div>
+        </section>
+        </div>
+      )}
 
       <FooterAndSnapshot
         footer={effectiveFooter}

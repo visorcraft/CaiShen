@@ -85,8 +85,8 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
 
     render(<App client={backend.client} />);
 
-    // Open Investments & quotes screen
-    await user.click(await screen.findByRole("button", { name: /Investments & quotes/i }));
+    // Open Investments screen
+    await user.click(await screen.findByRole("button", { name: /^Investments/i }));
 
     // Crypto wallet has native amount visible, missing quote badge, excluded count = 1, total = $600 ($500 + $100)
     const cryptoRow = await screen.findByTestId("inv-row-10");
@@ -96,6 +96,9 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
     );
     expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$600.00");
     expect(screen.getByTestId("footer-excluded-count")).toHaveTextContent("1");
+
+    // Switch to FX quotes & currencies tab to register unit and add manual quote
+    await user.click(screen.getByTestId("inv-tab-quotes"));
 
     // Register a new user-defined unit via Currencies panel
     await user.type(screen.getByLabelText("Unit / currency code"), "QACOIN");
@@ -111,6 +114,13 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
     await user.type(screen.getByLabelText("Base unit"), "QAUNIT");
     await user.type(screen.getByLabelText("Rate (1 base in quote currency)"), "100");
     await user.click(screen.getByRole("button", { name: "Add quote" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("inv-tab-quotes")).toHaveTextContent("1");
+    });
+
+    // Switch back to Accounts tab to confirm converted balance & totals
+    await user.click(screen.getByTestId("inv-tab-accounts"));
 
     await waitFor(() => {
       expect(screen.queryByTestId("inv-missing-quote-10")).not.toBeInTheDocument();

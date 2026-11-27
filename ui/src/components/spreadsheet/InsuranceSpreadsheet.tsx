@@ -1,0 +1,268 @@
+import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator } from "@/i18n/format";
+import type { PolicyRowDto, VehicleRowDto } from "@/ipc/types";
+import { isPolicyInactive } from "../StatusFilterBar";
+import { ownerAccentColor } from "../formHelpers";
+import {
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareMinorUnits,
+  compareStrings,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+import { localizeSheetCadence } from "./sheetActions";
+
+type PolicySortCol =
+  | "carrier"
+  | "type"
+  | "policy_num"
+  | "owner"
+  | "term_start"
+  | "term_end"
+  | "premium"
+  | "cadence"
+  | "linked"
+  | "notes"
+  | "status";
+
+export interface InsuranceSpreadsheetProps {
+  rows: readonly PolicyRowDto[];
+  vehicles?: readonly VehicleRowDto[];
+  today: string;
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts?: boolean;
+  onEditPolicy?: (row: PolicyRowDto) => void;
+}
+
+export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
+  rows,
+  vehicles,
+  today,
+  reportingCurrency,
+  reportingScale,
+  maskAmounts = false,
+  onEditPolicy,
+}: InsuranceSpreadsheetProps) {
+  const { locale, t, formatDate } = useI18n();
+  const [query, setQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<PolicySortCol>("carrier");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const vehicleNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const v of vehicles ?? []) {
+      map.set(v.id, v.nickname);
+    }
+    return map;
+  }, [vehicles]);
+
+  const linkedAssetsLabel = useCallback(
+    (policy: PolicyRowDto): string => {
+      const parts: string[] = [];
+      if (policy.linked_property_nickname) {
+        parts.push(policy.linked_property_nickname);
+      }
+      for (const vid of policy.linked_vehicle_ids) {
+        parts.push(vehicleNameById.get(vid) ?? `#${vid}`);
+      }
+      return parts.join(", ");
+    },
+    [vehicleNameById],
+  );
+
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = rows.filter((row) => {
+      if (!q) {
+        return true;
+      }
+      const hay = [
+        row.carrier_name,
+        row.policy_type,
+        row.last4 ?? "",
+        row.owner_names.join(" "),
+        linkedAssetsLabel(row),
+        row.notes ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "carrier":
+          cmp = compareStrings(a.carrier_name, b.carrier_name, collator);
+          break;
+        case "type":
+          cmp = compareStrings(a.policy_type, b.policy_type, collator);
+          break;
+        case "policy_num":
+          cmp = compareStrings(a.last4, b.last4, collator);
+          break;
+        case "owner":
+          cmp = compareStrings(
+            a.owner_names.join(", "),
+            b.owner_names.join(", "),
+            collator,
+          );
+          break;
+        case "term_start":
+          cmp = compareStrings(a.term_start, b.term_start, collator);
+          break;
+        case "term_end":
+          cmp = compareStrings(a.term_end, b.term_end, collator);
+          break;
+        case "premium":
+          cmp = compareMinorUnits(a.premium_amount_minor, b.premium_amount_minor);
+          break;
+        case "cadence":
+          cmp = compareStrings(a.premium_cadence, b.premium_cadence, collator);
+          break;
+        case "linked":
+          cmp = compareStrings(linkedAssetsLabel(a), linkedAssetsLabel(b), collator);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+        case "status":
+          cmp =
+            Number(isPolicyInactive(a.term_end, today)) -
+            Number(isPolicyInactive(b.term_end, today));
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.carrier_name, b.carrier_name, collator);
+      }
+      return cmp * dir;
+    });
+
+    return filtered;
+  }, [collator, linkedAssetsLabel, query, rows, sortCol, sortDir, today]);
+
+  return (
+    <div className="spreadsheet-section" data-testid="insurance-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        testId="insurance-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="insurance">
+          <thead>
+            <tr>
+              <SortableHeader column="carrier" label={t("sheet-col-carrier")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="policy_num" label={t("sheet-col-policy-num")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="term_start" label={t("sheet-col-term-start")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="term_end" label={t("sheet-col-term-end")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="premium" label={t("sheet-col-premium")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="linked" label={t("sheet-col-linked-asset")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={11} className="spreadsheet-empty-cell">
+                  {t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((row) => {
+                const inactive = isPolicyInactive(row.term_end, today);
+                const accent = ownerAccentColor(row.is_joint, row.primary_owner_color);
+                const linked = linkedAssetsLabel(row);
+                const policyNum = row.last4
+                  ? `••••${row.last4}`
+                  : row.has_policy_number
+                    ? t("secret-masked")
+                    : dash;
+
+                return (
+                  <tr
+                    key={row.id}
+                    className={
+                      inactive
+                        ? "spreadsheet-row row-owner-bar spreadsheet-row--closed"
+                        : "spreadsheet-row row-owner-bar"
+                    }
+                    style={{ "--owner-accent": accent } as CSSProperties}
+                    data-testid={`ins-sheet-row-${row.id}`}
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn"
+                        title={t("sheet-edit-row")}
+                        onClick={() => onEditPolicy?.(row)}
+                      >
+                        <span className="spreadsheet-name-text">{row.carrier_name}</span>
+                      </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">{row.policy_type}</td>
+                    <td className="spreadsheet-cell-nowrap mono-num">{policyNum}</td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <span className="spreadsheet-owner-cell">
+                        <span
+                          className="owner-dot"
+                          style={{ background: accent }}
+                          aria-hidden="true"
+                        />
+                        <span>{row.owner_names.join(", ") || dash}</span>
+                      </span>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      {row.term_start ? formatDate(row.term_start) : dash}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      {row.term_end ? formatDate(row.term_end) : dash}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={row.premium_amount_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {localizeSheetCadence(row.premium_cadence, t)}
+                    </td>
+                    <td className="spreadsheet-cell-truncate" title={linked || undefined}>
+                      {linked || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                    <td className="spreadsheet-cell-truncate" title={row.notes ?? undefined}>
+                      {row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {inactive ? (
+                        <span className="tag-badge tag-badge--closed">
+                          {t("status-filter-inactive")}
+                        </span>
+                      ) : (
+                        <span className="badge badge--fresh">
+                          {t("status-filter-active")}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+});

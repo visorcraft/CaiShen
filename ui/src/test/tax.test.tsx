@@ -101,10 +101,10 @@ describe("Commit 9: Tax Payments, Pinned Links & Budget Tax Link", () => {
       within(methodSelect).queryByRole("option", { name: "qa-verify-brokerage" }),
     ).not.toBeInTheDocument();
 
-    // Record unlinked gross $4,600 with $100 fee -> net $4,500 (> $4,000 due -> $500 year credit, Q4 remainder $0 not -$500!)
-    await user.type(within(payForm).getByLabelText("Gross amount paid"), "4600.00");
+    // Record unlinked tax paid $4,500 with $100 processor fee ON TOP -> IRS credit $4,500, Total Charged $4,600 (> $4,000 due -> $500 year credit, Q4 remainder $0 not -$500!)
+    await user.type(within(payForm).getByLabelText("Tax paid (IRS)"), "4500.00");
     await user.type(
-      within(payForm).getByLabelText("Processor fee (excluded from net tax paid)"),
+      within(payForm).getByLabelText("Processor fee (added on top, does not reduce IRS credit)"),
       "100.00",
     );
     await user.selectOptions(methodSelect, "2");
@@ -117,7 +117,9 @@ describe("Commit 9: Tax Payments, Pinned Links & Budget Tax Link", () => {
     await user.click(within(payForm).getByRole("button", { name: "Save" }));
 
     const payRow = await screen.findByTestId("tax-pay-row-1");
+    expect(within(payRow).getByTestId("tax-pay-amount-1")).toHaveTextContent("$4,500.00");
     expect(within(payRow).getByTestId("tax-pay-fee-1")).toHaveTextContent("$100.00");
+    expect(within(payRow).getByTestId("tax-pay-total-1")).toHaveTextContent("$4,600.00");
     expect(within(payRow).getByTestId("tax-pay-net-1")).toHaveTextContent("$4,500.00");
     expect(within(payRow).getByTestId("tax-pay-conf-1")).toHaveTextContent("••••••••");
     expect(within(payRow).getByTestId("tax-pay-eft-1")).toHaveTextContent("••••••••");
@@ -161,7 +163,7 @@ describe("Commit 9: Tax Payments, Pinned Links & Budget Tax Link", () => {
     expect(within(bgtRow).getByTestId("budget-line-tax-summary-1")).toHaveTextContent("$0.00");
     expect(within(bgtRow).getByTestId("budget-line-tax-summary-1")).toHaveTextContent(/2 months left/);
 
-    await user.click(screen.getByRole("tab", { name: /Facts & links/i }));
+    await user.click(screen.getByText(/Housing facts, contributions & quick links/i));
     expect(await screen.findByTestId("budget-links-panel")).toHaveTextContent(
       "qa-verify-1098t-portal",
     );

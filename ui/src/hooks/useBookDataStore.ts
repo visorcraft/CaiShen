@@ -173,30 +173,43 @@ export type BookDataAction =
       type: "SET_RETIREMENT";
       retirementView: RetirementEducationViewDto;
       subtypes?: AccountSubtypeDto[];
-      benefits: BenefitsRecordDto[];
-      educationOverview?: EducationOverviewDto;
       signupBonuses?: SignupBonusViewDto[];
       accountsView?: AccountsViewDto;
     }
   | { type: "SET_RETIREMENT_VIEW"; retirementView: RetirementEducationViewDto }
   | {
-      type: "SET_LOANS_PROPERTY";
+      type: "SET_EDUCATION";
+      retirementView: RetirementEducationViewDto;
+      subtypes?: AccountSubtypeDto[];
+      educationOverview: EducationOverviewDto;
+      signupBonuses?: SignupBonusViewDto[];
+      accountsView?: AccountsViewDto;
+    }
+  | { type: "SET_BENEFITS"; benefits: BenefitsRecordDto[] }
+  | {
+      type: "SET_ASSETS_PROPERTY";
       loansView: LoansViewDto;
       propertiesView?: PropertiesViewDto;
+      vehicles?: VehicleRowDto[];
       policies?: PolicyRowDto[];
     }
   | { type: "SET_LOANS_ONLY"; loansView: LoansViewDto }
   | { type: "SET_PROPERTIES_ONLY"; propertiesView: PropertiesViewDto }
   | {
-      type: "SET_INSURANCE_VEHICLES";
-      vehicles: VehicleRowDto[];
-      policies?: PolicyRowDto[];
+      type: "SET_INSURANCE";
+      policies: PolicyRowDto[];
+      vehicles?: VehicleRowDto[];
       propertiesView?: PropertiesViewDto;
       accountsView?: AccountsViewDto;
     }
   | {
-      type: "SET_CARDS_CASH";
+      type: "SET_CREDIT_CARDS";
       cardsView: CardsViewDto;
+      signupBonuses?: SignupBonusViewDto[];
+      accountsView?: AccountsViewDto;
+    }
+  | {
+      type: "SET_BANK_ACCOUNTS";
       cashView: CashAccountsViewDto;
       signupBonuses?: SignupBonusViewDto[];
       accountsView?: AccountsViewDto;
@@ -300,38 +313,55 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         ...state,
         retirementView: action.retirementView,
         ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
-        benefits: action.benefits,
-        ...(action.educationOverview !== undefined
-          ? { educationOverview: action.educationOverview }
-          : {}),
         ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
         ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
       };
     case "SET_RETIREMENT_VIEW":
       return { ...state, retirementView: action.retirementView };
-    case "SET_LOANS_PROPERTY":
+    case "SET_EDUCATION":
+      return {
+        ...state,
+        retirementView: action.retirementView,
+        ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
+        educationOverview: action.educationOverview,
+        ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+      };
+    case "SET_BENEFITS":
+      return {
+        ...state,
+        benefits: action.benefits,
+      };
+    case "SET_ASSETS_PROPERTY":
       return {
         ...state,
         loansView: action.loansView,
         ...(action.propertiesView !== undefined ? { propertiesView: action.propertiesView } : {}),
+        ...(action.vehicles !== undefined ? { vehicles: action.vehicles } : {}),
         ...(action.policies !== undefined ? { policies: action.policies } : {}),
       };
     case "SET_LOANS_ONLY":
       return { ...state, loansView: action.loansView };
     case "SET_PROPERTIES_ONLY":
       return { ...state, propertiesView: action.propertiesView };
-    case "SET_INSURANCE_VEHICLES":
+    case "SET_INSURANCE":
       return {
         ...state,
-        vehicles: action.vehicles,
-        ...(action.policies !== undefined ? { policies: action.policies } : {}),
+        policies: action.policies,
+        ...(action.vehicles !== undefined ? { vehicles: action.vehicles } : {}),
         ...(action.propertiesView !== undefined ? { propertiesView: action.propertiesView } : {}),
         ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
       };
-    case "SET_CARDS_CASH":
+    case "SET_CREDIT_CARDS":
       return {
         ...state,
         cardsView: action.cardsView,
+        ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
+        ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),
+      };
+    case "SET_BANK_ACCOUNTS":
+      return {
+        ...state,
         cashView: action.cashView,
         ...(action.signupBonuses !== undefined ? { signupBonuses: action.signupBonuses } : {}),
         ...(action.accountsView !== undefined ? { accountsView: action.accountsView } : {}),

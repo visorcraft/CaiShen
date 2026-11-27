@@ -257,7 +257,7 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
     expect(document.getElementById("register-cell-2-staleness")).toHaveTextContent("Unknown");
   });
 
-  it("populates all 14 left-sidebar badge counts immediately on unlock without clicking any other tab", async () => {
+  it("populates all 17 left-sidebar badge counts immediately on unlock without clicking any other tab", async () => {
     const backend = createMockBackend({
       unlocked: true,
       today: "2026-11-26",
@@ -499,11 +499,14 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
       expect(screen.getByTestId("nav-count-needs-review")).toHaveTextContent("2");
       expect(screen.getByTestId("nav-count-net-worth")).toHaveTextContent("1");
       expect(screen.getByTestId("nav-count-register")).toHaveTextContent("5");
-      expect(screen.getByTestId("nav-count-cards-cash")).toHaveTextContent("2");
+      expect(screen.getByTestId("nav-count-credit-cards")).toHaveTextContent("1");
+      expect(screen.getByTestId("nav-count-bank-accounts")).toHaveTextContent("1");
       expect(screen.getByTestId("nav-count-investments")).toHaveTextContent("1");
       expect(screen.getByTestId("nav-count-retirement")).toHaveTextContent("1");
-      expect(screen.getByTestId("nav-count-loans-property")).toHaveTextContent("2");
-      expect(screen.getByTestId("nav-count-insurance-vehicles")).toHaveTextContent("2");
+      expect(screen.getByTestId("nav-count-education")).toHaveTextContent("0");
+      expect(screen.getByTestId("nav-count-benefits")).toHaveTextContent("0");
+      expect(screen.getByTestId("nav-count-assets-property")).toHaveTextContent("3");
+      expect(screen.getByTestId("nav-count-insurance")).toHaveTextContent("1");
       expect(screen.getByTestId("nav-count-budget")).toHaveTextContent("1");
       expect(screen.getByTestId("nav-count-contributions")).toHaveTextContent("1");
       expect(screen.getByTestId("nav-count-tax")).toHaveTextContent("1");

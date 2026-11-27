@@ -29,8 +29,8 @@ describe("Commit 3: Loans and Property screen", () => {
 
     render(<App client={backend.client} />);
 
-    // Open Loans & property screen (defaults to Property tab)
-    await user.click(await screen.findByRole("button", { name: /Loans & property/i }));
+    // Open Assets & property screen (defaults to Properties tab)
+    await user.click(await screen.findByRole("button", { name: /^Assets & property/i }));
 
     // Add a property linked to qa-verify-mortgage with HOA & tax
     const formPanel = await screen.findByTestId("property-form-panel");

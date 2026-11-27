@@ -95,7 +95,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     expect(searchInput.getAttribute("aria-activedescendant")).toBe(options[1]?.id);
     fireEvent.keyDown(searchInput, { key: "Enter" });
 
-    expect(await screen.findByRole("heading", { name: /Loans & property/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Assets & property/i })).toBeInTheDocument();
 
     // Open search again: first Escape closes popover while keeping query; second Escape clears query.
     fireEvent.change(searchInput, { target: { value: "lake" } });

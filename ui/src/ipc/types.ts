@@ -32,6 +32,12 @@ export type AccountKind =
   | "education"
   | "loan";
 
+export type ViewMode = "boxes" | "spreadsheet";
+
+export type DateDisplayFormat = "locale" | "iso" | "us" | "eu";
+
+export type AccountStatusDefault = "open" | "closed" | "all";
+
 export interface RegisterLayoutDto {
   order: string[];
   hidden: string[];
@@ -46,6 +52,16 @@ export interface DeviceSettingsDto {
   density: DensityMode;
   register_layouts: Record<string, RegisterLayoutDto>;
   recent_books?: string[];
+  view_mode?: ViewMode;
+  default_start_screen?: string;
+  default_account_status?: AccountStatusDefault;
+  show_zero_balances?: boolean;
+  show_sidebar_counts?: boolean;
+  confirm_before_delete?: boolean;
+  inline_quick_save_on_enter?: boolean;
+  date_format?: DateDisplayFormat;
+  mask_amounts?: boolean;
+  clipboard_clear_seconds?: number;
 }
 
 export interface PassphraseValidationDto {
@@ -85,6 +101,9 @@ export interface BookStatusDto {
   idle_minutes: number;
   reporting_currency: string;
   reporting_scale?: number | null;
+  fresh_days?: number | null;
+  aging_days?: number | null;
+  include_entities?: boolean | null;
   today?: string | null;
   mode?: BookMode;
   host_url?: string | null;
@@ -245,11 +264,14 @@ export interface NavCountsDto {
   review_count: number;
   agenda_count: number;
   register_count: number;
-  cards_cash_count: number;
+  credit_cards_count: number;
+  bank_accounts_count: number;
   investments_count: number;
   retirement_count: number;
-  loans_property_count: number;
-  insurance_vehicles_count: number;
+  education_count: number;
+  benefits_count: number;
+  assets_property_count: number;
+  insurance_count: number;
   budget_count: number;
   contributions_count: number;
   tax_count: number;
@@ -1622,6 +1644,7 @@ export interface TaxPaymentDto {
   amount_minor: MinorUnitsString;
   processor_fee_minor: MinorUnitsString;
   net_minor: MinorUnitsString;
+  total_charged_minor: MinorUnitsString;
   method_account_id?: number | null;
   method_account_name?: string | null;
   processor_name?: string | null;

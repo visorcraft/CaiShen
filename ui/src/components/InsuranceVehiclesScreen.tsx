@@ -1,9 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import {
-  formatInteger,
-  minorUnitsToEditableString,
-} from "@/i18n/format";
+import { minorUnitsToEditableString } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
@@ -11,6 +8,7 @@ import type {
   PolicyRowDto,
   PropertyRowDto,
   VehicleRowDto,
+  ViewMode,
 } from "@/ipc/types";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
@@ -25,12 +23,12 @@ import {
   matchesStatusFilter,
   type AccountStatusFilter,
 } from "./StatusFilterBar";
-import { TabBar } from "./TabBar";
+import { InsuranceSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
+  confirmDeleteAction,
   ownerAccentColor,
-  parseOptionalInt,
   parseOptionalMoneyMinor,
   parsePercentToBps,
 } from "./formHelpers";
@@ -48,20 +46,17 @@ interface CoverageDraft {
   vehicle_id: string;
 }
 
-interface WarrantyDraft {
-  name: string;
-  end_date: string;
-  mileage_cap: string;
-  notes: string;
-}
-
 export interface InsuranceVehiclesScreenProps {
   client: CaiShenClient;
   policies: PolicyRowDto[];
-  vehicles: VehicleRowDto[];
+  vehicles?: VehicleRowDto[];
   people: PersonDto[];
   accounts: AccountRowDto[];
   properties: PropertyRowDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -123,59 +118,17 @@ function buildPolicyBeneficiaryDrafts(
   return next;
 }
 
-function buildVehicleValueDrafts(
-  vehicles: readonly VehicleRowDto[],
-  reportingScale: number,
-  prev?: Record<number, string>,
-): Record<number, string> {
-  const next: Record<number, string> = {};
-  for (const v of vehicles) {
-    next[v.id] =
-      prev && v.id in prev
-        ? (prev[v.id] ?? "")
-        : minorUnitsToEditableString(v.value_minor, reportingScale);
-  }
-  return next;
-}
-
-function buildVehicleOdoDateDrafts(
-  vehicles: readonly VehicleRowDto[],
-  today: string,
-  prev?: Record<number, string>,
-): Record<number, string> {
-  const next: Record<number, string> = {};
-  for (const v of vehicles) {
-    next[v.id] = prev?.[v.id] || today;
-  }
-  return next;
-}
-
-function buildVehicleWarrantyDrafts(
-  vehicles: readonly VehicleRowDto[],
-  prev?: Record<number, WarrantyDraft[]>,
-): Record<number, WarrantyDraft[]> {
-  const next: Record<number, WarrantyDraft[]> = {};
-  for (const v of vehicles) {
-    next[v.id] =
-      prev && v.id in prev
-        ? prev[v.id]!
-        : v.warranties.map((w) => ({
-            name: w.name,
-            end_date: w.end_date ?? "",
-            mileage_cap: w.mileage_cap != null ? String(w.mileage_cap) : "",
-            notes: w.notes ?? "",
-          }));
-  }
-  return next;
-}
-
 export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   client,
   policies,
-  vehicles,
+  vehicles = [],
   people,
   accounts,
   properties,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  confirmBeforeDelete = true,
   today,
   lockEpoch,
   reportingCurrency,
@@ -185,7 +138,6 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 }: InsuranceVehiclesScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [tab, setTab] = useState<"policies" | "vehicles">("policies");
   const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
   const displayedPolicies = useMemo(
     () =>
@@ -194,6 +146,8 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       ),
     [policies, policiesStatusFilter, today],
   );
+  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
+  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -219,21 +173,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   >(() => buildPolicyBeneficiaryDrafts(policies));
   const [busyPolicyId, setBusyPolicyId] = useState<number | null>(null);
 
-  // Inline drafts for vehicles (odometer, value, warranties)
-  const [odoMilesDrafts, setOdoMilesDrafts] = useState<Record<number, string>>({});
-  const [odoDateDrafts, setOdoDateDrafts] = useState<Record<number, string>>(() =>
-    buildVehicleOdoDateDrafts(vehicles, today),
-  );
-  const [vehValueDrafts, setVehValueDrafts] = useState<Record<number, string>>(() =>
-    buildVehicleValueDrafts(vehicles, reportingScale),
-  );
-  const [warrantyDrafts, setWarrantyDrafts] = useState<Record<number, WarrantyDraft[]>>(() =>
-    buildVehicleWarrantyDrafts(vehicles),
-  );
-  const [busyVehicleId, setBusyVehicleId] = useState<number | null>(null);
-
   const prevPoliciesRef = useRef({ policies, reportingScale });
-  const prevVehiclesRef = useRef({ vehicles, reportingScale, today });
 
   // Policy Create/Edit form state
   const [editingPolicyId, setEditingPolicyId] = useState<number | null>(null);
@@ -269,32 +209,11 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const [polNotes, setPolNotes] = useState("");
   const [polFormBusy, setPolFormBusy] = useState(false);
 
-  // Vehicle Create/Edit form state
-  const [editingVehicleId, setEditingVehicleId] = useState<number | null>(null);
-  const [editingVehicleVersion, setEditingVehicleVersion] = useState(1);
-  const [vehNickname, setVehNickname] = useState("");
-  const [vehYear, setVehYear] = useState("");
-  const [vehMake, setVehMake] = useState("");
-  const [vehModel, setVehModel] = useState("");
-  const [vehVin, setVehVin] = useState("");
-  const [vehClearVin, setVehClearVin] = useState(false);
-  const [vehVinLast, setVehVinLast] = useState("");
-  const [vehPlate, setVehPlate] = useState("");
-  const [vehPlateRegion, setVehPlateRegion] = useState("");
-  const [vehOwnerId, setVehOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
-  const [vehBucket, setVehBucket] = useState("other_asset");
-  const [vehCountsNw, setVehCountsNw] = useState(false);
-  const [vehBusiness, setVehBusiness] = useState(false);
-  const [vehBusinessTouched, setVehBusinessTouched] = useState(false);
-  const [vehNotes, setVehNotes] = useState("");
-  const [vehFormBusy, setVehFormBusy] = useState(false);
-
   useEffect(() => {
-    if (activePeople.length > 0) {
-      if (!activePeople.some((p) => p.id === polOwnerId)) setPolOwnerId(activePeople[0]!.id);
-      if (!activePeople.some((p) => p.id === vehOwnerId)) setVehOwnerId(activePeople[0]!.id);
+    if (activePeople.length > 0 && !activePeople.some((p) => p.id === polOwnerId)) {
+      setPolOwnerId(activePeople[0]!.id);
     }
-  }, [activePeople, polOwnerId, vehOwnerId]);
+  }, [activePeople, polOwnerId]);
 
   useEffect(() => {
     if (editingPolicyId === null && !polBusinessTouched) {
@@ -302,13 +221,6 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       setPolBusiness(owner?.kind === "entity");
     }
   }, [editingPolicyId, polBusinessTouched, polOwnerId, activePeople]);
-
-  useEffect(() => {
-    if (editingVehicleId === null && !vehBusinessTouched) {
-      const owner = activePeople.find((p) => p.id === vehOwnerId);
-      setVehBusiness(owner?.kind === "entity");
-    }
-  }, [editingVehicleId, vehBusinessTouched, vehOwnerId, activePeople]);
 
   useEffect(() => {
     if (
@@ -322,20 +234,6 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
     setCoverageDrafts((prev) => buildPolicyCoverageDrafts(policies, reportingScale, prev));
     setBeneficiaryDrafts((prev) => buildPolicyBeneficiaryDrafts(policies, prev));
   }, [policies, reportingScale]);
-
-  useEffect(() => {
-    if (
-      prevVehiclesRef.current.vehicles === vehicles &&
-      prevVehiclesRef.current.reportingScale === reportingScale &&
-      prevVehiclesRef.current.today === today
-    ) {
-      return;
-    }
-    prevVehiclesRef.current = { vehicles, reportingScale, today };
-    setVehValueDrafts((prev) => buildVehicleValueDrafts(vehicles, reportingScale, prev));
-    setOdoDateDrafts((prev) => buildVehicleOdoDateDrafts(vehicles, today, prev));
-    setWarrantyDrafts((prev) => buildVehicleWarrantyDrafts(vehicles, prev));
-  }, [vehicles, reportingScale, today]);
 
   const parseOptionalMoney = (raw: string): string | null =>
     parseOptionalMoneyMinor(raw, reportingScale, locale);
@@ -556,6 +454,9 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   };
 
   const handleDeletePolicy = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setBanner(null);
     try {
       await client.deletePolicy(id);
@@ -567,263 +468,56 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
     }
   };
 
-  const resetVehicleForm = () => {
-    setEditingVehicleId(null);
-    setEditingVehicleVersion(1);
-    setVehNickname("");
-    setVehYear("");
-    setVehMake("");
-    setVehModel("");
-    setVehVin("");
-    setVehClearVin(false);
-    setVehVinLast("");
-    setVehPlate("");
-    setVehPlateRegion("");
-    setVehBucket("other_asset");
-    setVehCountsNw(false);
-    setVehBusinessTouched(false);
-    setVehBusiness(false);
-    setVehNotes("");
-  };
-
-  const startEditVehicle = (v: VehicleRowDto) => {
-    setEditingVehicleId(v.id);
-    setEditingVehicleVersion(v.version);
-    setVehNickname(v.nickname);
-    setVehYear(v.year != null ? String(v.year) : "");
-    setVehMake(v.make ?? "");
-    setVehModel(v.model ?? "");
-    setVehVin("");
-    setVehClearVin(false);
-    setVehVinLast(v.vin_last ?? "");
-    setVehPlate(v.plate ?? "");
-    setVehPlateRegion(v.plate_region ?? "");
-    setVehOwnerId(v.owner_person_id);
-    setVehBucket(v.bucket || "other_asset");
-    setVehCountsNw(v.counts_toward_net_worth);
-    setVehBusiness(v.business);
-    setVehBusinessTouched(true);
-    setVehNotes(v.notes ?? "");
-  };
-
-  const handleSubmitVehicle = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!vehNickname.trim() || !vehOwnerId) return;
-    const parsedYear = parseOptionalInt(vehYear, 1886, 2200);
-    if (parsedYear === "INVALID") {
-      setBanner({ kind: "error", text: formatError("invalid_constraint") });
-      return;
-    }
-    setVehFormBusy(true);
-    setBanner(null);
-    try {
-      const common = {
-        nickname: vehNickname.trim(),
-        year: parsedYear,
-        make: vehMake.trim() || null,
-        model: vehModel.trim() || null,
-        vin: vehVin.trim() || null,
-        vin_last: vehVinLast.trim() || null,
-        plate: vehPlate.trim() || null,
-        plate_region: vehPlateRegion.trim() || null,
-        owner_person_id: vehOwnerId,
-        bucket: vehBucket || "other_asset",
-        counts_toward_net_worth: vehCountsNw,
-        business: vehBusiness,
-        notes: vehNotes.trim() || null,
-      };
-      if (editingVehicleId !== null) {
-        const updated = await client.updateVehicle({
-          id: editingVehicleId,
-          expected_version: editingVehicleVersion,
-          clear_vin: vehClearVin,
-          ...common,
-        });
-        setBanner({ kind: "success", text: t("iv-vehicle-updated", { name: updated.nickname }) });
-      } else {
-        const created = await client.createVehicle(common);
-        setBanner({ kind: "success", text: t("iv-vehicle-created", { name: created.nickname }) });
-      }
-      resetVehicleForm();
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setVehFormBusy(false);
-    }
-  };
-
-  const handleAddOdometer = async (v: VehicleRowDto) => {
-    const miles = parseOptionalInt(odoMilesDrafts[v.id] ?? "", 0, Number.MAX_SAFE_INTEGER);
-    if (miles === null || miles === "INVALID") {
-      setBanner({ kind: "error", text: formatError("invalid_constraint") });
-      return;
-    }
-    setBusyVehicleId(v.id);
-    setBanner(null);
-    try {
-      await client.addVehicleOdometer({
-        vehicle_id: v.id,
-        miles,
-        as_of: (odoDateDrafts[v.id] || today).trim(),
-      });
-      setOdoMilesDrafts((prev) => ({ ...prev, [v.id]: "" }));
-      setBanner({ kind: "success", text: t("iv-vehicle-odometer-saved", { name: v.nickname }) });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusyVehicleId(null);
-    }
-  };
-
-  const handleSaveVehicleValue = async (v: VehicleRowDto) => {
-    setBusyVehicleId(v.id);
-    setBanner(null);
-    try {
-      const amountMinor = parseOptionalMoney(vehValueDrafts[v.id] ?? "");
-      await client.saveVehicleValue({
-        vehicle_id: v.id,
-        expected_version: v.version,
-        amount_minor: amountMinor,
-        as_of: today,
-      });
-      setVehValueDrafts((prev) => {
-        const next = { ...prev };
-        delete next[v.id];
-        return next;
-      });
-      setBanner({ kind: "success", text: t("iv-vehicle-value-saved", { name: v.nickname }) });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusyVehicleId(null);
-    }
-  };
-
-  const handleToggleVehicleCountsNw = async (v: VehicleRowDto) => {
-    setBusyVehicleId(v.id);
-    setBanner(null);
-    try {
-      await client.updateVehicle({
-        id: v.id,
-        expected_version: v.version,
-        nickname: v.nickname,
-        year: v.year ?? null,
-        make: v.make ?? null,
-        model: v.model ?? null,
-        vin: null,
-        clear_vin: false,
-        vin_last: v.vin_last ?? null,
-        plate: v.plate ?? null,
-        plate_region: v.plate_region ?? null,
-        owner_person_id: v.owner_person_id,
-        bucket: v.bucket || "other_asset",
-        counts_toward_net_worth: !v.counts_toward_net_worth,
-        business: v.business,
-        notes: v.notes ?? null,
-      });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusyVehicleId(null);
-    }
-  };
-
-  const handleSaveWarranties = async (v: VehicleRowDto) => {
-    const rows = warrantyDrafts[v.id] ?? [];
-    const warranties = [];
-    for (const w of rows) {
-      if (w.name.trim().length === 0) continue;
-      const parsedMileageCap = parseOptionalInt(w.mileage_cap, 0, Number.MAX_SAFE_INTEGER);
-      if (parsedMileageCap === "INVALID") {
-        setBanner({ kind: "error", text: formatError("invalid_constraint") });
-        return;
-      }
-      warranties.push({
-        name: w.name.trim(),
-        end_date: w.end_date.trim() || null,
-        mileage_cap: parsedMileageCap,
-        notes: w.notes.trim() || null,
-      });
-    }
-    setBusyVehicleId(v.id);
-    setBanner(null);
-    try {
-      await client.setVehicleWarranties({ vehicle_id: v.id, warranties });
-      setWarrantyDrafts((prev) => {
-        const next = { ...prev };
-        delete next[v.id];
-        return next;
-      });
-      setBanner({ kind: "success", text: t("iv-vehicle-warranty-saved", { name: v.nickname }) });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusyVehicleId(null);
-    }
-  };
-
-  const handleDeleteVehicle = async (id: number) => {
-    setBanner(null);
-    try {
-      await client.deleteVehicle(id);
-      if (editingVehicleId === id) resetVehicleForm();
-      setBanner({ kind: "success", text: t("iv-vehicle-deleted") });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    }
-  };
-
-  const formatMiles = (miles: number): string => formatInteger(locale, miles);
-
   return (
-    <section className="screen-shell screen-shell--fixed">
+    <section className="screen-shell screen-shell--fixed" data-testid="insurance-screen">
       <ScreenHeader
         title={t("iv-title")}
         subtitle={t("iv-subtitle")}
         actions={
-          <TabBar
-            variant="chip"
-            ariaLabel={t("iv-title")}
-            activeTab={tab}
-            tabs={[
-              {
-                id: "policies" as const,
-                label: t("iv-tab-policies"),
-                count: displayedPolicies.length,
-              },
-              { id: "vehicles" as const, label: t("iv-tab-vehicles"), count: vehicles.length },
-            ]}
-            onSelect={setTab}
-          />
+          onChangeViewMode ? (
+            <ViewModeToggle
+              mode={viewMode}
+              onChange={onChangeViewMode}
+              testId="insurance-view-mode"
+            />
+          ) : undefined
         }
       />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
-      {tab === "policies" ? (
-        <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={policiesStatusFilter}
-              onChange={setPoliciesStatusFilter}
-              openLabel={t("status-filter-active")}
-              closedLabel={t("status-filter-inactive")}
-              allLabel={t("status-filter-all")}
-              ariaLabel={t("status-filter-policies-aria")}
-              testId="policies-status-filter"
-            />
-            <span className="tag-badge" data-testid="policies-row-count">
-              {t("register-row-count", { count: displayedPolicies.length })}
-            </span>
-          </div>
+      <div className="screen-filter-bar">
+        <StatusFilterBar
+          value={policiesStatusFilter}
+          onChange={setPoliciesStatusFilter}
+          openLabel={t("status-filter-active")}
+          closedLabel={t("status-filter-inactive")}
+          allLabel={t("status-filter-all")}
+          ariaLabel={t("status-filter-policies-aria")}
+          testId="policies-status-filter"
+        />
+        <span className="tag-badge" data-testid="policies-row-count">
+          {t("register-row-count", { count: displayedPolicies.length })}
+        </span>
+      </div>
 
-          <div className="investments-layout">
+      {viewMode === "spreadsheet" ? (
+        <div className="nw-scroll" data-testid="insurance-spreadsheet-wrap">
+          <InsuranceSpreadsheet
+            rows={displayedPolicies}
+            vehicles={vehicles}
+            today={today}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            onEditPolicy={(pol) => {
+              startEditPolicy(pol);
+              onChangeViewMode?.("boxes");
+            }}
+          />
+        </div>
+      ) : (
+        <div className="investments-layout">
           {/* Policies list */}
           <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
             {displayedPolicies.length === 0 ? (
@@ -915,7 +609,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     <div className="inv-amounts-row">
                       <div className="metric-item">
                         <span className="metric-label">{t("iv-policy-premium")}</span>
-                        <span className="mono-num text-strong">
+                        <span className={amountClass}>
                           {formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}
                         </span>
                       </div>
@@ -930,7 +624,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                       {p.death_benefit_minor && (
                         <div className="metric-item" data-testid={`policy-death-benefit-${p.id}`}>
                           <span className="metric-label">{t("iv-policy-death-benefit-note")}</span>
-                          <span className="mono-num">
+                          <span className={amountMonoClass}>
                             {formatMoney(p.death_benefit_minor, reportingCurrency, reportingScale)}
                           </span>
                         </div>
@@ -939,7 +633,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         <span className="metric-label">
                           {t("iv-policy-cash-value")} ({localizeBucket(p.cash_value_bucket, t)})
                         </span>
-                        <span className="mono-num text-strong">
+                        <span className={amountClass}>
                           {formatMoney(p.cash_value_minor, reportingCurrency, reportingScale)}
                         </span>
                       </div>
@@ -1403,449 +1097,6 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         type="button"
                         className="btn-sm btn-subtle"
                         onClick={resetPolicyForm}
-                      >
-                        {t("dialog-cancel")}
-                      </button>
-                    )}
-                  </div>
-                </form>
-              )}
-            </section>
-          </aside>
-        </div>
-        </>
-      ) : (
-        <div className="investments-layout">
-          {/* Vehicles list */}
-          <section className="investments-list" aria-label={t("iv-tab-vehicles")} data-testid="vehicles-list">
-            {vehicles.length === 0 ? (
-              <EmptyState message={t("iv-vehicles-empty")} />
-            ) : (
-              vehicles.map((v) => {
-                const cardStyle = {
-                  "--row-owner-accent": v.owner_color || "var(--accent)",
-                } as CSSProperties;
-                const vinSecretReq = { entity: "vehicle" as const, id: v.id, field: "vin" };
-                const isBusy = busyVehicleId === v.id;
-                const warDrafts = warrantyDrafts[v.id] ?? [];
-
-                return (
-                  <article
-                    key={v.id}
-                    className="inv-card"
-                    style={cardStyle}
-                    data-testid={`vehicle-row-${v.id}`}
-                  >
-                    <div className="inv-card-header">
-                      <div className="review-card-title-row">
-                        {v.owner_color && (
-                          <span
-                            className="owner-dot"
-                            style={{ background: v.owner_color }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <strong>{v.nickname}</strong>
-                        <span className="field-hint">
-                          {[v.year, v.make, v.model].filter(Boolean).join(" ")}
-                        </span>
-                        {v.plate && (
-                          <span className="tag-badge mono-num">
-                            {v.plate}
-                            {v.plate_region ? ` (${v.plate_region})` : ""}
-                          </span>
-                        )}
-                        <span className="tag-badge" data-testid={`vehicle-nw-badge-${v.id}`}>
-                          {v.counts_toward_net_worth
-                            ? localizeBucket(v.bucket, t)
-                            : t("iv-vehicle-value-excluded-note")}
-                        </span>
-                      </div>
-
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          disabled={isBusy}
-                          onClick={() => void handleToggleVehicleCountsNw(v)}
-                        >
-                          {t("iv-vehicle-counts-nw")}
-                        </button>
-                        <button type="button" className="btn-sm" onClick={() => startEditVehicle(v)}>
-                          {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-danger"
-                          onClick={() => void handleDeleteVehicle(v.id)}
-                        >
-                          {t("ret-benefits-delete")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="inv-amounts-row">
-                      <div className="metric-item" data-testid={`vehicle-odometer-${v.id}`}>
-                        <span className="metric-label">{t("iv-vehicle-odometer-title")}</span>
-                        <span className="mono-num text-strong">
-                          {v.current_odometer_miles != null
-                            ? formatMiles(v.current_odometer_miles)
-                            : t("balance-unknown-dash")}
-                        </span>
-                        {v.current_odometer_as_of && (
-                          <span className="field-hint">{formatDate(v.current_odometer_as_of)}</span>
-                        )}
-                      </div>
-
-                      <div className="metric-item" data-testid={`vehicle-value-${v.id}`}>
-                        <span className="metric-label">{t("iv-vehicle-value-label")}</span>
-                        <span className="mono-num text-strong">
-                          {formatMoney(v.value_minor, reportingCurrency, reportingScale)}
-                        </span>
-                      </div>
-
-                      <div className="metric-item">
-                        <span className="metric-label">{t("col-owners")}</span>
-                        <span>{v.owner_name}</span>
-                      </div>
-                    </div>
-
-                    {/* Secret VIN */}
-                    <SecretFieldControl
-                      layout="stacked"
-                      borderedTop={true}
-                      label={t("iv-vehicle-vin")}
-                      metaHint={v.vin_last ? `(${v.vin_last})` : undefined}
-                      hasSecret={v.has_vin}
-                      isRevealed={secretActions.isRevealed(vinSecretReq)}
-                      revealedValue={secretActions.getValue(vinSecretReq)}
-                      emptyText={t("balance-unknown-dash")}
-                      valueTestId={`vehicle-vin-${v.id}`}
-                      revealBusy={secretActions.isRevealBusy(vinSecretReq)}
-                      copyBusy={secretActions.isCopyBusy(vinSecretReq)}
-                      onToggleReveal={() => void secretActions.toggleReveal(vinSecretReq)}
-                      onCopy={() => void secretActions.copySecret(vinSecretReq)}
-                    />
-
-                    {/* Odometer + Value quick actions */}
-                    <div className="inv-detail-editor">
-                      <input
-                        type="number"
-                        min={0}
-                        className="mono-num"
-                        style={{ width: "120px" }}
-                        placeholder={t("iv-vehicle-odometer-miles")}
-                        aria-label={`${v.nickname} ${t("iv-vehicle-odometer-miles")}`}
-                        value={odoMilesDrafts[v.id] ?? ""}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setOdoMilesDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
-                        }
-                      />
-                      <input
-                        type="text"
-                        className="mono-num"
-                        style={{ width: "120px" }}
-                        aria-label={`${v.nickname} ${t("iv-vehicle-odometer-date")}`}
-                        value={odoDateDrafts[v.id] ?? today}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setOdoDateDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        disabled={isBusy}
-                        onClick={() => void handleAddOdometer(v)}
-                      >
-                        {t("iv-vehicle-odometer-add")}
-                      </button>
-
-                      <input
-                        type="text"
-                        className="mono-num"
-                        style={{ width: "130px" }}
-                        placeholder={t("iv-vehicle-value-label")}
-                        aria-label={`${v.nickname} ${t("iv-vehicle-value-label")}`}
-                        value={vehValueDrafts[v.id] ?? ""}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setVehValueDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="btn-primary btn-sm"
-                        disabled={isBusy}
-                        onClick={() => void handleSaveVehicleValue(v)}
-                      >
-                        {t("lp-prop-save-value")}
-                      </button>
-                    </div>
-
-                    {/* Warranties Section */}
-                    <div className="card-subsection">
-                      <div className="secret-row">
-                        <strong>{t("iv-vehicle-warranties-title")}</strong>
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={isBusy}
-                            onClick={() =>
-                              setWarrantyDrafts((prev) => ({
-                                ...prev,
-                                [v.id]: [
-                                  ...(prev[v.id] ?? []),
-                                  { name: "", end_date: "", mileage_cap: "", notes: "" },
-                                ],
-                              }))
-                            }
-                          >
-                            {t("iv-vehicle-warranty-add")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            disabled={isBusy}
-                            onClick={() => void handleSaveWarranties(v)}
-                          >
-                            {t("iv-vehicle-warranty-save")}
-                          </button>
-                        </div>
-                      </div>
-
-                      {v.warranties.length > 0 && (
-                        <div className="chip-group" data-testid={`vehicle-warranties-summary-${v.id}`}>
-                          {v.warranties.map((w) => (
-                            <span key={w.id} className="tag-badge">
-                              {w.name}
-                              {w.end_date ? ` · ${formatDate(w.end_date)}` : ""}
-                              {w.remaining_miles != null
-                                ? ` · ${t("iv-vehicle-warranty-remaining", { miles: formatMiles(w.remaining_miles) })}`
-                                : ""}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {warDrafts.length === 0 ? (
-                        <div className="field-hint">{t("iv-vehicle-warranties-empty")}</div>
-                      ) : (
-                        warDrafts.map((w, idx) => (
-                          <div key={idx} className="quotes-form-inline">
-                            <input
-                              type="text"
-                              placeholder={t("iv-vehicle-warranty-name")}
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-name")} ${idx + 1}`}
-                              value={w.name}
-                              onChange={(e) =>
-                                setWarrantyDrafts((prev) => {
-                                  const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, name: e.target.value };
-                                  return { ...prev, [v.id]: list };
-                                })
-                              }
-                            />
-                            <input
-                              type="text"
-                              className="mono-num"
-                              style={{ width: "120px" }}
-                              placeholder="YYYY-MM-DD"
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-end")} ${idx + 1}`}
-                              value={w.end_date}
-                              onChange={(e) =>
-                                setWarrantyDrafts((prev) => {
-                                  const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, end_date: e.target.value };
-                                  return { ...prev, [v.id]: list };
-                                })
-                              }
-                            />
-                            <input
-                              type="number"
-                              className="mono-num"
-                              style={{ width: "110px" }}
-                              placeholder={t("iv-vehicle-warranty-cap")}
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-cap")} ${idx + 1}`}
-                              value={w.mileage_cap}
-                              onChange={(e) =>
-                                setWarrantyDrafts((prev) => {
-                                  const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, mileage_cap: e.target.value };
-                                  return { ...prev, [v.id]: list };
-                                })
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="btn-sm btn-danger"
-                              onClick={() =>
-                                setWarrantyDrafts((prev) => ({
-                                  ...prev,
-                                  [v.id]: (prev[v.id] ?? []).filter((_, i) => i !== idx),
-                                }))
-                              }
-                            >
-                              {t("ret-beneficiary-remove")}
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </section>
-
-          {/* Right: Create/Edit Vehicle Form */}
-          <aside className="quotes-panel" data-testid="vehicle-form-panel">
-            <section className="secret-box">
-              <strong>
-                {editingVehicleId !== null ? t("iv-vehicle-edit-title") : t("iv-vehicle-add-title")}
-              </strong>
-              {activePeople.length === 0 ? (
-                <div className="field-hint">{t("dialog-account-need-person")}</div>
-              ) : (
-                <form className="form-grid" onSubmit={(e) => void handleSubmitVehicle(e)}>
-                  <label className="field">
-                    <span className="field-label">{t("iv-vehicle-nickname")}</span>
-                    <input
-                      type="text"
-                      required
-                      aria-label={t("iv-vehicle-nickname")}
-                      value={vehNickname}
-                      onChange={(e) => setVehNickname(e.target.value)}
-                    />
-                  </label>
-
-                  <div style={{ display: "grid", gridTemplateColumns: "90px 1fr 1fr", gap: "8px" }}>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-year")}</span>
-                      <input
-                        type="number"
-                        aria-label={t("iv-vehicle-year")}
-                        value={vehYear}
-                        onChange={(e) => setVehYear(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-make")}</span>
-                      <input
-                        type="text"
-                        aria-label={t("iv-vehicle-make")}
-                        value={vehMake}
-                        onChange={(e) => setVehMake(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-model")}</span>
-                      <input
-                        type="text"
-                        aria-label={t("iv-vehicle-model")}
-                        value={vehModel}
-                        onChange={(e) => setVehModel(e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  <label className="field">
-                    <span className="field-label">{t("dialog-account-primary-owner")}</span>
-                    <select
-                      aria-label={t("dialog-account-primary-owner")}
-                      value={vehOwnerId}
-                      onChange={(e) => setVehOwnerId(Number(e.target.value))}
-                    >
-                      {activePeople.map((per) => (
-                        <option key={per.id} value={per.id}>
-                          {per.preferred_name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 110px", gap: "8px" }}>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-vin-input")}</span>
-                      <input
-                        type="password"
-                        aria-label={t("iv-vehicle-vin-input")}
-                        value={vehVin}
-                        onChange={(e) => {
-                          setVehVin(e.target.value);
-                          setVehClearVin(false);
-                        }}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-vin-last")}</span>
-                      <input
-                        type="text"
-                        maxLength={8}
-                        aria-label={t("iv-vehicle-vin-last")}
-                        value={vehVinLast}
-                        onChange={(e) => setVehVinLast(e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  <div className="form-grid-2">
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-plate")}</span>
-                      <input
-                        type="text"
-                        aria-label={t("iv-vehicle-plate")}
-                        value={vehPlate}
-                        onChange={(e) => setVehPlate(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-plate-region")}</span>
-                      <input
-                        type="text"
-                        aria-label={t("iv-vehicle-plate-region")}
-                        value={vehPlateRegion}
-                        onChange={(e) => setVehPlateRegion(e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  <label className="checkbox-field checkbox-field--center">
-                    <input
-                      type="checkbox"
-                      checked={vehCountsNw}
-                      onChange={(e) => setVehCountsNw(e.target.checked)}
-                    />
-                    <span>{t("iv-vehicle-counts-nw")}</span>
-                  </label>
-
-                  <label className="checkbox-field checkbox-field--center">
-                    <input
-                      type="checkbox"
-                      checked={vehBusiness}
-                      onChange={(e) => {
-                        setVehBusinessTouched(true);
-                        setVehBusiness(e.target.checked);
-                      }}
-                    />
-                    <span>{t("dialog-account-business")}</span>
-                  </label>
-
-                  <div className="btn-row">
-                    <button
-                      type="submit"
-                      className="btn-primary btn-sm"
-                      disabled={vehFormBusy || !vehNickname.trim()}
-                    >
-                      {t("dialog-save")}
-                    </button>
-                    {editingVehicleId !== null && (
-                      <button
-                        type="button"
-                        className="btn-sm btn-subtle"
-                        onClick={resetVehicleForm}
                       >
                         {t("dialog-cancel")}
                       </button>

@@ -142,6 +142,41 @@ pub const GREXA_THEMES: &[&str] = &[
 /// Supported register row density levels.
 pub const DENSITIES: &[&str] = &["compact", "normal", "spacious"];
 
+/// Supported presentation view modes (`boxes` cards vs dense `spreadsheet` tables).
+pub const VIEW_MODES: &[&str] = &["boxes", "spreadsheet"];
+
+/// Supported default start screens after unlocking a book.
+pub const START_SCREENS: &[&str] = &[
+    "needs-review",
+    "net-worth",
+    "register",
+    "credit-cards",
+    "bank-accounts",
+    "investments",
+    "retirement",
+    "education",
+    "benefits",
+    "assets-property",
+    "insurance",
+    "budget",
+    "contributions",
+    "tax",
+    "loyalty",
+    "identity",
+    "agenda",
+];
+
+/// Supported default account status filters.
+pub const ACCOUNT_STATUS_FILTERS: &[&str] = &["open", "closed", "all"];
+
+/// Supported date display formats.
+pub const DATE_FORMATS: &[&str] = &["locale", "iso", "us", "eu"];
+
+/// Default and validated bounds (seconds) for secret clipboard auto-clear.
+pub const DEFAULT_CLIPBOARD_CLEAR_SECONDS: u32 = 20;
+pub const MIN_CLIPBOARD_CLEAR_SECONDS: u32 = 5;
+pub const MAX_CLIPBOARD_CLEAR_SECONDS: u32 = 300;
+
 fn default_theme() -> String {
     "system".to_string()
 }
@@ -152,6 +187,30 @@ fn default_language() -> String {
 
 fn default_density() -> String {
     "normal".to_string()
+}
+
+fn default_view_mode() -> String {
+    "boxes".to_string()
+}
+
+fn default_start_screen() -> String {
+    "needs-review".to_string()
+}
+
+fn default_account_status() -> String {
+    "open".to_string()
+}
+
+fn default_date_format() -> String {
+    "locale".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_clipboard_clear_seconds() -> u32 {
+    DEFAULT_CLIPBOARD_CLEAR_SECONDS
 }
 
 /// Per-device preferences persisted outside the encrypted book in `settings.json`.
@@ -173,6 +232,26 @@ pub struct DeviceSettings {
     pub register_layouts: BTreeMap<String, Value>,
     #[serde(default)]
     pub recent_books: Vec<String>,
+    #[serde(default = "default_view_mode")]
+    pub view_mode: String,
+    #[serde(default = "default_start_screen")]
+    pub default_start_screen: String,
+    #[serde(default = "default_account_status")]
+    pub default_account_status: String,
+    #[serde(default = "default_true")]
+    pub show_zero_balances: bool,
+    #[serde(default = "default_true")]
+    pub show_sidebar_counts: bool,
+    #[serde(default = "default_true")]
+    pub confirm_before_delete: bool,
+    #[serde(default = "default_true")]
+    pub inline_quick_save_on_enter: bool,
+    #[serde(default = "default_date_format")]
+    pub date_format: String,
+    #[serde(default)]
+    pub mask_amounts: bool,
+    #[serde(default = "default_clipboard_clear_seconds")]
+    pub clipboard_clear_seconds: u32,
 }
 
 impl Default for DeviceSettings {
@@ -185,6 +264,16 @@ impl Default for DeviceSettings {
             density: default_density(),
             register_layouts: BTreeMap::new(),
             recent_books: Vec::new(),
+            view_mode: default_view_mode(),
+            default_start_screen: default_start_screen(),
+            default_account_status: default_account_status(),
+            show_zero_balances: true,
+            show_sidebar_counts: true,
+            confirm_before_delete: true,
+            inline_quick_save_on_enter: true,
+            date_format: default_date_format(),
+            mask_amounts: false,
+            clipboard_clear_seconds: default_clipboard_clear_seconds(),
         }
     }
 }
@@ -228,13 +317,39 @@ impl DeviceSettings {
         self.normalize_recent_books();
     }
 
-    /// Validates theme, language, density, register layout map bounds, and recent book paths.
+    /// Validates theme, language, density, view/workflow preferences, register layout map bounds,
+    /// and recent book paths.
     pub fn validate(&self) -> Result<(), String> {
         if !GREXA_THEMES.contains(&self.theme.as_str()) {
             return Err(format!("unknown theme: {}", self.theme));
         }
         if !DENSITIES.contains(&self.density.as_str()) {
             return Err(format!("unknown density: {}", self.density));
+        }
+        if !VIEW_MODES.contains(&self.view_mode.as_str()) {
+            return Err(format!("unknown view_mode: {}", self.view_mode));
+        }
+        if !START_SCREENS.contains(&self.default_start_screen.as_str()) {
+            return Err(format!(
+                "unknown default_start_screen: {}",
+                self.default_start_screen
+            ));
+        }
+        if !ACCOUNT_STATUS_FILTERS.contains(&self.default_account_status.as_str()) {
+            return Err(format!(
+                "unknown default_account_status: {}",
+                self.default_account_status
+            ));
+        }
+        if !DATE_FORMATS.contains(&self.date_format.as_str()) {
+            return Err(format!("unknown date_format: {}", self.date_format));
+        }
+        if !(MIN_CLIPBOARD_CLEAR_SECONDS..=MAX_CLIPBOARD_CLEAR_SECONDS)
+            .contains(&self.clipboard_clear_seconds)
+        {
+            return Err(format!(
+                "clipboard_clear_seconds must be within {MIN_CLIPBOARD_CLEAR_SECONDS}..={MAX_CLIPBOARD_CLEAR_SECONDS}"
+            ));
         }
         let lang = self.language.trim();
         if lang.is_empty() || lang.len() > 64 || lang.chars().any(char::is_control) {
@@ -355,6 +470,16 @@ mod tests {
             density: "compact".to_string(),
             register_layouts: BTreeMap::new(),
             recent_books: vec!["/tmp/qa-verify-ledger/CaiShen".to_string()],
+            view_mode: "spreadsheet".to_string(),
+            default_start_screen: "credit-cards".to_string(),
+            default_account_status: "all".to_string(),
+            show_zero_balances: false,
+            show_sidebar_counts: false,
+            confirm_before_delete: false,
+            inline_quick_save_on_enter: false,
+            date_format: "iso".to_string(),
+            mask_amounts: true,
+            clipboard_clear_seconds: 45,
         };
         custom
             .register_layouts
@@ -377,7 +502,8 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
 
-        // Validation rejects unknown theme, unknown density, empty or control-char language.
+        // Validation rejects unknown theme, density, view_mode, start_screen, account_status,
+        // date_format, out-of-range clipboard_clear_seconds, and empty or control-char language.
         let bad_theme = DeviceSettings {
             theme: "nonexistent".to_string(),
             ..Default::default()
@@ -389,6 +515,54 @@ mod tests {
             ..Default::default()
         };
         assert!(bad_density.validate().is_err());
+
+        let bad_view_mode = DeviceSettings {
+            view_mode: "kanban".to_string(),
+            ..Default::default()
+        };
+        assert!(bad_view_mode.validate().is_err());
+
+        let bad_start_screen = DeviceSettings {
+            default_start_screen: "cards-cash".to_string(),
+            ..Default::default()
+        };
+        assert!(bad_start_screen.validate().is_err());
+
+        let bad_account_status = DeviceSettings {
+            default_account_status: "archived".to_string(),
+            ..Default::default()
+        };
+        assert!(bad_account_status.validate().is_err());
+
+        let bad_date_format = DeviceSettings {
+            date_format: "rfc2822".to_string(),
+            ..Default::default()
+        };
+        assert!(bad_date_format.validate().is_err());
+
+        let too_short_clip = DeviceSettings {
+            clipboard_clear_seconds: 4,
+            ..Default::default()
+        };
+        assert!(too_short_clip.validate().is_err());
+
+        let too_long_clip = DeviceSettings {
+            clipboard_clear_seconds: 301,
+            ..Default::default()
+        };
+        assert!(too_long_clip.validate().is_err());
+
+        let min_clip = DeviceSettings {
+            clipboard_clear_seconds: 5,
+            ..Default::default()
+        };
+        assert!(min_clip.validate().is_ok());
+
+        let max_clip = DeviceSettings {
+            clipboard_clear_seconds: 300,
+            ..Default::default()
+        };
+        assert!(max_clip.validate().is_ok());
 
         let bad_lang = DeviceSettings {
             language: "en\nUS".to_string(),

@@ -65,8 +65,8 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
 
     render(<App client={backend.client} />);
 
-    // Open Cards & cash screen
-    await user.click(await screen.findByRole("button", { name: /Cards & cash/i }));
+    // Open Credit cards screen
+    await user.click(await screen.findByRole("button", { name: /^Credit cards/i }));
 
     const travelCard = await screen.findByTestId("card-row-2");
     const longBonusCard = await screen.findByTestId("card-row-3");
@@ -168,8 +168,8 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
       expect(screen.getByTestId("card-rewards-summary-2")).toHaveTextContent("$1,500.00");
     });
 
-    // Switch to Cash accounts tab: save APY, non-secret routing number, secret account & member numbers, promo_ends_on
-    await user.click(screen.getByRole("tab", { name: /Cash accounts/i }));
+    // Switch to Bank accounts screen: save APY, non-secret routing number, secret account & member numbers, promo_ends_on
+    await user.click(screen.getByRole("button", { name: /^Bank accounts/i }));
     const cashRow = await screen.findByTestId("cash-row-1");
     const cashForm = within(cashRow).getByTestId("cash-extras-form-1");
     await user.type(within(cashForm).getByLabelText("APY (%)"), "4.25");

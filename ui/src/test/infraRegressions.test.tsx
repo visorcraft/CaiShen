@@ -439,8 +439,8 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
       expect(await screen.findByRole("heading", { name: expectedHeading })).toBeInTheDocument();
     };
 
-    await checkRoute("Maple House", /Loans & property/i);
-    await checkRoute("Civic Touring", /Insurance & vehicles/i);
+    await checkRoute("Maple House", /Assets & property/i);
+    await checkRoute("Civic Touring", /Assets & property/i);
     await checkRoute("SkyMiles", /Loyalty/i);
     await checkRoute("Passport", /Identity/i);
     await checkRoute("Fiber Internet", /Budget/i);
@@ -488,8 +488,8 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
       kind: "rental",
       primary_owner_id: 1,
     });
-    await user.click(screen.getByRole("button", { name: /^Loans & property/i }));
-    await user.click(await screen.findByRole("tab", { name: /Property/i }));
+    await user.click(screen.getByRole("button", { name: /^Assets & property/i }));
+    await user.click(await screen.findByRole("tab", { name: /Propert/i }));
     expect(await screen.findByText("Newer Lakehouse")).toBeInTheDocument();
 
     // Now release the stale Budget list_properties #1 -> MUST be dropped so Newer Lakehouse stays visible!

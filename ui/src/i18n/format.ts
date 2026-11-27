@@ -1,4 +1,4 @@
-import type { MinorUnitsString } from "@/ipc/types";
+import type { DateDisplayFormat, MinorUnitsString } from "@/ipc/types";
 import { BoundedLruCache } from "./cache";
 
 const ISO_CURRENCY_SCALES: Record<string, number> = {
@@ -620,6 +620,7 @@ export function formatCivilDate(
   isoDate: string | null | undefined,
   locale: string,
   emptyFallback = "-",
+  dateFormat: DateDisplayFormat = "locale",
 ): string {
   if (!isoDate) {
     return emptyFallback;
@@ -638,6 +639,15 @@ export function formatCivilDate(
     utcDate.getUTCDate() !== day
   ) {
     return isoDate;
+  }
+  if (dateFormat === "iso") {
+    return `${match[1]}-${match[2]}-${match[3]}`;
+  }
+  if (dateFormat === "us") {
+    return `${match[2]}/${match[3]}/${match[1]}`;
+  }
+  if (dateFormat === "eu") {
+    return `${match[3]}/${match[2]}/${match[1]}`;
   }
   try {
     let formatter = dateFormatCache.get(locale);

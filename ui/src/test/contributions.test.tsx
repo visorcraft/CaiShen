@@ -117,8 +117,8 @@ describe("Commit 8: Contributions & Limits screen", () => {
       expect(screen.queryByTestId("ctr-starter-notice")).not.toBeInTheDocument();
     });
 
-    // 2. Annual limits tab: Owner dropdown MUST exclude entities; allow editing custom/529 limit
-    await user.click(screen.getByRole("tab", { name: /Annual limits/i }));
+    // 2. Limits tab: Owner dropdown MUST exclude entities; allow editing custom/529 limit
+    await user.click(screen.getByRole("tab", { name: /^Limits/i }));
     const limitForm = await screen.findByTestId("ctr-limit-form");
     const ownerSelect = within(limitForm).getByLabelText("Owner");
     expect(within(ownerSelect).getByRole("option", { name: "qa-verify-adult-1" })).toBeInTheDocument();
@@ -135,8 +135,8 @@ describe("Commit 8: Contributions & Limits screen", () => {
       expect(screen.getByTestId("ctr-banner")).toHaveTextContent(/529 Plan/);
     });
 
-    // 3. Ledger entries tab: Account dropdown MUST strictly filter to retirement & education only
-    await user.click(screen.getByRole("tab", { name: /Ledger entries/i }));
+    // 3. Entries tab: Account dropdown MUST strictly filter to retirement & education only
+    await user.click(screen.getByRole("tab", { name: /^Entries/i }));
     const entryForm = await screen.findByTestId("ctr-entry-form");
     const acctSelect = within(entryForm).getByLabelText("Retirement / education account");
     expect(
@@ -170,9 +170,9 @@ describe("Commit 8: Contributions & Limits screen", () => {
     await user.click(within(entryForm).getByRole("button", { name: "Save" }));
     await screen.findByTestId("ctr-entry-row-4");
 
-    // Verify Shared room tab: Roth IRA room (person 1, subtype 2) shows $6,500 used, $500 remaining,
+    // Verify Dashboard tab: Roth IRA room (person 1, subtype 2) shows $6,500 used, $500 remaining,
     // 90%+ warning badge, employer $1,000, rollover $5,000, and separate per-account YTDs!
-    await user.click(screen.getByRole("tab", { name: /Shared room/i }));
+    await user.click(screen.getByRole("tab", { name: /^Dashboard/i }));
     expect(screen.getByTestId("ctr-room-emp-1-2")).toHaveTextContent("$6,500.00");
     expect(screen.getByTestId("ctr-room-rem-1-2")).toHaveTextContent("$500.00");
     expect(screen.getByTestId("ctr-room-er-1-2")).toHaveTextContent("$1,000.00");
@@ -182,7 +182,7 @@ describe("Commit 8: Contributions & Limits screen", () => {
     expect(screen.getByTestId("ctr-room-acc-3")).toHaveTextContent("Employee: $2,500.00");
 
     // Post an over-limit $1,000 employee entry to Roth B -> saves cleanly & shows over-limit warning!
-    await user.click(screen.getByRole("tab", { name: /Ledger entries/i }));
+    await user.click(screen.getByRole("tab", { name: /^Entries/i }));
     const entryForm2 = await screen.findByTestId("ctr-entry-form");
     await user.selectOptions(
       within(entryForm2).getByLabelText("Retirement / education account"),
@@ -196,13 +196,13 @@ describe("Commit 8: Contributions & Limits screen", () => {
       "Over limit (saved)",
     );
 
-    // Room now shows Over annual limit (-$500.00 remaining)
-    await user.click(screen.getByRole("tab", { name: /Shared room/i }));
+    // Dashboard now shows Over annual limit (-$500.00 remaining)
+    await user.click(screen.getByRole("tab", { name: /^Dashboard/i }));
     expect(screen.getByTestId("ctr-room-warn-1-2")).toHaveTextContent("Over annual limit");
     expect(screen.getByTestId("ctr-room-rem-1-2")).toHaveTextContent("-$500.00");
 
-    // 4. Verify live YTD & shared room propagate to Retirement & benefits AND Budget -> Facts & links
-    await user.click(screen.getByRole("button", { name: /Retirement & benefits/i }));
+    // 4. Verify live YTD & shared room propagate to Retirement AND Budget -> collapsible facts drawer
+    await user.click(screen.getByRole("button", { name: /^Retirement/i }));
     await waitFor(() => {
       expect(screen.getByTestId("ret-ytd-2")).toHaveTextContent("$4,000.00");
       expect(screen.getByTestId("ret-ytd-3")).toHaveTextContent("$3,500.00");
@@ -211,7 +211,7 @@ describe("Commit 8: Contributions & Limits screen", () => {
     });
 
     await user.click(screen.getByRole("button", { name: /^Budget/i }));
-    await user.click(await screen.findByRole("tab", { name: /Facts & links/i }));
+    await user.click(await screen.findByText(/Housing facts, contributions & quick links/i));
     const contribFact2 = await screen.findByTestId("contrib-fact-2");
     expect(contribFact2).toHaveTextContent("$4,000.00");
     expect(contribFact2).toHaveTextContent("$7,000.00");

@@ -10,7 +10,12 @@ import {
 import {
   DEFAULT_SETTINGS,
   areStringArraysEqual,
+  normalizeAccountStatusDefault,
+  normalizeClipboardClearSeconds,
+  normalizeDateFormat,
   normalizeRecentBooks,
+  normalizeStartScreen,
+  normalizeViewMode,
   recordRecentBookPath,
 } from "./appDefaults";
 
@@ -25,6 +30,16 @@ function normalizeSettings(raw: Partial<DeviceSettingsDto>): DeviceSettingsDto {
     density: normalizeDensity(raw.density),
     register_layouts: raw.register_layouts ?? {},
     recent_books: normalizeRecentBooks(raw.recent_books),
+    view_mode: normalizeViewMode(raw.view_mode),
+    default_start_screen: normalizeStartScreen(raw.default_start_screen),
+    default_account_status: normalizeAccountStatusDefault(raw.default_account_status),
+    show_zero_balances: raw.show_zero_balances !== false,
+    show_sidebar_counts: raw.show_sidebar_counts !== false,
+    confirm_before_delete: raw.confirm_before_delete !== false,
+    inline_quick_save_on_enter: raw.inline_quick_save_on_enter !== false,
+    date_format: normalizeDateFormat(raw.date_format),
+    mask_amounts: Boolean(raw.mask_amounts),
+    clipboard_clear_seconds: normalizeClipboardClearSeconds(raw.clipboard_clear_seconds),
   };
 }
 
@@ -35,6 +50,10 @@ function applySettingsToDom(settings: DeviceSettingsDto): void {
     reducedMotion: settings.reduced_motion,
     density: settings.density,
   });
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.viewMode = settings.view_mode ?? "boxes";
+    document.documentElement.dataset.maskAmounts = settings.mask_amounts ? "true" : "false";
+  }
 }
 
 export interface UseDevicePreferencesResult {
@@ -47,9 +66,9 @@ export interface UseDevicePreferencesResult {
 }
 
 /**
- * Hydrates and persists per-device visual, locale, and register-layout preferences.
+ * Hydrates and persists per-device visual, workflow, locale, and register-layout preferences.
  *
- * Visual and language changes persist immediately; rapid column-layout edits are
+ * Visual, workflow, and language changes persist immediately; rapid column-layout edits are
  * debounced (300ms) and flushed synchronously on unmount or before locking the book.
  * A local-mutation counter prevents a slow initial `getDeviceSettings()` response
  * from overwriting a preference the user already changed.
@@ -124,8 +143,19 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         normalized.theme !== prev.theme ||
         normalized.high_contrast !== prev.high_contrast ||
         normalized.reduced_motion !== prev.reduced_motion ||
-        normalized.density !== prev.density;
+        normalized.density !== prev.density ||
+        normalized.view_mode !== prev.view_mode ||
+        normalized.mask_amounts !== prev.mask_amounts;
       const languageChanged = normalized.language !== prev.language;
+      const workflowChanged =
+        normalized.default_start_screen !== prev.default_start_screen ||
+        normalized.default_account_status !== prev.default_account_status ||
+        normalized.show_zero_balances !== prev.show_zero_balances ||
+        normalized.show_sidebar_counts !== prev.show_sidebar_counts ||
+        normalized.confirm_before_delete !== prev.confirm_before_delete ||
+        normalized.inline_quick_save_on_enter !== prev.inline_quick_save_on_enter ||
+        normalized.date_format !== prev.date_format ||
+        normalized.clipboard_clear_seconds !== prev.clipboard_clear_seconds;
       const recentBooksChanged = !areStringArraysEqual(
         normalized.recent_books,
         prev.recent_books,
@@ -133,6 +163,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
       if (
         !visualChanged &&
         !languageChanged &&
+        !workflowChanged &&
         !recentBooksChanged &&
         normalized.register_layouts === prev.register_layouts
       ) {
@@ -150,7 +181,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         applySettingsToDom(normalized);
       }
 
-      if (visualChanged || languageChanged || recentBooksChanged) {
+      if (visualChanged || languageChanged || workflowChanged || recentBooksChanged) {
         if (pendingLayoutSaveRef.current) {
           window.clearTimeout(pendingLayoutSaveRef.current.timer);
           pendingLayoutSaveRef.current = null;

@@ -14,8 +14,8 @@ describe("Commit 5: Insurance and Vehicles screen", () => {
 
     render(<App client={backend.client} />);
 
-    // Open Insurance & vehicles screen
-    await user.click(await screen.findByRole("button", { name: /Insurance & vehicles/i }));
+    // Open Insurance screen
+    await user.click(await screen.findByRole("button", { name: /^Insurance/i }));
 
     // Add an insurance policy with secret policy_number, death benefit, next_premium_on, NO AUTOPAY warning
     const policyForm = await screen.findByTestId("policy-form-panel");
@@ -62,8 +62,9 @@ describe("Commit 5: Insurance and Vehicles screen", () => {
       expect(within(policyRow).getByTestId("policy-cash-value-1")).toHaveTextContent("$15,000.00");
     });
 
-    // Switch to Vehicles tab
-    await user.click(screen.getByRole("tab", { name: /Vehicles/i }));
+    // Switch to Assets & property -> Vehicles tab
+    await user.click(screen.getByRole("button", { name: /^Assets & property/i }));
+    await user.click(await screen.findByRole("tab", { name: /Vehicles/i }));
     const vehForm = await screen.findByTestId("vehicle-form-panel");
     await user.type(within(vehForm).getByLabelText("Nickname"), "qa-verify-wagon");
     await user.type(within(vehForm).getByLabelText("Year"), "2024");

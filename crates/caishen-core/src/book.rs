@@ -16,8 +16,7 @@ use crate::row_util::{
 };
 use crate::schema::{
     book_schema, migrations, ACCOUNT_KINDS, AUTOPAY_KINDS, CARD_KINDS, CASH_KINDS,
-    INVESTMENT_KINDS, PERSON_KINDS, PROOF_TABLE, REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS,
-    TAX_ID_KINDS,
+    INVESTMENT_KINDS, PERSON_KINDS, PROOF_TABLE, REGISTER_NAMES, TAX_ID_KINDS,
 };
 pub use crate::schema::{proof_schema, KitSchema};
 use crate::search::search_in_txn;
@@ -1790,7 +1789,7 @@ impl Book {
         Ok(rows)
     }
 
-    /// Computes all 14 left-sidebar navigation counts in ONE lightweight Kit read transaction,
+    /// Computes all 17 left-sidebar navigation counts in ONE lightweight Kit read transaction,
     /// matching each screen's default view counts without materializing full screen payloads.
     pub fn nav_counts(&self) -> Result<NavCounts, BookError> {
         let today = self.today()?;
@@ -1823,19 +1822,34 @@ impl Book {
             }
             counts.register_count += 1;
             let kind = row_str(&acc, "kind").unwrap_or_default();
-            if CARD_KINDS.contains(&kind) || CASH_KINDS.contains(&kind) {
-                counts.cards_cash_count += 1;
+            if CARD_KINDS.contains(&kind) {
+                counts.credit_cards_count += 1;
+            }
+            if CASH_KINDS.contains(&kind) {
+                counts.bank_accounts_count += 1;
             }
             if INVESTMENT_KINDS.contains(&kind) {
                 counts.investments_count += 1;
             }
-            if RETIREMENT_EDUCATION_KINDS.contains(&kind) {
+            if kind == "retirement" {
                 counts.retirement_count += 1;
             }
+            if kind == "education" {
+                counts.education_count += 1;
+            }
             if kind == "loan" {
-                counts.loans_property_count += 1;
+                counts.assets_property_count += 1;
             }
         }
+
+        counts.education_count += tx
+            .all_rows("education_course")
+            .map_err(map_kit_err)?
+            .len();
+        counts.benefits_count = tx
+            .all_rows("benefits_record")
+            .map_err(map_kit_err)?
+            .len();
 
         for prop in tx.all_rows("property").map_err(map_kit_err)? {
             if parse_row_date(&prop, "acquired_on")?.is_some_and(|a| a > today) {
@@ -1847,23 +1861,37 @@ impl Book {
             if row_bool(&prop, "business") && !include_entities {
                 continue;
             }
-            counts.loans_property_count += 1;
+            counts.assets_property_count += 1;
+        }
+
+        for veh in tx.all_rows("vehicle").map_err(map_kit_err)? {
+            if row_bool(&veh, "business") && !include_entities {
+                continue;
+            }
+            counts.assets_property_count += 1;
         }
 
         for pol in tx.all_rows("policy").map_err(map_kit_err)? {
             if row_bool(&pol, "business") && !include_entities {
                 continue;
             }
-            counts.insurance_vehicles_count += 1;
-        }
-        for veh in tx.all_rows("vehicle").map_err(map_kit_err)? {
-            if row_bool(&veh, "business") && !include_entities {
-                continue;
-            }
-            counts.insurance_vehicles_count += 1;
+            counts.insurance_count += 1;
         }
 
-        counts.budget_count = tx.all_rows("budget_line").map_err(map_kit_err)?.len();
+        let budget_lines = tx.all_rows("budget_line").map_err(map_kit_err)?;
+        let mut linked_service_ids: HashSet<i64> = HashSet::new();
+        for line in &budget_lines {
+            if let Some(svc_id) = row_i64(line, "linked_service_id") {
+                linked_service_ids.insert(svc_id);
+            }
+        }
+        let unlinked_services_count = tx
+            .all_rows("service")
+            .map_err(map_kit_err)?
+            .into_iter()
+            .filter(|svc| row_i64(svc, "id").is_none_or(|id| !linked_service_ids.contains(&id)))
+            .count();
+        counts.budget_count = budget_lines.len() + unlinked_services_count;
 
         let current_year = i64::from(today.year());
         for entry in tx.all_rows("contribution_entry").map_err(map_kit_err)? {

@@ -45,7 +45,8 @@ pub fn allocate_unlinked(installments: &mut [Installment], net: i64) {
 /// Computes the year-level tax credit: `max(0, net_paid - known_due)`.
 ///
 /// `known_due` omits installments with unknown amounts due; `net_paid` includes every linked and
-/// unlinked net payment for the year (excluding processor fees).
+/// unlinked tax payment amount credited to the tax authority for the year (processor fees are
+/// charged on top and do not reduce the credited tax amount).
 pub fn year_credit(known_due: i64, net_paid: i64) -> i64 {
     let diff = (net_paid as i128) - (known_due as i128);
     if diff <= 0 {
@@ -183,6 +184,8 @@ pub struct TaxPaymentRow {
     pub amount: i64,
     pub processor_fee: i64,
     pub net_minor: i64,
+    #[serde(default)]
+    pub total_charged_minor: i64,
     pub method_account_id: Option<i64>,
     pub method_account_name: Option<String>,
     pub processor_name: Option<String>,
@@ -480,7 +483,8 @@ mod engine_tax {
             .ok_or_else(|| BookError::Other("tax_payment.paid_on missing".into()))?;
         let amount = get_i64(prow, "amount").unwrap_or(0);
         let fee = get_i64(prow, "processor_fee").unwrap_or(0);
-        let net = checked_i64((amount as i128) - (fee as i128))?;
+        let net = amount;
+        let total_charged_minor = checked_i64((amount as i128) + (fee as i128))?;
         Ok(TaxPaymentRow {
             id: get_i64(prow, "id").unwrap_or(0),
             tax_year_id,
@@ -490,6 +494,7 @@ mod engine_tax {
             amount,
             processor_fee: fee,
             net_minor: net,
+            total_charged_minor,
             method_account_id: get_i64(prow, "method_account_id"),
             method_account_name,
             processor_name: get_str(prow, "processor_name"),
@@ -547,8 +552,9 @@ mod engine_tax {
                 .ok_or_else(|| BookError::Other("tax_payment.paid_on missing".into()))?;
             let amount = get_i64(prow, "amount").unwrap_or(0);
             let fee = get_i64(prow, "processor_fee").unwrap_or(0);
-            let net = checked_i64((amount as i128) - (fee as i128))?;
-            total_gross += amount as i128;
+            let net = amount;
+            let total_charged_minor = checked_i64((amount as i128) + (fee as i128))?;
+            total_gross += total_charged_minor as i128;
             total_fees += fee as i128;
             total_net += net as i128;
 
@@ -574,6 +580,7 @@ mod engine_tax {
                 amount,
                 processor_fee: fee,
                 net_minor: net,
+                total_charged_minor,
                 method_account_id,
                 method_account_name,
                 processor_name: get_str(prow, "processor_name"),
@@ -777,9 +784,7 @@ mod engine_tax {
         if let Some(payments) = ctx.payments_by_year.get(&id) {
             for prow in payments {
                 let amount = get_i64(prow, "amount").unwrap_or(0);
-                let fee = get_i64(prow, "processor_fee").unwrap_or(0);
-                let net = checked_i64((amount as i128) - (fee as i128))?;
-                total_net += net as i128;
+                total_net += amount as i128;
             }
         }
 
@@ -845,8 +850,7 @@ mod engine_tax {
             if let Some(raw_payments) = payments_by_year.get(&id) {
                 for prow in raw_payments {
                     let amount = get_i64(prow, "amount").unwrap_or(0);
-                    let fee = get_i64(prow, "processor_fee").unwrap_or(0);
-                    let net = checked_i64((amount as i128) - (fee as i128))?;
+                    let net = amount;
                     if let Some(iid) = get_i64(prow, "installment_id") {
                         *linked_net_by_inst.entry(iid).or_default() += net as i128;
                     } else {
@@ -1267,15 +1271,15 @@ mod engine_tax {
             tx.commit().map_err(map_kit_err)
         }
 
-        /// Records a tax payment (`amount > 0`, `0 <= processor_fee <= amount`, encrypted
-        /// `confirmation_number` and `eft_number`).
+        /// Records a tax payment (`amount > 0`, `processor_fee >= 0`, `amount + processor_fee`
+        /// fits in `i64`, encrypted `confirmation_number` and `eft_number`).
         pub fn add_tax_payment(
             &mut self,
             input: NewTaxPayment,
         ) -> Result<TaxPaymentRow, BookError> {
             if input.amount <= 0
                 || input.processor_fee < 0
-                || input.processor_fee > input.amount
+                || checked_i64((input.amount as i128) + (input.processor_fee as i128)).is_err()
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
@@ -1365,7 +1369,7 @@ mod engine_tax {
         ) -> Result<TaxPaymentRow, BookError> {
             if input.amount <= 0
                 || input.processor_fee < 0
-                || input.processor_fee > input.amount
+                || checked_i64((input.amount as i128) + (input.processor_fee as i128)).is_err()
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }

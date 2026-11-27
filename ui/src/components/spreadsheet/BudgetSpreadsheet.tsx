@@ -1,0 +1,573 @@
+import { memo, useCallback, useMemo, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
+import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { BudgetLineDto, MinorUnitsString, ServiceDto } from "@/ipc/types";
+import type { BannerMessage } from "../StatusBanner";
+import {
+  InlineMoneyCell,
+  InlineNotesCell,
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareMinorUnits,
+  compareStrings,
+  sumMinorUnits,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+import { localizeSheetCadence } from "./sheetActions";
+
+type BudgetSortCol =
+  | "name"
+  | "kind"
+  | "category"
+  | "amount"
+  | "cadence"
+  | "monthly"
+  | "due"
+  | "autopay"
+  | "included"
+  | "notes";
+
+type UnifiedRow =
+  | { readonly kind: "bill"; readonly key: string; readonly line: BudgetLineDto }
+  | { readonly kind: "service"; readonly key: string; readonly service: ServiceDto };
+
+export interface BudgetSpreadsheetProps {
+  client: CaiShenClient;
+  lines: readonly BudgetLineDto[];
+  services: readonly ServiceDto[];
+  filterKind?: "all" | "bills" | "services";
+  today: string;
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onBanner?: (banner: BannerMessage | null) => void;
+  onEditLine?: (line: BudgetLineDto) => void;
+  onEditService?: (service: ServiceDto) => void;
+}
+
+function buildUpdateLineReq(
+  line: BudgetLineDto,
+  overrides: {
+    amount_minor?: MinorUnitsString;
+    included?: boolean;
+    notes?: string | null;
+  },
+) {
+  return {
+    id: line.id,
+    expected_version: line.version,
+    name: line.name,
+    amount_minor: overrides.amount_minor ?? line.amount_minor,
+    amount_kind: line.amount_kind,
+    cadence: line.cadence,
+    times_per_year: line.times_per_year ?? null,
+    due_rule_kind: line.due_rule_kind ?? null,
+    due_day: line.due_day ?? null,
+    due_date: line.due_date ?? null,
+    pay_from_account_id: line.pay_from_account_id ?? null,
+    autopay: line.autopay,
+    url: line.url ?? null,
+    category: line.category,
+    tag: line.tag ?? null,
+    included: overrides.included ?? line.included,
+    prepaid_through: line.prepaid_through ?? null,
+    link_kind: line.link_kind ?? null,
+    linked_account_id: line.linked_account_id ?? null,
+    linked_property_id: line.linked_property_id ?? null,
+    linked_service_id: line.linked_service_id ?? null,
+    linked_policy_ids: line.linked_policy_ids,
+    linked_tax_year: line.linked_tax_year ?? null,
+    notes: overrides.notes !== undefined ? overrides.notes : (line.notes ?? null),
+  };
+}
+
+export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
+  client,
+  lines,
+  services,
+  filterKind = "all",
+  reportingCurrency,
+  reportingScale,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  onDataUpdated,
+  onLockedError,
+  onBanner,
+  onEditLine,
+  onEditService,
+}: BudgetSpreadsheetProps) {
+  const { locale, t, formatDate, formatError } = useI18n();
+  const [query, setQuery] = useState("");
+  const [busyLineId, setBusyLineId] = useState<number | null>(null);
+  const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetSortCol>("name");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const saveLineAmount = useCallback(
+    async (line: BudgetLineDto, nextMinor: MinorUnitsString | null) => {
+      if (!nextMinor) {
+        return;
+      }
+      try {
+        await client.updateBudgetLine(buildUpdateLineReq(line, { amount_minor: nextMinor }));
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const toggleLineIncluded = useCallback(
+    async (line: BudgetLineDto) => {
+      setBusyLineId(line.id);
+      try {
+        await client.updateBudgetLine(buildUpdateLineReq(line, { included: !line.included }));
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+      } finally {
+        setBusyLineId(null);
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const saveLineNotes = useCallback(
+    async (line: BudgetLineDto, nextNotes: string | null) => {
+      try {
+        await client.updateBudgetLine(buildUpdateLineReq(line, { notes: nextNotes }));
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const saveServiceNotes = useCallback(
+    async (service: ServiceDto, nextNotes: string | null) => {
+      try {
+        await client.updateService({
+          id: service.id,
+          expected_version: service.version,
+          name: service.name,
+          provider_name: service.provider_name,
+          last4: service.last4 ?? null,
+          login_url: service.login_url ?? null,
+          login_username: service.login_username ?? null,
+          service_address: service.service_address ?? null,
+          property_id: service.property_id ?? null,
+          started_on: service.started_on ?? null,
+          rate_text: service.rate_text ?? null,
+          rate_detail: service.rate_detail ?? null,
+          rate_numeric_bps: service.rate_numeric_bps ?? null,
+          rate_lock_ends_on: service.rate_lock_ends_on ?? null,
+          autopay: service.autopay,
+          pay_from_account_id: service.pay_from_account_id ?? null,
+          autopay_day: service.autopay_day ?? null,
+          prepaid_through: service.prepaid_through ?? null,
+          url: service.url ?? null,
+          notes: nextNotes,
+        });
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const formatDueOrPrepaid = useCallback(
+    (row: UnifiedRow): string => {
+      if (row.kind === "bill") {
+        const { line } = row;
+        if (line.effective_prepaid_through) {
+          return formatDate(line.effective_prepaid_through);
+        }
+        if (line.due_date) {
+          return formatDate(line.due_date);
+        }
+        if (typeof line.due_day === "number") {
+          return String(line.due_day);
+        }
+        return dash;
+      }
+      const { service } = row;
+      if (service.prepaid_through) {
+        return formatDate(service.prepaid_through);
+      }
+      if (typeof service.autopay_day === "number") {
+        return String(service.autopay_day);
+      }
+      return dash;
+    },
+    [dash, formatDate],
+  );
+
+  const visibleRows = useMemo(() => {
+    const unified: UnifiedRow[] = [];
+    const linkedServiceIds = new Set<number>();
+
+    if (filterKind !== "services") {
+      for (const line of lines) {
+        if (line.linked_service_id != null) {
+          linkedServiceIds.add(line.linked_service_id);
+        }
+        unified.push({ kind: "bill", key: `bill-${line.id}`, line });
+      }
+    }
+
+    if (filterKind !== "bills") {
+      for (const service of services) {
+        if (filterKind === "all" && linkedServiceIds.has(service.id)) {
+          continue;
+        }
+        unified.push({ kind: "service", key: `svc-${service.id}`, service });
+      }
+    }
+
+    const q = query.trim().toLowerCase();
+    const filtered = unified.filter((item) => {
+      if (!q) {
+        return true;
+      }
+      if (item.kind === "bill") {
+        const hay = [
+          item.line.name,
+          item.line.category,
+          item.line.cadence,
+          item.line.source_label ?? "",
+          item.line.notes ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      }
+      const hay = [
+        item.service.name,
+        item.service.provider_name,
+        item.service.rate_text ?? "",
+        item.service.property_nickname ?? "",
+        item.service.notes ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      const nameA = a.kind === "bill" ? a.line.name : a.service.name;
+      const nameB = b.kind === "bill" ? b.line.name : b.service.name;
+      let cmp = 0;
+      switch (sortCol) {
+        case "name":
+          cmp = compareStrings(nameA, nameB, collator);
+          break;
+        case "kind":
+          cmp = compareStrings(a.kind, b.kind, collator);
+          break;
+        case "category":
+          cmp = compareStrings(
+            a.kind === "bill" ? a.line.category : a.service.provider_name,
+            b.kind === "bill" ? b.line.category : b.service.provider_name,
+            collator,
+          );
+          break;
+        case "amount":
+          cmp = compareMinorUnits(
+            a.kind === "bill" ? a.line.amount_minor : null,
+            b.kind === "bill" ? b.line.amount_minor : null,
+          );
+          break;
+        case "cadence":
+          cmp = compareStrings(
+            a.kind === "bill" ? a.line.cadence : null,
+            b.kind === "bill" ? b.line.cadence : null,
+            collator,
+          );
+          break;
+        case "monthly":
+          cmp = compareMinorUnits(
+            a.kind === "bill" ? a.line.effective_monthly_minor : null,
+            b.kind === "bill" ? b.line.effective_monthly_minor : null,
+          );
+          break;
+        case "due":
+          cmp = compareStrings(formatDueOrPrepaid(a), formatDueOrPrepaid(b), collator);
+          break;
+        case "autopay":
+          cmp =
+            Number(a.kind === "bill" ? a.line.autopay : a.service.autopay) -
+            Number(b.kind === "bill" ? b.line.autopay : b.service.autopay);
+          break;
+        case "included":
+          cmp =
+            Number(a.kind === "bill" ? a.line.included : false) -
+            Number(b.kind === "bill" ? b.line.included : false);
+          break;
+        case "notes":
+          cmp = compareStrings(
+            a.kind === "bill" ? a.line.notes : a.service.notes,
+            b.kind === "bill" ? b.line.notes : b.service.notes,
+            collator,
+          );
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(nameA, nameB, collator);
+      }
+      return cmp * dir;
+    });
+
+    return filtered;
+  }, [collator, filterKind, formatDueOrPrepaid, lines, query, services, sortCol, sortDir]);
+
+  const { monthlyTotalMinor, annualTotalMinor } = useMemo(() => {
+    const monthlyMinor = sumMinorUnits(
+      visibleRows.map((item) =>
+        item.kind === "bill" && item.line.included
+          ? item.line.effective_monthly_minor
+          : null,
+      ),
+    );
+    const parsedMonthly = parseStrictBigInt(monthlyMinor) ?? 0n;
+    return {
+      monthlyTotalMinor: monthlyMinor,
+      annualTotalMinor: (parsedMonthly * 12n).toString(),
+    };
+  }, [visibleRows]);
+
+  return (
+    <div className="spreadsheet-section" data-testid="budget-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        testId="budget-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="budget">
+          <thead>
+            <tr>
+              <SortableHeader column="name" label={t("sheet-col-name")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="monthly" label={t("sheet-col-monthly")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="due" label={t("sheet-col-due-prepaid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="included" label={t("sheet-col-included")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={10} className="spreadsheet-empty-cell">
+                  {t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((item, idx) => {
+                if (item.kind === "bill") {
+                  const { line } = item;
+                  return (
+                    <tr
+                      key={item.key}
+                      className={
+                        line.included
+                          ? "spreadsheet-row"
+                          : "spreadsheet-row spreadsheet-row--closed"
+                      }
+                      data-testid={`bgt-sheet-bill-${line.id}`}
+                    >
+                      <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                        <button
+                          type="button"
+                          className="spreadsheet-link-btn"
+                          title={t("sheet-edit-row")}
+                          onClick={() => onEditLine?.(line)}
+                        >
+                          <span className="spreadsheet-name-text">{line.name}</span>
+                        </button>
+                      </td>
+                      <td className="spreadsheet-cell-nowrap">
+                        <span className="badge badge--fresh">{t("sheet-kind-bill")}</span>
+                      </td>
+                      <td className="spreadsheet-cell-nowrap">{line.category || dash}</td>
+                      <td className="spreadsheet-td--editable spreadsheet-td--num">
+                        <InlineMoneyCell
+                          valueMinor={line.amount_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          allowEmpty={false}
+                          ariaLabel={`${line.name} ${t("sheet-col-amount")}`}
+                          maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="amount"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-amount-${line.id}`}
+                          onSave={(nextMinor) => saveLineAmount(line, nextMinor)}
+                        />
+                      </td>
+                      <td className="spreadsheet-cell-nowrap">
+                        {localizeSheetCadence(line.cadence, t)}
+                      </td>
+                      <td className="spreadsheet-td--num">
+                        <MaskedMoneyValue
+                          valueMinor={line.effective_monthly_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        {formatDueOrPrepaid(item)}
+                      </td>
+                      <td className="spreadsheet-cell-nowrap">
+                        {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
+                      </td>
+                      <td className="spreadsheet-td--center">
+                        <input
+                          type="checkbox"
+                          checked={line.included}
+                          disabled={busyLineId === line.id}
+                          aria-label={`${line.name} ${t("sheet-col-included")}`}
+                          data-testid={`bgt-sheet-included-${line.id}`}
+                          onChange={() => void toggleLineIncluded(line)}
+                        />
+                      </td>
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={line.notes}
+                          ariaLabel={`${line.name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-notes-${line.id}`}
+                          onSave={(nextNotes) => saveLineNotes(line, nextNotes)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                }
+
+                const { service } = item;
+                return (
+                  <tr
+                    key={item.key}
+                    className="spreadsheet-row"
+                    data-testid={`bgt-sheet-svc-${service.id}`}
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn"
+                        title={t("sheet-edit-row")}
+                        onClick={() => onEditService?.(service)}
+                      >
+                        <span className="spreadsheet-name-text">{service.name}</span>
+                      </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <span className="badge badge--unknown">{t("sheet-kind-service")}</span>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {service.provider_name || dash}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      {service.rate_text?.trim() || (
+                        <span className="spreadsheet-muted">{dash}</span>
+                      )}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <span className="spreadsheet-muted">{dash}</span>
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <span className="spreadsheet-muted">{dash}</span>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      {formatDueOrPrepaid(item)}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {service.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
+                    </td>
+                    <td className="spreadsheet-td--center">
+                      <span className="spreadsheet-muted">{dash}</span>
+                    </td>
+                    <td className="spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={service.notes}
+                        ariaLabel={`${service.name} ${t("sheet-col-notes")}`}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="notes"
+                        rowIndex={idx}
+                        testId={`bgt-sheet-svc-notes-${service.id}`}
+                        onSave={(nextNotes) => saveServiceNotes(service, nextNotes)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot>
+              <tr className="spreadsheet-totals-row" data-testid="bgt-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={5}>
+                  <strong>{t("sheet-total-monthly")}</strong>
+                </td>
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={monthlyTotalMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td colSpan={4} className="spreadsheet-td--num">
+                  <span className="spreadsheet-total-inline">
+                    <strong>{t("sheet-total-annual")}:</strong>{" "}
+                    <MaskedMoneyValue
+                      valueMinor={annualTotalMinor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                    />
+                  </span>
+                </td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+});

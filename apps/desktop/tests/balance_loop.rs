@@ -348,8 +348,18 @@ fn device_settings_persist_all_13_grexa_themes_i18n_and_layouts_outside_book() {
     assert_eq!(defaults.theme, "system");
     assert_eq!(defaults.language, "en");
     assert_eq!(defaults.density, "normal");
+    assert_eq!(defaults.view_mode, "boxes");
+    assert_eq!(defaults.default_start_screen, "needs-review");
+    assert_eq!(defaults.default_account_status, "open");
+    assert!(defaults.show_zero_balances);
+    assert!(defaults.show_sidebar_counts);
+    assert!(defaults.confirm_before_delete);
+    assert!(defaults.inline_quick_save_on_enter);
+    assert_eq!(defaults.date_format, "locale");
+    assert!(!defaults.mask_amounts);
+    assert_eq!(defaults.clipboard_clear_seconds, 20);
 
-    // Every one of the 13 Grexa themes persists and reloads cleanly.
+    // Every one of the 13 Grexa themes persists and reloads cleanly along with workflow prefs.
     assert_eq!(GREXA_THEMES.len(), 13);
     for &theme in GREXA_THEMES {
         let mut s = DeviceSettings {
@@ -358,6 +368,16 @@ fn device_settings_persist_all_13_grexa_themes_i18n_and_layouts_outside_book() {
             high_contrast: true,
             reduced_motion: true,
             density: "compact".to_string(),
+            view_mode: "spreadsheet".to_string(),
+            default_start_screen: "credit-cards".to_string(),
+            default_account_status: "all".to_string(),
+            show_zero_balances: false,
+            show_sidebar_counts: false,
+            confirm_before_delete: false,
+            inline_quick_save_on_enter: false,
+            date_format: "iso".to_string(),
+            mask_amounts: true,
+            clipboard_clear_seconds: 15,
             ..Default::default()
         };
         s.register_layouts.insert(
@@ -1851,7 +1871,7 @@ fn desktop_tax_ipc_loop() {
             tax_year_id: ty.id,
             installment_id: None,
             paid_on: "2026-04-10".to_string(),
-            amount_minor: "452000".to_string(),
+            amount_minor: "450000".to_string(),
             processor_fee_minor: Some("2000".to_string()),
             method_account_id: Some(checking.id),
             processor_name: Some("qa-verify-pay1040".to_string()),
@@ -1861,12 +1881,17 @@ fn desktop_tax_ipc_loop() {
             notes: None,
         })
         .unwrap();
+    assert_eq!(pay.amount_minor, "450000");
     assert_eq!(pay.net_minor, "450000");
+    assert_eq!(pay.processor_fee_minor, "2000");
+    assert_eq!(pay.total_charged_minor, "452000");
     assert!(pay.has_confirmation_number);
     assert!(pay.has_eft_number);
 
     let refreshed = svc.get_tax_year(ty.id).unwrap();
+    assert_eq!(refreshed.total_net_paid_minor, "450000");
     assert_eq!(refreshed.total_fees_minor, "2000");
+    assert_eq!(refreshed.total_gross_paid_minor, "452000");
     assert_eq!(refreshed.year_credit_minor, "50000");
     assert_eq!(refreshed.remaining_due_minor.as_deref(), Some("0"));
     assert_eq!(
@@ -2900,8 +2925,14 @@ fn desktop_needs_review_dismisses_unknown_on_confirm_or_clear_and_nav_counts_mat
     let initial_counts = svc.get_nav_counts().unwrap();
     assert_eq!(initial_counts.review_count, 2);
     assert_eq!(initial_counts.register_count, 2);
-    assert_eq!(initial_counts.cards_cash_count, 2);
-    assert_eq!(initial_counts.loans_property_count, 1);
+    assert_eq!(initial_counts.credit_cards_count, 1);
+    assert_eq!(initial_counts.bank_accounts_count, 1);
+    assert_eq!(initial_counts.investments_count, 0);
+    assert_eq!(initial_counts.retirement_count, 0);
+    assert_eq!(initial_counts.education_count, 0);
+    assert_eq!(initial_counts.benefits_count, 0);
+    assert_eq!(initial_counts.assets_property_count, 1);
+    assert_eq!(initial_counts.insurance_count, 0);
     assert_eq!(initial_counts.budget_count, 1);
     assert_eq!(initial_counts.tax_count, 1);
     assert_eq!(initial_counts.loyalty_count, 1);
@@ -2947,4 +2978,57 @@ fn desktop_needs_review_dismisses_unknown_on_confirm_or_clear_and_nav_counts_mat
     // Locked service rejects get_nav_counts.
     svc.lock_book();
     assert_eq!(svc.get_nav_counts().unwrap_err().code, "locked");
+}
+
+#[test]
+fn embedded_update_book_settings_refreshes_book_status_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("settings.json");
+    let book_path = dir.path().join("qa-verify-book-settings");
+    let svc = DesktopService::new(settings_path);
+
+    let initial = svc
+        .create_book(CreateBookReq {
+            path: book_path.to_string_lossy().into_owned(),
+            passphrase: "correct-horse-battery".to_string(),
+            confirmed: "correct-horse-battery".to_string(),
+            acknowledged_loss: true,
+            time_zone: "UTC".to_string(),
+        })
+        .unwrap();
+    assert_eq!(initial.fresh_days, Some(14));
+    assert_eq!(initial.aging_days, Some(30));
+    assert_eq!(initial.idle_minutes, 5);
+    assert_eq!(initial.include_entities, Some(true));
+
+    svc.upsert_currency(UpsertCurrencyReq {
+        code: "EUR".to_string(),
+        scale: 2,
+    })
+    .unwrap();
+
+    let saved = svc
+        .update_book_settings(caishen_core::UpdateBookSettings {
+            reporting_currency: Some("EUR".to_string()),
+            time_zone: Some("America/Chicago".to_string()),
+            fresh_days: Some(7),
+            aging_days: Some(21),
+            idle_minutes: Some(30),
+            include_entities: Some(false),
+        })
+        .unwrap();
+    assert_eq!(saved.reporting_currency, "EUR");
+    assert_eq!(saved.time_zone, "America/Chicago");
+    assert_eq!(saved.fresh_days, 7);
+    assert_eq!(saved.aging_days, 21);
+    assert_eq!(saved.idle_minutes, 30);
+    assert!(!saved.include_entities);
+
+    let status = svc.book_status().unwrap();
+    assert_eq!(status.reporting_currency, "EUR");
+    assert_eq!(status.time_zone.as_deref(), Some("America/Chicago"));
+    assert_eq!(status.fresh_days, Some(7));
+    assert_eq!(status.aging_days, Some(21));
+    assert_eq!(status.idle_minutes, 30);
+    assert_eq!(status.include_entities, Some(false));
 }

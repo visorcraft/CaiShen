@@ -33,6 +33,7 @@ export interface UseScopedRefreshOptions {
   cashIncludeClosedRef: MutableRefObject<boolean>;
   investmentsIncludeClosedRef: MutableRefObject<boolean>;
   retirementIncludeClosedRef: MutableRefObject<boolean>;
+  educationIncludeClosedRef: MutableRefObject<boolean>;
   loansIncludeClosedRef: MutableRefObject<boolean>;
   propertiesIncludeClosedRef: MutableRefObject<boolean>;
   effectiveBudgetYmRef: MutableRefObject<{ year: number; month: number }>;
@@ -103,6 +104,7 @@ export function useScopedRefresh({
   cashIncludeClosedRef,
   investmentsIncludeClosedRef,
   retirementIncludeClosedRef,
+  educationIncludeClosedRef,
   loansIncludeClosedRef,
   propertiesIncludeClosedRef,
   effectiveBudgetYmRef,
@@ -548,11 +550,17 @@ export function useScopedRefresh({
         }
         dispatchData({ type: "SET_RETIREMENT_VIEW", retirementView: retirement });
         lastFetchedRetirementClosedRef.current = includeClosed;
+        if (includeClosed !== retirementIncludeClosedRef.current) {
+          markDirty(["retirement"]);
+        }
+        if (includeClosed !== educationIncludeClosedRef.current) {
+          markDirty(["education"]);
+        }
         onClearGlobalError();
       } catch (err) {
         if (isCurrent("entity:retirement", gen, retSeq)) {
           lastFetchedRetirementClosedRef.current = null;
-          markDirty(["retirement"]);
+          markDirty(["retirement", "education"]);
         }
         handleScopedError(err, "entity:retirement", gen, retSeq);
       }
@@ -560,6 +568,7 @@ export function useScopedRefresh({
     [
       client,
       dispatchData,
+      educationIncludeClosedRef,
       handleScopedError,
       isCurrent,
       markDirty,
@@ -580,15 +589,12 @@ export function useScopedRefresh({
     const accDep = startOptionalAccountsDep();
     lastFetchedRetirementClosedRef.current = includeClosed;
     try {
-      const [retirement, subtypeList, benefitsList, educationOverview, signupBonuses, accounts] =
-        await Promise.all([
-          client.listRetirementAndEducation({ include_closed: includeClosed }),
-          client.listAccountSubtypes(),
-          client.listBenefitsRecords(),
-          client.getEducationOverview(),
-          client.listSignupBonuses(),
-          accDep ? accDep.promise : Promise.resolve(null),
-        ]);
+      const [retirement, subtypeList, signupBonuses, accounts] = await Promise.all([
+        client.listRetirementAndEducation({ include_closed: includeClosed }),
+        client.listAccountSubtypes(),
+        client.listSignupBonuses(),
+        accDep ? accDep.promise : Promise.resolve(null),
+      ]);
       if (!isCurrent("retirement", gen, seq)) {
         return;
       }
@@ -597,14 +603,15 @@ export function useScopedRefresh({
           type: "SET_RETIREMENT",
           retirementView: retirement,
           subtypes: isCurrent("entity:subtypes", gen, subSeq) ? subtypeList : undefined,
-          benefits: benefitsList,
-          educationOverview,
           signupBonuses: isCurrent("entity:signup-bonuses", gen, bonusSeq)
             ? signupBonuses
             : undefined,
           accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
         });
         lastFetchedRetirementClosedRef.current = includeClosed;
+        if (includeClosed !== educationIncludeClosedRef.current) {
+          markDirty(["education"]);
+        }
       }
       markClean("retirement");
       onClearGlobalError();
@@ -617,9 +624,11 @@ export function useScopedRefresh({
   }, [
     client,
     dispatchData,
+    educationIncludeClosedRef,
     handleScopedError,
     isCurrent,
     markClean,
+    markDirty,
     nextSeq,
     onClearGlobalError,
     resolveOptionalAccountsDep,
@@ -627,6 +636,83 @@ export function useScopedRefresh({
     sessionGenRef,
     startOptionalAccountsDep,
   ]);
+
+  const refreshEducation = useCallback(async () => {
+    const includeClosed = educationIncludeClosedRef.current;
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("education");
+    const retSeq = nextSeq("entity:retirement");
+    const subSeq = nextSeq("entity:subtypes");
+    const bonusSeq = nextSeq("entity:signup-bonuses");
+    const accDep = startOptionalAccountsDep();
+    lastFetchedRetirementClosedRef.current = includeClosed;
+    try {
+      const [retirement, subtypeList, educationOverview, signupBonuses, accounts] =
+        await Promise.all([
+          client.listRetirementAndEducation({ include_closed: includeClosed }),
+          client.listAccountSubtypes(),
+          client.getEducationOverview(),
+          client.listSignupBonuses(),
+          accDep ? accDep.promise : Promise.resolve(null),
+        ]);
+      if (!isCurrent("education", gen, seq)) {
+        return;
+      }
+      if (isCurrent("entity:retirement", gen, retSeq)) {
+        dispatchData({
+          type: "SET_EDUCATION",
+          retirementView: retirement,
+          subtypes: isCurrent("entity:subtypes", gen, subSeq) ? subtypeList : undefined,
+          educationOverview,
+          signupBonuses: isCurrent("entity:signup-bonuses", gen, bonusSeq)
+            ? signupBonuses
+            : undefined,
+          accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
+        });
+        lastFetchedRetirementClosedRef.current = includeClosed;
+        if (includeClosed !== retirementIncludeClosedRef.current) {
+          markDirty(["retirement"]);
+        }
+      }
+      markClean("education");
+      onClearGlobalError();
+    } catch (err) {
+      if (isCurrent("entity:retirement", gen, retSeq)) {
+        lastFetchedRetirementClosedRef.current = null;
+      }
+      handleScopedError(err, "education", gen, seq);
+    }
+  }, [
+    client,
+    dispatchData,
+    educationIncludeClosedRef,
+    handleScopedError,
+    isCurrent,
+    markClean,
+    markDirty,
+    nextSeq,
+    onClearGlobalError,
+    resolveOptionalAccountsDep,
+    retirementIncludeClosedRef,
+    sessionGenRef,
+    startOptionalAccountsDep,
+  ]);
+
+  const refreshBenefits = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("benefits");
+    try {
+      const benefitsList = await client.listBenefitsRecords();
+      if (!isCurrent("benefits", gen, seq)) {
+        return;
+      }
+      dispatchData({ type: "SET_BENEFITS", benefits: benefitsList });
+      markClean("benefits");
+      onClearGlobalError();
+    } catch (err) {
+      handleScopedError(err, "benefits", gen, seq);
+    }
+  }, [client, dispatchData, handleScopedError, isCurrent, markClean, nextSeq, onClearGlobalError, sessionGenRef]);
 
   const refreshLoansOnly = useCallback(
     async (includeClosedOverride?: boolean) => {
@@ -645,7 +731,7 @@ export function useScopedRefresh({
       } catch (err) {
         if (isCurrent("entity:loans", gen, loanSeq)) {
           lastFetchedLoansClosedRef.current = null;
-          markDirty(["loans-property"]);
+          markDirty(["assets-property"]);
         }
         handleScopedError(err, "entity:loans", gen, loanSeq);
       }
@@ -680,7 +766,7 @@ export function useScopedRefresh({
       } catch (err) {
         if (isCurrent("entity:properties", gen, propSeq)) {
           lastFetchedPropertiesClosedRef.current = null;
-          markDirty(["loans-property"]);
+          markDirty(["assets-property"]);
         }
         handleScopedError(err, "entity:properties", gen, propSeq);
       }
@@ -698,32 +784,35 @@ export function useScopedRefresh({
     ],
   );
 
-  const refreshLoansProperty = useCallback(async () => {
+  const refreshAssetsProperty = useCallback(async () => {
     const loansIncludeClosed = loansIncludeClosedRef.current;
     const propsIncludeClosed = propertiesIncludeClosedRef.current;
     const gen = sessionGenRef.current;
-    const seq = nextSeq("loans-property");
+    const seq = nextSeq("assets-property");
     const loanSeq = nextSeq("entity:loans");
     const propSeq = nextSeq("entity:properties");
+    const vehSeq = nextSeq("entity:vehicles");
     const polSeq = nextSeq("entity:policies");
     lastFetchedLoansClosedRef.current = loansIncludeClosed;
     lastFetchedPropertiesClosedRef.current = propsIncludeClosed;
     try {
-      const [loans, properties, policyList] = await Promise.all([
+      const [loans, properties, vehicleList, policyList] = await Promise.all([
         client.listLoans({ include_closed: loansIncludeClosed }),
         client.listProperties({ include_closed: propsIncludeClosed }),
+        client.listVehicles(),
         client.listPolicies(),
       ]);
-      if (!isCurrent("loans-property", gen, seq)) {
+      if (!isCurrent("assets-property", gen, seq)) {
         return;
       }
       const loansValid = isCurrent("entity:loans", gen, loanSeq);
       const propsValid = isCurrent("entity:properties", gen, propSeq);
       if (loansValid) {
         dispatchData({
-          type: "SET_LOANS_PROPERTY",
+          type: "SET_ASSETS_PROPERTY",
           loansView: loans,
           propertiesView: propsValid ? properties : undefined,
+          vehicles: isCurrent("entity:vehicles", gen, vehSeq) ? vehicleList : undefined,
           policies: isCurrent("entity:policies", gen, polSeq) ? policyList : undefined,
         });
         lastFetchedLoansClosedRef.current = loansIncludeClosed;
@@ -733,7 +822,7 @@ export function useScopedRefresh({
       if (propsValid) {
         lastFetchedPropertiesClosedRef.current = propsIncludeClosed;
       }
-      markClean("loans-property");
+      markClean("assets-property");
       onClearGlobalError();
     } catch (err) {
       if (isCurrent("entity:loans", gen, loanSeq)) {
@@ -742,7 +831,7 @@ export function useScopedRefresh({
       if (isCurrent("entity:properties", gen, propSeq)) {
         lastFetchedPropertiesClosedRef.current = null;
       }
-      handleScopedError(err, "loans-property", gen, seq);
+      handleScopedError(err, "assets-property", gen, seq);
     }
   }, [
     client,
@@ -757,10 +846,11 @@ export function useScopedRefresh({
     sessionGenRef,
   ]);
 
-  const refreshInsuranceVehicles = useCallback(async () => {
+  const refreshInsurance = useCallback(async () => {
     const gen = sessionGenRef.current;
-    const seq = nextSeq("insurance-vehicles");
+    const seq = nextSeq("insurance");
     const polSeq = nextSeq("entity:policies");
+    const vehSeq = nextSeq("entity:vehicles");
     const propSeq = nextSeq("entity:properties");
     const accDep = startOptionalAccountsDep();
     try {
@@ -770,24 +860,26 @@ export function useScopedRefresh({
         client.listProperties({ include_closed: false }),
         accDep ? accDep.promise : Promise.resolve(null),
       ]);
-      if (!isCurrent("insurance-vehicles", gen, seq)) {
+      if (!isCurrent("insurance", gen, seq)) {
         return;
       }
       const propsValid = isCurrent("entity:properties", gen, propSeq);
       if (propsValid) {
         lastFetchedPropertiesClosedRef.current = false;
       }
-      dispatchData({
-        type: "SET_INSURANCE_VEHICLES",
-        vehicles: vehicleList,
-        policies: isCurrent("entity:policies", gen, polSeq) ? policyList : undefined,
-        propertiesView: propsValid ? properties : undefined,
-        accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
-      });
-      markClean("insurance-vehicles");
+      if (isCurrent("entity:policies", gen, polSeq)) {
+        dispatchData({
+          type: "SET_INSURANCE",
+          policies: policyList,
+          vehicles: isCurrent("entity:vehicles", gen, vehSeq) ? vehicleList : undefined,
+          propertiesView: propsValid ? properties : undefined,
+          accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
+        });
+      }
+      markClean("insurance");
       onClearGlobalError();
     } catch (err) {
-      handleScopedError(err, "insurance-vehicles", gen, seq);
+      handleScopedError(err, "insurance", gen, seq);
     }
   }, [
     client,
@@ -819,7 +911,7 @@ export function useScopedRefresh({
       } catch (err) {
         if (isCurrent("entity:cards", gen, cardSeq)) {
           lastFetchedCardsClosedRef.current = null;
-          markDirty(["cards-cash"]);
+          markDirty(["credit-cards"]);
         }
         handleScopedError(err, "entity:cards", gen, cardSeq);
       }
@@ -854,7 +946,7 @@ export function useScopedRefresh({
       } catch (err) {
         if (isCurrent("entity:cash", gen, cashSeq)) {
           lastFetchedCashClosedRef.current = null;
-          markDirty(["cards-cash"]);
+          markDirty(["bank-accounts"]);
         }
         handleScopedError(err, "entity:cash", gen, cashSeq);
       }
@@ -872,64 +964,93 @@ export function useScopedRefresh({
     ],
   );
 
-  const refreshCardsCash = useCallback(async () => {
+  const refreshCreditCards = useCallback(async () => {
     const cardsIncludeClosed = cardsIncludeClosedRef.current;
-    const cashIncludeClosed = cashIncludeClosedRef.current;
     const gen = sessionGenRef.current;
-    const seq = nextSeq("cards-cash");
+    const seq = nextSeq("credit-cards");
     const cardSeq = nextSeq("entity:cards");
-    const cashSeq = nextSeq("entity:cash");
     const bonusSeq = nextSeq("entity:signup-bonuses");
     const accDep = startOptionalAccountsDep();
     lastFetchedCardsClosedRef.current = cardsIncludeClosed;
-    lastFetchedCashClosedRef.current = cashIncludeClosed;
     try {
-      const [cards, cashAccounts, signupBonuses, accounts] = await Promise.all([
+      const [cards, signupBonuses, accounts] = await Promise.all([
         client.listCards({ include_closed: cardsIncludeClosed }),
-        client.listCashAccounts({ include_closed: cashIncludeClosed }),
         client.listSignupBonuses(),
         accDep ? accDep.promise : Promise.resolve(null),
       ]);
-      if (!isCurrent("cards-cash", gen, seq)) {
+      if (!isCurrent("credit-cards", gen, seq)) {
         return;
       }
-      const cardsValid = isCurrent("entity:cards", gen, cardSeq);
-      const cashValid = isCurrent("entity:cash", gen, cashSeq);
-      if (cardsValid && cashValid) {
+      if (isCurrent("entity:cards", gen, cardSeq)) {
         dispatchData({
-          type: "SET_CARDS_CASH",
+          type: "SET_CREDIT_CARDS",
           cardsView: cards,
-          cashView: cashAccounts,
           signupBonuses: isCurrent("entity:signup-bonuses", gen, bonusSeq)
             ? signupBonuses
             : undefined,
           accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
         });
         lastFetchedCardsClosedRef.current = cardsIncludeClosed;
-        lastFetchedCashClosedRef.current = cashIncludeClosed;
-      } else {
-        if (cardsValid) {
-          dispatchData({ type: "SET_CARDS_ONLY", cardsView: cards });
-          lastFetchedCardsClosedRef.current = cardsIncludeClosed;
-        }
-        if (cashValid) {
-          dispatchData({ type: "SET_CASH_ONLY", cashView: cashAccounts });
-          lastFetchedCashClosedRef.current = cashIncludeClosed;
-        }
       }
-      markClean("cards-cash");
+      markClean("credit-cards");
       onClearGlobalError();
     } catch (err) {
       if (isCurrent("entity:cards", gen, cardSeq)) {
         lastFetchedCardsClosedRef.current = null;
       }
-      if (isCurrent("entity:cash", gen, cashSeq)) {
-        lastFetchedCashClosedRef.current = null;
-      }
-      handleScopedError(err, "cards-cash", gen, seq);
+      handleScopedError(err, "credit-cards", gen, seq);
     }
   }, [
     cardsIncludeClosedRef,
+    client,
+    dispatchData,
+    handleScopedError,
+    isCurrent,
+    markClean,
+    nextSeq,
+    onClearGlobalError,
+    resolveOptionalAccountsDep,
+    sessionGenRef,
+    startOptionalAccountsDep,
+  ]);
+
+  const refreshBankAccounts = useCallback(async () => {
+    const cashIncludeClosed = cashIncludeClosedRef.current;
+    const gen = sessionGenRef.current;
+    const seq = nextSeq("bank-accounts");
+    const cashSeq = nextSeq("entity:cash");
+    const bonusSeq = nextSeq("entity:signup-bonuses");
+    const accDep = startOptionalAccountsDep();
+    lastFetchedCashClosedRef.current = cashIncludeClosed;
+    try {
+      const [cashAccounts, signupBonuses, accounts] = await Promise.all([
+        client.listCashAccounts({ include_closed: cashIncludeClosed }),
+        client.listSignupBonuses(),
+        accDep ? accDep.promise : Promise.resolve(null),
+      ]);
+      if (!isCurrent("bank-accounts", gen, seq)) {
+        return;
+      }
+      if (isCurrent("entity:cash", gen, cashSeq)) {
+        dispatchData({
+          type: "SET_BANK_ACCOUNTS",
+          cashView: cashAccounts,
+          signupBonuses: isCurrent("entity:signup-bonuses", gen, bonusSeq)
+            ? signupBonuses
+            : undefined,
+          accountsView: resolveOptionalAccountsDep(accDep, accounts, gen),
+        });
+        lastFetchedCashClosedRef.current = cashIncludeClosed;
+      }
+      markClean("bank-accounts");
+      onClearGlobalError();
+    } catch (err) {
+      if (isCurrent("entity:cash", gen, cashSeq)) {
+        lastFetchedCashClosedRef.current = null;
+      }
+      handleScopedError(err, "bank-accounts", gen, seq);
+    }
+  }, [
     cashIncludeClosedRef,
     client,
     dispatchData,
@@ -952,7 +1073,7 @@ export function useScopedRefresh({
       lastFetchedBudgetKeyRef.current = key;
       const accDep = startOptionalAccountsDep(Boolean(opts?.includeDeps));
       const fetchPropsAndPolicies = Boolean(
-        opts?.includeDeps && (needsLoad("loans-property") || needsLoad("insurance-vehicles")),
+        opts?.includeDeps && (needsLoad("assets-property") || needsLoad("insurance")),
       );
       const propSeq = fetchPropsAndPolicies ? nextSeq("entity:properties") : 0;
       const polSeq = fetchPropsAndPolicies ? nextSeq("entity:policies") : 0;
@@ -1223,6 +1344,22 @@ export function useScopedRefresh({
           }
           break;
         }
+        case "credit-cards":
+          if (
+            needsLoad("credit-cards", force) ||
+            lastFetchedCardsClosedRef.current !== cardsIncludeClosedRef.current
+          ) {
+            tasks.push(refreshCreditCards());
+          }
+          break;
+        case "bank-accounts":
+          if (
+            needsLoad("bank-accounts", force) ||
+            lastFetchedCashClosedRef.current !== cashIncludeClosedRef.current
+          ) {
+            tasks.push(refreshBankAccounts());
+          }
+          break;
         case "investments":
           if (
             needsLoad("investments", force) ||
@@ -1239,27 +1376,31 @@ export function useScopedRefresh({
             tasks.push(refreshRetirement());
           }
           break;
-        case "loans-property":
+        case "education":
           if (
-            needsLoad("loans-property", force) ||
+            needsLoad("education", force) ||
+            lastFetchedRetirementClosedRef.current !== educationIncludeClosedRef.current
+          ) {
+            tasks.push(refreshEducation());
+          }
+          break;
+        case "benefits":
+          if (needsLoad("benefits", force)) {
+            tasks.push(refreshBenefits());
+          }
+          break;
+        case "assets-property":
+          if (
+            needsLoad("assets-property", force) ||
             lastFetchedLoansClosedRef.current !== loansIncludeClosedRef.current ||
             lastFetchedPropertiesClosedRef.current !== propertiesIncludeClosedRef.current
           ) {
-            tasks.push(refreshLoansProperty());
+            tasks.push(refreshAssetsProperty());
           }
           break;
-        case "insurance-vehicles":
-          if (needsLoad("insurance-vehicles", force)) {
-            tasks.push(refreshInsuranceVehicles());
-          }
-          break;
-        case "cards-cash":
-          if (
-            needsLoad("cards-cash", force) ||
-            lastFetchedCardsClosedRef.current !== cardsIncludeClosedRef.current ||
-            lastFetchedCashClosedRef.current !== cashIncludeClosedRef.current
-          ) {
-            tasks.push(refreshCardsCash());
+        case "insurance":
+          if (needsLoad("insurance", force)) {
+            tasks.push(refreshInsurance());
           }
           break;
         case "budget": {
@@ -1307,6 +1448,7 @@ export function useScopedRefresh({
       accountsBackendFilterRef,
       cardsIncludeClosedRef,
       cashIncludeClosedRef,
+      educationIncludeClosedRef,
       effectiveBudgetYmRef,
       effectiveContributionYearRef,
       investmentsIncludeClosedRef,
@@ -1316,15 +1458,18 @@ export function useScopedRefresh({
       propertiesIncludeClosedRef,
       refreshAccounts,
       refreshAgenda,
+      refreshAssetsProperty,
       refreshBackupExport,
+      refreshBankAccounts,
+      refreshBenefits,
       refreshBudget,
-      refreshCardsCash,
       refreshContributions,
       refreshCore,
+      refreshCreditCards,
+      refreshEducation,
       refreshIdentity,
-      refreshInsuranceVehicles,
+      refreshInsurance,
       refreshInvestments,
-      refreshLoansProperty,
       refreshLoyalty,
       refreshNeedsReview,
       refreshNetWorth,

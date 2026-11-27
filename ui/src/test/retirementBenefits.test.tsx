@@ -51,14 +51,13 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
 
     render(<App client={backend.client} />);
 
-    // Navigate to Retirement & benefits screen
-    await user.click(await screen.findByRole("button", { name: /Retirement & benefits/i }));
+    // Navigate to Education screen (529 & education accounts live here)
+    await user.click(await screen.findByRole("button", { name: /^Education/i }));
 
-    const eduRow = await screen.findByTestId("ret-row-20");
-    expect(within(eduRow).getByTestId("ret-bucket-20")).toHaveTextContent("Retirement");
-    expect(within(eduRow).getByTestId("ret-subtype-20")).toHaveTextContent("529 Plan");
-    expect(within(eduRow).getByTestId("ret-ytd-20")).toHaveTextContent("$0.00");
-    expect(within(eduRow).getByTestId("ret-room-20")).toHaveTextContent("No limit set");
+    const eduRow = await screen.findByTestId("edu-acct-row-20");
+    expect(eduRow).toHaveTextContent("Retirement");
+    expect(eduRow).toHaveTextContent("529 Plan");
+    expect(eduRow).toHaveTextContent("$0.00");
 
     // Set custodian, secret account number, last4, and employer contributions flag
     await user.selectOptions(within(eduRow).getByLabelText(/Custodian/i), "1");
@@ -71,20 +70,20 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
     await user.click(within(eduRow).getByRole("button", { name: "Save details" }));
 
     await waitFor(() => {
-      expect(within(eduRow).getByTestId("ret-custodian-20")).toHaveTextContent("qa-verify-parent");
-      expect(within(eduRow).getByTestId("ret-acct-number-20")).toHaveTextContent("••••••••");
+      expect(eduRow).toHaveTextContent("qa-verify-parent");
+      expect(within(eduRow).getByTestId("edu-acct-number-20")).toHaveTextContent("••••••••");
     });
 
     // Reveal & copy secret account number
     await user.click(within(eduRow).getByRole("button", { name: "Reveal" }));
     await waitFor(() => {
-      expect(within(eduRow).getByTestId("ret-acct-number-20")).toHaveTextContent(
+      expect(within(eduRow).getByTestId("edu-acct-number-20")).toHaveTextContent(
         "QA-SECRET-529-9999",
       );
     });
     await user.click(within(eduRow).getByRole("button", { name: "Copy" }));
     await waitFor(() => {
-      expect(screen.getByTestId("ret-banner")).toHaveTextContent(
+      expect(screen.getByTestId("edu-banner")).toHaveTextContent(
         "Clipboard will clear automatically in 30 seconds",
       );
     });
@@ -95,13 +94,13 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
     await user.click(within(eduRow).getByRole("button", { name: "Save beneficiaries" }));
 
     await waitFor(() => {
-      expect(within(eduRow).getByTestId("ret-beneficiaries-summary-20")).toHaveTextContent(
-        "qa-verify-parent (100%)",
-      );
+      expect(eduRow).toHaveTextContent("qa-verify-parent (100%)");
     });
+    expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$2,500.00");
 
-    // Add custom subtype
-    const subtypesPanel = screen.getByTestId("subtypes-panel");
+    // Navigate to Retirement screen to add custom subtype
+    await user.click(screen.getByRole("button", { name: /^Retirement/i }));
+    const subtypesPanel = await screen.findByTestId("subtypes-panel");
     await user.type(within(subtypesPanel).getByLabelText("Subtype code"), "sep_ira");
     await user.type(within(subtypesPanel).getByLabelText("Subtype label"), "SEP IRA");
     await user.click(within(subtypesPanel).getByRole("button", { name: "Add subtype" }));
@@ -110,8 +109,10 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
       expect(screen.getByTestId("subtype-list")).toHaveTextContent("SEP IRA (sep_ira)");
     });
 
-    // Add, edit, and delete a benefits record (carries NO balance, never changes net worth $2,500)
-    const benefitsPanel = screen.getByTestId("benefits-panel");
+    // Navigate to dedicated Benefits screen: add, edit, and delete a benefits record (carries NO balance, never changes net worth $2,500)
+    await user.click(screen.getByRole("button", { name: /^Benefits/i }));
+    const benefitsPanel = await screen.findByTestId("benefits-panel");
+    const benefitsList = screen.getByTestId("benefits-list");
     await user.type(within(benefitsPanel).getByLabelText("Program name"), "qa-verify-ssa");
     await user.type(
       within(benefitsPanel).getByLabelText("Portal URL (optional)"),
@@ -119,9 +120,8 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
     );
     await user.click(within(benefitsPanel).getByRole("button", { name: "Add benefits record" }));
 
-    const benefitRow = await within(benefitsPanel).findByTestId("benefit-row-1");
+    const benefitRow = await within(benefitsList).findByTestId("benefit-row-1");
     expect(benefitRow).toHaveTextContent("qa-verify-ssa");
-    expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$2,500.00");
 
     // Edit benefits record
     await user.click(within(benefitRow).getByRole("button", { name: "Edit" }));
@@ -131,19 +131,25 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
     await user.click(within(benefitsPanel).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(within(benefitsPanel).getByTestId("benefit-row-1")).toHaveTextContent(
+      expect(within(benefitsList).getByTestId("benefit-row-1")).toHaveTextContent(
         "qa-verify-ssa-updated",
       );
     });
 
     // Delete benefits record
     await user.click(
-      within(within(benefitsPanel).getByTestId("benefit-row-1")).getByRole("button", {
+      within(within(benefitsList).getByTestId("benefit-row-1")).getByRole("button", {
         name: "Delete",
       }),
     );
     await waitFor(() => {
-      expect(within(benefitsPanel).queryByTestId("benefit-row-1")).not.toBeInTheDocument();
+      expect(within(benefitsList).queryByTestId("benefit-row-1")).not.toBeInTheDocument();
+    });
+
+    // Net worth remains $2,500.00 (benefits never alter net worth)
+    await user.click(screen.getByRole("button", { name: /^Net worth/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("nw-live-total")).toHaveTextContent("$2,500.00");
     });
 
     // Verify AddAccountDialog shows education -> bucket retirement & custom subtypes

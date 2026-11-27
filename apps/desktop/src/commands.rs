@@ -31,8 +31,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::settings::{load_settings, save_settings_atomic, DeviceSettings};
 
-/// Clipboard auto-clear duration in seconds (`SPEC.md` section 17, `PLAN.md` Task 7).
-pub const CLIPBOARD_CLEAR_SECONDS: u64 = 30;
+/// Default clipboard auto-clear duration in seconds (`SPEC.md` section 17, `PLAN.md` Task 7).
+pub const CLIPBOARD_CLEAR_SECONDS: u64 = crate::settings::DEFAULT_CLIPBOARD_CLEAR_SECONDS as u64;
 
 /// Structured IPC error payload mapped to localized Fluent keys on the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +195,12 @@ pub struct BookStatusDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
     pub idle_minutes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fresh_days: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aging_days: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_entities: Option<bool>,
     pub reporting_currency: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reporting_scale: Option<u32>,
@@ -1712,29 +1718,47 @@ pub struct ClipboardManager {
     worker: Mutex<Option<ClipboardWorker>>,
     has_pending: Arc<AtomicBool>,
     min_session_gen: Arc<AtomicU64>,
-    clear_after: Duration,
+    clear_after_ms: AtomicU64,
 }
 
 impl ClipboardManager {
     pub fn new() -> Self {
+        Self::new_with_clear_after(Duration::from_secs(CLIPBOARD_CLEAR_SECONDS))
+    }
+
+    pub fn new_with_clear_after(clear_after: Duration) -> Self {
         Self::with_factory(
             Box::new(|| {
                 arboard::Clipboard::new()
                     .map(|cb| Box::new(ArboardClipboardBackend(cb)) as Box<dyn DesktopClipboardBackend>)
                     .map_err(|e| e.to_string())
             }),
-            Duration::from_secs(CLIPBOARD_CLEAR_SECONDS),
+            clear_after,
         )
     }
 
     pub fn with_factory(factory: ClipboardFactory, clear_after: Duration) -> Self {
+        let ms = clear_after.as_millis().clamp(1, u64::MAX as u128) as u64;
         Self {
             factory: Arc::new(Mutex::new(factory)),
             worker: Mutex::new(None),
             has_pending: Arc::new(AtomicBool::new(false)),
             min_session_gen: Arc::new(AtomicU64::new(0)),
-            clear_after,
+            clear_after_ms: AtomicU64::new(ms),
         }
+    }
+
+    pub fn set_clear_after(&self, clear_after: Duration) {
+        let ms = clear_after.as_millis().clamp(1, u64::MAX as u128) as u64;
+        self.clear_after_ms.store(ms, Ordering::Release);
+    }
+
+    pub fn clear_after(&self) -> Duration {
+        Duration::from_millis(self.clear_after_ms.load(Ordering::Acquire).max(1))
+    }
+
+    pub fn clear_after_seconds(&self) -> u64 {
+        self.clear_after().as_secs().max(1)
     }
 
     fn reset_worker(&self) {
@@ -1790,7 +1814,8 @@ impl ClipboardManager {
         session_gen: u64,
     ) -> Option<CopySecretDto> {
         const CLIPBOARD_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
-        let clear_after_seconds = self.clear_after.as_secs().max(1);
+        let clear_after = self.clear_after();
+        let clear_after_seconds = clear_after.as_secs().max(1);
         if session_gen < self.min_session_gen.load(Ordering::Acquire) {
             drop(secret);
             return None;
@@ -1810,7 +1835,7 @@ impl ClipboardManager {
         let (reply_tx, reply_rx) = mpsc::channel();
         let cmd = ClipboardCmd::Copy {
             secret,
-            clear_after: self.clear_after,
+            clear_after,
             session_gen,
             reply: reply_tx,
         };
@@ -1853,7 +1878,7 @@ impl ClipboardManager {
     }
 
     pub fn copy_secret(&self, secret: Zeroizing<String>) -> CopySecretDto {
-        let clear_after_seconds = self.clear_after.as_secs().max(1);
+        let clear_after_seconds = self.clear_after_seconds();
         let current_min = self.min_session_gen.load(Ordering::Acquire);
         self.copy_secret_for_session(secret, current_min)
             .unwrap_or(CopySecretDto {
@@ -2000,6 +2025,9 @@ impl DesktopService {
         settings_path: PathBuf,
         notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
     ) -> Self {
+        let initial_clear_secs = load_settings(&settings_path)
+            .map(|s| u64::from(s.clipboard_clear_seconds))
+            .unwrap_or(CLIPBOARD_CLEAR_SECONDS);
         Self {
             inner: Arc::new(DesktopServiceInner {
                 state: RwLock::new(DesktopState::default()),
@@ -2007,7 +2035,9 @@ impl DesktopService {
                 settings_lock: Mutex::new(()),
                 settings_path,
                 notifier,
-                clipboard: ClipboardManager::new(),
+                clipboard: ClipboardManager::new_with_clear_after(Duration::from_secs(
+                    initial_clear_secs,
+                )),
             }),
         }
     }
@@ -2080,13 +2110,18 @@ impl DesktopService {
         settings
             .validate()
             .map_err(|detail| IpcError::with_details("invalid_constraint", json!({ "detail": detail })))?;
+        let clear_secs = u64::from(settings.clipboard_clear_seconds);
         let _guard = self
             .inner
             .settings_lock
             .lock()
             .expect("desktop settings lock poisoned");
         save_settings_atomic(&self.inner.settings_path, &settings)
-            .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
+            .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))?;
+        self.inner
+            .clipboard
+            .set_clear_after(Duration::from_secs(clear_secs));
+        Ok(())
     }
 
     /// Best-effort persistence of a successfully opened or created book path into
@@ -2703,7 +2738,7 @@ impl DesktopService {
             return Ok(CopySecretDto {
                 copied: false,
                 auto_clear_supported: false,
-                clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
+                clear_after_seconds: self.inner.clipboard.clear_after_seconds(),
             });
         };
         self.inner
@@ -3293,6 +3328,9 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
             path: None,
             time_zone: Some(cached.book_status.time_zone.clone()),
             idle_minutes: cached.book_status.idle_minutes,
+            fresh_days: Some(cached.book_status.fresh_days),
+            aging_days: Some(cached.book_status.aging_days),
+            include_entities: Some(cached.book_status.include_entities),
             reporting_currency: cached.book_status.reporting_currency.clone(),
             reporting_scale: Some(cached.book_status.reporting_scale),
             today: cached.today.clone(),
@@ -3319,6 +3357,9 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
                 .map(|p| p.to_string_lossy().into_owned()),
             time_zone: None,
             idle_minutes: 5,
+            fresh_days: None,
+            aging_days: None,
+            include_entities: None,
             reporting_currency: "USD".to_string(),
             reporting_scale: Some(2),
             today: None,
@@ -3341,6 +3382,9 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
             .map(|p| p.to_string_lossy().into_owned()),
         time_zone: Some(settings.time_zone),
         idle_minutes: settings.idle_minutes,
+        fresh_days: Some(settings.fresh_days),
+        aging_days: Some(settings.aging_days),
+        include_entities: Some(settings.include_entities),
         reporting_currency: settings.reporting_currency,
         reporting_scale: Some(settings.reporting_scale),
         today: Some(today.to_string()),
@@ -3831,5 +3875,105 @@ mod tests {
             parse_optional_bucket(Some("nope")).unwrap_err().code,
             "invalid_constraint"
         );
+    }
+
+    #[test]
+    fn save_device_settings_updates_clipboard_clear_seconds_live() {
+        struct CaptureBackend(Arc<Mutex<String>>);
+        impl DesktopClipboardBackend for CaptureBackend {
+            fn set_text(&mut self, text: &str) -> Result<(), String> {
+                *self.0.lock().unwrap() = text.to_string();
+                Ok(())
+            }
+            fn get_text(&mut self) -> Result<String, String> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn clear(&mut self) -> Result<(), String> {
+                self.0.lock().unwrap().clear();
+                Ok(())
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let settings_path = tmp.path().join("settings.json");
+        let contents = Arc::new(Mutex::new(String::new()));
+        let contents_c = Arc::clone(&contents);
+        let svc = DesktopService::new_with_backends(
+            settings_path.clone(),
+            Arc::new(crate::commands_agenda::OsNotificationDispatcher),
+            Box::new(move || Ok(Box::new(CaptureBackend(Arc::clone(&contents_c))))),
+            Duration::from_secs(CLIPBOARD_CLEAR_SECONDS),
+        );
+
+        let book_path = tmp.path().join("clip-book");
+        svc.create_book(CreateBookReq {
+            path: book_path.to_string_lossy().into_owned(),
+            passphrase: "correct-horse-battery".to_string(),
+            confirmed: "correct-horse-battery".to_string(),
+            acknowledged_loss: true,
+            time_zone: "UTC".to_string(),
+        })
+        .unwrap();
+        let person = svc
+            .create_person(CreatePersonReq {
+                legal_name: "qa-clip-legal".to_string(),
+                preferred_name: "qa-clip".to_string(),
+                kind: "adult".to_string(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap();
+        let acc = svc
+            .create_account(CreateAccountReq {
+                name: "qa-clip-checking".to_string(),
+                kind: "checking".to_string(),
+                subtype: None,
+                primary_owner_id: person.id,
+                additional_owner_ids: Vec::new(),
+                currency: "USD".to_string(),
+                bucket: None,
+                credit_limit_minor: None,
+                annual_fee_minor: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: Some("clip-secret-value".to_string()),
+                last4: None,
+                business: None,
+            })
+            .unwrap();
+
+        // Default is 20 seconds.
+        let default_copy = svc
+            .copy_secret_to_clipboard(RevealSecretReq {
+                entity: "account".to_string(),
+                id: acc.id,
+                field: "secret_note".to_string(),
+            })
+            .unwrap();
+        assert!(default_copy.copied);
+        assert_eq!(default_copy.clear_after_seconds, 20);
+
+        // Changing clipboard_clear_seconds in DeviceSettings updates ClipboardManager live.
+        let mut updated = svc.get_device_settings().unwrap();
+        updated.clipboard_clear_seconds = 7;
+        svc.save_device_settings(updated).unwrap();
+
+        let custom_copy = svc
+            .copy_secret_to_clipboard(RevealSecretReq {
+                entity: "account".to_string(),
+                id: acc.id,
+                field: "secret_note".to_string(),
+            })
+            .unwrap();
+        assert!(custom_copy.copied);
+        assert_eq!(custom_copy.clear_after_seconds, 7);
+        assert_eq!(contents.lock().unwrap().as_str(), "clip-secret-value");
+
+        // Fresh DesktopService reads persisted clipboard_clear_seconds on startup.
+        let restarted = DesktopService::new(settings_path);
+        assert_eq!(restarted.inner.clipboard.clear_after_seconds(), 7);
     }
 }

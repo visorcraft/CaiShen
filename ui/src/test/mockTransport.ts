@@ -191,7 +191,11 @@ import type {
   VehicleWarrantyDto,
 } from "@/ipc/types";
 import { defaultCurrencyScale, parseSanitizedDecimalToMinor } from "@/i18n/format";
-import { normalizeRecentBooks, recordRecentBookPath } from "@/hooks/appDefaults";
+import {
+  DEFAULT_SETTINGS,
+  normalizeRecentBooks,
+  recordRecentBookPath,
+} from "@/hooks/appDefaults";
 
 export interface MockCall {
   command: string;
@@ -307,12 +311,10 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
   const nonEmptyPaths = new Set((opts.nonEmptyPaths ?? []).map((p) => p.trim()));
 
+  let clipboardClearCustomized = opts.settings?.clipboard_clear_seconds !== undefined;
   let settings: DeviceSettingsDto = {
-    theme: "system",
+    ...DEFAULT_SETTINGS,
     language: "en",
-    high_contrast: false,
-    reduced_motion: false,
-    density: "normal",
     register_layouts: {},
     ...opts.settings,
     recent_books: normalizeRecentBooks(opts.settings?.recent_books),
@@ -1127,16 +1129,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     let totalNet = 0n;
 
     for (const p of pays) {
-      const gross = BigInt(p.amount_minor);
+      const taxPaid = BigInt(p.amount_minor);
       const fee = BigInt(p.processor_fee_minor);
-      const net = gross - fee;
-      totalGross += gross;
+      const totalCharged = taxPaid + fee;
+      totalGross += totalCharged;
       totalFees += fee;
-      totalNet += net;
+      totalNet += taxPaid;
       if (p.installment_id != null) {
-        linkedByInst.set(p.installment_id, (linkedByInst.get(p.installment_id) ?? 0n) + net);
+        linkedByInst.set(p.installment_id, (linkedByInst.get(p.installment_id) ?? 0n) + taxPaid);
       } else {
-        unlinkedPool += net;
+        unlinkedPool += taxPaid;
       }
     }
 
@@ -1199,8 +1201,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     const monthsLeft = Math.max(0, (endYear - todayYear) * 12 + (endMonth - todayMonth));
 
     const payDtos: TaxPaymentDto[] = pays.map((p) => {
-      const gross = BigInt(p.amount_minor);
+      const taxPaid = BigInt(p.amount_minor);
       const fee = BigInt(p.processor_fee_minor);
+      const totalCharged = taxPaid + fee;
       return {
         id: p.id,
         tax_year_id: p.tax_year_id,
@@ -1212,7 +1215,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         paid_on: p.paid_on,
         amount_minor: p.amount_minor,
         processor_fee_minor: p.processor_fee_minor,
-        net_minor: (gross - fee).toString(),
+        net_minor: taxPaid.toString(),
+        total_charged_minor: totalCharged.toString(),
         method_account_id: p.method_account_id,
         method_account_name:
           p.method_account_id != null
@@ -2599,6 +2603,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "save_device_settings": {
           const next = args?.settings as DeviceSettingsDto;
+          if (next.clipboard_clear_seconds !== undefined) {
+            clipboardClearCustomized = true;
+          }
           settings = {
             ...next,
             recent_books: normalizeRecentBooks(next.recent_books),
@@ -2647,9 +2654,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             path: bookPath,
             time_zone: timeZone,
             idle_minutes: idleMinutes,
-            reporting_currency: "USD",
-            reporting_scale: 2,
+            reporting_currency: bookReportingCurrency,
+            reporting_scale: defaultCurrencyScale(bookReportingCurrency),
             today,
+            fresh_days: freshDays,
+            aging_days: agingDays,
+            include_entities: defaultIncludeEntities,
           } satisfies BookStatusDto as T;
         }
 
@@ -2669,9 +2679,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             path: bookPath,
             time_zone: timeZone,
             idle_minutes: idleMinutes,
-            reporting_currency: "USD",
-            reporting_scale: 2,
+            reporting_currency: bookReportingCurrency,
+            reporting_scale: defaultCurrencyScale(bookReportingCurrency),
             today,
+            fresh_days: freshDays,
+            aging_days: agingDays,
+            include_entities: defaultIncludeEntities,
           } satisfies BookStatusDto as T;
         }
 
@@ -2686,8 +2699,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             path: unlocked && mode === "embedded" ? bookPath : null,
             time_zone: unlocked ? timeZone : null,
             idle_minutes: idleMinutes,
-            reporting_currency: "USD",
-            reporting_scale: 2,
+            reporting_currency: bookReportingCurrency,
+            reporting_scale: defaultCurrencyScale(bookReportingCurrency),
             today: unlocked ? today : null,
             mode,
             host_url: hostUrl,
@@ -2695,6 +2708,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             disconnected,
             is_mobile: isMobile,
             keychain_has_token: keychainHasToken,
+            fresh_days: freshDays,
+            aging_days: agingDays,
+            include_entities: defaultIncludeEntities,
           } satisfies BookStatusDto as T;
 
         case "connect_hosted": {
@@ -2903,10 +2919,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           ensureUnlocked();
           let reviewCount = 0;
           let registerCount = 0;
-          let cardsCashCount = 0;
+          let creditCardsCount = 0;
+          let bankAccountsCount = 0;
           let investmentsCount = 0;
           let retirementCount = 0;
-          let loansPropertyCount = 0;
+          let educationAccountCount = 0;
+          let assetsPropertyCount = 0;
           for (const r of accounts) {
             if (r.opened_on && r.opened_on > today) continue;
             if (isClosedRow(r.closed_on)) continue;
@@ -2915,35 +2933,49 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             }
             if (r.business && !defaultIncludeEntities) continue;
             registerCount += 1;
+            if (r.kind === "credit_card" || r.kind === "debit_card") {
+              creditCardsCount += 1;
+            }
             if (
-              r.kind === "credit_card" ||
-              r.kind === "debit_card" ||
               r.kind === "checking" ||
               r.kind === "savings" ||
               r.kind === "cash" ||
               r.kind === "gift_card"
             ) {
-              cardsCashCount += 1;
+              bankAccountsCount += 1;
             }
             if (INVESTMENT_KIND_SET.has(r.kind)) {
               investmentsCount += 1;
             }
-            if (r.kind === "retirement" || r.kind === "education") {
+            if (r.kind === "retirement") {
               retirementCount += 1;
             }
+            if (r.kind === "education") {
+              educationAccountCount += 1;
+            }
             if (r.kind === "loan") {
-              loansPropertyCount += 1;
+              assetsPropertyCount += 1;
             }
           }
           for (const p of properties) {
             if (p.acquired_on && p.acquired_on > today) continue;
             if (isClosedRow(p.closed_on)) continue;
             if (p.business && !defaultIncludeEntities) continue;
-            loansPropertyCount += 1;
+            assetsPropertyCount += 1;
           }
-          const insuranceVehiclesCount =
-            policies.filter((p) => !(p.business && !defaultIncludeEntities)).length +
-            vehicles.filter((v) => !(v.business && !defaultIncludeEntities)).length;
+          assetsPropertyCount += vehicles.filter(
+            (v) => !(v.business && !defaultIncludeEntities),
+          ).length;
+          const insuranceCount = policies.filter(
+            (p) => !(p.business && !defaultIncludeEntities),
+          ).length;
+          const linkedServiceIds = new Set<number>();
+          for (const bl of budgetLines) {
+            if (bl.linked_service_id != null) {
+              linkedServiceIds.add(bl.linked_service_id);
+            }
+          }
+          const unlinkedServicesCount = services.filter((s) => !linkedServiceIds.has(s.id)).length;
           const currentYear = Number(today.slice(0, 4)) || 2026;
           const contributionsCount = contributionEntries.filter(
             (e) => e.tax_year === currentYear,
@@ -2956,12 +2988,15 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             review_count: reviewCount,
             agenda_count: evaluateAgendaItems(today).length,
             register_count: registerCount,
-            cards_cash_count: cardsCashCount,
+            credit_cards_count: creditCardsCount,
+            bank_accounts_count: bankAccountsCount,
             investments_count: investmentsCount,
             retirement_count: retirementCount,
-            loans_property_count: loansPropertyCount,
-            insurance_vehicles_count: insuranceVehiclesCount,
-            budget_count: budgetLines.length,
+            education_count: educationAccountCount + educationCoursesStore.length,
+            benefits_count: benefits.length,
+            assets_property_count: assetsPropertyCount,
+            insurance_count: insuranceCount,
+            budget_count: budgetLines.length + unlinkedServicesCount,
             contributions_count: contributionsCount,
             tax_count: taxYearsStore.length,
             loyalty_count: loyaltyProgramsStore.length,
@@ -3075,7 +3110,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return {
             copied: true,
             auto_clear_supported: autoClearSupported,
-            clear_after_seconds: 30,
+            clear_after_seconds: clipboardClearCustomized
+              ? (settings.clipboard_clear_seconds ?? 30)
+              : 30,
           } satisfies CopySecretDto as T;
         }
 
@@ -6424,6 +6461,17 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (patch.aging_days != null) agingDays = patch.aging_days;
           if (patch.idle_minutes != null) idleMinutes = patch.idle_minutes;
           if (patch.include_entities != null) defaultIncludeEntities = patch.include_entities;
+          auditLogStore.unshift({
+            id: auditLogStore.reduce((m, e) => Math.max(m, e.id), 0) + 1,
+            recorded_at: `${today}T12:00:00Z`,
+            actor_token_id: null,
+            mcp_session_id: null,
+            tool_name: "update_book_settings",
+            entity_table: "book_settings",
+            record_id: "1",
+            action: "update",
+            summary: `Updated currency=${bookReportingCurrency}, tz=${timeZone}, idle=${idleMinutes}m`,
+          });
           return {
             reporting_currency: bookReportingCurrency,
             reporting_scale: defaultCurrencyScale(bookReportingCurrency),

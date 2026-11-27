@@ -89,11 +89,14 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       "Needs review",
       "Net worth",
       "Register",
-      "Cards & cash",
-      "Investments & quotes",
-      "Retirement & benefits",
-      "Loans & property",
-      "Insurance & vehicles",
+      "Credit cards",
+      "Bank accounts",
+      "Investments",
+      "Retirement",
+      "Education",
+      "Benefits",
+      "Assets & property",
+      "Insurance",
       "Budget",
       "Contributions",
       "Tax payments",
@@ -102,8 +105,9 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       "Agenda",
     ]);
 
-    // #6 Cards & cash is right below Register
-    expect(labels.indexOf("Cards & cash")).toBe(labels.indexOf("Register") + 1);
+    // #6 Credit cards and Bank accounts are right below Register
+    expect(labels.indexOf("Credit cards")).toBe(labels.indexOf("Register") + 1);
+    expect(labels.indexOf("Bank accounts")).toBe(labels.indexOf("Credit cards") + 1);
     // #5 Net worth is above Agenda, and Agenda is below Identity & scores
     expect(labels.indexOf("Net worth")).toBeLessThan(labels.indexOf("Agenda"));
     expect(labels.indexOf("Agenda")).toBeGreaterThan(labels.indexOf("Identity & scores"));
@@ -130,7 +134,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     expect(screen.getByTestId("settings-autolock-value")).toHaveTextContent("Auto-lock: 5 min");
   });
 
-  it("#3: gates all 11 person-requiring screens behind PersonRequiredGate with ONLY a primary Add Person button when 0 people exist", async () => {
+  it("#3: gates all 14 person-requiring screens behind PersonRequiredGate with ONLY a primary Add Person button when 0 people exist", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
       unlocked: true,
@@ -144,11 +148,14 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
 
     const personRequiringNavLabels = [
       "Register",
-      "Cards & cash",
-      "Investments & quotes",
-      "Retirement & benefits",
-      "Loans & property",
-      "Insurance & vehicles",
+      "Credit cards",
+      "Bank accounts",
+      "Investments",
+      "Retirement",
+      "Education",
+      "Benefits",
+      "Assets & property",
+      "Insurance",
       "Budget",
       "Contributions",
       "Tax payments",

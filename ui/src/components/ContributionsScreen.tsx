@@ -1,8 +1,9 @@
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
+  parseStrictBigInt,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -12,6 +13,7 @@ import type {
   AccountSubtypeDto,
   ContributionEntryDto,
   ContributionLimitDto,
+  ContributionRoomDto,
   ContributionSource,
   ContributionsOverviewDto,
   PersonDto,
@@ -21,7 +23,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
-import { formatBpsPercent } from "./formHelpers";
+import { confirmDeleteAction, formatBpsPercent } from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
 
 const CONTRIBUTION_SOURCES: readonly {
@@ -41,11 +43,33 @@ export interface ContributionsScreenProps {
   people: PersonDto[];
   accounts: AccountRowDto[];
   subtypes: AccountSubtypeDto[];
+  maskAmounts?: boolean;
+  confirmBeforeDelete?: boolean;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
+}
+
+interface PersonContributionSummary {
+  personId: number;
+  personName: string;
+  color: string;
+  rooms: ContributionRoomDto[];
+  totalYtdMinor: string;
+  totalLimitMinor: string | null;
+  totalRemainingMinor: string | null;
+  overallPercentBps: number | null;
+  anyOverLimit: boolean;
+  atLimit: boolean;
+}
+
+function clampProgressPercent(bps: number | null | undefined): number {
+  if (bps == null || !Number.isFinite(bps) || bps <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round(bps / 100));
 }
 
 export const ContributionsScreen = memo(function ContributionsScreen({
@@ -56,6 +80,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   people,
   accounts,
   subtypes,
+  maskAmounts = false,
+  confirmBeforeDelete = true,
   today,
   reportingCurrency,
   reportingScale,
@@ -63,6 +89,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   onLockedError,
 }: ContributionsScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
+  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
   // Strictly match core validation:
   // - Upsert Limit person dropdown: non-entity people only
@@ -221,6 +249,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   };
 
   const handleDeleteLimit = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setLimitBusy(true);
     setBanner(null);
     try {
@@ -319,6 +350,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   };
 
   const handleDeleteEntry = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setEntryBusy(true);
     setBanner(null);
     try {
@@ -331,6 +365,92 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     } finally {
       setEntryBusy(false);
     }
+  };
+
+  const personDashboards = useMemo<PersonContributionSummary[]>(() => {
+    const peopleById = new Map(people.map((p) => [p.id, p]));
+    const grouped = new Map<number, ContributionRoomDto[]>();
+    for (const room of overview.rooms) {
+      const list = grouped.get(room.person_id);
+      if (list) {
+        list.push(room);
+      } else {
+        grouped.set(room.person_id, [room]);
+      }
+    }
+
+    const result: PersonContributionSummary[] = [];
+    for (const [personId, rooms] of grouped.entries()) {
+      const person = peopleById.get(personId);
+      let totalYtd = 0n;
+      let limitedYtd = 0n;
+      let totalLimit = 0n;
+      let totalRemaining = 0n;
+      let hasAnyLimit = false;
+      const anyOverLimit = rooms.some((r) => r.over_limit);
+
+      for (const room of rooms) {
+        const used = parseStrictBigInt(room.employee_used_minor) ?? 0n;
+        totalYtd += used;
+        if (room.limit_amount_minor != null) {
+          const lim = parseStrictBigInt(room.limit_amount_minor);
+          if (lim !== null) {
+            totalLimit += lim;
+            limitedYtd += used;
+            hasAnyLimit = true;
+            const rem =
+              room.remaining_room_minor != null
+                ? (parseStrictBigInt(room.remaining_room_minor) ?? 0n)
+                : lim - used;
+            if (rem > 0n) {
+              totalRemaining += rem;
+            }
+          }
+        }
+      }
+
+      const overallPercentBps =
+        hasAnyLimit && totalLimit > 0n
+          ? Number((limitedYtd * 10000n) / totalLimit)
+          : null;
+      const atLimit =
+        !anyOverLimit && hasAnyLimit && totalLimit > 0n && totalRemaining === 0n;
+
+      result.push({
+        personId,
+        personName: person?.preferred_name ?? rooms[0]?.person_name ?? "",
+        color: person?.color || "var(--accent)",
+        rooms,
+        totalYtdMinor: totalYtd.toString(),
+        totalLimitMinor: hasAnyLimit ? totalLimit.toString() : null,
+        totalRemainingMinor: hasAnyLimit ? totalRemaining.toString() : null,
+        overallPercentBps,
+        anyOverLimit,
+        atLimit,
+      });
+    }
+    return result;
+  }, [overview.rooms, people]);
+
+  const handleQuickLogContribution = (personId: number, room?: ContributionRoomDto) => {
+    resetEntryForm();
+    const preferredAccountId =
+      room?.accounts[0]?.account_id ??
+      eligibleAccounts.find((a) => a.owner_ids.includes(personId))?.id ??
+      eligibleAccounts[0]?.id ??
+      0;
+    if (preferredAccountId) {
+      setEntryAccountId(preferredAccountId);
+    }
+    setTab("entries");
+  };
+
+  const handleQuickEditLimit = (room: ContributionRoomDto) => {
+    setLimitPersonId(room.person_id);
+    setLimitSubtypeId(room.subtype_id);
+    setLimitAmount(minorUnitsToEditableString(room.limit_amount_minor, reportingScale));
+    setLimitNote(room.limit_note ?? "");
+    setTab("limits");
   };
 
   return (
@@ -422,159 +542,358 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       <div className="nw-scroll">
         {tab === "rooms" && (
           <>
-            {overview.rooms.length === 0 ? (
+            {personDashboards.length === 0 ? (
               <EmptyState message={t("ctr-rooms-empty")} />
             ) : (
-              overview.rooms.map((room) => {
-                const roomKey = `${room.person_id}-${room.subtype_id}`;
-                return (
-                  <article
-                    key={roomKey}
-                    className="inv-card"
-                    data-testid={`ctr-room-${roomKey}`}
-                  >
-                    <div className="inv-card-header">
-                      <div className="row-wrap">
-                        <strong>{room.person_name}</strong>
-                        <span className="tag-badge">{room.subtype_label}</span>
-                        <span className="tag-badge">{localizeKind(room.account_kind, t)}</span>
-                        {room.limit_seeded && (
-                          <span className="tag-badge">{t("ctr-badge-seeded")}</span>
-                        )}
-                        {room.percent_used_bps != null && (
-                          <span className="tag-badge mono-num" data-testid={`ctr-room-pct-${roomKey}`}>
-                            {t("ctr-room-percent-used", {
-                              percent: formatBpsPercent(room.percent_used_bps),
-                            })}
-                          </span>
-                        )}
-                        {room.over_limit ? (
-                          <span
-                            className="status-badge status-badge--stale"
-                            data-testid={`ctr-room-warn-${roomKey}`}
-                          >
-                            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                              <polygon points="5,1 9,9 1,9" fill="currentColor" />
-                            </svg>
-                            <span>{t("ctr-warn-over-limit")}</span>
-                          </span>
-                        ) : room.at_100_percent ? (
-                          <span
-                            className="status-badge status-badge--aging"
-                            data-testid={`ctr-room-warn-${roomKey}`}
-                          >
-                            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                              <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
-                            </svg>
-                            <span>{t("ctr-warn-at-100")}</span>
-                          </span>
-                        ) : room.at_90_percent ? (
-                          <span
-                            className="status-badge status-badge--aging"
-                            data-testid={`ctr-room-warn-${roomKey}`}
-                          >
-                            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                              <polygon points="5,1 9,5 5,9 1,5" fill="currentColor" />
-                            </svg>
-                            <span>{t("ctr-warn-at-90")}</span>
-                          </span>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        data-testid={`ctr-room-edit-limit-${roomKey}`}
-                        onClick={() => {
-                          setLimitPersonId(room.person_id);
-                          setLimitSubtypeId(room.subtype_id);
-                          setLimitAmount(
-                            minorUnitsToEditableString(room.limit_amount_minor, reportingScale),
-                          );
-                          setLimitNote(room.limit_note ?? "");
-                          setTab("limits");
-                        }}
-                      >
-                        {t("ctr-room-edit-limit")}
-                      </button>
-                    </div>
+              <div className="contrib-dashboard-grid" data-testid="ctr-dashboard-grid">
+                {personDashboards.map((personSummary) => {
+                  const cardStyle = {
+                    "--row-owner-accent": personSummary.color,
+                  } as CSSProperties;
+                  const overallPctWidth = clampProgressPercent(personSummary.overallPercentBps);
+                  const overallFillModifier = personSummary.anyOverLimit
+                    ? " contrib-progress-fill--over"
+                    : personSummary.atLimit
+                      ? " contrib-progress-fill--done"
+                      : personSummary.overallPercentBps != null &&
+                          personSummary.overallPercentBps >= 9000
+                        ? " contrib-progress-fill--warn"
+                        : "";
+                  const statusBadge = personSummary.anyOverLimit
+                    ? { className: "status-badge status-badge--stale", label: t("ctr-dash-status-over") }
+                    : personSummary.atLimit
+                      ? { className: "status-badge status-badge--fresh", label: t("ctr-dash-status-at-limit") }
+                      : personSummary.totalLimitMinor != null
+                        ? { className: "status-badge status-badge--fresh", label: t("ctr-dash-status-room-left") }
+                        : { className: "status-badge status-badge--unknown", label: t("ctr-dash-status-no-limit") };
 
-                    <div className="inv-amounts-row">
-                      <div>
-                        <div className="metric-label">{t("ctr-room-employee-used")}</div>
-                        <div className="mono-num text-strong" data-testid={`ctr-room-emp-${roomKey}`}>
-                          {formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="metric-label">{t("ctr-room-limit")}</div>
-                        <div className="mono-num" data-testid={`ctr-room-limit-${roomKey}`}>
-                          {room.limit_amount_minor != null
-                            ? formatMoney(room.limit_amount_minor, reportingCurrency, reportingScale)
-                            : t("ctr-room-limit-none")}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="metric-label">{t("ctr-room-remaining")}</div>
-                        <div className="mono-num text-strong" data-testid={`ctr-room-rem-${roomKey}`}>
-                          {room.remaining_room_minor != null
-                            ? formatMoney(room.remaining_room_minor, reportingCurrency, reportingScale)
-                            : t("ctr-room-limit-none")}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="metric-label">{t("ctr-room-employer-total")}</div>
-                        <div className="mono-num" data-testid={`ctr-room-er-${roomKey}`}>
-                          {formatMoney(room.employer_total_minor, reportingCurrency, reportingScale)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="metric-label">{t("ctr-room-rollover-total")}</div>
-                        <div className="mono-num" data-testid={`ctr-room-ro-${roomKey}`}>
-                          {formatMoney(room.rollover_total_minor, reportingCurrency, reportingScale)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {room.limit_note && <div className="field-hint">{room.limit_note}</div>}
-
-                    {room.accounts.length > 0 && (
-                      <div className="inv-detail-editor" data-testid={`ctr-room-accounts-${roomKey}`}>
-                        <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "6px" }}>
-                          <strong>{t("ctr-room-accounts-heading")}</strong>
-                          {room.accounts.map((acc) => (
-                            <div
-                              key={acc.account_id}
-                              className="quote-row"
-                              data-testid={`ctr-room-acc-${acc.account_id}`}
+                  return (
+                    <article
+                      key={personSummary.personId}
+                      className="contrib-person-card"
+                      style={cardStyle}
+                      data-testid={`ctr-person-card-${personSummary.personId}`}
+                    >
+                      <div className="contrib-person-header">
+                        <div className="row-wrap">
+                          <span
+                            className="owner-dot"
+                            style={{ background: personSummary.color }}
+                            aria-hidden="true"
+                          />
+                          <strong>{personSummary.personName}</strong>
+                          <span
+                            className={statusBadge.className}
+                            data-testid={`ctr-person-status-${personSummary.personId}`}
+                          >
+                            {statusBadge.label}
+                          </span>
+                          {personSummary.overallPercentBps != null && (
+                            <span
+                              className="tag-badge mono-num"
+                              data-testid={`ctr-person-pct-${personSummary.personId}`}
                             >
-                              <strong>{acc.account_name}</strong>
-                              <span className="mono-num field-hint">
-                                {t("ctr-room-account-ytd", {
-                                  employee: formatMoney(
-                                    acc.ytd_employee_minor,
-                                    reportingCurrency,
-                                    reportingScale,
-                                  ),
-                                  employer: formatMoney(
-                                    acc.ytd_employer_minor,
-                                    reportingCurrency,
-                                    reportingScale,
-                                  ),
-                                  rollover: formatMoney(
-                                    acc.ytd_rollover_minor,
-                                    reportingCurrency,
-                                    reportingScale,
-                                  ),
-                                })}
-                              </span>
-                            </div>
-                          ))}
+                              {t("ctr-room-percent-used", {
+                                percent: formatBpsPercent(personSummary.overallPercentBps),
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-sm btn-primary"
+                          disabled={eligibleAccounts.length === 0}
+                          data-testid={`ctr-dash-log-${personSummary.personId}`}
+                          onClick={() => handleQuickLogContribution(personSummary.personId)}
+                        >
+                          {t("ctr-dash-log-contribution")}
+                        </button>
+                      </div>
+
+                      <div className="inv-amounts-row">
+                        <div>
+                          <div className="metric-label">{t("ctr-dash-ytd-total")}</div>
+                          <div
+                            className={amountClass}
+                            data-testid={`ctr-person-ytd-${personSummary.personId}`}
+                          >
+                            {formatMoney(
+                              personSummary.totalYtdMinor,
+                              reportingCurrency,
+                              reportingScale,
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="metric-label">{t("ctr-dash-annual-limit")}</div>
+                          <div
+                            className={amountMonoClass}
+                            data-testid={`ctr-person-limit-${personSummary.personId}`}
+                          >
+                            {personSummary.totalLimitMinor != null
+                              ? formatMoney(
+                                  personSummary.totalLimitMinor,
+                                  reportingCurrency,
+                                  reportingScale,
+                                )
+                              : t("ctr-room-limit-none")}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="metric-label">{t("ctr-dash-remaining")}</div>
+                          <div
+                            className={amountClass}
+                            data-testid={`ctr-person-rem-${personSummary.personId}`}
+                          >
+                            {personSummary.totalRemainingMinor != null
+                              ? formatMoney(
+                                  personSummary.totalRemainingMinor,
+                                  reportingCurrency,
+                                  reportingScale,
+                                )
+                              : t("ctr-room-limit-none")}
+                          </div>
                         </div>
                       </div>
-                    )}
-                  </article>
-                );
-              })
+
+                      <div
+                        className="contrib-progress-track"
+                        role="progressbar"
+                        aria-label={`${personSummary.personName} ${t("ctr-tab-rooms")}`}
+                        aria-valuenow={overallPctWidth}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className={`contrib-progress-fill${overallFillModifier}`}
+                          style={{ width: `${overallPctWidth}%` }}
+                        />
+                      </div>
+
+                      <div className="contrib-buckets-list">
+                        {personSummary.rooms.map((room) => {
+                          const roomKey = `${room.person_id}-${room.subtype_id}`;
+                          const bucketPctWidth = clampProgressPercent(room.percent_used_bps);
+                          const bucketFillModifier = room.over_limit
+                            ? " contrib-progress-fill--over"
+                            : room.at_100_percent
+                              ? " contrib-progress-fill--done"
+                              : room.at_90_percent
+                                ? " contrib-progress-fill--warn"
+                                : "";
+
+                          return (
+                            <div
+                              key={roomKey}
+                              className="contrib-bucket-row"
+                              data-testid={`ctr-room-${roomKey}`}
+                            >
+                              <div className="inv-card-header">
+                                <div className="row-wrap">
+                                  <strong>{room.subtype_label}</strong>
+                                  <span className="tag-badge">
+                                    {localizeKind(room.account_kind, t)}
+                                  </span>
+                                  {room.limit_seeded && (
+                                    <span className="tag-badge">{t("ctr-badge-seeded")}</span>
+                                  )}
+                                  {room.percent_used_bps != null && (
+                                    <span
+                                      className="tag-badge mono-num"
+                                      data-testid={`ctr-room-pct-${roomKey}`}
+                                    >
+                                      {t("ctr-room-percent-used", {
+                                        percent: formatBpsPercent(room.percent_used_bps),
+                                      })}
+                                    </span>
+                                  )}
+                                  {room.over_limit ? (
+                                    <span
+                                      className="status-badge status-badge--stale"
+                                      data-testid={`ctr-room-warn-${roomKey}`}
+                                    >
+                                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                        <polygon points="5,1 9,9 1,9" fill="currentColor" />
+                                      </svg>
+                                      <span>{t("ctr-warn-over-limit")}</span>
+                                    </span>
+                                  ) : room.at_100_percent ? (
+                                    <span
+                                      className="status-badge status-badge--aging"
+                                      data-testid={`ctr-room-warn-${roomKey}`}
+                                    >
+                                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                        <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
+                                      </svg>
+                                      <span>{t("ctr-warn-at-100")}</span>
+                                    </span>
+                                  ) : room.at_90_percent ? (
+                                    <span
+                                      className="status-badge status-badge--aging"
+                                      data-testid={`ctr-room-warn-${roomKey}`}
+                                    >
+                                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                        <polygon points="5,1 9,5 5,9 1,5" fill="currentColor" />
+                                      </svg>
+                                      <span>{t("ctr-warn-at-90")}</span>
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="btn-row">
+                                  <button
+                                    type="button"
+                                    className="btn-sm"
+                                    disabled={eligibleAccounts.length === 0}
+                                    data-testid={`ctr-room-log-${roomKey}`}
+                                    onClick={() => handleQuickLogContribution(room.person_id, room)}
+                                  >
+                                    {t("ctr-dash-log-contribution")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-sm"
+                                    data-testid={`ctr-room-edit-limit-${roomKey}`}
+                                    onClick={() => handleQuickEditLimit(room)}
+                                  >
+                                    {t("ctr-room-edit-limit")}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="contrib-progress-track">
+                                <div
+                                  className={`contrib-progress-fill${bucketFillModifier}`}
+                                  style={{ width: `${bucketPctWidth}%` }}
+                                />
+                              </div>
+
+                              <div className="inv-amounts-row">
+                                <div>
+                                  <div className="metric-label">{t("ctr-room-employee-used")}</div>
+                                  <div
+                                    className={amountClass}
+                                    data-testid={`ctr-room-emp-${roomKey}`}
+                                  >
+                                    {formatMoney(
+                                      room.employee_used_minor,
+                                      reportingCurrency,
+                                      reportingScale,
+                                    )}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="metric-label">{t("ctr-room-limit")}</div>
+                                  <div
+                                    className={amountMonoClass}
+                                    data-testid={`ctr-room-limit-${roomKey}`}
+                                  >
+                                    {room.limit_amount_minor != null
+                                      ? formatMoney(
+                                          room.limit_amount_minor,
+                                          reportingCurrency,
+                                          reportingScale,
+                                        )
+                                      : t("ctr-room-limit-none")}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="metric-label">{t("ctr-room-remaining")}</div>
+                                  <div
+                                    className={amountClass}
+                                    data-testid={`ctr-room-rem-${roomKey}`}
+                                  >
+                                    {room.remaining_room_minor != null
+                                      ? formatMoney(
+                                          room.remaining_room_minor,
+                                          reportingCurrency,
+                                          reportingScale,
+                                        )
+                                      : t("ctr-room-limit-none")}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="metric-label">{t("ctr-room-employer-total")}</div>
+                                  <div
+                                    className={amountMonoClass}
+                                    data-testid={`ctr-room-er-${roomKey}`}
+                                  >
+                                    {formatMoney(
+                                      room.employer_total_minor,
+                                      reportingCurrency,
+                                      reportingScale,
+                                    )}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="metric-label">{t("ctr-room-rollover-total")}</div>
+                                  <div
+                                    className={amountMonoClass}
+                                    data-testid={`ctr-room-ro-${roomKey}`}
+                                  >
+                                    {formatMoney(
+                                      room.rollover_total_minor,
+                                      reportingCurrency,
+                                      reportingScale,
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {room.limit_note && <div className="field-hint">{room.limit_note}</div>}
+
+                              {room.accounts.length > 0 && (
+                                <div
+                                  className="inv-detail-editor"
+                                  data-testid={`ctr-room-accounts-${roomKey}`}
+                                >
+                                  <div
+                                    style={{
+                                      width: "100%",
+                                      display: "flex",
+                                      flexDirection: "column",
+                                      gap: "6px",
+                                    }}
+                                  >
+                                    <strong>{t("ctr-room-accounts-heading")}</strong>
+                                    {room.accounts.map((acc) => (
+                                      <div
+                                        key={acc.account_id}
+                                        className="quote-row"
+                                        data-testid={`ctr-room-acc-${acc.account_id}`}
+                                      >
+                                        <strong>{acc.account_name}</strong>
+                                        <span className={`${amountMonoClass} field-hint`}>
+                                          {t("ctr-room-account-ytd", {
+                                            employee: formatMoney(
+                                              acc.ytd_employee_minor,
+                                              reportingCurrency,
+                                              reportingScale,
+                                            ),
+                                            employer: formatMoney(
+                                              acc.ytd_employer_minor,
+                                              reportingCurrency,
+                                              reportingScale,
+                                            ),
+                                            rollover: formatMoney(
+                                              acc.ytd_rollover_minor,
+                                              reportingCurrency,
+                                              reportingScale,
+                                            ),
+                                          })}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             )}
           </>
         )}

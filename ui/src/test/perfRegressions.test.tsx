@@ -593,8 +593,8 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     render(<App client={createClient(wrappedTransport)} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // Navigate to Cards & Cash while "accounts" is unloaded -> kicks off slow list_accounts (#1, unfiltered)
-    await user.click(screen.getByRole("button", { name: /^Cards & Cash/i }));
+    // Navigate to Credit cards while "accounts" is unloaded -> kicks off slow list_accounts (#1, unfiltered)
+    await user.click(screen.getByRole("button", { name: /^Credit cards/i }));
     await waitFor(() => {
       expect(listAccountsCount).toBe(1);
     });

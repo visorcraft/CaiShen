@@ -111,6 +111,12 @@ export interface AgendaScreenProps {
 }
 
 function accountKindToScreen(kind: string): ActiveScreen {
+  if (kind === "credit_card" || kind === "debit_card") {
+    return "credit-cards";
+  }
+  if (kind === "checking" || kind === "savings" || kind === "cash" || kind === "gift_card") {
+    return "bank-accounts";
+  }
   if (
     kind === "brokerage" ||
     kind === "crypto_exchange" ||
@@ -121,10 +127,16 @@ function accountKindToScreen(kind: string): ActiveScreen {
   ) {
     return "investments";
   }
-  if (kind === "retirement" || kind === "education") {
+  if (kind === "retirement") {
     return "retirement";
   }
-  return "cards-cash";
+  if (kind === "education") {
+    return "education";
+  }
+  if (kind === "loan") {
+    return "assets-property";
+  }
+  return "credit-cards";
 }
 
 function resolveAgendaTargetScreen(
@@ -133,18 +145,19 @@ function resolveAgendaTargetScreen(
 ): ActiveScreen | null {
   if (item.source_table === "signup_bonus") {
     const bonus = signupBonuses.find((b) => b.id === item.source_id);
-    return bonus ? accountKindToScreen(bonus.account_kind) : "cards-cash";
+    return bonus ? accountKindToScreen(bonus.account_kind) : "credit-cards";
   }
   if (item.source_table === "signup_bonus_requirement") {
     const bonus = signupBonuses.find((b) => b.requirements.some((r) => r.id === item.source_id));
-    return bonus ? accountKindToScreen(bonus.account_kind) : "cards-cash";
+    return bonus ? accountKindToScreen(bonus.account_kind) : "credit-cards";
   }
   switch (item.source_table) {
     case "account":
-      return "cards-cash";
+      return "credit-cards";
     case "policy":
+      return "insurance";
     case "vehicle_warranty":
-      return "insurance-vehicles";
+      return "assets-property";
     case "tax_installment":
       return "tax";
     case "service":

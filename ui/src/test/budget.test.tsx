@@ -115,7 +115,7 @@ describe("Commit 7: Budget screen", () => {
     await screen.findByTestId("budget-screen");
 
     // 1. Add Employment ($6,000/mo net) + Payroll Deposit Splits ("Deposit the rest")
-    await user.click(screen.getByRole("tab", { name: /Employment & income/i }));
+    await user.click(screen.getByRole("tab", { name: /Income & employment/i }));
     const empForm = await screen.findByTestId("budget-employment-form");
     await user.type(within(empForm).getByLabelText("Employer"), "qa-verify-employer");
     await user.clear(within(empForm).getByLabelText("Hired on (YYYY-MM-DD)"));
@@ -164,8 +164,8 @@ describe("Commit 7: Budget screen", () => {
       ).toHaveValue("80000.00");
     });
 
-    // 2. Switch to Bills & lines: add a regular bill ($1,000), a debt_paydown card payoff line ($250 != $400 source), and a prepaid-through line ($200)
-    await user.click(screen.getByRole("tab", { name: /Bills & lines/i }));
+    // 2. Switch to unified Bills tab: add a regular bill ($1,000), a debt_paydown card payoff line ($250 != $400 source), and a prepaid-through line ($200)
+    await user.click(screen.getByRole("tab", { name: /^Bills/i }));
     const lineForm = await screen.findByTestId("budget-line-form");
 
     // Regular housing bill ($1,000/mo)
@@ -228,8 +228,8 @@ describe("Commit 7: Budget screen", () => {
     // Bills remains $1,400 because prepaid line contributes $0 this month
     expect(screen.getByTestId("budget-bills-monthly")).toHaveTextContent("$1,400.00");
 
-    // 3. Services & utilities tab: secret account_number masked -> revealed -> wiped on lock
-    await user.click(screen.getByRole("tab", { name: /Services & utilities/i }));
+    // 3. Utilities & providers inside unified Bills tab: secret account_number masked -> revealed -> wiped on lock
+    await user.click(screen.getByTestId("bgt-add-service-btn"));
     const svcForm = await screen.findByTestId("budget-service-form");
     await user.type(within(svcForm).getByLabelText("Service name"), "qa-verify-fiber");
     await user.type(within(svcForm).getByLabelText("Provider"), "QA Telecom");
@@ -246,8 +246,8 @@ describe("Commit 7: Budget screen", () => {
       expect(within(svcRow).getByTestId("svc-secret-1")).toHaveTextContent("SVC-SECRET-7777");
     });
 
-    // 4. Facts & links tab: read-only Housing facts + Links opening via open_login_url
-    await user.click(screen.getByRole("tab", { name: /Facts & links/i }));
+    // 4. Collapsible Housing facts & Quick links drawer: read-only Housing facts + Links opening via open_login_url
+    await user.click(screen.getByText(/Housing facts, contributions & quick links/i));
     const housingFact = await screen.findByTestId("housing-fact-1");
     expect(housingFact).toHaveTextContent("qa-verify-home");
     expect(housingFact).toHaveTextContent("$300.00/mo");

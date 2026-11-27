@@ -86,6 +86,12 @@ pub struct BookStatusDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
     pub idle_minutes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fresh_days: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aging_days: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_entities: Option<bool>,
     pub reporting_currency: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reporting_scale: Option<u32>,
@@ -218,6 +224,9 @@ impl MobileService {
                 path: None,
                 time_zone: None,
                 idle_minutes: 5,
+                fresh_days: None,
+                aging_days: None,
+                include_entities: None,
                 reporting_currency: "USD".to_string(),
                 reporting_scale: Some(2),
                 today: None,
@@ -236,6 +245,9 @@ impl MobileService {
             path: None,
             time_zone: Some(cached.book_status.time_zone.clone()),
             idle_minutes: cached.book_status.idle_minutes,
+            fresh_days: Some(cached.book_status.fresh_days),
+            aging_days: Some(cached.book_status.aging_days),
+            include_entities: Some(cached.book_status.include_entities),
             reporting_currency: cached.book_status.reporting_currency.clone(),
             reporting_scale: Some(cached.book_status.reporting_scale),
             today: cached.today.clone(),
@@ -429,6 +441,16 @@ impl MobileService {
                 return Err(err);
             }
         };
+        let clear_after_seconds = {
+            let _guard = self
+                .inner
+                .settings_lock
+                .lock()
+                .expect("mobile settings lock poisoned");
+            load_settings(&self.inner.settings_path)
+                .map(|s| s.clipboard_clear_seconds)
+                .unwrap_or(crate::settings::DEFAULT_CLIPBOARD_CLEAR_SECONDS)
+        };
         let secret = match val.get_mut("value") {
             Some(Value::String(raw)) => Zeroizing::new(std::mem::take(raw)),
             _ => {
@@ -445,7 +467,7 @@ impl MobileService {
                 return Ok(json!({
                     "copied": false,
                     "auto_clear_supported": false,
-                    "clear_after_seconds": 30,
+                    "clear_after_seconds": clear_after_seconds,
                 }));
             }
         };
@@ -459,7 +481,7 @@ impl MobileService {
         Ok(json!({
             "copied": outcome.copied,
             "auto_clear_supported": outcome.auto_clear_supported,
-            "clear_after_seconds": 30,
+            "clear_after_seconds": clear_after_seconds,
         }))
     }
 

@@ -1,0 +1,682 @@
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { EMPTY_EDUCATION_OVERVIEW } from "@/hooks/appDefaults";
+import { useI18n } from "@/i18n/I18nProvider";
+import { defaultCurrencyScale } from "@/i18n/format";
+import type { CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  EducationOverviewDto,
+  PersonDto,
+  RetirementEducationRowDto,
+  RetirementEducationViewDto,
+  SignupBonusViewDto,
+  ViewMode,
+} from "@/ipc/types";
+import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
+import { EducationCoursesSection } from "./EducationCoursesSection";
+import { EmptyState } from "./EmptyState";
+import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { computeFilteredFooter } from "./RegisterGrid";
+import { ScreenHeader } from "./ScreenHeader";
+import { SecretFieldControl } from "./SecretFieldControl";
+import { SignupBonusPanel } from "./SignupBonusPanel";
+import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import {
+  ClosedBadge,
+  StatusFilterBar,
+  isClosedOnDate,
+  matchesStatusFilter,
+  type AccountStatusFilter,
+} from "./StatusFilterBar";
+import { TabBar } from "./TabBar";
+import {
+  bpsToEditablePercent,
+  isZeroMinorBalance,
+  ownerAccentColor,
+  parsePercentToBps,
+} from "./formHelpers";
+import {
+  EducationCoursesSpreadsheet,
+  RetirementSpreadsheet,
+  ViewModeToggle,
+} from "./spreadsheet";
+import { useScreenActions } from "./useScreenActions";
+import { useSecretActions } from "./useSecretActions";
+
+interface DetailDraft {
+  custodian_person_id: string;
+  accepts_employer_contributions: boolean;
+  account_number: string;
+  last4: string;
+  clear_account_number: boolean;
+}
+
+function buildDetailDrafts(
+  rows: readonly RetirementEducationRowDto[],
+  prev?: Record<number, DetailDraft>,
+): Record<number, DetailDraft> {
+  const next: Record<number, DetailDraft> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev && row.account.id in prev
+        ? prev[row.account.id]!
+        : {
+            custodian_person_id:
+              row.custodian_person_id != null ? String(row.custodian_person_id) : "",
+            accepts_employer_contributions: row.accepts_employer_contributions,
+            account_number: "",
+            last4: row.account.last4 ?? "",
+            clear_account_number: false,
+          };
+  }
+  return next;
+}
+
+function buildBeneficiaryDrafts(
+  rows: readonly RetirementEducationRowDto[],
+  prev?: Record<number, BeneficiaryDraftRow[]>,
+): Record<number, BeneficiaryDraftRow[]> {
+  const next: Record<number, BeneficiaryDraftRow[]> = {};
+  for (const row of rows) {
+    next[row.account.id] =
+      prev && row.account.id in prev
+        ? prev[row.account.id]!
+        : row.beneficiaries.map((b) => ({
+            person_id: b.person_id,
+            percent: bpsToEditablePercent(b.percent_bps),
+          }));
+  }
+  return next;
+}
+
+export interface EducationScreenProps {
+  client: CaiShenClient;
+  view: RetirementEducationViewDto;
+  people: PersonDto[];
+  allAccounts?: AccountRowDto[];
+  educationOverview?: EducationOverviewDto;
+  signupBonuses?: readonly SignupBonusViewDto[];
+  statusFilter?: AccountStatusFilter;
+  onStatusFilterChange?: (next: AccountStatusFilter) => void;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
+  today?: string;
+  lockEpoch: number;
+  reportingCurrency: string;
+  reportingScale: number;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onSelectRow: (row: AccountRowDto) => void;
+}
+
+export const EducationScreen = memo(function EducationScreen({
+  client,
+  view,
+  people,
+  allAccounts = [],
+  educationOverview = EMPTY_EDUCATION_OVERVIEW,
+  signupBonuses = [],
+  statusFilter,
+  onStatusFilterChange,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
+  today = "",
+  lockEpoch,
+  reportingCurrency,
+  reportingScale,
+  onDataUpdated,
+  onLockedError,
+  onSelectRow,
+}: EducationScreenProps) {
+  const { t, formatMoney, formatDate, formatError } = useI18n();
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const [tab, setTab] = useState<"accounts" | "school">("accounts");
+  const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
+  const effectiveStatusFilter = statusFilter ?? localStatusFilter;
+  const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
+  const secretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: setBanner,
+  });
+
+  const educationRows = useMemo(
+    () => view.rows.filter((row) => row.account.kind === "education"),
+    [view.rows],
+  );
+  const displayedRows = useMemo(
+    () =>
+      educationRows.filter((row) => {
+        if (!matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter)) {
+          return false;
+        }
+        if (!showZeroBalances && isZeroMinorBalance(row.account.balance_minor)) {
+          return false;
+        }
+        return true;
+      }),
+    [educationRows, effectiveStatusFilter, showZeroBalances, today],
+  );
+
+  const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>(() =>
+    buildDetailDrafts(educationRows),
+  );
+  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraftRow[]>>(
+    () => buildBeneficiaryDrafts(educationRows),
+  );
+  const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
+  const prevRowsRef = useRef(educationRows);
+
+  useEffect(() => {
+    if (prevRowsRef.current === educationRows) {
+      return;
+    }
+    prevRowsRef.current = educationRows;
+    setDetailDrafts((prev) => buildDetailDrafts(educationRows, prev));
+    setBeneficiaryDrafts((prev) => buildBeneficiaryDrafts(educationRows, prev));
+  }, [educationRows]);
+
+  const handleSaveDetail = async (row: RetirementEducationRowDto) => {
+    const draft = detailDrafts[row.account.id];
+    if (!draft) return;
+    setBusyAccountId(row.account.id);
+    setBanner(null);
+    try {
+      await client.setRetirementEducationDetail({
+        account_id: row.account.id,
+        account_number: draft.account_number.trim() || null,
+        clear_account_number: draft.clear_account_number,
+        last4: draft.last4.trim() || null,
+        custodian_person_id: draft.custodian_person_id ? Number(draft.custodian_person_id) : null,
+        accepts_employer_contributions: draft.accepts_employer_contributions,
+      });
+      setDetailDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.account.id];
+        return next;
+      });
+      secretActions.hide({
+        entity: "retirement_education_detail",
+        id: row.account.id,
+        field: "account_number",
+      });
+      setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
+      await onDataUpdated();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyAccountId(null);
+    }
+  };
+
+  const handleSaveBeneficiaries = async (row: RetirementEducationRowDto) => {
+    const rows = beneficiaryDrafts[row.account.id] ?? [];
+    const parsed = [];
+    for (const item of rows) {
+      const bps = parsePercentToBps(item.percent);
+      if (bps !== null && Number.isNaN(bps)) {
+        setBanner({ kind: "error", text: formatError("invalid_constraint") });
+        return;
+      }
+      parsed.push({ person_id: item.person_id, percent_bps: bps });
+    }
+    setBusyAccountId(row.account.id);
+    setBanner(null);
+    try {
+      await client.setAccountBeneficiaries({
+        account_id: row.account.id,
+        beneficiaries: parsed,
+      });
+      setBeneficiaryDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.account.id];
+        return next;
+      });
+      setBanner({
+        kind: "success",
+        text: t("ret-beneficiaries-saved", { name: row.account.name }),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusyAccountId(null);
+    }
+  };
+
+  const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
+  const effectiveFooter = useMemo(
+    () => computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today),
+    [accountRows, reportingCurrency, today, view.footer],
+  );
+  const schoolCount =
+    educationOverview.profiles.length +
+    educationOverview.courses.length +
+    educationOverview.funding.length;
+
+  return (
+    <section className="screen-shell screen-shell--fixed" data-testid="education-screen">
+      <ScreenHeader
+        title={t("edu-screen-title")}
+        subtitle={t("edu-screen-subtitle")}
+        actions={
+          <div className="row-wrap">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="education-view-mode"
+              />
+            )}
+            <TabBar
+              ariaLabel={t("edu-screen-title")}
+              activeTab={tab}
+              tabs={[
+                {
+                  id: "accounts" as const,
+                  label: t("edu-tab-accounts"),
+                  count: displayedRows.length,
+                  testId: "edu-tab-accounts",
+                },
+                {
+                  id: "school" as const,
+                  label: t("edu-tab-school"),
+                  count: schoolCount,
+                  testId: "edu-tab-school",
+                },
+              ]}
+              onSelect={setTab}
+            />
+          </div>
+        }
+      />
+
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="edu-banner" />
+
+      {tab === "school" ? (
+        <div className="nw-scroll">
+          {viewMode === "spreadsheet" && (
+            <EducationCoursesSpreadsheet
+              client={client}
+              rows={educationOverview.courses}
+              today={today}
+              enterAdvancesRow={enterAdvancesRow}
+              onDataUpdated={onDataUpdated}
+              onLockedError={onLockedError}
+              onBanner={setBanner}
+            />
+          )}
+          <EducationCoursesSection
+            client={client}
+            overview={educationOverview}
+            people={people}
+            accounts={allAccounts.length > 0 ? allAccounts : accountRows}
+            today={today}
+            lockEpoch={lockEpoch}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            onDataUpdated={onDataUpdated}
+            onLockedError={onLockedError}
+            onBanner={setBanner}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="screen-filter-bar">
+            <StatusFilterBar
+              value={effectiveStatusFilter}
+              onChange={handleStatusFilterChange}
+              testId="education-status-filter"
+            />
+            <span className="tag-badge" data-testid="edu-row-count">
+              {t("register-row-count", { count: displayedRows.length })}
+            </span>
+            <div className="field-hint">{t("ret-education-bucket-note")}</div>
+          </div>
+
+          {viewMode === "spreadsheet" ? (
+            <div className="nw-scroll" data-testid="education-spreadsheet-wrap">
+              <RetirementSpreadsheet
+                client={client}
+                rows={displayedRows}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onSelectRow={onSelectRow}
+              />
+            </div>
+          ) : (
+            <div className="nw-scroll" data-testid="education-accounts-list">
+              {displayedRows.length === 0 ? (
+                <EmptyState
+                  message={
+                    effectiveStatusFilter === "closed"
+                      ? t("status-filter-empty-closed")
+                      : t("edu-accounts-empty")
+                  }
+                />
+              ) : (
+                displayedRows.map((row) => {
+                  const acct = row.account;
+                  const isClosed = isClosedOnDate(acct.closed_on, today);
+                  const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
+                  const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
+                  const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
+                  const detailDraft = detailDrafts[acct.id];
+                  const benDrafts = beneficiaryDrafts[acct.id] ?? [];
+                  const isBusy = busyAccountId === acct.id;
+                  const notesSnippet = formatNotesSnippet(acct.notes);
+
+                  return (
+                    <article
+                      key={acct.id}
+                      className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
+                      style={cardStyle}
+                      data-testid={`edu-acct-row-${acct.id}`}
+                    >
+                      <div className="inv-card-header">
+                        <div className="review-card-title-row">
+                          {!acct.is_joint && acct.primary_owner_color && (
+                            <span
+                              className="owner-dot"
+                              style={{ background: acct.primary_owner_color }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <strong>{acct.name}</strong>
+                          <span className="tag-badge">{localizeKind(acct.kind, t)}</span>
+                          {isClosed && (
+                            <ClosedBadge
+                              closedOn={acct.closed_on}
+                              testId={`edu-closed-badge-${acct.id}`}
+                            />
+                          )}
+                          {(row.subtype_label || acct.subtype) && (
+                            <span className="tag-badge">{row.subtype_label ?? acct.subtype}</span>
+                          )}
+                          <span className="tag-badge">{localizeBucket(acct.bucket, t)}</span>
+                          <StalenessBadge staleness={acct.staleness} />
+                          {notesSnippet && (
+                            <span
+                              className="account-notes-snippet"
+                              title={acct.notes ?? undefined}
+                            >
+                              {t("acct-notes-indicator", { snippet: notesSnippet })}
+                            </span>
+                          )}
+                        </div>
+                        <div className="btn-row">
+                          {acct.login_url && (
+                            <button
+                              type="button"
+                              className="btn-sm btn-subtle"
+                              onClick={() => void handleOpenLogin(acct.login_url!)}
+                            >
+                              {t("register-open-login")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-sm btn-subtle"
+                            onClick={() => onSelectRow(acct)}
+                          >
+                            {t("register-inspect-row")}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="inv-amounts-row">
+                        <div className="metric-item">
+                          <span className="metric-label">
+                            {t("col-balance")} ({acct.currency})
+                          </span>
+                          <span
+                            className={`mono-num text-strong${maskAmounts ? " amount-masked" : ""}`}
+                          >
+                            {formatMoney(acct.balance_minor, acct.currency, scale)}
+                          </span>
+                        </div>
+                        <div className="metric-item">
+                          <span className="metric-label">{t("ret-ytd-employee")}</span>
+                          <span
+                            className={`mono-num text-strong${maskAmounts ? " amount-masked" : ""}`}
+                          >
+                            {formatMoney(
+                              row.ytd_employee_contributions_minor,
+                              reportingCurrency,
+                              reportingScale,
+                            )}
+                          </span>
+                        </div>
+                        <div className="metric-item">
+                          <span className="metric-label">{t("col-owners")}</span>
+                          <span>{acct.owner_names.join(", ")}</span>
+                        </div>
+                        <div className="metric-item">
+                          <span className="metric-label">{t("ret-custodian")}</span>
+                          <span>{row.custodian_name ?? t("ret-custodian-none")}</span>
+                        </div>
+                        <div className="metric-item">
+                          <span className="metric-label">{t("col-last-checked")}</span>
+                          <span className="mono-num">{formatDate(acct.last_checked)}</span>
+                        </div>
+                      </div>
+
+                      <AccountNotesBox
+                        client={client}
+                        account={acct}
+                        onDataUpdated={onDataUpdated}
+                        onLockedError={onLockedError}
+                        onBanner={setBanner}
+                      />
+
+                      <SecretFieldControl
+                        layout="stacked"
+                        borderedTop={true}
+                        label={t("ret-account-number")}
+                        metaHint={acct.last4 ? `(${t("col-last4")}: ${acct.last4})` : undefined}
+                        hasSecret={row.has_account_number}
+                        isRevealed={secretActions.isRevealed({
+                          entity: "retirement_education_detail",
+                          id: acct.id,
+                          field: "account_number",
+                        })}
+                        revealedValue={secretActions.getValue({
+                          entity: "retirement_education_detail",
+                          id: acct.id,
+                          field: "account_number",
+                        })}
+                        emptyText={t("balance-unknown-dash")}
+                        valueTestId={`edu-acct-number-${acct.id}`}
+                        revealBusy={secretActions.isRevealBusy({
+                          entity: "retirement_education_detail",
+                          id: acct.id,
+                          field: "account_number",
+                        })}
+                        copyBusy={secretActions.isCopyBusy({
+                          entity: "retirement_education_detail",
+                          id: acct.id,
+                          field: "account_number",
+                        })}
+                        onToggleReveal={() =>
+                          void secretActions.toggleReveal({
+                            entity: "retirement_education_detail",
+                            id: acct.id,
+                            field: "account_number",
+                          })
+                        }
+                        onCopy={() =>
+                          void secretActions.copySecret({
+                            entity: "retirement_education_detail",
+                            id: acct.id,
+                            field: "account_number",
+                          })
+                        }
+                      />
+
+                      {detailDraft && (
+                        <div className="inv-detail-editor">
+                          <label className="field">
+                            <span className="field-label">{t("ret-custodian")}</span>
+                            <select
+                              aria-label={`${acct.name} ${t("ret-custodian")}`}
+                              value={detailDraft.custodian_person_id}
+                              disabled={isBusy}
+                              onChange={(e) =>
+                                setDetailDrafts((prev) => ({
+                                  ...prev,
+                                  [acct.id]: {
+                                    ...detailDraft,
+                                    custodian_person_id: e.target.value,
+                                  },
+                                }))
+                              }
+                            >
+                              <option value="">{t("ret-custodian-none")}</option>
+                              {activePeople.map((p) => (
+                                <option key={p.id} value={String(p.id)}>
+                                  {p.preferred_name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="field">
+                            <span className="field-label">{t("ret-account-number-input")}</span>
+                            <input
+                              type="password"
+                              aria-label={`${acct.name} ${t("ret-account-number-input")}`}
+                              value={detailDraft.account_number}
+                              disabled={isBusy}
+                              onChange={(e) =>
+                                setDetailDrafts((prev) => ({
+                                  ...prev,
+                                  [acct.id]: {
+                                    ...detailDraft,
+                                    account_number: e.target.value,
+                                    clear_account_number: false,
+                                  },
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field" style={{ width: "90px" }}>
+                            <span className="field-label">{t("col-last4")}</span>
+                            <input
+                              type="text"
+                              maxLength={8}
+                              aria-label={`${acct.name} ${t("col-last4")}`}
+                              value={detailDraft.last4}
+                              disabled={isBusy}
+                              onChange={(e) =>
+                                setDetailDrafts((prev) => ({
+                                  ...prev,
+                                  [acct.id]: { ...detailDraft, last4: e.target.value },
+                                }))
+                              }
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="btn-primary btn-sm"
+                            disabled={isBusy}
+                            onClick={() => void handleSaveDetail(row)}
+                          >
+                            {t("ret-detail-save")}
+                          </button>
+                        </div>
+                      )}
+
+                      <BeneficiariesEditor
+                        recordLabel={acct.name}
+                        savedBeneficiaries={row.beneficiaries}
+                        drafts={benDrafts}
+                        people={activePeople}
+                        busy={isBusy}
+                        onAdd={() =>
+                          setBeneficiaryDrafts((prev) => ({
+                            ...prev,
+                            [acct.id]: [
+                              ...(prev[acct.id] ?? []),
+                              { person_id: activePeople[0]!.id, percent: "" },
+                            ],
+                          }))
+                        }
+                        onChangePerson={(idx, personId) =>
+                          setBeneficiaryDrafts((prev) => {
+                            const list = [...(prev[acct.id] ?? [])];
+                            const existing = list[idx];
+                            if (!existing) return prev;
+                            list[idx] = { ...existing, person_id: personId };
+                            return { ...prev, [acct.id]: list };
+                          })
+                        }
+                        onChangePercent={(idx, percent) =>
+                          setBeneficiaryDrafts((prev) => {
+                            const list = [...(prev[acct.id] ?? [])];
+                            const existing = list[idx];
+                            if (!existing) return prev;
+                            list[idx] = { ...existing, percent };
+                            return { ...prev, [acct.id]: list };
+                          })
+                        }
+                        onRemove={(idx) =>
+                          setBeneficiaryDrafts((prev) => ({
+                            ...prev,
+                            [acct.id]: (prev[acct.id] ?? []).filter((_, i) => i !== idx),
+                          }))
+                        }
+                        onSave={() => void handleSaveBeneficiaries(row)}
+                      />
+
+                      <SignupBonusPanel
+                        client={client}
+                        account={acct}
+                        bonuses={signupBonuses}
+                        today={today}
+                        onDataUpdated={onDataUpdated}
+                        onLockedError={onLockedError}
+                        onBanner={setBanner}
+                      />
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          <FooterAndSnapshot
+            footer={effectiveFooter}
+            snapshot={view.snapshot}
+            rows={accountRows}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            isFiltered={true}
+            today={today}
+          />
+        </>
+      )}
+    </section>
+  );
+});

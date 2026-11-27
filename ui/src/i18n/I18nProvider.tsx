@@ -18,7 +18,7 @@ import {
   formatUtilization,
   sanitizeMoneyInputForParse,
 } from "./format";
-import type { MinorUnitsString } from "@/ipc/types";
+import type { DateDisplayFormat, MinorUnitsString } from "@/ipc/types";
 
 const RTL_LANGUAGE_SUBTAGS = new Set(["ar", "dv", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi"]);
 
@@ -287,6 +287,7 @@ export function errorCodeToMessageId(code: string): MessageId | null {
 export interface I18nContextValue {
   locale: LocaleCode;
   dir: "ltr" | "rtl";
+  dateFormat: DateDisplayFormat;
   supportedLocales: readonly LocaleCode[];
   setLocale: (next: LocaleCode) => void;
   t: <K extends MessageId>(
@@ -309,12 +310,14 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 export interface I18nProviderProps {
   initialLocale?: string;
+  dateFormat?: DateDisplayFormat;
   onLocaleChange?: (locale: LocaleCode) => void;
   children: ReactNode;
 }
 
 export function I18nProvider({
   initialLocale = "en",
+  dateFormat = "locale",
   onLocaleChange,
   children,
 }: I18nProviderProps) {
@@ -381,8 +384,9 @@ export function I18nProvider({
   );
 
   const formatDate = useCallback(
-    (isoDate: string | null | undefined) => formatCivilDate(isoDate, locale, unknownDash),
-    [locale, unknownDash],
+    (isoDate: string | null | undefined) =>
+      formatCivilDate(isoDate, locale, unknownDash, dateFormat),
+    [locale, unknownDash, dateFormat],
   );
 
   const formatInt = useCallback(
@@ -404,6 +408,7 @@ export function I18nProvider({
     () => ({
       locale,
       dir,
+      dateFormat,
       supportedLocales: SUPPORTED_LOCALES,
       setLocale,
       t,
@@ -417,6 +422,7 @@ export function I18nProvider({
     [
       locale,
       dir,
+      dateFormat,
       setLocale,
       t,
       formatError,

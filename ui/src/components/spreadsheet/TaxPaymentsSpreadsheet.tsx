@@ -1,0 +1,291 @@
+import { memo, useMemo, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
+import type { MinorUnitsString, TaxPaymentDto } from "@/ipc/types";
+import {
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareMinorUnits,
+  compareStrings,
+  sumMinorUnits,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+
+type TaxPaySortCol =
+  | "date"
+  | "installment"
+  | "tax_paid"
+  | "fee"
+  | "total_charged"
+  | "method"
+  | "conf_eft"
+  | "notes";
+
+type TaxPaymentWithTotal = TaxPaymentDto & {
+  total_charged_minor?: MinorUnitsString | null;
+};
+
+/**
+ * Exact BigInt computation of `total_charged_minor = amount_minor + processor_fee_minor`,
+ * matching the corrected tax payment math where processor fees sit on top of IRS tax paid.
+ */
+function paymentTotalChargedMinor(payment: TaxPaymentWithTotal): MinorUnitsString {
+  if (
+    payment.total_charged_minor !== null &&
+    payment.total_charged_minor !== undefined &&
+    payment.total_charged_minor.trim() !== ""
+  ) {
+    return payment.total_charged_minor;
+  }
+  const amt = parseStrictBigInt(payment.amount_minor) ?? 0n;
+  const fee = parseStrictBigInt(payment.processor_fee_minor) ?? 0n;
+  return (amt + fee).toString();
+}
+
+export interface TaxPaymentsSpreadsheetProps {
+  rows: readonly TaxPaymentDto[];
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts?: boolean;
+  onEditPayment?: (payment: TaxPaymentDto) => void;
+}
+
+export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
+  rows,
+  reportingCurrency,
+  reportingScale,
+  maskAmounts = false,
+  onEditPayment,
+}: TaxPaymentsSpreadsheetProps) {
+  const { locale, t, formatDate } = useI18n();
+  const [query, setQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<TaxPaySortCol>("date", "desc");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const methodProcessorLabel = (row: TaxPaymentDto): string => {
+    const parts = [row.method_account_name, row.processor_name].filter(
+      (p): p is string => Boolean(p && p.trim()),
+    );
+    return parts.join(" / ");
+  };
+
+  const confEftSummary = (row: TaxPaymentDto): string => {
+    const parts: string[] = [];
+    if (row.has_confirmation_number) {
+      parts.push(`${t("tax-pay-conf")}: ${t("secret-masked")}`);
+    }
+    if (row.has_eft_number) {
+      parts.push(`${t("tax-pay-eft")}: ${t("secret-masked")}`);
+    }
+    return parts.join(" · ");
+  };
+
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = rows.filter((row) => {
+      if (!q) {
+        return true;
+      }
+      const hay = [
+        row.paid_on,
+        row.installment_label ?? "",
+        row.method_account_name ?? "",
+        row.processor_name ?? "",
+        row.notes ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "date":
+          cmp = compareStrings(a.paid_on, b.paid_on, collator);
+          break;
+        case "installment":
+          cmp = compareStrings(a.installment_label, b.installment_label, collator);
+          break;
+        case "tax_paid":
+          cmp = compareMinorUnits(a.amount_minor, b.amount_minor);
+          break;
+        case "fee":
+          cmp = compareMinorUnits(a.processor_fee_minor, b.processor_fee_minor);
+          break;
+        case "total_charged":
+          cmp = compareMinorUnits(
+            paymentTotalChargedMinor(a),
+            paymentTotalChargedMinor(b),
+          );
+          break;
+        case "method":
+          cmp = compareStrings(
+            methodProcessorLabel(a),
+            methodProcessorLabel(b),
+            collator,
+          );
+          break;
+        case "conf_eft":
+          cmp =
+            Number(a.has_confirmation_number || a.has_eft_number) -
+            Number(b.has_confirmation_number || b.has_eft_number);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = a.id - b.id;
+      }
+      return cmp * dir;
+    });
+
+    return filtered;
+  }, [collator, query, rows, sortCol, sortDir]);
+
+  const totals = useMemo(
+    () => ({
+      taxPaidMinor: sumMinorUnits(visibleRows.map((r) => r.amount_minor)),
+      feeMinor: sumMinorUnits(visibleRows.map((r) => r.processor_fee_minor)),
+      totalChargedMinor: sumMinorUnits(
+        visibleRows.map((r) => paymentTotalChargedMinor(r)),
+      ),
+    }),
+    [visibleRows],
+  );
+
+  return (
+    <div className="spreadsheet-section" data-testid="tax-payments-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        testId="tax-payments-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="tax-payments">
+          <thead>
+            <tr>
+              <SortableHeader column="date" label={t("sheet-col-date")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <SortableHeader column="installment" label={t("sheet-col-installment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="tax_paid" label={t("sheet-col-tax-paid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="fee" label={t("sheet-col-processor-fee")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="total_charged" label={t("sheet-col-total-charged")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="method" label={t("sheet-col-method-processor")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="conf_eft" label={t("sheet-col-conf-eft")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="spreadsheet-empty-cell">
+                  {t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((row) => {
+                const chargedMinor = paymentTotalChargedMinor(row);
+                const methodLabel = methodProcessorLabel(row);
+                const confLabel = confEftSummary(row);
+
+                return (
+                  <tr
+                    key={row.id}
+                    className="spreadsheet-row"
+                    data-testid={`tax-pay-sheet-row-${row.id}`}
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn mono-num"
+                        title={t("sheet-edit-row")}
+                        onClick={() => onEditPayment?.(row)}
+                      >
+                        {formatDate(row.paid_on)}
+                      </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {row.installment_label || t("tax-pay-installment-unlinked")}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={row.amount_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={row.processor_fee_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={chargedMinor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-truncate" title={methodLabel || undefined}>
+                      {methodLabel || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      {confLabel || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                    <td className="spreadsheet-cell-truncate" title={row.notes ?? undefined}>
+                      {row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot>
+              <tr className="spreadsheet-totals-row" data-testid="tax-pay-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={2}>
+                  <strong>{t("sheet-totals")}</strong>
+                </td>
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={totals.taxPaidMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={totals.feeMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={totals.totalChargedMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td colSpan={3} />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+});

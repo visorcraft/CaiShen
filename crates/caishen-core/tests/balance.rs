@@ -1795,7 +1795,7 @@ fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
     })
     .unwrap();
 
-    // 6. Open Roth IRA (retirement) + open loan.
+    // 6. Open Roth IRA (retirement), open 529 (education), education course, benefits record, and open loan.
     let roth = insert_account(
         &mut book,
         json!({
@@ -1819,6 +1819,56 @@ fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
             amount: Some(250_000),
             as_of: today,
         },
+    })
+    .unwrap();
+
+    let edu_529 = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-529",
+            "kind": "education",
+            "subtype": "529",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "retirement",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: edu_529,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(120_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    book.create_education_course(NewEducationCourse {
+        person_id: p1,
+        profile_id: None,
+        grade_or_term: Some("Fall 2026".to_string()),
+        subject: Some("Math".to_string()),
+        course_name: "qa-nav-calculus".to_string(),
+        status: Some("in_progress".to_string()),
+        estimated_completion_on: None,
+        completed_on: None,
+        credits_bps: None,
+        grade_mark: None,
+        notes: None,
+    })
+    .unwrap();
+
+    book.create_benefits_record(NewBenefitsRecord {
+        person_id: p1,
+        program_name: "qa-nav-ssa".to_string(),
+        login_url: None,
+        login_username: None,
+        notes: None,
     })
     .unwrap();
 
@@ -2005,7 +2055,53 @@ fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
     })
     .unwrap();
 
-    // 9. Budget line.
+    // 9. Budget line linked to one service + one unlinked service (unlinked service counts in budget_count).
+    let linked_svc = book
+        .create_service(NewService {
+            name: "qa-nav-linked-isp".to_string(),
+            provider_name: "qa-isp".to_string(),
+            account_number: None,
+            last4: None,
+            login_url: None,
+            login_username: None,
+            service_address: None,
+            property_id: None,
+            started_on: None,
+            rate_text: None,
+            rate_detail: None,
+            rate_numeric_bps: None,
+            rate_lock_ends_on: None,
+            autopay: true,
+            pay_from_account_id: None,
+            autopay_day: None,
+            prepaid_through: None,
+            url: None,
+            notes: None,
+        })
+        .unwrap();
+    let _unlinked_svc = book
+        .create_service(NewService {
+            name: "qa-nav-unlinked-water".to_string(),
+            provider_name: "qa-water".to_string(),
+            account_number: None,
+            last4: None,
+            login_url: None,
+            login_username: None,
+            service_address: None,
+            property_id: None,
+            started_on: None,
+            rate_text: None,
+            rate_detail: None,
+            rate_numeric_bps: None,
+            rate_lock_ends_on: None,
+            autopay: false,
+            pay_from_account_id: None,
+            autopay_day: None,
+            prepaid_through: None,
+            url: None,
+            notes: None,
+        })
+        .unwrap();
     book.create_budget_line(NewBudgetLine {
         name: "qa-internet".to_string(),
         amount: 7_500,
@@ -2022,10 +2118,10 @@ fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
         tag: None,
         included: true,
         prepaid_through: None,
-        link_kind: None,
+        link_kind: Some("service".to_string()),
         linked_account_id: None,
         linked_property_id: None,
-        linked_service_id: None,
+        linked_service_id: Some(linked_svc.id),
         linked_policy_ids: vec![],
         linked_tax_year: None,
         notes: None,
@@ -2134,12 +2230,14 @@ fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
             book.list_accounts(RegisterFilter::default()).unwrap().len()
         );
         assert_eq!(
-            counts.cards_cash_count,
+            counts.credit_cards_count,
             book.list_cards(RegisterFilter::default()).unwrap().len()
-                + book
-                    .list_cash_accounts(RegisterFilter::default())
-                    .unwrap()
-                    .len()
+        );
+        assert_eq!(
+            counts.bank_accounts_count,
+            book.list_cash_accounts(RegisterFilter::default())
+                .unwrap()
+                .len()
         );
         assert_eq!(
             counts.investments_count,
@@ -2147,29 +2245,53 @@ fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
                 .unwrap()
                 .len()
         );
+        let ret_edu_rows = book
+            .list_retirement_and_education(RegisterFilter::default())
+            .unwrap();
+        let expected_retirement = ret_edu_rows
+            .iter()
+            .filter(|r| r.account.kind == "retirement")
+            .count();
+        let expected_edu_accounts = ret_edu_rows
+            .iter()
+            .filter(|r| r.account.kind == "education")
+            .count();
+        let expected_edu_courses = book.get_education_overview(None).unwrap().courses.len();
+        assert_eq!(counts.retirement_count, expected_retirement);
+        assert_eq!(counts.retirement_count, 1);
         assert_eq!(
-            counts.retirement_count,
-            book.list_retirement_and_education(RegisterFilter::default())
-                .unwrap()
-                .len()
+            counts.education_count,
+            expected_edu_accounts + expected_edu_courses
         );
+        assert_eq!(counts.education_count, 2); // 1 open 529 account + 1 education_course
         assert_eq!(
-            counts.loans_property_count,
+            counts.benefits_count,
+            book.list_benefits_records(None).unwrap().len()
+        );
+        assert_eq!(counts.benefits_count, 1);
+        assert_eq!(
+            counts.assets_property_count,
             book.list_loans(RegisterFilter::default()).unwrap().len()
                 + book.list_properties(None, false, None).unwrap().0.len()
-        );
-        assert_eq!(
-            counts.insurance_vehicles_count,
-            book.list_policies(None, None).unwrap().len()
                 + book.list_vehicles(None, None).unwrap().len()
         );
         assert_eq!(
-            counts.budget_count,
-            book.budget_view(today.year(), today.month())
-                .unwrap()
-                .lines
-                .len()
+            counts.insurance_count,
+            book.list_policies(None, None).unwrap().len()
         );
+        let budget_view = book.budget_view(today.year(), today.month()).unwrap();
+        let linked_svc_ids: std::collections::HashSet<i64> = budget_view
+            .lines
+            .iter()
+            .filter_map(|l| l.linked_service_id)
+            .collect();
+        let unlinked_svcs = budget_view
+            .services
+            .iter()
+            .filter(|s| !linked_svc_ids.contains(&s.id))
+            .count();
+        assert_eq!(counts.budget_count, budget_view.lines.len() + unlinked_svcs);
+        assert_eq!(counts.budget_count, 2); // 1 budget_line (linked to ISP) + 1 unlinked water service
         assert_eq!(
             counts.contributions_count,
             book.contributions_overview(today.year())

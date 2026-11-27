@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { EMPTY_EDUCATION_OVERVIEW } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -12,9 +11,10 @@ import type {
   RetirementEducationRowDto,
   RetirementEducationViewDto,
   SignupBonusViewDto,
+  ViewMode,
 } from "@/ipc/types";
+import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
-import { EducationCoursesSection } from "./EducationCoursesSection";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { computeFilteredFooter } from "./RegisterGrid";
@@ -30,9 +30,10 @@ import {
   matchesStatusFilter,
   type AccountStatusFilter,
 } from "./StatusFilterBar";
-import { TabBar } from "./TabBar";
+import { RetirementSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
   bpsToEditablePercent,
+  isZeroMinorBalance,
   ownerAccentColor,
   parsePercentToBps,
 } from "./formHelpers";
@@ -53,11 +54,16 @@ export interface RetirementEducationScreenProps {
   people: PersonDto[];
   allAccounts?: AccountRowDto[];
   subtypes: AccountSubtypeDto[];
-  benefits: BenefitsRecordDto[];
+  benefits?: BenefitsRecordDto[];
   educationOverview?: EducationOverviewDto;
   signupBonuses?: readonly SignupBonusViewDto[];
   statusFilter?: AccountStatusFilter;
   onStatusFilterChange?: (next: AccountStatusFilter) => void;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
   today?: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -109,13 +115,15 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   client,
   view,
   people,
-  allAccounts = [],
   subtypes,
-  benefits,
-  educationOverview = EMPTY_EDUCATION_OVERVIEW,
   signupBonuses = [],
   statusFilter,
   onStatusFilterChange,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
   today = "",
   lockEpoch,
   reportingCurrency,
@@ -126,10 +134,10 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
 }: RetirementEducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [tab, setTab] = useState<"accounts" | "school">("accounts");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
+  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -156,22 +164,6 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   const [subtypeCode, setSubtypeCode] = useState("");
   const [subtypeLabel, setSubtypeLabel] = useState("");
   const [subtypeBusy, setSubtypeBusy] = useState(false);
-
-  // Benefits form (create or edit)
-  const [editingBenefitId, setEditingBenefitId] = useState<number | null>(null);
-  const [editingBenefitVersion, setEditingBenefitVersion] = useState<number>(1);
-  const [benefitPersonId, setBenefitPersonId] = useState<number>(activePeople[0]?.id ?? 0);
-  const [benefitProgram, setBenefitProgram] = useState("");
-  const [benefitLoginUrl, setBenefitLoginUrl] = useState("");
-  const [benefitLoginUser, setBenefitLoginUser] = useState("");
-  const [benefitNotes, setBenefitNotes] = useState("");
-  const [benefitBusy, setBenefitBusy] = useState(false);
-
-  useEffect(() => {
-    if (activePeople.length > 0 && !activePeople.some((p) => p.id === benefitPersonId)) {
-      setBenefitPersonId(activePeople[0]!.id);
-    }
-  }, [activePeople, benefitPersonId]);
 
   useEffect(() => {
     if (prevRowsRef.current === view.rows) {
@@ -278,111 +270,36 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     }
   };
 
-  const resetBenefitForm = () => {
-    setEditingBenefitId(null);
-    setEditingBenefitVersion(1);
-    setBenefitProgram("");
-    setBenefitLoginUrl("");
-    setBenefitLoginUser("");
-    setBenefitNotes("");
-  };
-
-  const handleSubmitBenefit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!benefitPersonId || !benefitProgram.trim()) {
-      return;
-    }
-    setBenefitBusy(true);
-    setBanner(null);
-    try {
-      const saved =
-        editingBenefitId !== null
-          ? await client.updateBenefitsRecord({
-              id: editingBenefitId,
-              expected_version: editingBenefitVersion,
-              person_id: benefitPersonId,
-              program_name: benefitProgram.trim(),
-              login_url: benefitLoginUrl.trim() || null,
-              login_username: benefitLoginUser.trim() || null,
-              notes: benefitNotes.trim() || null,
-            })
-          : await client.createBenefitsRecord({
-              person_id: benefitPersonId,
-              program_name: benefitProgram.trim(),
-              login_url: benefitLoginUrl.trim() || null,
-              login_username: benefitLoginUser.trim() || null,
-              notes: benefitNotes.trim() || null,
-            });
-      resetBenefitForm();
-      setBanner({ kind: "success", text: t("ret-benefits-saved", { name: saved.program_name }) });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBenefitBusy(false);
-    }
-  };
-
-  const handleDeleteBenefit = async (id: number) => {
-    setBanner(null);
-    try {
-      await client.deleteBenefitsRecord(id);
-      if (editingBenefitId === id) {
-        resetBenefitForm();
-      }
-      setBanner({ kind: "success", text: t("ret-benefits-deleted") });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    }
-  };
-
   const displayedRows = useMemo(
     () =>
-      view.rows.filter((row) =>
-        matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter),
+      view.rows.filter(
+        (row) =>
+          row.account.kind === "retirement" &&
+          matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter) &&
+          (showZeroBalances || !isZeroMinorBalance(row.account.balance_minor)),
       ),
-    [view.rows, effectiveStatusFilter, today],
+    [view.rows, effectiveStatusFilter, showZeroBalances, today],
   );
   const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
   const effectiveFooter = useMemo(
-    () =>
-      effectiveStatusFilter === "closed"
-        ? computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today)
-        : view.footer,
-    [accountRows, effectiveStatusFilter, reportingCurrency, today, view.footer],
+    () => computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today),
+    [accountRows, reportingCurrency, today, view.footer],
   );
-  const schoolCount =
-    educationOverview.profiles.length +
-    educationOverview.courses.length +
-    educationOverview.funding.length;
 
   return (
-    <section className="screen-shell screen-shell--fixed">
+    <section className="screen-shell screen-shell--fixed" data-testid="retirement-screen">
       <ScreenHeader
         title={t("ret-title")}
         subtitle={t("ret-subtitle")}
         actions={
           <div className="row-wrap">
-            <TabBar
-              ariaLabel={t("ret-title")}
-              activeTab={tab}
-              tabs={[
-                {
-                  id: "accounts" as const,
-                  label: t("ret-tab-accounts-benefits"),
-                  count: displayedRows.length,
-                  testId: "ret-tab-accounts",
-                },
-                {
-                  id: "school" as const,
-                  label: t("ret-tab-school-courses"),
-                  count: schoolCount,
-                  testId: "ret-tab-school-courses",
-                },
-              ]}
-              onSelect={setTab}
-            />
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="retirement-view-mode"
+              />
+            )}
             <span className="tag-badge" data-testid="ret-row-count">
               {t("register-row-count", { count: displayedRows.length })}
             </span>
@@ -392,35 +309,35 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />
 
-      {tab === "school" ? (
-        <EducationCoursesSection
-          client={client}
-          overview={educationOverview}
-          people={people}
-          accounts={allAccounts.length > 0 ? allAccounts : accountRows}
-          today={today}
-          lockEpoch={lockEpoch}
-          reportingCurrency={reportingCurrency}
-          reportingScale={reportingScale}
-          onDataUpdated={onDataUpdated}
-          onLockedError={onLockedError}
-          onBanner={setBanner}
+      <div className="screen-filter-bar">
+        <StatusFilterBar
+          value={effectiveStatusFilter}
+          onChange={handleStatusFilterChange}
+          testId="retirement-status-filter"
         />
-      ) : (
-        <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectiveStatusFilter}
-              onChange={handleStatusFilterChange}
-              testId="retirement-status-filter"
-            />
-            <div className="field-hint">
-              {t("ret-education-bucket-note")} {t("ret-room-rule-note")}
-            </div>
-          </div>
+        <div className="field-hint">{t("ret-room-rule-note")}</div>
+      </div>
 
-          <div className="investments-layout">
-        {/* Left: Retirement & Education Accounts */}
+      {viewMode === "spreadsheet" ? (
+        <div className="nw-scroll" data-testid="retirement-spreadsheet-wrap">
+          <RetirementSpreadsheet
+            client={client}
+            rows={displayedRows}
+            today={today}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            enterAdvancesRow={enterAdvancesRow}
+            showZeroBalances={showZeroBalances}
+            onDataUpdated={onDataUpdated}
+            onLockedError={onLockedError}
+            onBanner={setBanner}
+            onSelectRow={onSelectRow}
+          />
+        </div>
+      ) : (
+        <div className="investments-layout">
+        {/* Left: Retirement Accounts */}
         <section
           className="investments-list"
           aria-label={t("ret-title")}
@@ -486,6 +403,18 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                           ? t("ret-employer-yes")
                           : t("ret-employer-no")}
                       </span>
+                      {(() => {
+                        const snippet = formatNotesSnippet(acct.notes);
+                        return snippet ? (
+                          <span
+                            className="account-notes-snippet"
+                            title={acct.notes ?? undefined}
+                            data-testid={`ret-notes-snippet-${acct.id}`}
+                          >
+                            {t("acct-notes-indicator", { snippet })}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
 
                     <div className="btn-row">
@@ -513,14 +442,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       <span className="metric-label">
                         {t("col-balance")} ({acct.currency})
                       </span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {formatMoney(acct.balance_minor, acct.currency, scale)}
                       </span>
                     </div>
 
                     <div className="metric-item" data-testid={`ret-ytd-${acct.id}`}>
                       <span className="metric-label">{t("ret-ytd-employee")}</span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {formatMoney(
                           row.ytd_employee_contributions_minor,
                           reportingCurrency,
@@ -531,7 +460,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
 
                     <div className="metric-item" data-testid={`ret-room-${acct.id}`}>
                       <span className="metric-label">{t("ret-shared-room")}</span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {row.shared_owner_room_minor != null
                           ? formatMoney(
                               row.shared_owner_room_minor,
@@ -760,6 +689,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                     onSave={() => void handleSaveBeneficiaries(row)}
                   />
 
+                  <AccountNotesBox
+                    client={client}
+                    account={acct}
+                    onDataUpdated={onDataUpdated}
+                    onLockedError={onLockedError}
+                    onBanner={setBanner}
+                  />
+
                   <SignupBonusPanel
                     client={client}
                     account={acct}
@@ -775,152 +712,8 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
           )}
         </section>
 
-        {/* Right: Benefits Records (NO balance, NO bucket) + Custom Subtypes */}
+        {/* Right: Custom Subtypes Panel */}
         <aside className="quotes-panel">
-          {/* Benefits Records Sub-Register */}
-          <section
-            className="secret-box"
-            aria-label={t("ret-benefits-title")}
-            data-testid="benefits-panel"
-          >
-            <div>
-              <strong>{t("ret-benefits-title")}</strong>
-              <div className="field-hint">{t("ret-benefits-subtitle")}</div>
-            </div>
-
-            {activePeople.length > 0 && (
-              <form className="form-grid" onSubmit={(e) => void handleSubmitBenefit(e)}>
-                <label className="field">
-                  <span className="field-label">{t("ret-benefits-person")}</span>
-                  <select
-                    aria-label={t("ret-benefits-person")}
-                    value={benefitPersonId}
-                    onChange={(e) => setBenefitPersonId(Number(e.target.value))}
-                  >
-                    {activePeople.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.preferred_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field">
-                  <span className="field-label">{t("ret-benefits-program")}</span>
-                  <input
-                    type="text"
-                    required
-                    aria-label={t("ret-benefits-program")}
-                    value={benefitProgram}
-                    onChange={(e) => setBenefitProgram(e.target.value)}
-                  />
-                </label>
-
-                <div className="form-grid-2">
-                  <label className="field">
-                    <span className="field-label">{t("ret-benefits-login-url")}</span>
-                    <input
-                      type="url"
-                      aria-label={t("ret-benefits-login-url")}
-                      value={benefitLoginUrl}
-                      onChange={(e) => setBenefitLoginUrl(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span className="field-label">{t("ret-benefits-login-user")}</span>
-                    <input
-                      type="text"
-                      aria-label={t("ret-benefits-login-user")}
-                      value={benefitLoginUser}
-                      onChange={(e) => setBenefitLoginUser(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <label className="field">
-                  <span className="field-label">{t("ret-benefits-notes")}</span>
-                  <textarea
-                    rows={2}
-                    aria-label={t("ret-benefits-notes")}
-                    value={benefitNotes}
-                    onChange={(e) => setBenefitNotes(e.target.value)}
-                  />
-                </label>
-
-                <div className="btn-row">
-                  <button
-                    type="submit"
-                    className="btn-primary btn-sm"
-                    disabled={benefitBusy || !benefitProgram.trim()}
-                  >
-                    {editingBenefitId !== null ? t("ret-benefits-save") : t("ret-benefits-add")}
-                  </button>
-                  {editingBenefitId !== null && (
-                    <button
-                      type="button"
-                      className="btn-sm btn-subtle"
-                      onClick={resetBenefitForm}
-                    >
-                      {t("dialog-cancel")}
-                    </button>
-                  )}
-                </div>
-              </form>
-            )}
-
-            {benefits.length === 0 ? (
-              <div className="field-hint">{t("ret-benefits-empty")}</div>
-            ) : (
-              <div className="quotes-list" data-testid="benefits-list">
-                {benefits.map((b) => (
-                  <div key={b.id} className="quote-row" data-testid={`benefit-row-${b.id}`}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                      <strong>{b.program_name}</strong>
-                      <div className="field-hint">
-                        {b.person_name}
-                        {b.login_username ? ` · ${b.login_username}` : ""}
-                      </div>
-                      {b.notes && <div className="field-hint">{b.notes}</div>}
-                    </div>
-                    <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                      {b.login_url && (
-                        <button
-                          type="button"
-                          className="btn-sm btn-subtle"
-                          onClick={() => void handleOpenLogin(b.login_url!)}
-                        >
-                          {t("register-open-login")}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        onClick={() => {
-                          setEditingBenefitId(b.id);
-                          setEditingBenefitVersion(b.version);
-                          setBenefitPersonId(b.person_id);
-                          setBenefitProgram(b.program_name);
-                          setBenefitLoginUrl(b.login_url ?? "");
-                          setBenefitLoginUser(b.login_username ?? "");
-                          setBenefitNotes(b.notes ?? "");
-                        }}
-                      >
-                        {t("ret-benefits-edit")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-sm btn-danger"
-                        onClick={() => void handleDeleteBenefit(b.id)}
-                      >
-                        {t("ret-benefits-delete")}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
           {/* Custom Subtypes Panel */}
           <section className="secret-box" data-testid="subtypes-panel">
             <strong>{t("ret-subtypes-title")}</strong>
@@ -976,6 +769,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
           </section>
         </aside>
       </div>
+      )}
 
       <FooterAndSnapshot
         footer={effectiveFooter}
@@ -986,8 +780,6 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         isFiltered={true}
         today={today}
       />
-        </>
-      )}
     </section>
   );
 });

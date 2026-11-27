@@ -432,6 +432,7 @@ describe("UI Math & Calculation Audit Regressions", () => {
         </I18nProvider>,
       );
 
+      await user.click(screen.getByTestId("inv-tab-quotes"));
       const codeInput = screen.getByLabelText("Unit / currency code");
       const scaleInput = screen.getByLabelText("Decimal scale");
       expect(scaleInput).toHaveAttribute("max", "18");
@@ -475,7 +476,7 @@ describe("UI Math & Calculation Audit Regressions", () => {
         </I18nProvider>,
       );
 
-      await user.click(screen.getByRole("tab", { name: /Employment & income/i }));
+      await user.click(screen.getByRole("tab", { name: /Income & employment/i }));
       const empForm = screen.getByTestId("budget-employment-form");
       await user.type(empForm.querySelector("#bgt-emp-employer")!, "Acme Corp");
       await user.type(empForm.querySelector("#bgt-emp-amount")!, "4000");

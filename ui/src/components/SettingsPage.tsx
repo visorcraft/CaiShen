@@ -5,10 +5,17 @@ import {
   useMemo,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent,
   type MutableRefObject,
 } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
+import {
+  DEFAULT_AGENDA_SETTINGS,
+  START_SCREEN_IDS,
+  normalizeClipboardClearSeconds,
+} from "@/hooks/appDefaults";
+import { SCREEN_NAV_LABEL_KEY } from "@/hooks/appNav";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -17,11 +24,19 @@ import {
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AboutInfoDto,
+  AccountStatusDefault,
+  AgendaSettingsDto,
+  AuditLogEntryDto,
+  BookHealthReportDto,
   BookMode,
+  BookSettingsSummaryDto,
   BookStatusDto,
+  CurrencyDto,
+  DateDisplayFormat,
   DeviceSettingsDto,
   ExportableRegistersDto,
   McpInfoDto,
+  ViewMode,
 } from "@/ipc/types";
 import {
   GREXA_THEMES,
@@ -34,15 +49,88 @@ import {
   type AboutSubView,
 } from "./AboutPages";
 import { BackupExportScreen } from "./BackupExportScreen";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { ViewModeToggle } from "./spreadsheet";
+import { useScreenActions } from "./useScreenActions";
 
 export type SettingsBladeId =
   | "appearance"
+  | "workflow"
   | "language"
   | "ledger-security"
+  | "reminders"
   | "backup-export"
   | "ai-mcp"
   | "about";
+
+const IDLE_PRESETS = [1, 5, 10, 15, 30, 60] as const;
+
+const COMMON_TIME_ZONES = [
+  "UTC",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Phoenix",
+  "America/Anchorage",
+  "Pacific/Honolulu",
+  "America/Toronto",
+  "America/Vancouver",
+  "Europe/London",
+  "Europe/Dublin",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Europe/Zurich",
+  "Asia/Bangkok",
+  "Asia/Singapore",
+  "Asia/Hong_Kong",
+  "Asia/Tokyo",
+  "Asia/Seoul",
+  "Asia/Kolkata",
+  "Australia/Sydney",
+  "Pacific/Auckland",
+] as const;
+
+const FALLBACK_CURRENCIES = ["USD", "THB", "EUR", "GBP", "JPY", "CAD", "AUD", "SGD", "CHF"] as const;
+
+interface RemindersDraft {
+  document_expiry_days: string;
+  policy_renewal_days: string;
+  warranty_days: string;
+  warranty_miles: string;
+  promo_rate_days: string;
+  signup_bonus_days: string;
+  annual_fee_days: string;
+  tax_installment_days: string;
+  rate_lock_days: string;
+  manual_premium_days: string;
+  notifications_enabled: boolean;
+}
+
+function agendaSettingsToDraft(s: AgendaSettingsDto): RemindersDraft {
+  return {
+    document_expiry_days: String(s.document_expiry_days),
+    policy_renewal_days: String(s.policy_renewal_days),
+    warranty_days: String(s.warranty_days),
+    warranty_miles: String(s.warranty_miles),
+    promo_rate_days: String(s.promo_rate_days),
+    signup_bonus_days: String(s.signup_bonus_days),
+    annual_fee_days: String(s.annual_fee_days),
+    tax_installment_days: String(s.tax_installment_days),
+    rate_lock_days: String(s.rate_lock_days),
+    manual_premium_days: String(s.manual_premium_days),
+    notifications_enabled: s.notifications_enabled,
+  };
+}
+
+function parseNonNegInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) return null;
+  return parsed;
+}
 
 export interface SettingsPageProps {
   client: CaiShenClient;
@@ -56,11 +144,16 @@ export interface SettingsPageProps {
   bookMode?: BookMode;
   today?: string;
   reportingCurrency?: string;
+  currencies?: CurrencyDto[];
+  agendaSettings?: AgendaSettingsDto;
   isReadOnlyMismatch?: boolean;
   lockEpoch?: number;
   sessionGenRef?: MutableRefObject<number>;
   exportableRegisters?: ExportableRegistersDto;
   onEnsureBackupDataLoaded?: () => Promise<void>;
+  onEnsureAgendaLoaded?: () => Promise<void>;
+  onBookSettingsUpdated?: (summary: BookSettingsSummaryDto) => Promise<void> | void;
+  onAgendaSettingsUpdated?: () => Promise<void> | void;
   onLockBook?: () => void;
   onLaunchSetupWizard?: () => void;
   onLockedError?: () => void;
@@ -118,16 +211,21 @@ export const SettingsPage = memo(function SettingsPage({
   bookMode = "embedded",
   today = "",
   reportingCurrency = "USD",
+  currencies = [],
+  agendaSettings,
   isReadOnlyMismatch = false,
   lockEpoch = 0,
   sessionGenRef,
   exportableRegisters,
   onEnsureBackupDataLoaded,
+  onEnsureAgendaLoaded,
+  onBookSettingsUpdated,
+  onAgendaSettingsUpdated,
   onLockBook,
   onLaunchSetupWizard,
   onLockedError,
 }: SettingsPageProps) {
-  const { t, locale, supportedLocales, setLocale, formatDate, formatInt } = useI18n();
+  const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatError } = useI18n();
   const [activeBlade, setActiveBlade] = useState<SettingsBladeId>(initialBlade);
   const [aboutSubView, setAboutSubView] = useState<AboutSubView>("about");
   const [aboutInfo, setAboutInfo] = useState<AboutInfoDto>(FALLBACK_ABOUT_INFO);
@@ -137,9 +235,63 @@ export const SettingsPage = memo(function SettingsPage({
   const [mcpClientTab, setMcpClientTab] = useState<"claude" | "chatgpt" | "gemini" | "grok">(
     "claude",
   );
+  const [ledgerBanner, setLedgerBanner] = useState<BannerMessage | null>(null);
+  const [remindersBanner, setRemindersBanner] = useState<BannerMessage | null>(null);
+
+  // Live editable Ledger & Security state
+  const [bookCurrency, setBookCurrency] = useState<string>(
+    bookStatus?.reporting_currency || reportingCurrency || "USD",
+  );
+  const [bookTimeZone, setBookTimeZone] = useState<string>(bookStatus?.time_zone || "UTC");
+  const [bookIdleMinutes, setBookIdleMinutes] = useState<string>(
+    String(bookStatus?.idle_minutes || 5),
+  );
+  const [bookFreshDays, setBookFreshDays] = useState<string>(
+    String(bookStatus?.fresh_days ?? 14),
+  );
+  const [bookAgingDays, setBookAgingDays] = useState<string>(
+    String(bookStatus?.aging_days ?? 30),
+  );
+  const [bookIncludeEntities, setBookIncludeEntities] = useState<boolean>(
+    bookStatus?.include_entities ?? true,
+  );
+  const [bookSaveBusy, setBookSaveBusy] = useState(false);
+
+  // Diagnostics: Health check + Audit log
+  const [healthReport, setHealthReport] = useState<BookHealthReportDto | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
+  const [auditEntries, setAuditEntries] = useState<AuditLogEntryDto[]>([]);
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [auditLoaded, setAuditLoaded] = useState(false);
+
+  // Live editable Reminders & Alerts (AgendaSettings) state
+  const [loadedAgendaSettings, setLoadedAgendaSettings] = useState<AgendaSettingsDto>(
+    agendaSettings ?? DEFAULT_AGENDA_SETTINGS,
+  );
+  const [remindersDraft, setRemindersDraft] = useState<RemindersDraft>(() =>
+    agendaSettingsToDraft(agendaSettings ?? DEFAULT_AGENDA_SETTINGS),
+  );
+  const [remindersBusy, setRemindersBusy] = useState(false);
+
+  // Workflow clipboard seconds local input
+  const [clipboardSecondsDraft, setClipboardSecondsDraft] = useState<string>(() =>
+    String(normalizeClipboardClearSeconds(settings.clipboard_clear_seconds)),
+  );
+
   const themeGridRef = useRef<HTMLDivElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  const { handleError: handleLedgerError } = useScreenActions({
+    client,
+    onLockedError: onLockedError ?? (() => {}),
+    onBanner: setLedgerBanner,
+  });
+  const { handleError: handleRemindersError } = useScreenActions({
+    client,
+    onLockedError: onLockedError ?? (() => {}),
+    onBanner: setRemindersBanner,
+  });
 
   useEffect(() => {
     setActiveBlade(initialBlade);
@@ -148,17 +300,101 @@ export const SettingsPage = memo(function SettingsPage({
     }
   }, [initialBlade]);
 
+  useEffect(() => {
+    setClipboardSecondsDraft(
+      String(normalizeClipboardClearSeconds(settings.clipboard_clear_seconds)),
+    );
+  }, [settings.clipboard_clear_seconds]);
+
+  useEffect(() => {
+    setBookCurrency(bookStatus?.reporting_currency || reportingCurrency || "USD");
+    if (bookStatus?.time_zone) {
+      setBookTimeZone(bookStatus.time_zone);
+    }
+    if (bookStatus?.idle_minutes != null && bookStatus.idle_minutes > 0) {
+      setBookIdleMinutes(String(bookStatus.idle_minutes));
+    }
+    if (bookStatus?.fresh_days != null) {
+      setBookFreshDays(String(bookStatus.fresh_days));
+    }
+    if (bookStatus?.aging_days != null) {
+      setBookAgingDays(String(bookStatus.aging_days));
+    }
+    if (bookStatus?.include_entities != null) {
+      setBookIncludeEntities(bookStatus.include_entities);
+    }
+  }, [
+    bookStatus?.aging_days,
+    bookStatus?.fresh_days,
+    bookStatus?.idle_minutes,
+    bookStatus?.include_entities,
+    bookStatus?.reporting_currency,
+    bookStatus?.time_zone,
+    reportingCurrency,
+  ]);
+
+  useEffect(() => {
+    if (agendaSettings) {
+      setLoadedAgendaSettings(agendaSettings);
+      setRemindersDraft(agendaSettingsToDraft(agendaSettings));
+    }
+  }, [agendaSettings]);
+
   // If book locks while viewing an unlocked-only blade, move safely to appearance.
   useEffect(() => {
     if (
       !unlocked &&
       (activeBlade === "ledger-security" ||
+        activeBlade === "reminders" ||
         activeBlade === "backup-export" ||
         activeBlade === "ai-mcp")
     ) {
       setActiveBlade("appearance");
     }
   }, [unlocked, activeBlade]);
+
+  // Load recent audit log when opening Ledger & Security blade.
+  const loadAuditLog = useCallback(async () => {
+    setAuditBusy(true);
+    try {
+      const entries = await client.listAuditLog({ limit: 25 });
+      setAuditEntries(entries);
+      setAuditLoaded(true);
+    } catch (err) {
+      handleLedgerError(err);
+    } finally {
+      setAuditBusy(false);
+    }
+  }, [client, handleLedgerError]);
+
+  useEffect(() => {
+    if (unlocked && activeBlade === "ledger-security" && !auditLoaded && !auditBusy) {
+      void loadAuditLog();
+    }
+  }, [unlocked, activeBlade, auditLoaded, auditBusy, loadAuditLog]);
+
+  // Load latest agenda settings when opening Reminders blade.
+  useEffect(() => {
+    if (!unlocked || activeBlade !== "reminders") {
+      return;
+    }
+    let cancelled = false;
+    void onEnsureAgendaLoaded?.();
+    void client
+      .getAgendaSettings()
+      .then((loaded) => {
+        if (!cancelled) {
+          setLoadedAgendaSettings(loaded);
+          setRemindersDraft(agendaSettingsToDraft(loaded));
+        }
+      })
+      .catch(() => {
+        // Keep current loaded/prop settings.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unlocked, activeBlade, client, onEnsureAgendaLoaded]);
 
   // Fetch About metadata (available locked or unlocked).
   useEffect(() => {
@@ -417,6 +653,140 @@ export const SettingsPage = memo(function SettingsPage({
     stdioConfigJson,
   ]);
 
+  const availableCurrencies = useMemo(() => {
+    const codes = new Set<string>();
+    for (const c of currencies) {
+      if (c.code) codes.add(c.code.toUpperCase());
+    }
+    if (bookCurrency) codes.add(bookCurrency.toUpperCase());
+    if (reportingCurrency) codes.add(reportingCurrency.toUpperCase());
+    if (codes.size === 0) {
+      for (const code of FALLBACK_CURRENCIES) codes.add(code);
+    }
+    return Array.from(codes).sort();
+  }, [bookCurrency, currencies, reportingCurrency]);
+
+  const availableTimeZones = useMemo(() => {
+    const set = new Set<string>(COMMON_TIME_ZONES);
+    if (bookTimeZone && bookTimeZone.trim()) {
+      set.add(bookTimeZone.trim());
+    }
+    if (bookStatus?.time_zone && bookStatus.time_zone.trim()) {
+      set.add(bookStatus.time_zone.trim());
+    }
+    return Array.from(set);
+  }, [bookStatus?.time_zone, bookTimeZone]);
+
+  const handleSaveBookSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    const idleNum = parseNonNegInt(bookIdleMinutes);
+    const freshNum = parseNonNegInt(bookFreshDays);
+    const agingNum = parseNonNegInt(bookAgingDays);
+    if (
+      idleNum === null ||
+      idleNum < 1 ||
+      idleNum > 1440 ||
+      freshNum === null ||
+      freshNum < 1 ||
+      agingNum === null ||
+      agingNum < freshNum
+    ) {
+      setLedgerBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setBookSaveBusy(true);
+    setLedgerBanner(null);
+    try {
+      const summary = await client.updateBookSettings({
+        reporting_currency: bookCurrency.trim().toUpperCase(),
+        time_zone: bookTimeZone.trim() || "UTC",
+        idle_minutes: idleNum,
+        fresh_days: freshNum,
+        aging_days: agingNum,
+        include_entities: bookIncludeEntities,
+      });
+      await onBookSettingsUpdated?.(summary);
+      flashSaved();
+      setLedgerBanner({ kind: "success", text: t("settings-ledger-saved") });
+      void loadAuditLog();
+    } catch (err) {
+      handleLedgerError(err);
+    } finally {
+      setBookSaveBusy(false);
+    }
+  };
+
+  const handleRunHealthCheck = async () => {
+    setHealthBusy(true);
+    setLedgerBanner(null);
+    try {
+      const report = await client.bookHealthCheck();
+      setHealthReport(report);
+    } catch (err) {
+      handleLedgerError(err);
+    } finally {
+      setHealthBusy(false);
+    }
+  };
+
+  const handleSaveReminders = async (e: FormEvent) => {
+    e.preventDefault();
+    const documentExpiryDays = parseNonNegInt(remindersDraft.document_expiry_days);
+    const policyRenewalDays = parseNonNegInt(remindersDraft.policy_renewal_days);
+    const warrantyDays = parseNonNegInt(remindersDraft.warranty_days);
+    const warrantyMiles = parseNonNegInt(remindersDraft.warranty_miles);
+    const promoRateDays = parseNonNegInt(remindersDraft.promo_rate_days);
+    const signupBonusDays = parseNonNegInt(remindersDraft.signup_bonus_days);
+    const annualFeeDays = parseNonNegInt(remindersDraft.annual_fee_days);
+    const taxInstallmentDays = parseNonNegInt(remindersDraft.tax_installment_days);
+    const rateLockDays = parseNonNegInt(remindersDraft.rate_lock_days);
+    const manualPremiumDays = parseNonNegInt(remindersDraft.manual_premium_days);
+
+    if (
+      documentExpiryDays === null ||
+      policyRenewalDays === null ||
+      warrantyDays === null ||
+      warrantyMiles === null ||
+      promoRateDays === null ||
+      signupBonusDays === null ||
+      annualFeeDays === null ||
+      taxInstallmentDays === null ||
+      rateLockDays === null ||
+      manualPremiumDays === null
+    ) {
+      setRemindersBanner({ kind: "error", text: t("ag-settings-invalid-number") });
+      return;
+    }
+
+    setRemindersBusy(true);
+    setRemindersBanner(null);
+    try {
+      const saved = await client.updateAgendaSettings({
+        expected_version: loadedAgendaSettings.version,
+        document_expiry_days: documentExpiryDays,
+        policy_renewal_days: policyRenewalDays,
+        warranty_days: warrantyDays,
+        warranty_miles: warrantyMiles,
+        promo_rate_days: promoRateDays,
+        signup_bonus_days: signupBonusDays,
+        annual_fee_days: annualFeeDays,
+        tax_installment_days: taxInstallmentDays,
+        rate_lock_days: rateLockDays,
+        manual_premium_days: manualPremiumDays,
+        notifications_enabled: remindersDraft.notifications_enabled,
+      });
+      setLoadedAgendaSettings(saved);
+      setRemindersDraft(agendaSettingsToDraft(saved));
+      await onAgendaSettingsUpdated?.();
+      flashSaved();
+      setRemindersBanner({ kind: "success", text: t("ag-settings-saved") });
+    } catch (err) {
+      handleRemindersError(err);
+    } finally {
+      setRemindersBusy(false);
+    }
+  };
+
   const handleSelectBlade = (blade: SettingsBladeId) => {
     setActiveBlade(blade);
     if (blade === "about") {
@@ -459,6 +829,15 @@ export const SettingsPage = memo(function SettingsPage({
             <button
               type="button"
               className="settings-blade-item"
+              aria-current={activeBlade === "workflow" ? "page" : undefined}
+              data-testid="settings-blade-workflow"
+              onClick={() => handleSelectBlade("workflow")}
+            >
+              <span>{t("settings-blade-workflow")}</span>
+            </button>
+            <button
+              type="button"
+              className="settings-blade-item"
               aria-current={activeBlade === "language" ? "page" : undefined}
               data-testid="settings-blade-language"
               onClick={() => handleSelectBlade("language")}
@@ -478,6 +857,15 @@ export const SettingsPage = memo(function SettingsPage({
                 onClick={() => handleSelectBlade("ledger-security")}
               >
                 <span>{t("settings-blade-ledger-security")}</span>
+              </button>
+              <button
+                type="button"
+                className="settings-blade-item"
+                aria-current={activeBlade === "reminders" ? "page" : undefined}
+                data-testid="settings-blade-reminders"
+                onClick={() => handleSelectBlade("reminders")}
+              >
+                <span>{t("settings-blade-reminders")}</span>
               </button>
               <button
                 type="button"
@@ -563,6 +951,53 @@ export const SettingsPage = memo(function SettingsPage({
             </header>
 
             <div className="settings-pane-scroll">
+              <section className="settings-card" data-testid="settings-view-mode-card">
+                <div className="row-between">
+                  <div className="settings-card-head">
+                    <h3>{t("settings-view-mode-title")}</h3>
+                    <p className="field-hint">{t("settings-view-mode-desc")}</p>
+                  </div>
+                  <ViewModeToggle
+                    mode={(settings.view_mode ?? "boxes") as ViewMode}
+                    onChange={(nextMode) => updateDeviceSetting({ view_mode: nextMode })}
+                    testId="settings-view-mode-toggle"
+                  />
+                </div>
+
+                <div className="settings-form-grid">
+                  <button
+                    type="button"
+                    className={
+                      (settings.view_mode ?? "boxes") === "boxes"
+                        ? "secret-box chip--active"
+                        : "secret-box"
+                    }
+                    style={{ textAlign: "left", cursor: "pointer" }}
+                    aria-pressed={(settings.view_mode ?? "boxes") === "boxes"}
+                    data-testid="settings-view-mode-boxes"
+                    onClick={() => updateDeviceSetting({ view_mode: "boxes" })}
+                  >
+                    <strong>{t("view-mode-boxes")}</strong>
+                    <span className="field-hint">{t("settings-view-mode-boxes-desc")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      settings.view_mode === "spreadsheet"
+                        ? "secret-box chip--active"
+                        : "secret-box"
+                    }
+                    style={{ textAlign: "left", cursor: "pointer" }}
+                    aria-pressed={settings.view_mode === "spreadsheet"}
+                    data-testid="settings-view-mode-spreadsheet"
+                    onClick={() => updateDeviceSetting({ view_mode: "spreadsheet" })}
+                  >
+                    <strong>{t("view-mode-spreadsheet")}</strong>
+                    <span className="field-hint">{t("settings-view-mode-spreadsheet-desc")}</span>
+                  </button>
+                </div>
+              </section>
+
               <section className="settings-card">
                 <div className="settings-card-head">
                   <h3>{t("settings-theme")}</h3>
@@ -672,6 +1107,197 @@ export const SettingsPage = memo(function SettingsPage({
                     <div className="field-hint">{t("settings-reduced-motion-help")}</div>
                   </span>
                 </label>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-show-sidebar-counts"
+                    checked={settings.show_sidebar_counts ?? true}
+                    onChange={(e) =>
+                      updateDeviceSetting({ show_sidebar_counts: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>{t("settings-show-sidebar-counts")}</strong>
+                    <div className="field-hint">{t("settings-show-sidebar-counts-help")}</div>
+                  </span>
+                </label>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-mask-amounts"
+                    checked={settings.mask_amounts ?? false}
+                    onChange={(e) => updateDeviceSetting({ mask_amounts: e.target.checked })}
+                  />
+                  <span>
+                    <strong>{t("settings-mask-amounts")}</strong>
+                    <div className="field-hint">{t("settings-mask-amounts-help")}</div>
+                  </span>
+                </label>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {activeBlade === "workflow" && (
+          <div className="settings-subpage" data-testid="settings-panel-workflow">
+            <header className="settings-pane-header">
+              <div className="settings-pane-header-left">
+                <h2 className="settings-pane-title">{t("settings-blade-workflow")}</h2>
+                <p className="settings-pane-subtitle">{t("settings-workflow-desc")}</p>
+              </div>
+              {savedNoticeVisible && (
+                <span className="settings-saved-pill" role="status" data-testid="settings-saved-pill">
+                  {t("settings-saved")}
+                </span>
+              )}
+            </header>
+
+            <div className="settings-pane-scroll">
+              <section className="settings-card">
+                <div className="settings-form-grid">
+                  <div className="field">
+                    <label className="field-label" htmlFor="settings-start-screen">
+                      {t("settings-start-screen")}
+                    </label>
+                    <select
+                      id="settings-start-screen"
+                      data-testid="settings-start-screen"
+                      value={settings.default_start_screen ?? "needs-review"}
+                      onChange={(e) =>
+                        updateDeviceSetting({ default_start_screen: e.target.value })
+                      }
+                    >
+                      {START_SCREEN_IDS.map((screenId) => (
+                        <option key={screenId} value={screenId}>
+                          {t(SCREEN_NAV_LABEL_KEY[screenId])}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="field-hint">{t("settings-start-screen-help")}</div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="settings-default-status">
+                      {t("settings-default-status")}
+                    </label>
+                    <select
+                      id="settings-default-status"
+                      data-testid="settings-default-status"
+                      value={settings.default_account_status ?? "open"}
+                      onChange={(e) =>
+                        updateDeviceSetting({
+                          default_account_status: e.target.value as AccountStatusDefault,
+                        })
+                      }
+                    >
+                      <option value="open">{t("status-filter-open")}</option>
+                      <option value="closed">{t("status-filter-closed")}</option>
+                      <option value="all">{t("status-filter-all")}</option>
+                    </select>
+                    <div className="field-hint">{t("settings-default-status-help")}</div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="settings-date-format">
+                      {t("settings-date-format")}
+                    </label>
+                    <select
+                      id="settings-date-format"
+                      data-testid="settings-date-format"
+                      value={settings.date_format ?? "locale"}
+                      onChange={(e) =>
+                        updateDeviceSetting({
+                          date_format: e.target.value as DateDisplayFormat,
+                        })
+                      }
+                    >
+                      <option value="locale">{t("settings-date-format-locale")}</option>
+                      <option value="iso">{t("settings-date-format-iso")}</option>
+                      <option value="us">{t("settings-date-format-us")}</option>
+                      <option value="eu">{t("settings-date-format-eu")}</option>
+                    </select>
+                    <div className="field-hint">{t("settings-date-format-help")}</div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="settings-clipboard-clear">
+                      {t("settings-clipboard-clear")}
+                    </label>
+                    <input
+                      id="settings-clipboard-clear"
+                      data-testid="settings-clipboard-clear"
+                      type="number"
+                      min={5}
+                      max={300}
+                      step={1}
+                      className="mono-num"
+                      value={clipboardSecondsDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setClipboardSecondsDraft(raw);
+                        const parsed = Number(raw);
+                        if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 300) {
+                          updateDeviceSetting({ clipboard_clear_seconds: parsed });
+                        }
+                      }}
+                      onBlur={() => {
+                        const clamped = normalizeClipboardClearSeconds(Number(clipboardSecondsDraft));
+                        setClipboardSecondsDraft(String(clamped));
+                        if (clamped !== (settings.clipboard_clear_seconds ?? 20)) {
+                          updateDeviceSetting({ clipboard_clear_seconds: clamped });
+                        }
+                      }}
+                    />
+                    <div className="field-hint">{t("settings-clipboard-clear-help")}</div>
+                  </div>
+                </div>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-hide-zero-balances"
+                    checked={settings.show_zero_balances === false}
+                    onChange={(e) =>
+                      updateDeviceSetting({ show_zero_balances: !e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>{t("settings-hide-zero-balances")}</strong>
+                    <div className="field-hint">{t("settings-hide-zero-balances-help")}</div>
+                  </span>
+                </label>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-enter-advances"
+                    checked={settings.inline_quick_save_on_enter ?? true}
+                    onChange={(e) =>
+                      updateDeviceSetting({ inline_quick_save_on_enter: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>{t("settings-enter-advances")}</strong>
+                    <div className="field-hint">{t("settings-enter-advances-help")}</div>
+                  </span>
+                </label>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-confirm-delete"
+                    checked={settings.confirm_before_delete ?? true}
+                    onChange={(e) =>
+                      updateDeviceSetting({ confirm_before_delete: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>{t("settings-confirm-delete")}</strong>
+                    <div className="field-hint">{t("settings-confirm-delete-help")}</div>
+                  </span>
+                </label>
               </section>
             </div>
           </div>
@@ -722,9 +1348,20 @@ export const SettingsPage = memo(function SettingsPage({
                 <h2 className="settings-pane-title">{t("settings-blade-ledger-security")}</h2>
                 <p className="settings-pane-subtitle">{t("settings-ledger-security-desc")}</p>
               </div>
+              {savedNoticeVisible && (
+                <span className="settings-saved-pill" role="status" data-testid="settings-saved-pill">
+                  {t("settings-saved")}
+                </span>
+              )}
             </header>
 
             <div className="settings-pane-scroll">
+              <StatusBanner
+                banner={ledgerBanner}
+                onDismiss={() => setLedgerBanner(null)}
+                testId="settings-ledger-banner"
+              />
+
               <section className="settings-card">
                 <div className="settings-card-head">
                   <h3>{t("settings-ledger-status-title")}</h3>
@@ -778,6 +1415,224 @@ export const SettingsPage = memo(function SettingsPage({
 
               <section className="settings-card">
                 <div className="settings-card-head">
+                  <h3>{t("settings-book-edit-title")}</h3>
+                  <p className="field-hint">{t("settings-book-edit-desc")}</p>
+                </div>
+
+                <form
+                  className="form-grid"
+                  data-testid="settings-book-form"
+                  onSubmit={(e) => void handleSaveBookSettings(e)}
+                >
+                  <div className="settings-form-grid">
+                    <label className="field">
+                      <span className="field-label">{t("settings-default-currency")}</span>
+                      <select
+                        id="settings-book-currency"
+                        data-testid="settings-book-currency"
+                        value={bookCurrency}
+                        disabled={isReadOnlyMismatch || bookSaveBusy}
+                        onChange={(e) => setBookCurrency(e.target.value)}
+                      >
+                        {availableCurrencies.map((code) => (
+                          <option key={code} value={code}>
+                            {code}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("auth-time-zone")}</span>
+                      <select
+                        id="settings-book-timezone"
+                        data-testid="settings-book-timezone"
+                        value={bookTimeZone}
+                        disabled={isReadOnlyMismatch || bookSaveBusy}
+                        onChange={(e) => setBookTimeZone(e.target.value)}
+                      >
+                        {availableTimeZones.map((tz) => (
+                          <option key={tz} value={tz}>
+                            {tz}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("settings-staleness-fresh-days")}</span>
+                      <input
+                        id="settings-book-fresh-days"
+                        data-testid="settings-book-fresh-days"
+                        type="number"
+                        min={1}
+                        max={3650}
+                        className="mono-num"
+                        value={bookFreshDays}
+                        disabled={isReadOnlyMismatch || bookSaveBusy}
+                        onChange={(e) => setBookFreshDays(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("settings-staleness-aging-days")}</span>
+                      <input
+                        id="settings-book-aging-days"
+                        data-testid="settings-book-aging-days"
+                        type="number"
+                        min={1}
+                        max={3650}
+                        className="mono-num"
+                        value={bookAgingDays}
+                        disabled={isReadOnlyMismatch || bookSaveBusy}
+                        onChange={(e) => setBookAgingDays(e.target.value)}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="field">
+                    <span className="field-label">{t("settings-autolock-label")}</span>
+                    <div className="settings-preset-row">
+                      {IDLE_PRESETS.map((minutes) => (
+                        <button
+                          key={minutes}
+                          type="button"
+                          className={
+                            Number(bookIdleMinutes) === minutes ? "chip chip--active" : "chip"
+                          }
+                          aria-pressed={Number(bookIdleMinutes) === minutes}
+                          disabled={isReadOnlyMismatch || bookSaveBusy}
+                          data-testid={`settings-idle-preset-${minutes}`}
+                          onClick={() => setBookIdleMinutes(String(minutes))}
+                        >
+                          {t("settings-autolock-preset", { minutes })}
+                        </button>
+                      ))}
+                      <input
+                        id="settings-book-idle-minutes"
+                        data-testid="settings-book-idle-minutes"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        className="mono-num"
+                        style={{ width: "96px" }}
+                        aria-label={t("settings-autolock-custom")}
+                        value={bookIdleMinutes}
+                        disabled={isReadOnlyMismatch || bookSaveBusy}
+                        onChange={(e) => setBookIdleMinutes(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <label className="checkbox-field">
+                    <input
+                      type="checkbox"
+                      data-testid="settings-book-include-entities"
+                      checked={bookIncludeEntities}
+                      disabled={isReadOnlyMismatch || bookSaveBusy}
+                      onChange={(e) => setBookIncludeEntities(e.target.checked)}
+                    />
+                    <span>
+                      <strong>{t("settings-include-entities")}</strong>
+                      <div className="field-hint">{t("settings-include-entities-help")}</div>
+                    </span>
+                  </label>
+
+                  <div className="btn-row">
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={isReadOnlyMismatch || bookSaveBusy}
+                      data-testid="settings-book-save-btn"
+                    >
+                      {t("settings-save-ledger")}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="settings-card" data-testid="settings-diagnostics-card">
+                <div className="row-between">
+                  <div className="settings-card-head">
+                    <h3>{t("settings-diagnostics-title")}</h3>
+                    <p className="field-hint">{t("settings-diagnostics-desc")}</p>
+                  </div>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={healthBusy}
+                      data-testid="settings-health-check-btn"
+                      onClick={() => void handleRunHealthCheck()}
+                    >
+                      {t("settings-health-run")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={auditBusy}
+                      data-testid="settings-audit-refresh-btn"
+                      onClick={() => void loadAuditLog()}
+                    >
+                      {t("settings-audit-load")}
+                    </button>
+                  </div>
+                </div>
+
+                {healthReport && (
+                  <div
+                    className={
+                      healthReport.healthy ? "banner banner--success" : "banner banner--warning"
+                    }
+                    role="status"
+                    data-testid="settings-health-result"
+                  >
+                    <span>
+                      {healthReport.healthy
+                        ? t("settings-health-ok", {
+                            version: healthReport.schema_version,
+                            rows: healthReport.total_rows,
+                          })
+                        : t("settings-health-issues", {
+                            count: healthReport.check_issues.length,
+                          })}
+                    </span>
+                  </div>
+                )}
+
+                {auditEntries.length === 0 ? (
+                  <div className="field-hint" data-testid="settings-audit-empty">
+                    {t("settings-audit-empty")}
+                  </div>
+                ) : (
+                  <table className="audit-log-table" data-testid="settings-audit-table">
+                    <thead>
+                      <tr>
+                        <th>{t("settings-audit-time")}</th>
+                        <th>{t("settings-audit-action")}</th>
+                        <th>{t("settings-audit-entity")}</th>
+                        <th>{t("settings-audit-summary")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {auditEntries.map((entry) => (
+                        <tr key={entry.id} data-testid={`audit-row-${entry.id}`}>
+                          <td className="mono-num">{entry.recorded_at}</td>
+                          <td>{entry.action}</td>
+                          <td className="mono-num">
+                            {entry.entity_table}
+                            {entry.record_id ? `#${entry.record_id}` : ""}
+                          </td>
+                          <td>{entry.summary}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+
+              <section className="settings-card">
+                <div className="settings-card-head">
                   <h3>{t("settings-ledger-actions-title")}</h3>
                   <p className="field-hint">{t("settings-ledger-actions-desc")}</p>
                 </div>
@@ -803,6 +1658,241 @@ export const SettingsPage = memo(function SettingsPage({
                     </button>
                   )}
                 </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {unlocked && activeBlade === "reminders" && (
+          <div className="settings-subpage" data-testid="settings-panel-reminders">
+            <header className="settings-pane-header">
+              <div className="settings-pane-header-left">
+                <h2 className="settings-pane-title">{t("settings-blade-reminders")}</h2>
+                <p className="settings-pane-subtitle">{t("settings-reminders-desc")}</p>
+              </div>
+              {savedNoticeVisible && (
+                <span className="settings-saved-pill" role="status" data-testid="settings-saved-pill">
+                  {t("settings-saved")}
+                </span>
+              )}
+            </header>
+
+            <div className="settings-pane-scroll">
+              <StatusBanner
+                banner={remindersBanner}
+                onDismiss={() => setRemindersBanner(null)}
+                testId="settings-reminders-banner"
+              />
+
+              <section className="settings-card">
+                <form
+                  className="form-grid"
+                  data-testid="settings-reminders-form"
+                  onSubmit={(e) => void handleSaveReminders(e)}
+                >
+                  <div className="settings-form-grid">
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-document-expiry-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-doc-days"
+                        value={remindersDraft.document_expiry_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            document_expiry_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-policy-renewal-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-policy-days"
+                        value={remindersDraft.policy_renewal_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            policy_renewal_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-warranty-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-warranty-days"
+                        value={remindersDraft.warranty_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            warranty_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-warranty-miles")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-warranty-miles"
+                        value={remindersDraft.warranty_miles}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            warranty_miles: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-promo-rate-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-promo-days"
+                        value={remindersDraft.promo_rate_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            promo_rate_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-signup-bonus-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-sub-days"
+                        value={remindersDraft.signup_bonus_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            signup_bonus_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-annual-fee-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-af-days"
+                        value={remindersDraft.annual_fee_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            annual_fee_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-tax-installment-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-tax-days"
+                        value={remindersDraft.tax_installment_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            tax_installment_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-rate-lock-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-ratelock-days"
+                        value={remindersDraft.rate_lock_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            rate_lock_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t("ag-setting-manual-premium-days")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        data-testid="settings-rem-manual-prem-days"
+                        value={remindersDraft.manual_premium_days}
+                        disabled={isReadOnlyMismatch || remindersBusy}
+                        onChange={(e) =>
+                          setRemindersDraft((prev) => ({
+                            ...prev,
+                            manual_premium_days: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <label className="checkbox-field">
+                    <input
+                      type="checkbox"
+                      data-testid="settings-rem-notifications"
+                      checked={remindersDraft.notifications_enabled}
+                      disabled={isReadOnlyMismatch || remindersBusy}
+                      onChange={(e) =>
+                        setRemindersDraft((prev) => ({
+                          ...prev,
+                          notifications_enabled: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span>
+                      <strong>{t("ag-setting-notifications-enabled")}</strong>
+                      <div className="field-hint">{t("ag-setting-notifications-help")}</div>
+                    </span>
+                  </label>
+
+                  <div className="btn-row">
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={isReadOnlyMismatch || remindersBusy}
+                      data-testid="settings-reminders-save-btn"
+                    >
+                      {t("dialog-save")}
+                    </button>
+                  </div>
+                </form>
               </section>
             </div>
           </div>

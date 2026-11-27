@@ -1,0 +1,1220 @@
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import {
+  formatInteger,
+  formatInvalidPasteForInput,
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  parseStrictBigInt,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
+import { normalizeIpcError } from "@/ipc/client";
+import type { MinorUnitsString, StalenessCode } from "@/ipc/types";
+import { normalizeStaleness } from "../StalenessBadge";
+import { parseOptionalInt, parseStrictPointsInteger } from "../formHelpers";
+
+export type SortDirection = "asc" | "desc";
+
+export interface SheetSortState<K extends string> {
+  sortCol: K;
+  sortDir: SortDirection;
+  toggleSort: (col: K) => void;
+}
+
+export function useSheetSort<K extends string>(
+  defaultCol: K,
+  defaultDir: SortDirection = "asc",
+): SheetSortState<K> {
+  const [sortCol, setSortCol] = useState<K>(defaultCol);
+  const [sortDir, setSortDir] = useState<SortDirection>(defaultDir);
+
+  const toggleSort = useCallback(
+    (col: K) => {
+      if (col === sortCol) {
+        setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+      } else {
+        setSortCol(col);
+        setSortDir("asc");
+      }
+    },
+    [sortCol],
+  );
+
+  return { sortCol, sortDir, toggleSort };
+}
+
+export function isZeroMinorUnits(value: MinorUnitsString | null | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  const parsed = parseStrictBigInt(value);
+  return parsed !== null && parsed === 0n;
+}
+
+export function sumMinorUnits(
+  values: Iterable<MinorUnitsString | null | undefined>,
+): MinorUnitsString {
+  let total = 0n;
+  for (const raw of values) {
+    if (!raw) {
+      continue;
+    }
+    const parsed = parseStrictBigInt(raw);
+    if (parsed !== null) {
+      total += parsed;
+    }
+  }
+  return total.toString();
+}
+
+export function compareMinorUnits(
+  a: MinorUnitsString | null | undefined,
+  b: MinorUnitsString | null | undefined,
+): number {
+  const pa = a ? parseStrictBigInt(a) : null;
+  const pb = b ? parseStrictBigInt(b) : null;
+  if (pa === null && pb === null) return 0;
+  if (pa === null) return 1;
+  if (pb === null) return -1;
+  if (pa < pb) return -1;
+  if (pa > pb) return 1;
+  return 0;
+}
+
+export function compareNullableNumbers(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): number {
+  const na = typeof a === "number" && Number.isFinite(a) ? a : null;
+  const nb = typeof b === "number" && Number.isFinite(b) ? b : null;
+  if (na === null && nb === null) return 0;
+  if (na === null) return 1;
+  if (nb === null) return -1;
+  return na - nb;
+}
+
+export function compareStrings(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  collator: Intl.Collator,
+): number {
+  const sa = (a ?? "").trim();
+  const sb = (b ?? "").trim();
+  if (!sa && !sb) return 0;
+  if (!sa) return 1;
+  if (!sb) return -1;
+  return collator.compare(sa, sb);
+}
+
+/**
+ * Advances keyboard focus vertically down (or up) to the next row's cell
+ * with the same `data-sheet-col` inside the enclosing spreadsheet table.
+ */
+export function advanceSheetFocus(
+  tableEl: HTMLElement | null,
+  sheetCol: string,
+  fromRowIndex: number | undefined,
+  direction: 1 | -1 = 1,
+): void {
+  if (!tableEl) {
+    return;
+  }
+  const escapedCol = sheetCol.replace(/"/g, '\\"');
+  const selector = `[data-sheet-col="${escapedCol}"]`;
+
+  let target: HTMLElement | null = null;
+  if (typeof fromRowIndex === "number") {
+    const nextRow = fromRowIndex + direction;
+    if (nextRow >= 0) {
+      target = tableEl.querySelector<HTMLElement>(
+        `${selector}[data-sheet-row="${nextRow}"]`,
+      );
+    }
+  }
+
+  if (!target) {
+    const all = Array.from(tableEl.querySelectorAll<HTMLElement>(selector));
+    if (typeof fromRowIndex === "number") {
+      const idx = all.findIndex(
+        (el) => Number(el.dataset.sheetRow) === fromRowIndex,
+      );
+      if (idx !== -1) {
+        target = all[idx + direction] ?? null;
+      }
+    }
+  }
+
+  if (!target) {
+    return;
+  }
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {
+    target.focus();
+    if (target instanceof HTMLInputElement) {
+      target.select();
+    }
+  } else if (target instanceof HTMLButtonElement && !target.disabled) {
+    target.click();
+  } else {
+    target.focus();
+  }
+}
+
+export interface MaskedMoneyValueProps {
+  valueMinor: MinorUnitsString | null | undefined;
+  currency: string;
+  scale: number;
+  maskAmounts?: boolean;
+  className?: string;
+}
+
+/**
+ * Read-only formatted money span that masks as `••••` when `maskAmounts` is enabled,
+ * cleanly revealing on hover or keyboard focus.
+ */
+export const MaskedMoneyValue = memo(function MaskedMoneyValue({
+  valueMinor,
+  currency,
+  scale,
+  maskAmounts = false,
+  className,
+}: MaskedMoneyValueProps) {
+  const { formatMoney } = useI18n();
+  const [revealed, setRevealed] = useState(false);
+  const formatted = formatMoney(valueMinor, currency, scale);
+
+  if (!maskAmounts || valueMinor === null || valueMinor === undefined || valueMinor.trim() === "") {
+    return <span className={className ? `mono-num ${className}` : "mono-num"}>{formatted}</span>;
+  }
+
+  return (
+    <span
+      className={className ? `mono-num amount-masked ${className}` : "mono-num amount-masked"}
+      tabIndex={0}
+      data-masked="true"
+      data-mask-dots={revealed ? undefined : "true"}
+      onMouseEnter={() => setRevealed(true)}
+      onMouseLeave={() => setRevealed(false)}
+      onFocus={() => setRevealed(true)}
+      onBlur={() => setRevealed(false)}
+    >
+      {revealed ? formatted : "••••"}
+    </span>
+  );
+});
+
+type CellSaveState = "idle" | "saving" | "saved" | "error";
+
+export interface InlineMoneyCellProps {
+  valueMinor: MinorUnitsString | null | undefined;
+  currency: string;
+  scale: number;
+  ariaLabel: string;
+  onSave: (nextMinor: MinorUnitsString | null) => Promise<void>;
+  allowEmpty?: boolean;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  sheetCol?: string;
+  rowIndex?: number;
+  testId?: string;
+  disabled?: boolean;
+  placeholder?: string;
+}
+
+/**
+ * High-speed Excel-style inline currency cell:
+ * - Renders formatted money (or `••••` when masked, revealing on hover/focus)
+ * - Click / Enter opens a right-aligned monospace `<input>`
+ * - Sanitizes pasted amounts (rejects multi-cell pastes cleanly)
+ * - Enter saves immediately and advances focus straight down to the next row
+ * - Blur saves if dirty; Escape reverts cleanly
+ */
+export const InlineMoneyCell = memo(function InlineMoneyCell({
+  valueMinor,
+  currency,
+  scale,
+  ariaLabel,
+  onSave,
+  allowEmpty = true,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  sheetCol = "balance",
+  rowIndex,
+  testId,
+  disabled = false,
+  placeholder,
+}: InlineMoneyCellProps) {
+  const { locale, t, formatMoney, formatError } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saveState, setSaveState] = useState<CellSaveState>("idle");
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const cellRef = useRef<HTMLDivElement | null>(null);
+  const skipNextBlurRef = useRef(false);
+  const savedTimerRef = useRef<number | null>(null);
+
+  const baselineEditable = minorUnitsToEditableString(valueMinor, scale);
+  const formattedDisplay = formatMoney(valueMinor, currency, scale);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (editing && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [editing]);
+
+  const flashSaved = useCallback(() => {
+    setSaveState("saved");
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      setSaveState("idle");
+      savedTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  const startEdit = useCallback(() => {
+    if (disabled || saveState === "saving") {
+      return;
+    }
+    skipNextBlurRef.current = false;
+    setErrorText(null);
+    setSaveState("idle");
+    setDraft(baselineEditable);
+    setEditing(true);
+  }, [baselineEditable, disabled, saveState]);
+
+  const cancelEdit = useCallback(() => {
+    setEditing(false);
+    setDraft(baselineEditable);
+    setErrorText(null);
+    setSaveState("idle");
+  }, [baselineEditable]);
+
+  const commit = useCallback(
+    async (advanceDirection: 0 | 1 | -1) => {
+      const tableEl = cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null;
+      const trimmed = draft.trim();
+
+      // Determine target minor units
+      let nextMinor: MinorUnitsString | null;
+      if (!trimmed) {
+        if (!allowEmpty) {
+          setSaveState("error");
+          setErrorText(t("register-invalid-money"));
+          return;
+        }
+        nextMinor = null;
+      } else {
+        const sanitized = trySanitizeMoneyInput(trimmed, locale);
+        if (!sanitized.ok) {
+          setSaveState("error");
+          setErrorText(
+            sanitized.reason === "multi_cell"
+              ? t("register-invalid-money-multicell")
+              : t("register-invalid-money"),
+          );
+          return;
+        }
+        const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+        if (!parsed.ok) {
+          setSaveState("error");
+          setErrorText(
+            parsed.error === "overflow"
+              ? formatError("money_overflow")
+              : t("register-invalid-money"),
+          );
+          return;
+        }
+        nextMinor = parsed.minorUnits;
+      }
+
+      const currentCanonical =
+        valueMinor === null || valueMinor === undefined || valueMinor.trim() === ""
+          ? null
+          : (parseStrictBigInt(valueMinor)?.toString() ?? valueMinor.trim());
+
+      if (nextMinor === currentCanonical) {
+        setEditing(false);
+        setErrorText(null);
+        setSaveState("idle");
+        if (advanceDirection !== 0) {
+          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
+        }
+        return;
+      }
+
+      setSaveState("saving");
+      setErrorText(null);
+      try {
+        await onSave(nextMinor);
+        setEditing(false);
+        flashSaved();
+        if (advanceDirection !== 0) {
+          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
+        }
+      } catch (err) {
+        const normalized = normalizeIpcError(err);
+        setSaveState("error");
+        setErrorText(formatError(normalized.code));
+      }
+    },
+    [
+      allowEmpty,
+      draft,
+      flashSaved,
+      formatError,
+      locale,
+      onSave,
+      rowIndex,
+      scale,
+      sheetCol,
+      t,
+      valueMinor,
+    ],
+  );
+
+  const handlePaste = useCallback(
+    (e: ClipboardEvent<HTMLInputElement>) => {
+      const pasted = e.clipboardData?.getData("text") ?? "";
+      if (!pasted) {
+        return;
+      }
+      const sanitized = trySanitizeMoneyInput(pasted, locale);
+      if (!sanitized.ok) {
+        e.preventDefault();
+        setDraft(formatInvalidPasteForInput(pasted));
+        setSaveState("error");
+        setErrorText(
+          sanitized.reason === "multi_cell"
+            ? t("register-invalid-money-multicell")
+            : t("register-invalid-money"),
+        );
+      }
+    },
+    [locale, t],
+  );
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(enterAdvancesRow ? 1 : 0);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        cancelEdit();
+      } else if (e.key === "ArrowDown" && enterAdvancesRow) {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(1);
+      } else if (e.key === "ArrowUp" && enterAdvancesRow) {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(-1);
+      }
+    },
+    [cancelEdit, commit, enterAdvancesRow],
+  );
+
+  const handleBlur = useCallback(() => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
+    void commit(0);
+  }, [commit]);
+
+  const showMaskedDots =
+    maskAmounts &&
+    !revealed &&
+    valueMinor !== null &&
+    valueMinor !== undefined &&
+    valueMinor.trim() !== "";
+
+  return (
+    <div
+      ref={cellRef}
+      className={
+        saveState === "error"
+          ? "spreadsheet-cell--inline spreadsheet-cell--error"
+          : saveState === "saved"
+            ? "spreadsheet-cell--inline spreadsheet-cell--saved"
+            : saveState === "saving"
+              ? "spreadsheet-cell--inline spreadsheet-cell--saving"
+              : "spreadsheet-cell--inline"
+      }
+      title={errorText ?? undefined}
+    >
+      {editing ? (
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="decimal"
+          className="spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
+          aria-label={ariaLabel}
+          aria-invalid={saveState === "error" ? true : undefined}
+          placeholder={placeholder ?? "0.00"}
+          value={draft}
+          disabled={saveState === "saving"}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-testid={testId ? `${testId}-input` : undefined}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (saveState === "error") {
+              setSaveState("idle");
+              setErrorText(null);
+            }
+          }}
+          onPaste={handlePaste}
+          onKeyDown={handleKeyDown}
+          onBlur={handleBlur}
+        />
+      ) : (
+        <button
+          type="button"
+          className={
+            showMaskedDots
+              ? "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num amount-masked"
+              : "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num"
+          }
+          aria-label={ariaLabel}
+          disabled={disabled}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-masked={maskAmounts ? "true" : undefined}
+          data-mask-dots={showMaskedDots ? "true" : undefined}
+          data-testid={testId}
+          onClick={startEdit}
+          onMouseEnter={() => setRevealed(true)}
+          onMouseLeave={() => setRevealed(false)}
+          onFocus={() => setRevealed(true)}
+          onBlur={() => setRevealed(false)}
+        >
+          <span>{showMaskedDots ? "••••" : formattedDisplay}</span>
+          {saveState === "saving" && (
+            <span className="spreadsheet-cell-indicator" aria-live="polite">
+              {t("sheet-saving")}
+            </span>
+          )}
+          {saveState === "saved" && (
+            <span
+              className="spreadsheet-cell-indicator spreadsheet-cell-indicator--saved"
+              aria-live="polite"
+            >
+              ✓
+            </span>
+          )}
+        </button>
+      )}
+      {errorText && (
+        <span className="spreadsheet-cell-error-msg" role="alert">
+          {errorText}
+        </span>
+      )}
+    </div>
+  );
+});
+
+export interface InlineIntegerCellProps {
+  value: string | number | null | undefined;
+  ariaLabel: string;
+  onSave: (nextValue: string | null) => Promise<void>;
+  /** `"points"` uses signed i64 strict points parser; `"nonneg-int"` uses non-negative JS safe int (e.g. odometer). */
+  mode?: "points" | "nonneg-int";
+  allowEmpty?: boolean;
+  suffix?: string;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  sheetCol?: string;
+  rowIndex?: number;
+  testId?: string;
+  disabled?: boolean;
+  placeholder?: string;
+}
+
+/**
+ * High-speed Excel-style inline integer cell (for Loyalty points & Vehicle odometer).
+ */
+export const InlineIntegerCell = memo(function InlineIntegerCell({
+  value,
+  ariaLabel,
+  onSave,
+  mode = "points",
+  allowEmpty = true,
+  suffix,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  sheetCol = "balance",
+  rowIndex,
+  testId,
+  disabled = false,
+  placeholder,
+}: InlineIntegerCellProps) {
+  const { locale, t, formatError } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saveState, setSaveState] = useState<CellSaveState>("idle");
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const cellRef = useRef<HTMLDivElement | null>(null);
+  const skipNextBlurRef = useRef(false);
+  const savedTimerRef = useRef<number | null>(null);
+
+  const baselineStr =
+    value === null || value === undefined ? "" : String(value).trim();
+  const formattedDisplay = baselineStr
+    ? `${formatInteger(locale, baselineStr)}${suffix ? ` ${suffix}` : ""}`
+    : t("balance-unknown-dash");
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (editing && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [editing]);
+
+  const flashSaved = useCallback(() => {
+    setSaveState("saved");
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      setSaveState("idle");
+      savedTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  const startEdit = useCallback(() => {
+    if (disabled || saveState === "saving") {
+      return;
+    }
+    skipNextBlurRef.current = false;
+    setErrorText(null);
+    setSaveState("idle");
+    setDraft(baselineStr);
+    setEditing(true);
+  }, [baselineStr, disabled, saveState]);
+
+  const cancelEdit = useCallback(() => {
+    setEditing(false);
+    setDraft(baselineStr);
+    setErrorText(null);
+    setSaveState("idle");
+  }, [baselineStr]);
+
+  const commit = useCallback(
+    async (advanceDirection: 0 | 1 | -1) => {
+      const tableEl = cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null;
+      const trimmed = draft.trim();
+      let nextCanonical: string | null;
+
+      if (!trimmed) {
+        if (!allowEmpty) {
+          setSaveState("error");
+          setErrorText(t("register-invalid-money"));
+          return;
+        }
+        nextCanonical = null;
+      } else if (mode === "points") {
+        const parsed = parseStrictPointsInteger(trimmed);
+        if (parsed === "INVALID") {
+          setSaveState("error");
+          setErrorText(t("register-invalid-money"));
+          return;
+        }
+        nextCanonical = parsed;
+      } else {
+        const cleaned = trimmed.replaceAll(",", "");
+        const parsed = parseOptionalInt(cleaned, 0, 9_999_999);
+        if (parsed === "INVALID" || parsed === null) {
+          setSaveState("error");
+          setErrorText(t("register-invalid-money"));
+          return;
+        }
+        nextCanonical = String(parsed);
+      }
+
+      const currentCanonical = baselineStr || null;
+      if (nextCanonical === currentCanonical) {
+        setEditing(false);
+        setErrorText(null);
+        setSaveState("idle");
+        if (advanceDirection !== 0) {
+          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
+        }
+        return;
+      }
+
+      setSaveState("saving");
+      setErrorText(null);
+      try {
+        await onSave(nextCanonical);
+        setEditing(false);
+        flashSaved();
+        if (advanceDirection !== 0) {
+          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
+        }
+      } catch (err) {
+        const normalized = normalizeIpcError(err);
+        setSaveState("error");
+        setErrorText(formatError(normalized.code));
+      }
+    },
+    [
+      allowEmpty,
+      baselineStr,
+      draft,
+      flashSaved,
+      formatError,
+      mode,
+      onSave,
+      rowIndex,
+      sheetCol,
+      t,
+    ],
+  );
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(enterAdvancesRow ? 1 : 0);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        cancelEdit();
+      } else if (e.key === "ArrowDown" && enterAdvancesRow) {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(1);
+      } else if (e.key === "ArrowUp" && enterAdvancesRow) {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(-1);
+      }
+    },
+    [cancelEdit, commit, enterAdvancesRow],
+  );
+
+  const handleBlur = useCallback(() => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
+    void commit(0);
+  }, [commit]);
+
+  const showMaskedDots = maskAmounts && !revealed && baselineStr !== "";
+
+  return (
+    <div
+      ref={cellRef}
+      className={
+        saveState === "error"
+          ? "spreadsheet-cell--inline spreadsheet-cell--error"
+          : saveState === "saved"
+            ? "spreadsheet-cell--inline spreadsheet-cell--saved"
+            : saveState === "saving"
+              ? "spreadsheet-cell--inline spreadsheet-cell--saving"
+              : "spreadsheet-cell--inline"
+      }
+      title={errorText ?? undefined}
+    >
+      {editing ? (
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="numeric"
+          className="spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
+          aria-label={ariaLabel}
+          aria-invalid={saveState === "error" ? true : undefined}
+          placeholder={placeholder ?? "0"}
+          value={draft}
+          disabled={saveState === "saving"}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-testid={testId ? `${testId}-input` : undefined}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (saveState === "error") {
+              setSaveState("idle");
+              setErrorText(null);
+            }
+          }}
+          onKeyDown={handleKeyDown}
+          onBlur={handleBlur}
+        />
+      ) : (
+        <button
+          type="button"
+          className={
+            showMaskedDots
+              ? "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num amount-masked"
+              : "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num"
+          }
+          aria-label={ariaLabel}
+          disabled={disabled}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-masked={maskAmounts ? "true" : undefined}
+          data-mask-dots={showMaskedDots ? "true" : undefined}
+          data-testid={testId}
+          onClick={startEdit}
+          onMouseEnter={() => setRevealed(true)}
+          onMouseLeave={() => setRevealed(false)}
+          onFocus={() => setRevealed(true)}
+          onBlur={() => setRevealed(false)}
+        >
+          <span>{showMaskedDots ? "••••" : formattedDisplay}</span>
+          {saveState === "saving" && (
+            <span className="spreadsheet-cell-indicator" aria-live="polite">
+              {t("sheet-saving")}
+            </span>
+          )}
+          {saveState === "saved" && (
+            <span
+              className="spreadsheet-cell-indicator spreadsheet-cell-indicator--saved"
+              aria-live="polite"
+            >
+              ✓
+            </span>
+          )}
+        </button>
+      )}
+      {errorText && (
+        <span className="spreadsheet-cell-error-msg" role="alert">
+          {errorText}
+        </span>
+      )}
+    </div>
+  );
+});
+
+export interface InlineNotesCellProps {
+  value: string | null | undefined;
+  ariaLabel: string;
+  onSave: (nextNotes: string | null) => Promise<void>;
+  enterAdvancesRow?: boolean;
+  sheetCol?: string;
+  rowIndex?: number;
+  testId?: string;
+  disabled?: boolean;
+  placeholder?: string;
+}
+
+/**
+ * Compact truncated text cell that clicks/focuses into an inline `<input>`,
+ * saving via `onSave` on Enter or blur if dirty, and reverting on Escape.
+ */
+export const InlineNotesCell = memo(function InlineNotesCell({
+  value,
+  ariaLabel,
+  onSave,
+  enterAdvancesRow = true,
+  sheetCol = "notes",
+  rowIndex,
+  testId,
+  disabled = false,
+  placeholder,
+}: InlineNotesCellProps) {
+  const { t, formatError } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saveState, setSaveState] = useState<CellSaveState>("idle");
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const cellRef = useRef<HTMLDivElement | null>(null);
+  const skipNextBlurRef = useRef(false);
+  const savedTimerRef = useRef<number | null>(null);
+
+  const baseline = (value ?? "").trim();
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (editing && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [editing]);
+
+  const flashSaved = useCallback(() => {
+    setSaveState("saved");
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      setSaveState("idle");
+      savedTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  const startEdit = useCallback(() => {
+    if (disabled || saveState === "saving") {
+      return;
+    }
+    skipNextBlurRef.current = false;
+    setErrorText(null);
+    setSaveState("idle");
+    setDraft(value ?? "");
+    setEditing(true);
+  }, [disabled, saveState, value]);
+
+  const cancelEdit = useCallback(() => {
+    setEditing(false);
+    setDraft(value ?? "");
+    setErrorText(null);
+    setSaveState("idle");
+  }, [value]);
+
+  const commit = useCallback(
+    async (advanceDirection: 0 | 1 | -1) => {
+      const tableEl = cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null;
+      const cleaned = draft.trim() || null;
+      const currentCleaned = baseline || null;
+
+      if (cleaned === currentCleaned) {
+        setEditing(false);
+        setErrorText(null);
+        setSaveState("idle");
+        if (advanceDirection !== 0) {
+          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
+        }
+        return;
+      }
+
+      setSaveState("saving");
+      setErrorText(null);
+      try {
+        await onSave(cleaned);
+        setEditing(false);
+        flashSaved();
+        if (advanceDirection !== 0) {
+          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
+        }
+      } catch (err) {
+        const normalized = normalizeIpcError(err);
+        setSaveState("error");
+        setErrorText(formatError(normalized.code));
+      }
+    },
+    [baseline, draft, flashSaved, formatError, onSave, rowIndex, sheetCol],
+  );
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        void commit(enterAdvancesRow ? 1 : 0);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        skipNextBlurRef.current = true;
+        cancelEdit();
+      }
+    },
+    [cancelEdit, commit, enterAdvancesRow],
+  );
+
+  const handleBlur = useCallback(() => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
+    void commit(0);
+  }, [commit]);
+
+  return (
+    <div
+      ref={cellRef}
+      className={
+        saveState === "error"
+          ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--error"
+          : saveState === "saved"
+            ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--saved"
+            : "spreadsheet-cell--inline spreadsheet-cell--notes"
+      }
+      title={errorText ?? (baseline || undefined)}
+    >
+      {editing ? (
+        <input
+          ref={inputRef}
+          type="text"
+          className="spreadsheet-inline-input"
+          aria-label={ariaLabel}
+          placeholder={placeholder ?? t("acct-notes-placeholder")}
+          value={draft}
+          disabled={saveState === "saving"}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-testid={testId ? `${testId}-input` : undefined}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (saveState === "error") {
+              setSaveState("idle");
+              setErrorText(null);
+            }
+          }}
+          onKeyDown={handleKeyDown}
+          onBlur={handleBlur}
+        />
+      ) : (
+        <button
+          type="button"
+          className={
+            baseline
+              ? "spreadsheet-inline-trigger spreadsheet-inline-trigger--text"
+              : "spreadsheet-inline-trigger spreadsheet-inline-trigger--text spreadsheet-inline-trigger--empty"
+          }
+          aria-label={ariaLabel}
+          disabled={disabled}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-testid={testId}
+          onClick={startEdit}
+        >
+          <span className="spreadsheet-notes-truncate">
+            {baseline || t("balance-unknown-dash")}
+          </span>
+          {saveState === "saved" && (
+            <span
+              className="spreadsheet-cell-indicator spreadsheet-cell-indicator--saved"
+              aria-live="polite"
+            >
+              ✓
+            </span>
+          )}
+        </button>
+      )}
+    </div>
+  );
+});
+
+export interface QuickConfirmCellProps {
+  lastChecked: string | null | undefined;
+  staleness: StalenessCode | string;
+  itemLabel: string;
+  onConfirm: () => Promise<void>;
+  disabled?: boolean;
+  testId?: string;
+}
+
+/**
+ * Displays staleness indicator dot + formatted `last_checked` date (or "Never")
+ * + 1-click checkmark button to confirm unchanged and stamp today.
+ */
+export const QuickConfirmCell = memo(function QuickConfirmCell({
+  lastChecked,
+  staleness,
+  itemLabel,
+  onConfirm,
+  disabled = false,
+  testId,
+}: QuickConfirmCellProps) {
+  const { t, formatDate } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [justConfirmed, setJustConfirmed] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const code = normalizeStaleness(staleness);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleClick = useCallback(async () => {
+    if (busy || disabled) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await onConfirm();
+      setJustConfirmed(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setJustConfirmed(false);
+        timerRef.current = null;
+      }, 1500);
+    } catch {
+      // Caller handles error banners / lock state.
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, disabled, onConfirm]);
+
+  const confirmText = t("sheet-confirm-unchanged");
+
+  return (
+    <div className="spreadsheet-confirm-cell" data-staleness={code}>
+      <span
+        className={`spreadsheet-staleness-dot spreadsheet-staleness-dot--${code}`}
+        aria-hidden="true"
+      />
+      <span className="spreadsheet-checked-date">
+        {lastChecked ? formatDate(lastChecked) : t("sheet-never")}
+      </span>
+      <button
+        type="button"
+        className={
+          justConfirmed
+            ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+            : "spreadsheet-confirm-btn"
+        }
+        title={confirmText}
+        aria-label={`${itemLabel}: ${confirmText}`}
+        disabled={disabled || busy}
+        data-testid={testId}
+        onClick={() => void handleClick()}
+      >
+        {busy ? "…" : "✓"}
+      </button>
+    </div>
+  );
+});
+
+export interface SortableHeaderProps<K extends string> {
+  column: K;
+  label: string;
+  activeCol: K;
+  direction: SortDirection;
+  onSort: (col: K) => void;
+  numeric?: boolean;
+  className?: string;
+}
+
+export function SortableHeader<K extends string>({
+  column,
+  label,
+  activeCol,
+  direction,
+  onSort,
+  numeric = false,
+  className,
+}: SortableHeaderProps<K>) {
+  const isSorted = activeCol === column;
+  const ariaSort = isSorted ? (direction === "asc" ? "ascending" : "descending") : "none";
+  const thClass = [
+    numeric ? "spreadsheet-th--num" : "",
+    className ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <th scope="col" className={thClass || undefined} aria-sort={ariaSort}>
+      <button
+        type="button"
+        className={
+          numeric
+            ? "spreadsheet-sort-btn spreadsheet-sort-btn--num"
+            : "spreadsheet-sort-btn"
+        }
+        onClick={() => onSort(column)}
+      >
+        <span>{label}</span>
+        {isSorted && (
+          <span className="spreadsheet-sort-glyph" aria-hidden="true">
+            {direction === "asc" ? "▲" : "▼"}
+          </span>
+        )}
+      </button>
+    </th>
+  );
+}
+
+export interface SpreadsheetToolbarProps {
+  query: string;
+  onQueryChange: (next: string) => void;
+  rowCount: number;
+  hideZeroActive?: boolean;
+  hiddenZeroCount?: number;
+  testId?: string;
+  children?: ReactNode;
+}
+
+export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
+  query,
+  onQueryChange,
+  rowCount,
+  hideZeroActive = false,
+  hiddenZeroCount = 0,
+  testId,
+  children,
+}: SpreadsheetToolbarProps) {
+  const { t } = useI18n();
+
+  return (
+    <div className="spreadsheet-toolbar" data-testid={testId ?? "spreadsheet-toolbar"}>
+      <div className="spreadsheet-toolbar-left">
+        <input
+          type="search"
+          className="spreadsheet-search-input"
+          placeholder={t("sheet-search-placeholder")}
+          aria-label={t("sheet-search-placeholder")}
+          value={query}
+          data-testid={testId ? `${testId}-search` : "spreadsheet-search"}
+          onChange={(e) => onQueryChange(e.target.value)}
+        />
+        <span className="spreadsheet-row-count mono-num">
+          {t("sheet-rows-count", { count: rowCount })}
+        </span>
+        {hideZeroActive && (
+          <span
+            className="spreadsheet-pill-indicator"
+            data-testid="spreadsheet-hide-zero-pill"
+          >
+            {t("sheet-hide-zero-active")}
+            {hiddenZeroCount > 0 ? ` (${hiddenZeroCount})` : ""}
+          </span>
+        )}
+      </div>
+      {children && <div className="spreadsheet-toolbar-right">{children}</div>}
+    </div>
+  );
+});

@@ -1,6 +1,10 @@
 import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { localYearMonth, minorUnitsToEditableString } from "@/i18n/format";
+import {
+  localYearMonth,
+  minorUnitsToEditableString,
+  parseStrictBigInt,
+} from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
@@ -9,13 +13,16 @@ import type {
   TaxInstallmentDto,
   TaxPaymentDto,
   TaxYearDto,
+  ViewMode,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
+  confirmDeleteAction,
   parseOptionalInt,
   parseOptionalMoneyMinor,
   parseRequiredMoneyMinor,
@@ -32,12 +39,25 @@ const PAYMENT_METHOD_KINDS = new Set([
   "debit_card",
 ]);
 
+function paymentTotalChargedMinor(p: TaxPaymentDto): string {
+  if (p.total_charged_minor != null && p.total_charged_minor.trim() !== "") {
+    return p.total_charged_minor;
+  }
+  const taxPaid = parseStrictBigInt(p.amount_minor) ?? 0n;
+  const fee = parseStrictBigInt(p.processor_fee_minor) ?? 0n;
+  return (taxPaid + fee).toString();
+}
+
 export interface TaxScreenProps {
   client: CaiShenClient;
   taxYears: TaxYearDto[];
   pinnedLinks: PinnedLinkDto[];
   people: PersonDto[];
   accounts: AccountRowDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -52,6 +72,10 @@ export const TaxScreen = memo(function TaxScreen({
   pinnedLinks,
   people,
   accounts,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  confirmBeforeDelete = true,
   today,
   lockEpoch,
   reportingCurrency,
@@ -60,6 +84,8 @@ export const TaxScreen = memo(function TaxScreen({
   onLockedError,
 }: TaxScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
+  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const paymentMethodAccounts = useMemo(
@@ -173,6 +199,9 @@ export const TaxScreen = memo(function TaxScreen({
   };
 
   const handleDeleteTaxYear = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setYearBusy(true);
     setBanner(null);
     try {
@@ -243,6 +272,9 @@ export const TaxScreen = memo(function TaxScreen({
   };
 
   const handleDeleteInst = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setInstBusy(true);
     setBanner(null);
     try {
@@ -353,6 +385,9 @@ export const TaxScreen = memo(function TaxScreen({
   };
 
   const handleDeletePay = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setPayBusy(true);
     setBanner(null);
     try {
@@ -427,6 +462,9 @@ export const TaxScreen = memo(function TaxScreen({
   };
 
   const handleDeleteLink = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setLinkBusy(true);
     setBanner(null);
     try {
@@ -452,35 +490,44 @@ export const TaxScreen = memo(function TaxScreen({
         title={t("tax-title")}
         subtitle={t("tax-subtitle")}
         actions={
-          taxYears.length > 0 ? (
-            <div className="row-wrap">
-              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                <span className="field-hint">{t("tax-year-select")}</span>
-                <select
-                  aria-label={t("tax-year-select")}
-                  value={selectedYear?.id ?? ""}
-                  onChange={(e) => setSelectedYearId(Number(e.target.value))}
-                  data-testid="tax-year-selector"
-                >
-                  {taxYears.map((y) => (
-                    <option key={y.id} value={y.id}>
-                      {yearDisplayName(y)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {selectedYear && (
-                <button
-                  type="button"
-                  className="btn-sm btn-danger"
-                  disabled={yearBusy}
-                  onClick={() => void handleDeleteTaxYear(selectedYear.id)}
-                >
-                  {t("nw-action-delete")}
-                </button>
-              )}
-            </div>
-          ) : undefined
+          <div className="row-wrap">
+            {taxYears.length > 0 && (
+              <>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <span className="field-hint">{t("tax-year-select")}</span>
+                  <select
+                    aria-label={t("tax-year-select")}
+                    value={selectedYear?.id ?? ""}
+                    onChange={(e) => setSelectedYearId(Number(e.target.value))}
+                    data-testid="tax-year-selector"
+                  >
+                    {taxYears.map((y) => (
+                      <option key={y.id} value={y.id}>
+                        {yearDisplayName(y)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedYear && (
+                  <button
+                    type="button"
+                    className="btn-sm btn-danger"
+                    disabled={yearBusy}
+                    onClick={() => void handleDeleteTaxYear(selectedYear.id)}
+                  >
+                    {t("nw-action-delete")}
+                  </button>
+                )}
+              </>
+            )}
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="tax-view-mode"
+              />
+            )}
+          </div>
         }
       />
 
@@ -549,7 +596,7 @@ export const TaxScreen = memo(function TaxScreen({
             <div className="footer-metrics">
               <div className="metric-item" data-testid="tax-summary-total-due">
                 <span className="metric-label">{t("tax-summary-total-due")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {selectedYear.has_unknown_installments || selectedYear.total_due_minor == null
                     ? t("tax-unknown")
                     : formatMoney(selectedYear.total_due_minor, reportingCurrency, reportingScale)}
@@ -569,30 +616,32 @@ export const TaxScreen = memo(function TaxScreen({
 
               <div className="metric-item" data-testid="tax-summary-net-paid">
                 <span className="metric-label">{t("tax-summary-net-paid")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(selectedYear.total_net_paid_minor, reportingCurrency, reportingScale)}
-                </span>
-                <span className="field-hint mono-num">
-                  {t("tax-summary-gross-paid", {
-                    amount: formatMoney(
-                      selectedYear.total_gross_paid_minor,
-                      reportingCurrency,
-                      reportingScale,
-                    ),
-                  })}
                 </span>
               </div>
 
               <div className="metric-item" data-testid="tax-summary-fees">
                 <span className="metric-label">{t("tax-summary-fees")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(selectedYear.total_fees_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+
+              <div className="metric-item" data-testid="tax-summary-out-of-pocket">
+                <span className="metric-label">{t("tax-summary-out-of-pocket")}</span>
+                <span className={amountValueClass}>
+                  {formatMoney(
+                    selectedYear.total_gross_paid_minor,
+                    reportingCurrency,
+                    reportingScale,
+                  )}
                 </span>
               </div>
 
               <div className="metric-item" data-testid="tax-summary-remaining">
                 <span className="metric-label">{t("tax-summary-remaining")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {selectedYear.remaining_due_minor != null
                     ? formatMoney(
                         selectedYear.remaining_due_minor,
@@ -608,7 +657,7 @@ export const TaxScreen = memo(function TaxScreen({
 
               <div className="metric-item" data-testid="tax-summary-credit">
                 <span className="metric-label">{t("tax-summary-credit")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(selectedYear.year_credit_minor, reportingCurrency, reportingScale)}
                 </span>
               </div>
@@ -812,6 +861,9 @@ export const TaxScreen = memo(function TaxScreen({
                   <strong>
                     {editingPayId !== null ? t("tax-pay-edit-title") : t("tax-pay-add-title")}
                   </strong>
+                  <div className="field-hint" data-testid="tax-pay-fee-help">
+                    {t("tax-pay-fee-help")}
+                  </div>
                   <div className="inv-detail-editor inv-detail-editor--flush">
                     <div className="field-group">
                       <label htmlFor="tax-pay-inst">{t("tax-pay-installment")}</label>
@@ -951,7 +1003,20 @@ export const TaxScreen = memo(function TaxScreen({
                   </div>
                 </form>
 
-                {selectedYear.payments.length === 0 ? (
+                {viewMode === "spreadsheet" ? (
+                  <div data-testid="tax-payments-spreadsheet-wrap">
+                    <TaxPaymentsSpreadsheet
+                      rows={selectedYear.payments}
+                      reportingCurrency={reportingCurrency}
+                      reportingScale={reportingScale}
+                      maskAmounts={maskAmounts}
+                      onEditPayment={(p) => {
+                        startEditPay(p);
+                        onChangeViewMode?.("boxes");
+                      }}
+                    />
+                  </div>
+                ) : selectedYear.payments.length === 0 ? (
                   <EmptyState message={t("tax-pay-empty")} />
                 ) : (
                   selectedYear.payments.map((p) => {
@@ -965,6 +1030,7 @@ export const TaxScreen = memo(function TaxScreen({
                       id: p.id,
                       field: "eft_number",
                     };
+                    const totalChargedMinor = paymentTotalChargedMinor(p);
                     return (
                       <article
                         key={p.id}
@@ -1015,13 +1081,13 @@ export const TaxScreen = memo(function TaxScreen({
                         <div className="inv-amounts-row">
                           <div>
                             <div className="metric-label">{t("tax-pay-amount")}</div>
-                            <div className="mono-num">
+                            <div className={amountMonoClass} data-testid={`tax-pay-amount-${p.id}`}>
                               {formatMoney(p.amount_minor, reportingCurrency, reportingScale)}
                             </div>
                           </div>
                           <div>
                             <div className="metric-label">{t("tax-pay-fee")}</div>
-                            <div className="mono-num" data-testid={`tax-pay-fee-${p.id}`}>
+                            <div className={amountMonoClass} data-testid={`tax-pay-fee-${p.id}`}>
                               {formatMoney(
                                 p.processor_fee_minor,
                                 reportingCurrency,
@@ -1030,9 +1096,19 @@ export const TaxScreen = memo(function TaxScreen({
                             </div>
                           </div>
                           <div>
+                            <div className="metric-label">{t("tax-pay-total-charged")}</div>
+                            <div
+                              className={amountMonoClass}
+                              style={{ fontWeight: 700 }}
+                              data-testid={`tax-pay-total-${p.id}`}
+                            >
+                              {formatMoney(totalChargedMinor, reportingCurrency, reportingScale)}
+                            </div>
+                          </div>
+                          <div>
                             <div className="metric-label">{t("tax-pay-net")}</div>
                             <div
-                              className="mono-num"
+                              className={amountMonoClass}
                               style={{ fontWeight: 700 }}
                               data-testid={`tax-pay-net-${p.id}`}
                             >

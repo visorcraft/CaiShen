@@ -322,6 +322,7 @@ fn tax_payment_dto(p: TaxPaymentRow) -> Value {
         "amount_minor": p.amount.to_string(),
         "processor_fee_minor": p.processor_fee.to_string(),
         "net_minor": p.net_minor.to_string(),
+        "total_charged_minor": p.total_charged_minor.to_string(),
         "method_account_id": p.method_account_id,
         "method_account_name": p.method_account_name,
         "processor_name": p.processor_name,

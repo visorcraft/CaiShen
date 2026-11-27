@@ -1,0 +1,320 @@
+import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { formatInteger, getCachedCollator } from "@/i18n/format";
+import type { StaticMessageId } from "@/i18n/keys";
+import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { LoyaltyProgramDto } from "@/ipc/types";
+import type { BannerMessage } from "../StatusBanner";
+import { ownerAccentColor } from "../formHelpers";
+import {
+  InlineIntegerCell,
+  InlineNotesCell,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareMinorUnits,
+  compareStrings,
+  isZeroMinorUnits,
+  sumMinorUnits,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+
+const LOYALTY_KIND_KEYS: Record<string, StaticMessageId> = {
+  card_program: "loy-kind-card-program",
+  airline: "loy-kind-airline",
+  hotel: "loy-kind-hotel",
+  other: "loy-kind-other",
+};
+
+type LoyaltySortCol =
+  | "program"
+  | "owner"
+  | "kind"
+  | "balance"
+  | "unit"
+  | "expiration"
+  | "notes";
+
+export interface LoyaltySpreadsheetProps {
+  client: CaiShenClient;
+  rows: readonly LoyaltyProgramDto[];
+  today: string;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onBanner?: (banner: BannerMessage | null) => void;
+  onEditProgram?: (program: LoyaltyProgramDto) => void;
+}
+
+export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
+  client,
+  rows,
+  today,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
+  onDataUpdated,
+  onLockedError,
+  onBanner,
+  onEditProgram,
+}: LoyaltySpreadsheetProps) {
+  const { locale, t, formatDate, formatError } = useI18n();
+  const [query, setQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<LoyaltySortCol>("program");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const saveBalance = useCallback(
+    async (prog: LoyaltyProgramDto, nextPoints: string | null) => {
+      try {
+        await client.saveLoyaltyBalance({
+          program_id: prog.id,
+          expected_version: prog.version,
+          balance: nextPoints,
+          as_of: today,
+        });
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError, today],
+  );
+
+  const saveNotes = useCallback(
+    async (prog: LoyaltyProgramDto, nextNotes: string | null) => {
+      const primaryOwnerId = prog.owners[0]?.person_id ?? prog.owner_ids[0];
+      if (!primaryOwnerId) {
+        return;
+      }
+      try {
+        await client.updateLoyaltyProgram({
+          id: prog.id,
+          expected_version: prog.version,
+          name: prog.name,
+          kind: prog.kind,
+          unit: prog.unit,
+          primary_owner_id: primaryOwnerId,
+          additional_owner_ids: prog.owner_ids.filter((id) => id !== primaryOwnerId),
+          linked_account_ids: prog.linked_accounts.map((a) => a.account_id),
+          expiration_policy: prog.expiration_policy ?? null,
+          next_expiration_on: prog.next_expiration_on ?? null,
+          next_expiration_amount: prog.next_expiration_amount ?? null,
+          login_url: prog.login_url ?? null,
+          login_username: prog.login_username ?? null,
+          notes: nextNotes,
+        });
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const { visibleRows, hiddenZeroCount } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let zeroHidden = 0;
+    const filtered: LoyaltyProgramDto[] = [];
+
+    for (const row of rows) {
+      if (!showZeroBalances && isZeroMinorUnits(row.balance)) {
+        zeroHidden += 1;
+        continue;
+      }
+      if (q) {
+        const hay = [
+          row.name,
+          row.kind,
+          row.unit,
+          row.owners.map((o) => o.preferred_name).join(" "),
+          row.expiration_policy ?? "",
+          row.notes ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) {
+          continue;
+        }
+      }
+      filtered.push(row);
+    }
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "program":
+          cmp = compareStrings(a.name, b.name, collator);
+          break;
+        case "owner":
+          cmp = compareStrings(
+            a.owners.map((o) => o.preferred_name).join(", "),
+            b.owners.map((o) => o.preferred_name).join(", "),
+            collator,
+          );
+          break;
+        case "kind":
+          cmp = compareStrings(a.kind, b.kind, collator);
+          break;
+        case "balance":
+          cmp = compareMinorUnits(a.balance, b.balance);
+          break;
+        case "unit":
+          cmp = compareStrings(a.unit, b.unit, collator);
+          break;
+        case "expiration":
+          cmp = compareStrings(a.next_expiration_on, b.next_expiration_on, collator);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.name, b.name, collator);
+      }
+      return cmp * dir;
+    });
+
+    return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
+  }, [collator, query, rows, showZeroBalances, sortCol, sortDir]);
+
+  const totalPoints = useMemo(
+    () => sumMinorUnits(visibleRows.map((r) => r.balance)),
+    [visibleRows],
+  );
+
+  return (
+    <div className="spreadsheet-section" data-testid="loyalty-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        hideZeroActive={!showZeroBalances}
+        hiddenZeroCount={hiddenZeroCount}
+        testId="loyalty-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="loyalty">
+          <thead>
+            <tr>
+              <SortableHeader column="program" label={t("sheet-col-program")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="unit" label={t("sheet-col-unit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="expiration" label={t("sheet-col-expiration")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="spreadsheet-empty-cell">
+                  {t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((row, idx) => {
+                const primaryColor = row.owners[0]?.color ?? null;
+                const accent = ownerAccentColor(row.is_joint, primaryColor);
+                const ownerNames = row.owners.map((o) => o.preferred_name).join(", ");
+                const kindKey = LOYALTY_KIND_KEYS[row.kind];
+                const kindLabel = kindKey ? t(kindKey) : row.kind;
+                const expDisplay = row.next_expiration_on
+                  ? formatDate(row.next_expiration_on)
+                  : row.expiration_policy?.trim() || dash;
+
+                return (
+                  <tr
+                    key={row.id}
+                    className="spreadsheet-row row-owner-bar"
+                    style={{ "--owner-accent": accent } as CSSProperties}
+                    data-testid={`loy-sheet-row-${row.id}`}
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn"
+                        title={t("sheet-edit-row")}
+                        onClick={() => onEditProgram?.(row)}
+                      >
+                        <span className="spreadsheet-name-text">{row.name}</span>
+                      </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <span className="spreadsheet-owner-cell">
+                        <span
+                          className="owner-dot"
+                          style={{ background: accent }}
+                          aria-hidden="true"
+                        />
+                        <span>{ownerNames || dash}</span>
+                      </span>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">{kindLabel}</td>
+                    <td className="spreadsheet-td--editable spreadsheet-td--num">
+                      <InlineIntegerCell
+                        value={row.balance}
+                        mode="points"
+                        ariaLabel={`${row.name} ${t("sheet-col-balance")}`}
+                        maskAmounts={maskAmounts}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="balance"
+                        rowIndex={idx}
+                        testId={`loy-sheet-balance-${row.id}`}
+                        onSave={(nextVal) => saveBalance(row, nextVal)}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">{row.unit || dash}</td>
+                    <td
+                      className="spreadsheet-cell-truncate"
+                      title={row.expiration_policy ?? undefined}
+                    >
+                      {expDisplay}
+                    </td>
+                    <td className="spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={row.notes}
+                        ariaLabel={`${row.name} ${t("sheet-col-notes")}`}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="notes"
+                        rowIndex={idx}
+                        testId={`loy-sheet-notes-${row.id}`}
+                        onSave={(nextNotes) => saveNotes(row, nextNotes)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot>
+              <tr className="spreadsheet-totals-row" data-testid="loy-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={3}>
+                  <strong>{t("sheet-totals")}</strong>
+                </td>
+                <td className="spreadsheet-td--num mono-num">
+                  {maskAmounts ? "••••" : formatInteger(locale, totalPoints)}
+                </td>
+                <td colSpan={3} />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+});

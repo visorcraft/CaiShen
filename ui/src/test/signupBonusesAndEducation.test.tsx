@@ -12,8 +12,8 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // Navigate to Cards & cash (Credit cards tab is default)
-    await user.click(screen.getByRole("button", { name: /^Cards & cash/i }));
+    // Navigate to Credit cards
+    await user.click(screen.getByRole("button", { name: /^Credit cards/i }));
     await screen.findByTestId("cards-list");
 
     const cardRow = screen.getByTestId("card-row-2");
@@ -82,9 +82,7 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    await user.click(screen.getByRole("button", { name: /^Cards & cash/i }));
-    await screen.findByTestId("cards-list");
-    await user.click(screen.getByRole("tab", { name: /Cash/i }));
+    await user.click(screen.getByRole("button", { name: /^Bank accounts/i }));
 
     const cashRow = await screen.findByTestId("cash-row-1");
 
@@ -191,8 +189,8 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // 1. Investments & quotes: Brokerage inline notes + Brokerage deposit & hold SUB
-    await user.click(screen.getByRole("button", { name: /^Investments & quotes/i }));
+    // 1. Investments: Brokerage inline notes + Brokerage deposit & hold SUB
+    await user.click(screen.getByRole("button", { name: /^Investments/i }));
     const invCard = await screen.findByTestId("inv-row-10");
     const invNotes = within(invCard).getByTestId("account-notes-input-10");
     await user.clear(invNotes);
@@ -213,8 +211,8 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     await user.click(within(invModal).getByTestId("sub-modal-submit-btn"));
     await within(invCard).findByTestId("sub-bonus-card-1");
 
-    // 2. Retirement & benefits: Retirement SUB using composable + Add requirement button
-    await user.click(screen.getByRole("button", { name: /^Retirement & benefits/i }));
+    // 2. Retirement: Retirement SUB using composable + Add requirement button
+    await user.click(screen.getByRole("button", { name: /^Retirement/i }));
     const retCard = await screen.findByTestId("ret-row-11");
     await user.click(within(retCard).getByTestId("sub-add-btn-11"));
     const retModal = await screen.findByTestId("sub-modal-11");
@@ -254,9 +252,9 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // Navigate to Retirement & benefits -> School & courses tab
-    await user.click(screen.getByRole("button", { name: /^Retirement & benefits/i }));
-    await user.click(await screen.findByTestId("ret-tab-school-courses"));
+    // Navigate to Education -> School & courses tab
+    await user.click(screen.getByRole("button", { name: /^Education/i }));
+    await user.click(await screen.findByTestId("edu-tab-school"));
     const eduSection = await screen.findByTestId("education-courses-section");
 
     // 1. Add Academic Profile with encrypted portal password
@@ -485,7 +483,7 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    await user.click(screen.getByRole("button", { name: /^Cards & cash/i }));
+    await user.click(screen.getByRole("button", { name: /^Credit cards/i }));
     const cardRow = await screen.findByTestId("card-row-2");
     const bonusCard = await within(cardRow).findByTestId("sub-bonus-card-1");
     expect(within(bonusCard).getByTestId("sub-req-complete-1")).toBeChecked();

@@ -93,8 +93,8 @@ describe("Commit 10: Loyalty Programs, Linked Card Points Cell & Atomic Transfer
       expect(within(prog2Row).getByTestId("loy-prog-balance-2")).toHaveTextContent("10,000 miles");
     });
 
-    // 2. Switch to Cards & cash: linked points cell is labeled with program name and edits points independently of debt!
-    await user.click(screen.getByRole("button", { name: /Cards & cash/i }));
+    // 2. Switch to Credit cards: linked points cell is labeled with program name and edits points independently of debt!
+    await user.click(screen.getByRole("button", { name: /^Credit cards/i }));
     const cardRow = await screen.findByTestId("card-row-2");
     const pointsCell = within(cardRow).getByTestId("card-loyalty-cell-2");
     expect(pointsCell).toHaveTextContent("qa-verify-ur (points)");

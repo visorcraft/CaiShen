@@ -1766,15 +1766,24 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
     let updated_settings = svc
         .update_book_settings(UpdateBookSettings {
             time_zone: Some("America/New_York".into()),
+            fresh_days: Some(10),
+            aging_days: Some(45),
             idle_minutes: Some(12),
+            include_entities: Some(false),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(updated_settings.time_zone, "America/New_York");
+    assert_eq!(updated_settings.fresh_days, 10);
+    assert_eq!(updated_settings.aging_days, 45);
     assert_eq!(updated_settings.idle_minutes, 12);
+    assert!(!updated_settings.include_entities);
     let status_after = svc.book_status().unwrap();
     assert_eq!(status_after.time_zone.as_deref(), Some("America/New_York"));
     assert_eq!(status_after.idle_minutes, 12);
+    assert_eq!(status_after.fresh_days, Some(10));
+    assert_eq!(status_after.aging_days, Some(45));
+    assert_eq!(status_after.include_entities, Some(false));
 
     let _audit = svc.list_audit_log(Some(AuditLogFilter::default())).unwrap();
     let health = svc.book_health_check().unwrap();

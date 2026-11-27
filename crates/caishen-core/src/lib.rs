@@ -681,19 +681,22 @@ pub struct BookSettingsSummary {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavCounts {
     pub review_count: usize,
-    pub agenda_count: usize,
+    pub net_worth_count: usize,
     pub register_count: usize,
-    pub cards_cash_count: usize,
+    pub credit_cards_count: usize,
+    pub bank_accounts_count: usize,
     pub investments_count: usize,
     pub retirement_count: usize,
-    pub loans_property_count: usize,
-    pub insurance_vehicles_count: usize,
+    pub education_count: usize,
+    pub benefits_count: usize,
+    pub assets_property_count: usize,
+    pub insurance_count: usize,
     pub budget_count: usize,
     pub contributions_count: usize,
     pub tax_count: usize,
     pub loyalty_count: usize,
     pub identity_count: usize,
-    pub net_worth_count: usize,
+    pub agenda_count: usize,
 }
 
 /// Account row summary returned by `list_accounts`, `needs_review`, and `undo_last`.

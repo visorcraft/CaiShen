@@ -9,14 +9,16 @@ import type {
   LoyaltyProgramDto,
   LoyaltyProgramKind,
   PersonDto,
+  ViewMode,
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { EmptyState } from "./EmptyState";
-import { parseStrictPointsInteger } from "./formHelpers";
+import { confirmDeleteAction, isZeroMinorBalance, parseStrictPointsInteger } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
-import { StatusBanner } from "./StatusBanner";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { LoyaltySpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 const PROGRAM_KINDS: readonly {
@@ -64,6 +66,12 @@ export interface LoyaltyScreenProps {
   activities: LoyaltyActivityDto[];
   people: PersonDto[];
   accounts: AccountRowDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
+  confirmBeforeDelete?: boolean;
   today: string;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -75,11 +83,25 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   activities,
   people,
   accounts,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
+  confirmBeforeDelete = true,
   today,
   onDataUpdated,
   onLockedError,
 }: LoyaltyScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
+  const amountClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const displayedPrograms = useMemo(
+    () =>
+      showZeroBalances
+        ? programs
+        : programs.filter((p) => !isZeroMinorBalance(p.balance)),
+    [programs, showZeroBalances],
+  );
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openCards = useMemo(
     () =>
@@ -90,9 +112,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   );
 
   const [tab, setTab] = useState<"programs" | "transfer" | "activity">("programs");
-  const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   // Inline balance drafts per program
   const [balanceDrafts, setBalanceDrafts] = useState<Record<number, string>>(() =>
@@ -276,6 +296,9 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   };
 
   const handleDeleteProg = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setProgBusy(true);
     setBanner(null);
     try {
@@ -406,16 +429,29 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
         title={t("loy-title")}
         subtitle={t("loy-subtitle")}
         actions={
-          <TabBar
-            ariaLabel={t("loy-title")}
-            activeTab={tab}
-            tabs={[
-              { id: "programs" as const, label: t("loy-tab-programs"), count: programs.length },
-              { id: "transfer" as const, label: t("loy-tab-transfer") },
-              { id: "activity" as const, label: t("loy-tab-activity"), count: activities.length },
-            ]}
-            onSelect={setTab}
-          />
+          <div className="row-wrap">
+            <TabBar
+              ariaLabel={t("loy-title")}
+              activeTab={tab}
+              tabs={[
+                {
+                  id: "programs" as const,
+                  label: t("loy-tab-programs"),
+                  count: displayedPrograms.length,
+                },
+                { id: "transfer" as const, label: t("loy-tab-transfer") },
+                { id: "activity" as const, label: t("loy-tab-activity"), count: activities.length },
+              ]}
+              onSelect={setTab}
+            />
+            {tab === "programs" && onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="loyalty-view-mode"
+              />
+            )}
+          </div>
         }
       />
 
@@ -588,10 +624,28 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
               </div>
             </form>
 
-            {programs.length === 0 ? (
+            {viewMode === "spreadsheet" ? (
+              <div data-testid="loyalty-spreadsheet-wrap">
+                <LoyaltySpreadsheet
+                  client={client}
+                  rows={displayedPrograms}
+                  today={today}
+                  maskAmounts={maskAmounts}
+                  enterAdvancesRow={enterAdvancesRow}
+                  showZeroBalances={showZeroBalances}
+                  onDataUpdated={onDataUpdated}
+                  onLockedError={onLockedError}
+                  onBanner={setBanner}
+                  onEditProgram={(prog) => {
+                    startEditProg(prog);
+                    onChangeViewMode?.("boxes");
+                  }}
+                />
+              </div>
+            ) : displayedPrograms.length === 0 ? (
               <EmptyState message={t("loy-programs-empty")} />
             ) : (
-              programs.map((prog) => {
+              displayedPrograms.map((prog) => {
                 const accent = prog.is_joint
                   ? "var(--color-joint-accent)"
                   : (prog.owners[0]?.color ?? "var(--color-joint-accent)");
@@ -651,7 +705,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                       <div>
                         <div className="metric-label">{t("loy-prog-balance-label")}</div>
                         <div
-                          className="mono-num"
+                          className={amountClass}
                           style={{ fontWeight: 700 }}
                           data-testid={`loy-prog-balance-${prog.id}`}
                         >

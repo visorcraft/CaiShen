@@ -1,0 +1,476 @@
+import { memo, useMemo, useState, type CSSProperties } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import {
+  computeUtilizationDecimalString,
+  defaultCurrencyScale,
+  formatUtilizationFromMinorUnits,
+  getCachedCollator,
+  parseStrictBigInt,
+} from "@/i18n/format";
+import type { CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  CardRowDto,
+  SignupBonusViewDto,
+} from "@/ipc/types";
+import type { BannerMessage } from "../StatusBanner";
+import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
+import { ownerAccentColor } from "../formHelpers";
+import {
+  InlineMoneyCell,
+  InlineNotesCell,
+  MaskedMoneyValue,
+  QuickConfirmCell,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareMinorUnits,
+  compareNullableNumbers,
+  compareStrings,
+  isZeroMinorUnits,
+  sumMinorUnits,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+import {
+  confirmInlineAccountUnchanged,
+  localizeSheetAutopay,
+  reportingAmountForAccount,
+  saveInlineAccountBalance,
+  saveInlineAccountNotes,
+  summarizeActiveSignupBonus,
+} from "./sheetActions";
+
+type CardSortCol =
+  | "card"
+  | "owner"
+  | "due"
+  | "limit"
+  | "balance"
+  | "util"
+  | "checked"
+  | "opened"
+  | "af"
+  | "autopay"
+  | "sub"
+  | "notes"
+  | "status";
+
+export interface CreditCardsSpreadsheetProps {
+  client: CaiShenClient;
+  rows: readonly CardRowDto[];
+  signupBonuses?: readonly SignupBonusViewDto[];
+  today: string;
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onBanner?: (banner: BannerMessage | null) => void;
+  onSelectRow?: (row: AccountRowDto) => void;
+  onEditCard?: (row: CardRowDto) => void;
+}
+
+export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
+  client,
+  rows,
+  signupBonuses,
+  today,
+  reportingCurrency,
+  reportingScale,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
+  onDataUpdated,
+  onLockedError,
+  onBanner,
+  onSelectRow,
+  onEditCard,
+}: CreditCardsSpreadsheetProps) {
+  const { locale, t, formatDate, formatError } = useI18n();
+  const [query, setQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<CardSortCol>("card");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const mutationCtx = useMemo(
+    () => ({
+      client,
+      today,
+      onDataUpdated,
+      onLockedError,
+      onBanner,
+      t,
+      formatError,
+    }),
+    [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+  );
+
+  const { visibleRows, hiddenZeroCount } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let zeroHidden = 0;
+    const filtered: CardRowDto[] = [];
+
+    for (const row of rows) {
+      if (!showZeroBalances && isZeroMinorUnits(row.account.balance_minor)) {
+        zeroHidden += 1;
+        continue;
+      }
+      if (q) {
+        const hay = [
+          row.account.name,
+          row.account.owner_names.join(" "),
+          row.account.last4 ?? "",
+          row.network ?? "",
+          row.product ?? "",
+          row.account.notes ?? "",
+          row.signup_bonus_reward_text ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) {
+          continue;
+        }
+      }
+      filtered.push(row);
+    }
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "card":
+          cmp = compareStrings(a.account.name, b.account.name, collator);
+          break;
+        case "owner":
+          cmp = compareStrings(
+            a.account.owner_names.join(", "),
+            b.account.owner_names.join(", "),
+            collator,
+          );
+          break;
+        case "due":
+          cmp = compareNullableNumbers(a.account.due_day, b.account.due_day);
+          break;
+        case "limit":
+          cmp = compareMinorUnits(a.account.credit_limit_minor, b.account.credit_limit_minor);
+          break;
+        case "balance":
+          cmp = compareMinorUnits(a.account.balance_minor, b.account.balance_minor);
+          break;
+        case "util": {
+          const ua = computeUtilizationDecimalString(
+            a.account.balance_minor,
+            a.account.credit_limit_minor,
+            4,
+          );
+          const ub = computeUtilizationDecimalString(
+            b.account.balance_minor,
+            b.account.credit_limit_minor,
+            4,
+          );
+          cmp = compareNullableNumbers(
+            ua !== null ? Number(ua) : null,
+            ub !== null ? Number(ub) : null,
+          );
+          break;
+        }
+        case "checked":
+          cmp = compareStrings(a.account.last_checked, b.account.last_checked, collator);
+          break;
+        case "opened":
+          cmp = compareStrings(a.account.opened_on, b.account.opened_on, collator);
+          break;
+        case "af":
+          cmp = compareMinorUnits(a.account.annual_fee_minor, b.account.annual_fee_minor);
+          break;
+        case "autopay":
+          cmp = compareStrings(a.autopay_kind, b.autopay_kind, collator);
+          break;
+        case "sub":
+          cmp = compareStrings(
+            summarizeActiveSignupBonus(a.account.id, signupBonuses, t, a).text,
+            summarizeActiveSignupBonus(b.account.id, signupBonuses, t, b).text,
+            collator,
+          );
+          break;
+        case "notes":
+          cmp = compareStrings(a.account.notes, b.account.notes, collator);
+          break;
+        case "status":
+          cmp =
+            Number(isClosedOnDate(a.account.closed_on, today)) -
+            Number(isClosedOnDate(b.account.closed_on, today));
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.account.name, b.account.name, collator);
+      }
+      return cmp * dir;
+    });
+
+    return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
+  }, [collator, query, rows, showZeroBalances, signupBonuses, sortCol, sortDir, t, today]);
+
+  const totals = useMemo(() => {
+    const repUpper = reportingCurrency.toUpperCase();
+    const balanceMinor = sumMinorUnits(
+      visibleRows.map((r) => reportingAmountForAccount(r.account, reportingCurrency)),
+    );
+    const sameCurrencyRows = visibleRows.filter(
+      (r) => r.account.currency.toUpperCase() === repUpper,
+    );
+    const limitMinor = sumMinorUnits(sameCurrencyRows.map((r) => r.account.credit_limit_minor));
+    const afMinor = sumMinorUnits(sameCurrencyRows.map((r) => r.account.annual_fee_minor));
+
+    // Aggregate utilization over visible cards with positive credit limits in reporting currency.
+    let utilBal = 0n;
+    let utilLim = 0n;
+    for (const r of sameCurrencyRows) {
+      const lim = r.account.credit_limit_minor
+        ? parseStrictBigInt(r.account.credit_limit_minor)
+        : null;
+      if (lim !== null && lim > 0n) {
+        utilLim += lim;
+        const bal = r.account.balance_minor ? parseStrictBigInt(r.account.balance_minor) : null;
+        if (bal !== null) {
+          utilBal += bal;
+        }
+      }
+    }
+    const aggregateUtil =
+      utilLim > 0n
+        ? formatUtilizationFromMinorUnits(utilBal.toString(), utilLim.toString(), locale, dash)
+        : dash;
+
+    return { balanceMinor, limitMinor, afMinor, aggregateUtil };
+  }, [dash, locale, reportingCurrency, visibleRows]);
+
+  return (
+    <div className="spreadsheet-section" data-testid="credit-cards-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        hideZeroActive={!showZeroBalances}
+        hiddenZeroCount={hiddenZeroCount}
+        testId="credit-cards-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="credit-cards">
+          <thead>
+            <tr>
+              <SortableHeader column="card" label={t("sheet-col-card")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="due" label={t("sheet-col-due")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="limit" label={t("sheet-col-limit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="util" label={t("sheet-col-util")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="opened" label={t("sheet-col-opened")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="af" label={t("sheet-col-af")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={13} className="spreadsheet-empty-cell">
+                  {t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((row, idx) => {
+                const { account } = row;
+                const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+                const closed = isClosedOnDate(account.closed_on, today);
+                const accent = ownerAccentColor(account.is_joint, account.primary_owner_color);
+                const utilStr = formatUtilizationFromMinorUnits(
+                  account.balance_minor,
+                  account.credit_limit_minor,
+                  locale,
+                  dash,
+                );
+                const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
+                const handleNameClick = () => {
+                  if (onEditCard) {
+                    onEditCard(row);
+                  } else {
+                    onSelectRow?.(account);
+                  }
+                };
+
+                return (
+                  <tr
+                    key={account.id}
+                    className={
+                      closed
+                        ? "spreadsheet-row row-owner-bar spreadsheet-row--closed"
+                        : "spreadsheet-row row-owner-bar"
+                    }
+                    style={{ "--owner-accent": accent } as CSSProperties}
+                    data-testid={`cc-sheet-row-${account.id}`}
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn"
+                        title={t("sheet-edit-row")}
+                        onClick={handleNameClick}
+                      >
+                        <span className="spreadsheet-name-text">{account.name}</span>
+                        {account.last4 && (
+                          <span className="spreadsheet-sub-meta mono-num">
+                            ·{account.last4}
+                          </span>
+                        )}
+                      </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <span className="spreadsheet-owner-cell">
+                        <span
+                          className="owner-dot"
+                          style={{ background: accent }}
+                          aria-hidden="true"
+                        />
+                        <span>{account.owner_names.join(", ") || dash}</span>
+                      </span>
+                    </td>
+                    <td className="spreadsheet-td--num mono-num">
+                      {account.due_day ?? dash}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={account.credit_limit_minor}
+                        currency={account.currency}
+                        scale={scale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--editable spreadsheet-td--num">
+                      <InlineMoneyCell
+                        valueMinor={account.balance_minor}
+                        currency={account.currency}
+                        scale={scale}
+                        ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
+                        maskAmounts={maskAmounts}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="balance"
+                        rowIndex={idx}
+                        testId={`cc-sheet-balance-${account.id}`}
+                        onSave={(nextMinor) =>
+                          saveInlineAccountBalance(mutationCtx, account, nextMinor)
+                        }
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num mono-num">{utilStr}</td>
+                    <td className="spreadsheet-td--compact">
+                      <QuickConfirmCell
+                        lastChecked={account.last_checked}
+                        staleness={account.staleness}
+                        itemLabel={account.name}
+                        testId={`cc-sheet-confirm-${account.id}`}
+                        onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      {account.opened_on ? formatDate(account.opened_on) : dash}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={account.annual_fee_minor}
+                        currency={account.currency}
+                        scale={scale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {localizeSheetAutopay(row.autopay_kind, row.autopay_day, t)}
+                    </td>
+                    <td className="spreadsheet-cell-sub">
+                      {sub.active ? (
+                        <span
+                          className={
+                            sub.urgent
+                              ? "badge badge--stale"
+                              : "badge badge--aging"
+                          }
+                          title={sub.text}
+                        >
+                          {sub.text}
+                        </span>
+                      ) : (
+                        <span className="spreadsheet-muted">{sub.text}</span>
+                      )}
+                    </td>
+                    <td className="spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={account.notes}
+                        ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="notes"
+                        rowIndex={idx}
+                        testId={`cc-sheet-notes-${account.id}`}
+                        onSave={(nextNotes) =>
+                          saveInlineAccountNotes(mutationCtx, account, nextNotes)
+                        }
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {closed ? (
+                        <ClosedBadge closedOn={account.closed_on} compact />
+                      ) : (
+                        <span className="badge badge--fresh">
+                          {t("status-filter-open")}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot>
+              <tr className="spreadsheet-totals-row" data-testid="cc-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={3}>
+                  <strong>{t("sheet-totals")}</strong>
+                </td>
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={totals.limitMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={totals.balanceMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td className="spreadsheet-td--num mono-num">{totals.aggregateUtil}</td>
+                <td colSpan={2} />
+                <td className="spreadsheet-td--num">
+                  <MaskedMoneyValue
+                    valueMinor={totals.afMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td colSpan={4} />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+});

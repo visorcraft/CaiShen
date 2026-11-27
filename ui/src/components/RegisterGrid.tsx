@@ -38,11 +38,12 @@ import type {
   RegisterLayoutDto,
   SaveBalanceResponseDto,
   UndoResponseDto,
+  ViewMode,
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
 import { ColumnLayoutPanel } from "./ColumnLayoutPanel";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
-import { ownerAccentColor } from "./formHelpers";
+import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
@@ -55,6 +56,7 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
+import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 const SECRET_COLUMN_BLOCKLIST = new Set([
@@ -525,6 +527,7 @@ interface RegisterGridRowProps {
   attachmentCount: number;
   reportingCurrency: string;
   reportingScale: number;
+  maskAmounts?: boolean;
   readOnly: boolean;
   onCellClick: (row: AccountRowDto, rowIndex: number, col: ColumnDef, colIndex: number) => void;
   onCellDoubleClick: (row: AccountRowDto, col: ColumnDef) => void;
@@ -579,6 +582,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
   attachmentCount,
   reportingCurrency,
   reportingScale,
+  maskAmounts = false,
   readOnly,
   onCellClick,
   onCellDoubleClick,
@@ -737,7 +741,10 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   {balanceInvalidDraft.value}
                 </span>
               ) : (
-                <span data-testid={`balance-cell-${row.id}`}>
+                <span
+                  className={maskAmounts ? "amount-masked" : undefined}
+                  data-testid={`balance-cell-${row.id}`}
+                >
                   {formatMoney(row.balance_minor, row.currency, scale)}
                 </span>
               ))}
@@ -753,17 +760,23 @@ export const RegisterGridRow = memo(function RegisterGridRow({
             {col.id === "bucket" && <span>{localizeBucket(row.bucket, t)}</span>}
 
             {col.id === "credit_limit" && (
-              <span>{formatMoney(row.credit_limit_minor, row.currency, scale)}</span>
+              <span className={maskAmounts ? "amount-masked" : undefined}>
+                {formatMoney(row.credit_limit_minor, row.currency, scale)}
+              </span>
             )}
 
             {col.id === "utilization" && <span>{formatPercent(utilization)}</span>}
 
             {col.id === "pending_amount" && (
-              <span>{formatMoney(row.pending_amount_minor, row.currency, scale)}</span>
+              <span className={maskAmounts ? "amount-masked" : undefined}>
+                {formatMoney(row.pending_amount_minor, row.currency, scale)}
+              </span>
             )}
 
             {col.id === "annual_fee" && (
-              <span>{formatMoney(row.annual_fee_minor, row.currency, scale)}</span>
+              <span className={maskAmounts ? "amount-masked" : undefined}>
+                {formatMoney(row.annual_fee_minor, row.currency, scale)}
+              </span>
             )}
 
             {col.id === "due_day" && <span>{row.due_day ?? t("balance-unknown-dash")}</span>}
@@ -925,6 +938,11 @@ export interface RegisterGridProps {
   reportingCurrency: string;
   reportingScale: number;
   density: DensityMode;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  showZeroBalances?: boolean;
   savedLayout?: RegisterLayoutDto | null;
   onSaveLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
   onDataUpdated: () => Promise<void>;
@@ -967,6 +985,11 @@ export const RegisterGrid = memo(function RegisterGrid({
   reportingCurrency,
   reportingScale,
   density,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  showZeroBalances = true,
   savedLayout,
   onSaveLayout,
   onDataUpdated,
@@ -1206,8 +1229,10 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
 
   const sortedRows = useMemo(() => {
-    let rows = view.rows.filter((row) =>
-      matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter),
+    let rows = view.rows.filter(
+      (row) =>
+        matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter) &&
+        (showZeroBalances || !isZeroMinorBalance(row.balance_minor)),
     );
     if (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) {
       const needle = customFilter.query.trim().toLowerCase();
@@ -1251,6 +1276,7 @@ export const RegisterGrid = memo(function RegisterGrid({
     view.rows,
     today,
     effectiveStatusFilter,
+    showZeroBalances,
     activeCustomFilterDef,
     customFilter,
     activeCustomSortDef,
@@ -1273,7 +1299,8 @@ export const RegisterGrid = memo(function RegisterGrid({
     }
   }, [headerHeight, visibleColumns.length]);
 
-  const rowHeight = DENSITY_ROW_HEIGHTS[density];
+  const rowHeight =
+    viewMode === "spreadsheet" ? Math.min(30, DENSITY_ROW_HEIGHTS[density]) : DENSITY_ROW_HEIGHTS[density];
 
   const rowVirtualizer = useVirtualizer({
     count: sortedRows.length,
@@ -1478,7 +1505,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
 
   const effectiveFooter = useMemo<FooterDto>(() => {
-    if (!hasActiveCustomFilter && effectiveStatusFilter !== "closed") {
+    if (!hasActiveCustomFilter && effectiveStatusFilter !== "closed" && showZeroBalances) {
       return view.footer;
     }
     return computeFilteredFooter(
@@ -1491,6 +1518,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   }, [
     hasActiveCustomFilter,
     effectiveStatusFilter,
+    showZeroBalances,
     sortedRows,
     view.footer,
     filter.person_id,
@@ -2321,9 +2349,16 @@ export const RegisterGrid = memo(function RegisterGrid({
         void commitBalanceEdit(row, current.value, current.baseVersion, {
           closeOnInvalid: false,
           restoreGridFocus: true,
-        }).finally(() => {
-          cancelBlurRef.current = false;
-        });
+        })
+          .then((ok) => {
+            if (ok && enterAdvancesRow && rowIndex + 1 < sortedRows.length) {
+              moveSelection(rowIndex + 1, colIndex);
+              gridRef.current?.focus();
+            }
+          })
+          .finally(() => {
+            cancelBlurRef.current = false;
+          });
       } else if (e.key === "Tab") {
         e.preventDefault();
         cancelBlurRef.current = true;
@@ -2340,7 +2375,7 @@ export const RegisterGrid = memo(function RegisterGrid({
         });
       }
     },
-    [clearInvalidDraft, commitBalanceEdit, moveSelection],
+    [clearInvalidDraft, commitBalanceEdit, enterAdvancesRow, moveSelection, sortedRows.length],
   );
 
   const handleCustomBoolChange = useCallback(
@@ -2479,6 +2514,13 @@ export const RegisterGrid = memo(function RegisterGrid({
           />
 
           <div className="register-toolbar-row">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="register-view-mode"
+              />
+            )}
             <span className="tag-badge" data-testid="register-row-count">
               {t("register-row-count", { count: sortedRows.length })}
             </span>
@@ -2685,7 +2727,7 @@ export const RegisterGrid = memo(function RegisterGrid({
 
       <div
         ref={gridRef}
-        className="grid-shell"
+        className={viewMode === "spreadsheet" ? "grid-shell grid-shell--spreadsheet" : "grid-shell"}
         role="grid"
         aria-label={t("register-title")}
         aria-rowcount={sortedRows.length + 1}
@@ -2694,6 +2736,7 @@ export const RegisterGrid = memo(function RegisterGrid({
         tabIndex={0}
         onKeyDown={handleGridKeyDown}
         data-testid="register-grid"
+        data-view-mode={viewMode}
       >
         <div ref={scrollRef} className="grid-scroll">
           <div className="grid-canvas" style={{ width: `${totalWidth}px` }}>
@@ -2790,6 +2833,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                       attachmentCount={attachmentCountByAccount.get(row.id) ?? 0}
                       reportingCurrency={reportingCurrency}
                       reportingScale={reportingScale}
+                      maskAmounts={maskAmounts}
                       readOnly={readOnly}
                       onCellClick={handleCellClick}
                       onCellDoubleClick={handleCellDoubleClick}
