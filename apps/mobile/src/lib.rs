@@ -822,6 +822,7 @@ hosted_cmd_req!(create_person);
 hosted_cmd_filter!(list_accounts);
 hosted_cmd_req!(create_account);
 hosted_cmd_no_args!(needs_review);
+hosted_cmd_no_args!(get_nav_counts);
 hosted_cmd_req!(save_balance);
 hosted_cmd_no_args!(undo_last);
 hosted_cmd_req!(reveal_secret);
@@ -1080,6 +1081,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             list_accounts,
             create_account,
             needs_review,
+            get_nav_counts,
             parse_money_input,
             save_balance,
             undo_last,

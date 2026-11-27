@@ -92,6 +92,7 @@ import type {
   LoyaltyProgramDto,
   LoyaltyTransferResultDto,
   McpInfoDto,
+  NavCountsDto,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -292,7 +293,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   let timeZone = "UTC";
   let bookReportingCurrency = "USD";
   let freshDays = 14;
-  let agingDays = 45;
+  let agingDays = 30;
   let idleMinutes = opts.idleMinutes ?? 5;
   let autoClearSupported = opts.autoClearSupported ?? true;
   let forceNextConflict = false;
@@ -1636,6 +1637,18 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     return t !== null && b !== null ? t - b : null;
   }
 
+  function needsReviewForAccount(row: AccountRowDto, asOfDate: string): boolean {
+    if (row.opened_on && row.opened_on > asOfDate) return false;
+    if (row.closed_on && row.closed_on <= asOfDate) return false;
+    if (row.staleness === "stale") return true;
+    if (row.staleness === "unknown") {
+      if (!row.last_checked) return true;
+      const days = civilDaysDiff(asOfDate, row.last_checked);
+      return days === null || days > agingDays;
+    }
+    return false;
+  }
+
   function nextAnnualFeeAnniversary(openedOn: string, asOfDate: string): string | null {
     const om = /^(\d{4})-(\d{2})-(\d{2})$/.exec(openedOn);
     const tm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(asOfDate);
@@ -2875,9 +2888,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         case "needs_review": {
           ensureUnlocked();
           const rows = accounts
-            .filter(
-              (r) => !r.closed_on && (r.staleness === "stale" || r.staleness === "unknown"),
-            )
+            .filter((r) => needsReviewForAccount(r, today))
             .map((r) => ({ ...r }));
           const { footer, snapshot } = computeFooterAndSnapshot(rows);
           return {
@@ -2886,6 +2897,77 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             snapshot,
             today,
           } satisfies NeedsReviewDto as T;
+        }
+
+        case "get_nav_counts": {
+          ensureUnlocked();
+          let reviewCount = 0;
+          let registerCount = 0;
+          let cardsCashCount = 0;
+          let investmentsCount = 0;
+          let retirementCount = 0;
+          let loansPropertyCount = 0;
+          for (const r of accounts) {
+            if (r.opened_on && r.opened_on > today) continue;
+            if (isClosedRow(r.closed_on)) continue;
+            if (needsReviewForAccount(r, today)) {
+              reviewCount += 1;
+            }
+            if (r.business && !defaultIncludeEntities) continue;
+            registerCount += 1;
+            if (
+              r.kind === "credit_card" ||
+              r.kind === "debit_card" ||
+              r.kind === "checking" ||
+              r.kind === "savings" ||
+              r.kind === "cash" ||
+              r.kind === "gift_card"
+            ) {
+              cardsCashCount += 1;
+            }
+            if (INVESTMENT_KIND_SET.has(r.kind)) {
+              investmentsCount += 1;
+            }
+            if (r.kind === "retirement" || r.kind === "education") {
+              retirementCount += 1;
+            }
+            if (r.kind === "loan") {
+              loansPropertyCount += 1;
+            }
+          }
+          for (const p of properties) {
+            if (p.acquired_on && p.acquired_on > today) continue;
+            if (isClosedRow(p.closed_on)) continue;
+            if (p.business && !defaultIncludeEntities) continue;
+            loansPropertyCount += 1;
+          }
+          const insuranceVehiclesCount =
+            policies.filter((p) => !(p.business && !defaultIncludeEntities)).length +
+            vehicles.filter((v) => !(v.business && !defaultIncludeEntities)).length;
+          const currentYear = Number(today.slice(0, 4)) || 2026;
+          const contributionsCount = contributionEntries.filter(
+            (e) => e.tax_year === currentYear,
+          ).length;
+          const scoreKeys = new Set<string>();
+          for (const s of creditScoresStore) {
+            scoreKeys.add(`${s.person_id}:${s.bureau.trim().toLowerCase()}`);
+          }
+          return {
+            review_count: reviewCount,
+            agenda_count: evaluateAgendaItems(today).length,
+            register_count: registerCount,
+            cards_cash_count: cardsCashCount,
+            investments_count: investmentsCount,
+            retirement_count: retirementCount,
+            loans_property_count: loansPropertyCount,
+            insurance_vehicles_count: insuranceVehiclesCount,
+            budget_count: budgetLines.length,
+            contributions_count: contributionsCount,
+            tax_count: taxYearsStore.length,
+            loyalty_count: loyaltyProgramsStore.length,
+            identity_count: identityDocsStore.length + scoreKeys.size,
+            net_worth_count: storedSnapshots.length,
+          } satisfies NavCountsDto as T;
         }
 
         case "parse_money_input": {

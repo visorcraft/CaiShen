@@ -241,6 +241,23 @@ export interface NeedsReviewDto {
   today: string;
 }
 
+export interface NavCountsDto {
+  review_count: number;
+  agenda_count: number;
+  register_count: number;
+  cards_cash_count: number;
+  investments_count: number;
+  retirement_count: number;
+  loans_property_count: number;
+  insurance_vehicles_count: number;
+  budget_count: number;
+  contributions_count: number;
+  tax_count: number;
+  loyalty_count: number;
+  identity_count: number;
+  net_worth_count: number;
+}
+
 export type BalanceEditDto =
   | {
       kind: "set";

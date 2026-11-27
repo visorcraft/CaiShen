@@ -348,6 +348,32 @@ fn staleness_boundaries_and_custom_thresholds() {
 }
 
 #[test]
+fn needs_review_for_account_respects_last_checked_for_unknown_balances() {
+    // Fresh and Aging never need review.
+    for days in [None, Some(0), Some(14), Some(30), Some(100)] {
+        assert!(!needs_review_for_account(Staleness::Fresh, days, 30));
+        assert!(!needs_review_for_account(Staleness::Aging, days, 30));
+    }
+
+    // Stale always needs review.
+    for days in [None, Some(0), Some(30), Some(31), Some(365)] {
+        assert!(needs_review_for_account(Staleness::Stale, days, 30));
+    }
+
+    // Unknown needs review only when never checked or checked more than aging_through days ago.
+    assert!(needs_review_for_account(Staleness::Unknown, None, 30));
+    assert!(!needs_review_for_account(Staleness::Unknown, Some(0), 30));
+    assert!(!needs_review_for_account(Staleness::Unknown, Some(-1), 30));
+    assert!(!needs_review_for_account(Staleness::Unknown, Some(14), 30));
+    assert!(!needs_review_for_account(Staleness::Unknown, Some(30), 30));
+    assert!(needs_review_for_account(Staleness::Unknown, Some(31), 30));
+
+    // Custom aging threshold.
+    assert!(!needs_review_for_account(Staleness::Unknown, Some(14), 14));
+    assert!(needs_review_for_account(Staleness::Unknown, Some(15), 14));
+}
+
+#[test]
 fn budget_month_boundary_cases() {
     let feb_start = Date::from_ymd(2024, 2, 1);
     let feb_end = Date::from_ymd(2024, 2, 29);

@@ -389,7 +389,17 @@ fn clearing_balance_appends_unknown_and_same_date_later_recorded_at_wins() {
     assert_eq!(snap.gaps[0].account_id, Some(acc));
     assert_eq!(snap.gaps[0].reason, "unknown_balance");
 
-    let review = book.needs_review(today).unwrap();
+    // Clearing to unknown on `today` stamps `last_checked = today`, so the account keeps
+    // `Staleness::Unknown` and `balance_minor = None` while leaving Needs review until stale.
+    let cleared_row = book.get_account_row(acc, today).unwrap();
+    assert_eq!(cleared_row.staleness, Staleness::Unknown);
+    assert_eq!(cleared_row.balance_minor, None);
+    assert_eq!(cleared_row.last_checked, Some(today));
+    assert!(book.needs_review(today).unwrap().is_empty());
+
+    // Advancing past `aging_days` (30) brings the Unknown account back into Needs review.
+    let after_aging = Date::from_ymd(2026, 4, 15); // 31 days after 2026-03-15
+    let review = book.needs_review(after_aging).unwrap();
     assert_eq!(review.len(), 1);
     assert_eq!(review[0].staleness, Staleness::Unknown);
     assert_eq!(review[0].balance_minor, None);
@@ -1541,4 +1551,651 @@ fn open_card_utilization_numerator_excludes_charge_cards_without_positive_limit(
     // Utilization numerator & denominator include ONLY the revolving card with positive converted limit.
     assert_eq!(f.credit_limit_total_minor, 1_000_000);
     assert_eq!(f.open_card_balance_total_minor, 250_000);
+}
+
+#[test]
+fn needs_review_dismisses_reviewed_unknown_accounts_on_confirm_or_clear_until_aging_expires() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-review-owner", "adult");
+
+    // Account 1: never-checked Unknown balance.
+    let unknown_acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-unknown-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // Account 2: stale known balance (checked 45 days before `today`).
+    let stale_acc = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-verify-stale-checking",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "last_checked": "2026-01-29",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: stale_acc,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(500_000),
+            as_of: Date::from_ymd(2026, 1, 29),
+        },
+    })
+    .unwrap();
+
+    // Both accounts appear initially in `needs_review` and `needs_review_view_snapshot`.
+    let initial = book.needs_review(today).unwrap();
+    let (initial_snap_rows, initial_footer, _, _) = book.needs_review_view_snapshot().unwrap();
+    assert_eq!(initial.len(), 2);
+    assert_eq!(initial_snap_rows, initial);
+    assert_eq!(initial_footer.visible_excluded_count, 1);
+
+    // 1. ConfirmUnchanged on Unknown account dismisses it from Needs review while keeping
+    //    `Staleness::Unknown`, `balance_minor == None`, and footer exclusion intact.
+    let confirmed = book
+        .save_balance(SaveBalance {
+            account_id: unknown_acc,
+            expected_version: 1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::ConfirmUnchanged,
+        })
+        .unwrap();
+    assert_eq!(confirmed, SaveOutcome::Confirmed);
+
+    let after_confirm = book.needs_review(today).unwrap();
+    let (after_confirm_snap, after_confirm_footer, _, _) =
+        book.needs_review_view_snapshot().unwrap();
+    assert_eq!(after_confirm.len(), 1);
+    assert_eq!(after_confirm[0].id, stale_acc);
+    assert_eq!(after_confirm_snap, after_confirm);
+    assert_eq!(after_confirm_footer.visible_excluded_count, 1);
+    assert_eq!(after_confirm_footer.household_excluded_count, 1);
+
+    let unknown_row = book.get_account_row(unknown_acc, today).unwrap();
+    assert_eq!(unknown_row.staleness, Staleness::Unknown);
+    assert_eq!(unknown_row.balance_minor, None);
+    assert_eq!(unknown_row.last_checked, Some(today));
+
+    // 2. Clear to unknown (`Set { amount: None, as_of: today }`) on the Stale account removes it
+    //    from both `needs_review` and `needs_review_view_snapshot` while clearing its balance.
+    let cleared = book
+        .save_balance(SaveBalance {
+            account_id: stale_acc,
+            expected_version: 2,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: None,
+                as_of: today,
+            },
+        })
+        .unwrap();
+    assert!(matches!(cleared, SaveOutcome::Applied(_)));
+
+    assert!(book.needs_review(today).unwrap().is_empty());
+    let (after_clear_snap, after_clear_footer, snap_today, _) =
+        book.needs_review_view_snapshot().unwrap();
+    assert!(after_clear_snap.is_empty());
+    assert_eq!(after_clear_footer.visible_total_minor, 0);
+    assert_eq!(after_clear_footer.visible_excluded_count, 2);
+    assert_eq!(after_clear_footer.household_excluded_count, 2);
+    assert_eq!(snap_today.unwrap().gaps.len(), 2);
+
+    let cleared_row = book.get_account_row(stale_acc, today).unwrap();
+    assert_eq!(cleared_row.staleness, Staleness::Unknown);
+    assert_eq!(cleared_row.balance_minor, None);
+    assert_eq!(cleared_row.last_checked, Some(today));
+
+    // 3. On day +30 (still <= aging_days = 30), neither Unknown account needs review yet.
+    let day_30 = Date::from_ymd(2026, 4, 14);
+    book.set_today_override(Some(day_30));
+    assert!(book.needs_review(day_30).unwrap().is_empty());
+    assert!(book.needs_review_view_snapshot().unwrap().0.is_empty());
+
+    // 4. On day +31 (> aging_days = 30), BOTH Unknown accounts reappear in Needs review.
+    let day_31 = Date::from_ymd(2026, 4, 15);
+    book.set_today_override(Some(day_31));
+    let expired = book.needs_review(day_31).unwrap();
+    let (expired_snap, _, _, _) = book.needs_review_view_snapshot().unwrap();
+    assert_eq!(expired.len(), 2);
+    assert_eq!(expired_snap, expired);
+    assert!(expired.iter().all(|r| r.staleness == Staleness::Unknown));
+}
+
+#[test]
+fn nav_counts_matches_every_individual_screen_api_on_populated_book() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "qa-verify-nav-p1", "adult");
+
+    // 1. Open checking (stale -> counts in review, register, cards_cash).
+    let stale_checking = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-checking",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "last_checked": "2026-04-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: stale_checking,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(100_000),
+            as_of: Date::from_ymd(2026, 4, 1),
+        },
+    })
+    .unwrap();
+
+    // 2. Open credit card (unknown, never checked -> counts in review, register, cards_cash).
+    let _unknown_card = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-card",
+            "kind": "credit_card",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // 3. Open savings (unknown, confirmed today -> EXCLUDED from review_count, included in register & cards_cash).
+    let reviewed_unknown = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-reviewed-unknown",
+            "kind": "savings",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: reviewed_unknown,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::ConfirmUnchanged,
+    })
+    .unwrap();
+
+    // 4. Closed checking (MUST be excluded from open counts and review_count).
+    let _closed_checking = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-closed",
+            "kind": "checking",
+            "currency": "USD",
+            "opened_on": "2025-01-01",
+            "closed_on": "2026-05-01",
+            "counts_toward_net_worth": true,
+            "bucket": "cash",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+
+    // 5. Business brokerage account (counts when include_entities=true, excluded from register/investments when false).
+    let biz_brokerage = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-biz-brokerage",
+            "kind": "brokerage",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "invested",
+            "business": true,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: biz_brokerage,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(500_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // 6. Open Roth IRA (retirement) + open loan.
+    let roth = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-roth",
+            "kind": "retirement",
+            "subtype": "roth_ira",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "retirement",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: roth,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(250_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let loan = insert_account(
+        &mut book,
+        json!({
+            "name": "qa-nav-mortgage",
+            "kind": "loan",
+            "subtype": "mortgage",
+            "currency": "USD",
+            "opened_on": "2026-01-01",
+            "counts_toward_net_worth": true,
+            "bucket": "liability",
+            "business": false,
+            "version": 1
+        }),
+        &[(p1, 1)],
+    );
+    book.save_balance(SaveBalance {
+        account_id: loan,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(20_000_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    // 7. Open property + closed property + business property.
+    book.create_property(NewProperty {
+        nickname: "qa-nav-home".to_string(),
+        kind: "primary_residence".to_string(),
+        street: None,
+        locality: None,
+        region: None,
+        postal_code: None,
+        country: None,
+        primary_owner_id: p1,
+        additional_owner_ids: vec![],
+        acquired_on: Some(Date::from_ymd(2024, 1, 1)),
+        closed_on: None,
+        value_basis: None,
+        hoa_amount: None,
+        hoa_cadence: None,
+        property_tax_amount: None,
+        property_tax_cadence: None,
+        linked_loan_id: None,
+        linked_policy_id: None,
+        bucket: None,
+        counts_toward_net_worth: Some(true),
+        business: Some(false),
+        notes: None,
+    })
+    .unwrap();
+    book.create_property(NewProperty {
+        nickname: "qa-nav-sold-home".to_string(),
+        kind: "rental".to_string(),
+        street: None,
+        locality: None,
+        region: None,
+        postal_code: None,
+        country: None,
+        primary_owner_id: p1,
+        additional_owner_ids: vec![],
+        acquired_on: Some(Date::from_ymd(2020, 1, 1)),
+        closed_on: Some(Date::from_ymd(2026, 2, 1)),
+        value_basis: None,
+        hoa_amount: None,
+        hoa_cadence: None,
+        property_tax_amount: None,
+        property_tax_cadence: None,
+        linked_loan_id: None,
+        linked_policy_id: None,
+        bucket: None,
+        counts_toward_net_worth: Some(true),
+        business: Some(false),
+        notes: None,
+    })
+    .unwrap();
+    book.create_property(NewProperty {
+        nickname: "qa-nav-biz-office".to_string(),
+        kind: "other".to_string(),
+        street: None,
+        locality: None,
+        region: None,
+        postal_code: None,
+        country: None,
+        primary_owner_id: p1,
+        additional_owner_ids: vec![],
+        acquired_on: Some(Date::from_ymd(2025, 1, 1)),
+        closed_on: None,
+        value_basis: None,
+        hoa_amount: None,
+        hoa_cadence: None,
+        property_tax_amount: None,
+        property_tax_cadence: None,
+        linked_loan_id: None,
+        linked_policy_id: None,
+        bucket: None,
+        counts_toward_net_worth: Some(true),
+        business: Some(true),
+        notes: None,
+    })
+    .unwrap();
+
+    // 8. Policy (personal + business) and Vehicle.
+    book.create_policy(NewPolicy {
+        policy_type: "home".to_string(),
+        carrier_name: "qa-carrier".to_string(),
+        policy_number: None,
+        last4: None,
+        primary_owner_id: p1,
+        additional_owner_ids: vec![],
+        term_start: None,
+        term_end: None,
+        renewal_date: None,
+        premium_amount: Some(120_000),
+        premium_cadence: Some("annual".to_string()),
+        next_premium_on: None,
+        autopay: true,
+        pay_from_account_id: None,
+        agent_name: None,
+        agent_email: None,
+        agent_phone: None,
+        agent_company: None,
+        login_url: None,
+        login_username: None,
+        linked_property_id: None,
+        linked_vehicle_ids: vec![],
+        death_benefit: None,
+        cash_value_bucket: None,
+        cash_value_counts_toward_net_worth: Some(false),
+        no_autopay_warning: false,
+        business: Some(false),
+        notes: None,
+    })
+    .unwrap();
+    book.create_policy(NewPolicy {
+        policy_type: "other".to_string(),
+        carrier_name: "qa-biz-carrier".to_string(),
+        policy_number: None,
+        last4: None,
+        primary_owner_id: p1,
+        additional_owner_ids: vec![],
+        term_start: None,
+        term_end: None,
+        renewal_date: None,
+        premium_amount: None,
+        premium_cadence: None,
+        next_premium_on: None,
+        autopay: false,
+        pay_from_account_id: None,
+        agent_name: None,
+        agent_email: None,
+        agent_phone: None,
+        agent_company: None,
+        login_url: None,
+        login_username: None,
+        linked_property_id: None,
+        linked_vehicle_ids: vec![],
+        death_benefit: None,
+        cash_value_bucket: None,
+        cash_value_counts_toward_net_worth: Some(false),
+        no_autopay_warning: false,
+        business: Some(true),
+        notes: None,
+    })
+    .unwrap();
+    book.create_vehicle(NewVehicle {
+        nickname: "qa-car".to_string(),
+        owner_person_id: p1,
+        year: Some(2024),
+        make: Some("Toyota".to_string()),
+        model: Some("Camry".to_string()),
+        vin: None,
+        vin_last: None,
+        plate: None,
+        plate_region: None,
+        bucket: None,
+        counts_toward_net_worth: Some(false),
+        business: Some(false),
+        notes: None,
+    })
+    .unwrap();
+
+    // 9. Budget line.
+    book.create_budget_line(NewBudgetLine {
+        name: "qa-internet".to_string(),
+        amount: 7_500,
+        amount_kind: "fixed".to_string(),
+        cadence: "monthly".to_string(),
+        times_per_year: None,
+        due_rule_kind: None,
+        due_day: None,
+        due_date: None,
+        pay_from_account_id: None,
+        autopay: true,
+        url: None,
+        category: "utilities".to_string(),
+        tag: None,
+        included: true,
+        prepaid_through: None,
+        link_kind: None,
+        linked_account_id: None,
+        linked_property_id: None,
+        linked_service_id: None,
+        linked_policy_ids: vec![],
+        linked_tax_year: None,
+        notes: None,
+    })
+    .unwrap();
+
+    // 10. Contribution entries (current year 2026 + prior year 2025 -> only 2026 counted).
+    book.add_contribution_entry(NewContributionEntry {
+        account_id: roth,
+        contributed_on: Date::from_ymd(2026, 3, 1),
+        tax_year: 2026,
+        amount: 200_000,
+        source: "employee".to_string(),
+        notes: None,
+    })
+    .unwrap();
+    book.add_contribution_entry(NewContributionEntry {
+        account_id: roth,
+        contributed_on: Date::from_ymd(2025, 3, 1),
+        tax_year: 2025,
+        amount: 200_000,
+        source: "employee".to_string(),
+        notes: None,
+    })
+    .unwrap();
+
+    // 11. Tax year.
+    book.create_tax_year(NewTaxYear {
+        year: 2026,
+        person_id: Some(p1),
+        label: Some("Federal".to_string()),
+        notes: None,
+        seed_us_quarterly: false,
+    })
+    .unwrap();
+
+    // 12. Loyalty program.
+    book.create_loyalty_program(NewLoyaltyProgram {
+        name: "qa-miles".to_string(),
+        kind: "airline".to_string(),
+        unit: "miles".to_string(),
+        primary_owner_id: p1,
+        additional_owner_ids: vec![],
+        linked_account_ids: vec![],
+        expiration_policy: None,
+        next_expiration_on: None,
+        next_expiration_amount: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+    })
+    .unwrap();
+
+    // 13. Identity doc (expiring in 30 days -> creates agenda item!) + 2 scores for same bureau + 1 for another.
+    book.create_identity_document(NewIdentityDocument {
+        person_id: p1,
+        doc_type: "passport".to_string(),
+        issuing_region: Some("US".to_string()),
+        document_number: None,
+        last4: None,
+        license_class: None,
+        endorsements: None,
+        restrictions: None,
+        issued_on: Some(Date::from_ymd(2016, 7, 15)),
+        expires_on: Some(Date::from_ymd(2026, 7, 15)),
+        name_on_document: None,
+        notes: None,
+    })
+    .unwrap();
+    book.add_credit_score(NewCreditScore {
+        person_id: p1,
+        bureau: "Experian".to_string(),
+        score: 760,
+        recorded_on: Date::from_ymd(2026, 1, 1),
+        notes: None,
+    })
+    .unwrap();
+    book.add_credit_score(NewCreditScore {
+        person_id: p1,
+        bureau: "experian".to_string(), // same bureau case-insensitively -> 1 latest entry
+        score: 780,
+        recorded_on: Date::from_ymd(2026, 6, 1),
+        notes: None,
+    })
+    .unwrap();
+    book.add_credit_score(NewCreditScore {
+        person_id: p1,
+        bureau: "Equifax".to_string(),
+        score: 775,
+        recorded_on: Date::from_ymd(2026, 6, 1),
+        notes: None,
+    })
+    .unwrap();
+
+    // Assert exact parity with every screen API for BOTH include_entities = true and false.
+    for include_entities in [true, false] {
+        book.set_include_entities(include_entities).unwrap();
+        let counts = book.nav_counts().unwrap();
+
+        assert_eq!(counts.review_count, book.needs_review(today).unwrap().len());
+        assert_eq!(counts.review_count, 2); // stale_checking + unknown_card (NOT reviewed_unknown or closed!)
+        assert_eq!(counts.agenda_count, book.agenda(today).unwrap().len());
+        assert!(counts.agenda_count >= 1);
+        assert_eq!(
+            counts.register_count,
+            book.list_accounts(RegisterFilter::default()).unwrap().len()
+        );
+        assert_eq!(
+            counts.cards_cash_count,
+            book.list_cards(RegisterFilter::default()).unwrap().len()
+                + book
+                    .list_cash_accounts(RegisterFilter::default())
+                    .unwrap()
+                    .len()
+        );
+        assert_eq!(
+            counts.investments_count,
+            book.list_investments(RegisterFilter::default())
+                .unwrap()
+                .len()
+        );
+        assert_eq!(
+            counts.retirement_count,
+            book.list_retirement_and_education(RegisterFilter::default())
+                .unwrap()
+                .len()
+        );
+        assert_eq!(
+            counts.loans_property_count,
+            book.list_loans(RegisterFilter::default()).unwrap().len()
+                + book.list_properties(None, false, None).unwrap().0.len()
+        );
+        assert_eq!(
+            counts.insurance_vehicles_count,
+            book.list_policies(None, None).unwrap().len()
+                + book.list_vehicles(None, None).unwrap().len()
+        );
+        assert_eq!(
+            counts.budget_count,
+            book.budget_view(today.year(), today.month())
+                .unwrap()
+                .lines
+                .len()
+        );
+        assert_eq!(
+            counts.contributions_count,
+            book.contributions_overview(today.year())
+                .unwrap()
+                .entries
+                .len()
+        );
+        assert_eq!(counts.tax_count, book.list_tax_years().unwrap().len());
+        assert_eq!(
+            counts.loyalty_count,
+            book.list_loyalty_programs().unwrap().len()
+        );
+        assert_eq!(
+            counts.identity_count,
+            book.list_identity_documents(None).unwrap().len()
+                + book.list_latest_credit_scores(None).unwrap().len()
+        );
+        assert_eq!(counts.identity_count, 3); // 1 passport + 2 distinct bureaus (Experian, Equifax)
+        assert_eq!(
+            counts.net_worth_count,
+            book.list_snapshots().unwrap().len()
+        );
+        assert!(counts.net_worth_count >= 1);
+    }
+
+    // Locked book rejects nav_counts cleanly.
+    book.lock();
+    assert_eq!(book.nav_counts().err(), Some(BookError::Locked));
 }

@@ -60,6 +60,8 @@ export interface UseScopedRefreshResult {
   markDirtyExcept: (...keepClean: DataArea[]) => void;
   needsLoad: (area: DataArea, force?: boolean) => boolean;
   isAreaLoaded: (area: DataArea) => boolean;
+  isAreaFresh: (area: DataArea) => boolean;
+  refreshNavCounts: () => Promise<void>;
   refreshAccounts: (filterOverride?: RegisterFilterDto) => Promise<void>;
   refreshRegisterMeta: () => Promise<void>;
   refreshAgenda: () => Promise<void>;
@@ -178,6 +180,10 @@ export function useScopedRefresh({
     return loadedAreasRef.current.has(area);
   }, []);
 
+  const isAreaFresh = useCallback((area: DataArea): boolean => {
+    return loadedAreasRef.current.has(area) && !dirtyAreasRef.current.has(area);
+  }, []);
+
   const markClean = useCallback((...areas: DataArea[]) => {
     for (const area of areas) {
       loadedAreasRef.current.add(area);
@@ -228,12 +234,14 @@ export function useScopedRefresh({
       const seq = nextSeq("core");
       const currSeq = nextSeq("entity:currencies");
       const subSeq = nextSeq("entity:subtypes");
+      const navSeq = nextSeq("entity:nav-counts");
       try {
-        const [status, peopleList, currencyList, subtypeList] = await Promise.all([
+        const [status, peopleList, currencyList, subtypeList, navCounts] = await Promise.all([
           opts?.knownStatus ? Promise.resolve(opts.knownStatus) : client.bookStatus(),
           client.listPeople(),
           client.listCurrencies(),
           client.listAccountSubtypes(),
+          client.getNavCounts(),
         ]);
         if (!isCurrent("core", gen, seq)) {
           return false;
@@ -248,6 +256,7 @@ export function useScopedRefresh({
           people: peopleList,
           currencies: isCurrent("entity:currencies", gen, currSeq) ? currencyList : undefined,
           subtypes: isCurrent("entity:subtypes", gen, subSeq) ? subtypeList : undefined,
+          navCounts: isCurrent("entity:nav-counts", gen, navSeq) ? navCounts : undefined,
         });
         markClean("core");
         onClearGlobalError();
@@ -270,6 +279,20 @@ export function useScopedRefresh({
       sessionGenRef,
     ],
   );
+
+  const refreshNavCounts = useCallback(async () => {
+    const gen = sessionGenRef.current;
+    const navSeq = nextSeq("entity:nav-counts");
+    try {
+      const navCounts = await client.getNavCounts();
+      if (!isCurrent("entity:nav-counts", gen, navSeq)) {
+        return;
+      }
+      dispatchData({ type: "SET_NAV_COUNTS", navCounts });
+    } catch {
+      // Silent sidebar count refresh must never interrupt foreground UI.
+    }
+  }, [client, dispatchData, isCurrent, nextSeq, sessionGenRef]);
 
   const refreshNeedsReview = useCallback(async () => {
     const gen = sessionGenRef.current;
@@ -1328,6 +1351,8 @@ export function useScopedRefresh({
     markDirtyExcept,
     needsLoad,
     isAreaLoaded,
+    isAreaFresh,
+    refreshNavCounts,
     refreshAccounts,
     refreshRegisterMeta,
     refreshAgenda,

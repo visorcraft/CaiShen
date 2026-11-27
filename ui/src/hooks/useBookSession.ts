@@ -43,6 +43,7 @@ import type {
   LoansViewDto,
   LoyaltyActivityDto,
   LoyaltyProgramDto,
+  NavCountsDto,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -70,6 +71,7 @@ import {
   serializeAccountsBackendFilter,
   serializeNetWorthFilter,
   type ActiveScreen,
+  type DataArea,
   type LockReason,
 } from "./appDefaults";
 import {
@@ -109,6 +111,8 @@ export interface UseBookSessionResult {
   filter: RegisterFilterDto;
   setFilter: Dispatch<SetStateAction<RegisterFilterDto>>;
   coreLoaded: boolean;
+  navCounts: NavCountsDto | null;
+  isAreaFresh: (area: DataArea) => boolean;
   people: PersonDto[];
   reviewData: NeedsReviewDto;
   accountsView: AccountsViewDto;
@@ -273,6 +277,8 @@ export function useBookSession({
   bookUnlockedRef.current = bookStatus.unlocked;
   const hasCustomColumnsRef = useRef(data.customColumnDefs.length > 0);
   hasCustomColumnsRef.current = data.customColumnDefs.length > 0;
+  const accountsViewRef = useRef(data.accountsView);
+  accountsViewRef.current = data.accountsView;
 
   // Backend filter for listAccounts intentionally excludes `sort_by`/`sort_desc`
   // because RegisterGrid sorts client-side with a cached Intl.Collator.
@@ -530,6 +536,8 @@ export function useBookSession({
     markDirtyExcept,
     needsLoad,
     isAreaLoaded,
+    isAreaFresh,
+    refreshNavCounts,
     refreshAccounts,
     refreshRegisterMeta,
     refreshAgenda,
@@ -550,14 +558,17 @@ export function useBookSession({
   // Scoped mutation handlers.
   const handleActiveScreenMutation = useCallback(async () => {
     markDirty();
-    await refreshScreen(screenRef.current, { force: true });
-  }, [markDirty, refreshScreen]);
+    await Promise.all([
+      refreshScreen(screenRef.current, { force: true }),
+      refreshNavCounts(),
+    ]);
+  }, [markDirty, refreshNavCounts, refreshScreen]);
 
   const handleAgendaDataUpdated = useCallback(async () => {
     markDirty();
-    await refreshAgenda();
+    await Promise.all([refreshAgenda(), refreshNavCounts()]);
     void runBackgroundNotificationSync();
-  }, [markDirty, refreshAgenda, runBackgroundNotificationSync]);
+  }, [markDirty, refreshAgenda, refreshNavCounts, runBackgroundNotificationSync]);
 
   const handleManualRefresh = useCallback(async () => {
     markDirty();
@@ -581,13 +592,26 @@ export function useBookSession({
   // Instant RegisterGrid local patches.
   const handleRegisterBalanceSaved = useCallback(
     (res: SaveBalanceResponseDto) => {
+      const prevView = accountsViewRef.current;
+      const prevRow = prevView.rows.find((r) => r.id === res.row.id);
+      const needsReviewMayChange =
+        !prevRow ||
+        prevRow.staleness === "stale" ||
+        prevRow.staleness === "unknown" ||
+        res.row.staleness === "stale" ||
+        res.row.staleness === "unknown";
+      const snapshotCountMayChange =
+        res.snapshot !== undefined && Boolean(prevView.snapshot) !== Boolean(res.snapshot);
       dispatchData({ type: "PATCH_BALANCE_SAVED", res });
       markDirtyExcept("core", "accounts", "register-meta");
       if (isRegisterFilteredRef.current) {
         void refreshAccounts(accountsBackendFilterRef.current);
       }
+      if (needsReviewMayChange || snapshotCountMayChange) {
+        void refreshNavCounts();
+      }
     },
-    [markDirtyExcept, refreshAccounts],
+    [markDirtyExcept, refreshAccounts, refreshNavCounts],
   );
 
   const handleRegisterUndoApplied = useCallback(
@@ -605,8 +629,9 @@ export function useBookSession({
       if (res.status === "undone" && hasCustomColumnsRef.current) {
         void refreshRegisterMeta();
       }
+      void refreshNavCounts();
     },
-    [markDirtyExcept, refreshAccounts, refreshRegisterMeta],
+    [markDirtyExcept, refreshAccounts, refreshNavCounts, refreshRegisterMeta],
   );
 
   const handleRegisterCustomValueSaved = useCallback(
@@ -1047,6 +1072,8 @@ export function useBookSession({
     filter,
     setFilter,
     coreLoaded: data.coreLoaded,
+    navCounts: data.navCounts,
+    isAreaFresh,
     people: data.people,
     reviewData: data.reviewData,
     accountsView: data.accountsView,

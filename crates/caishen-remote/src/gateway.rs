@@ -1279,6 +1279,12 @@ pub fn dispatch(
                 "today": resp.today,
             }))
         }
+        "get_nav_counts" => {
+            let counts: caishen_core::NavCounts = client
+                .rpc("nav_counts", Value::Null)
+                .map_err(map_remote_error)?;
+            to_ipc_value(counts)
+        }
         "parse_money_input" => {
             let input = req_str(&args, "input")?;
             let code = opt_str(&args, "currency_code").unwrap_or_else(|| "USD".to_string());

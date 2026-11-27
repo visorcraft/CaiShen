@@ -175,7 +175,7 @@ pub use snapshot::{
     snapshot_write_action, Bucket, ContributorInput, ContributorStatus, LiveNetWorth,
     SnapshotDetail, SnapshotGapRow, SnapshotOrigin, SnapshotQuoteRow, SnapshotWriteAction,
 };
-pub use staleness::{staleness, Staleness};
+pub use staleness::{needs_review_for_account, staleness, Staleness};
 pub use tax::{
     allocate_unlinked, starter_us_tax_installments, tax_months_left, year_credit, Installment,
     NewPinnedLink, NewTaxInstallment, NewTaxPayment, NewTaxYear, PinnedLinkRow, TaxInstallmentRow,
@@ -675,6 +675,25 @@ pub struct BookSettingsSummary {
     pub aging_days: i64,
     pub idle_minutes: i64,
     pub include_entities: bool,
+}
+
+/// Lightweight sidebar navigation counts matching each screen's default view.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NavCounts {
+    pub review_count: usize,
+    pub agenda_count: usize,
+    pub register_count: usize,
+    pub cards_cash_count: usize,
+    pub investments_count: usize,
+    pub retirement_count: usize,
+    pub loans_property_count: usize,
+    pub insurance_vehicles_count: usize,
+    pub budget_count: usize,
+    pub contributions_count: usize,
+    pub tax_count: usize,
+    pub loyalty_count: usize,
+    pub identity_count: usize,
+    pub net_worth_count: usize,
 }
 
 /// Account row summary returned by `list_accounts`, `needs_review`, and `undo_last`.

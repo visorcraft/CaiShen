@@ -85,6 +85,7 @@ import type {
   LoyaltyTransferResultDto,
   McpInfoDto,
   MinorUnitsString,
+  NavCountsDto,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -279,6 +280,7 @@ export type IpcCommandName =
   | "list_accounts"
   | "create_account"
   | "needs_review"
+  | "get_nav_counts"
   | "parse_money_input"
   | "save_balance"
   | "undo_last"
@@ -510,6 +512,7 @@ export interface CaiShenClient {
   listAccounts(filter: RegisterFilterDto): Promise<AccountsViewDto>;
   createAccount(req: CreateAccountReq): Promise<AccountRowDto>;
   needsReview(): Promise<NeedsReviewDto>;
+  getNavCounts(): Promise<NavCountsDto>;
   parseMoneyInput(input: string, currencyCode: string): Promise<MinorUnitsString>;
   saveBalance(req: SaveBalanceReq): Promise<SaveBalanceResponseDto>;
   undoLast(): Promise<UndoResponseDto>;
@@ -763,6 +766,7 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     listAccounts: (filter) => call<AccountsViewDto>("list_accounts", { filter }),
     createAccount: (req) => call<AccountRowDto>("create_account", { req }),
     needsReview: () => call<NeedsReviewDto>("needs_review"),
+    getNavCounts: () => call<NavCountsDto>("get_nav_counts"),
     parseMoneyInput: (input, currencyCode) =>
       call<MinorUnitsString>("parse_money_input", {
         input,

@@ -576,6 +576,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_login_secrets"
             | "needs_review"
             | "needs_review_view"
+            | "nav_counts"
             | "footer"
             | "parse_money_input"
             | "search_book"
@@ -1167,6 +1168,7 @@ mod tests {
             "accounts_view",
             "needs_review",
             "needs_review_view",
+            "nav_counts",
             "footer",
             "parse_money_input",
             "search_book",

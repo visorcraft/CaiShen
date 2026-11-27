@@ -180,43 +180,84 @@ function AppInner({
     t,
   ]);
 
+  const nc = session.navCounts;
+  const reviewCount = session.isAreaFresh("needs-review")
+    ? session.reviewData.rows.length
+    : (nc?.review_count ?? session.reviewData.rows.length);
+  const agendaCount = session.isAreaFresh("agenda")
+    ? session.agendaView.items.length
+    : (nc?.agenda_count ?? session.agendaView.items.length);
+  const registerCount = session.isAreaFresh("accounts")
+    ? session.accountsView.rows.length
+    : (nc?.register_count ?? session.accountsView.rows.length);
+  const netWorthCount = session.isAreaFresh("net-worth")
+    ? session.netWorthOverview.snapshots.length
+    : (nc?.net_worth_count ?? session.netWorthOverview.snapshots.length);
+  const investmentsCount = session.isAreaFresh("investments")
+    ? session.investmentsView.rows.length
+    : (nc?.investments_count ?? session.investmentsView.rows.length);
+  const retirementCount = session.isAreaFresh("retirement")
+    ? session.retirementView.rows.length
+    : (nc?.retirement_count ?? session.retirementView.rows.length);
+  const loansPropertyCount = session.isAreaFresh("loans-property")
+    ? session.loansView.rows.length + session.propertiesView.rows.length
+    : (nc?.loans_property_count ??
+      session.loansView.rows.length + session.propertiesView.rows.length);
+  const insuranceVehiclesCount = session.isAreaFresh("insurance-vehicles")
+    ? session.policies.length + session.vehicles.length
+    : (nc?.insurance_vehicles_count ?? session.policies.length + session.vehicles.length);
+  const cardsCashCount = session.isAreaFresh("cards-cash")
+    ? session.cardsView.rows.length + session.cashView.rows.length
+    : (nc?.cards_cash_count ?? session.cardsView.rows.length + session.cashView.rows.length);
+  const budgetCount = session.isAreaFresh("budget")
+    ? session.budgetView.lines.length
+    : (nc?.budget_count ?? session.budgetView.lines.length);
+  const contributionsCount = session.isAreaFresh("contributions")
+    ? session.contributionsOverview.entries.length
+    : (nc?.contributions_count ?? session.contributionsOverview.entries.length);
+  const taxCount = session.isAreaFresh("tax")
+    ? session.taxYears.length
+    : (nc?.tax_count ?? session.taxYears.length);
+  const loyaltyCount = session.isAreaFresh("loyalty")
+    ? session.loyaltyPrograms.length
+    : (nc?.loyalty_count ?? session.loyaltyPrograms.length);
+  const identityCount = session.isAreaFresh("identity")
+    ? session.identityDocuments.length + session.latestCreditScores.length
+    : (nc?.identity_count ?? session.identityDocuments.length + session.latestCreditScores.length);
+
   const navItems = useMemo(
     () =>
       buildNavItems({
-        reviewCount: session.reviewData.rows.length,
-        agendaCount: session.agendaView.items.length,
-        registerCount: session.accountsView.rows.length,
-        netWorthCount: session.netWorthOverview.snapshots.length,
-        investmentsCount: session.investmentsView.rows.length,
-        retirementCount: session.retirementView.rows.length,
-        loansPropertyCount: session.loansView.rows.length + session.propertiesView.rows.length,
-        insuranceVehiclesCount: session.policies.length + session.vehicles.length,
-        cardsCashCount: session.cardsView.rows.length + session.cashView.rows.length,
-        budgetCount: session.budgetView.lines.length,
-        contributionsCount: session.contributionsOverview.entries.length,
-        taxCount: session.taxYears.length,
-        loyaltyCount: session.loyaltyPrograms.length,
-        identityCount: session.identityDocuments.length + session.latestCreditScores.length,
+        reviewCount,
+        agendaCount,
+        registerCount,
+        netWorthCount,
+        investmentsCount,
+        retirementCount,
+        loansPropertyCount,
+        insuranceVehiclesCount,
+        cardsCashCount,
+        budgetCount,
+        contributionsCount,
+        taxCount,
+        loyaltyCount,
+        identityCount,
       }),
     [
-      session.reviewData.rows.length,
-      session.agendaView.items.length,
-      session.accountsView.rows.length,
-      session.netWorthOverview.snapshots.length,
-      session.investmentsView.rows.length,
-      session.retirementView.rows.length,
-      session.loansView.rows.length,
-      session.propertiesView.rows.length,
-      session.policies.length,
-      session.vehicles.length,
-      session.cardsView.rows.length,
-      session.cashView.rows.length,
-      session.budgetView.lines.length,
-      session.contributionsOverview.entries.length,
-      session.taxYears.length,
-      session.loyaltyPrograms.length,
-      session.identityDocuments.length,
-      session.latestCreditScores.length,
+      reviewCount,
+      agendaCount,
+      registerCount,
+      netWorthCount,
+      investmentsCount,
+      retirementCount,
+      loansPropertyCount,
+      insuranceVehiclesCount,
+      cardsCashCount,
+      budgetCount,
+      contributionsCount,
+      taxCount,
+      loyaltyCount,
+      identityCount,
     ],
   );
 
@@ -413,7 +454,9 @@ function AppInner({
             >
               <span>{t(item.labelKey)}</span>
               {item.count !== undefined && (
-                <span className="nav-count-pill">{formatInt(item.count)}</span>
+                <span className="nav-count-pill" data-testid={`nav-count-${item.id}`}>
+                  {formatInt(item.count)}
+                </span>
               )}
             </button>
           ))}

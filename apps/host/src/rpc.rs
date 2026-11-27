@@ -189,6 +189,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_balance_observations"
             | "needs_review"
             | "needs_review_view"
+            | "nav_counts"
             | "footer"
             | "parse_money_input"
             | "search_book"
@@ -1060,6 +1061,7 @@ fn dispatch_rpc_inner(
                 "today": today.to_string(),
             }))
         }
+        "nav_counts" => with_read(book_lock, |book| book.nav_counts()),
         "footer" => {
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.footer(filter))

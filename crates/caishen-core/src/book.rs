@@ -15,8 +15,9 @@ use crate::row_util::{
     OwnerEntriesByParent,
 };
 use crate::schema::{
-    book_schema, migrations, ACCOUNT_KINDS, AUTOPAY_KINDS, PERSON_KINDS, PROOF_TABLE,
-    REGISTER_NAMES, TAX_ID_KINDS,
+    book_schema, migrations, ACCOUNT_KINDS, AUTOPAY_KINDS, CARD_KINDS, CASH_KINDS,
+    INVESTMENT_KINDS, PERSON_KINDS, PROOF_TABLE, REGISTER_NAMES, RETIREMENT_EDUCATION_KINDS,
+    TAX_ID_KINDS,
 };
 pub use crate::schema::{proof_schema, KitSchema};
 use crate::search::search_in_txn;
@@ -25,14 +26,14 @@ use crate::snapshot::{
     load_snapshot_in_txn, replace_snapshot_in_txn_with_balances, save_imported_snapshot_in_txn,
     Bucket, ObservationCache, ObservationRecord, QuoteIndex, SnapshotDetail,
 };
-use crate::staleness::staleness;
+use crate::staleness::{needs_review_for_account, staleness};
 use crate::time::{today_in_time_zone, Date};
 pub use crate::{
     AccountOwnerInput, AccountRow, BalanceEdit, BalanceObservationRecord, BookError,
-    BookSettingsSummary, ConstraintKind, CustomColumnFilter, CustomColumnMatch, Footer, NewAccount,
-    NewPerson, Observation, OwnerSummary, Patch, PersonDetail, PersonRecord, RegisterFilter,
-    SaveBalance, SaveOutcome, SearchHit, Session, SessionEdit, SortDirection, SortField,
-    UndoOutcome, UpdateAccount, UpdateBookSettings, UpdatePerson,
+    BookSettingsSummary, ConstraintKind, CustomColumnFilter, CustomColumnMatch, Footer, NavCounts,
+    NewAccount, NewPerson, Observation, OwnerSummary, Patch, PersonDetail, PersonRecord,
+    RegisterFilter, SaveBalance, SaveOutcome, SearchHit, Session, SessionEdit, SortDirection,
+    SortField, UndoOutcome, UpdateAccount, UpdateBookSettings, UpdatePerson,
 };
 
 pub(crate) fn map_kit_err(err: KitError) -> BookError {
@@ -1732,7 +1733,10 @@ impl Book {
                 acc_footer.accumulate(&row, &ctx, is_closed, !is_closed)?;
             }
 
-            if !is_closed && is_needs_review_staleness(row.staleness) {
+            let days_since = row.last_checked.map(|d| today.days_since(d));
+            if !is_closed
+                && needs_review_for_account(row.staleness, days_since, ctx.settings.aging_days)
+            {
                 rows.push(row);
             }
         }
@@ -1741,8 +1745,8 @@ impl Book {
         Ok((rows, acc_footer.finish(), snapshot, today))
     }
 
-    /// Returns open accounts whose balance is [`Staleness::Stale`] or [`Staleness::Unknown`] as of
-    /// `today`.
+    /// Returns open accounts needing balance review as of `today` (`Staleness::Stale`, or
+    /// `Staleness::Unknown` when never checked or checked more than `aging_days` ago).
     pub fn needs_review(&self, today: Date) -> Result<Vec<AccountRow>, BookError> {
         let (tx, obs) = self.begin_read_with_obs_cache()?;
         let settings = load_settings_in_txn(&tx)?;
@@ -1755,13 +1759,14 @@ impl Book {
             let id = row_req_i64(&acc, "account", "id")?;
             let balance_known = obs.latest_balance_as_of(id, today).is_some();
             let last_checked = parse_row_date(&acc, "last_checked")?;
+            let days_since = last_checked.map(|d| today.days_since(d));
             let row_staleness = staleness(
                 balance_known,
-                last_checked.map(|d| today.days_since(d)),
+                days_since,
                 settings.fresh_days,
                 settings.aging_days,
             );
-            if is_needs_review_staleness(row_staleness) {
+            if needs_review_for_account(row_staleness, days_since, settings.aging_days) {
                 matching_raw.push(acc);
             }
         }
@@ -1783,6 +1788,124 @@ impl Book {
         }
         rows.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
         Ok(rows)
+    }
+
+    /// Computes all 14 left-sidebar navigation counts in ONE lightweight Kit read transaction,
+    /// matching each screen's default view counts without materializing full screen payloads.
+    pub fn nav_counts(&self) -> Result<NavCounts, BookError> {
+        let today = self.today()?;
+        let (tx, obs) = self.begin_read_with_obs_cache()?;
+        let settings = load_settings_in_txn(&tx)?;
+        let include_entities = settings.include_entities;
+
+        let mut counts = NavCounts::default();
+
+        for acc in tx.all_rows("account").map_err(map_kit_err)? {
+            if !account_is_open_on(&acc, today)? {
+                continue;
+            }
+            let id = row_req_i64(&acc, "account", "id")?;
+            let balance_known = obs.latest_balance_as_of(id, today).is_some();
+            let last_checked = parse_row_date(&acc, "last_checked")?;
+            let days_since = last_checked.map(|d| today.days_since(d));
+            let row_staleness = staleness(
+                balance_known,
+                days_since,
+                settings.fresh_days,
+                settings.aging_days,
+            );
+            if needs_review_for_account(row_staleness, days_since, settings.aging_days) {
+                counts.review_count += 1;
+            }
+
+            if row_bool(&acc, "business") && !include_entities {
+                continue;
+            }
+            counts.register_count += 1;
+            let kind = row_str(&acc, "kind").unwrap_or_default();
+            if CARD_KINDS.contains(&kind) || CASH_KINDS.contains(&kind) {
+                counts.cards_cash_count += 1;
+            }
+            if INVESTMENT_KINDS.contains(&kind) {
+                counts.investments_count += 1;
+            }
+            if RETIREMENT_EDUCATION_KINDS.contains(&kind) {
+                counts.retirement_count += 1;
+            }
+            if kind == "loan" {
+                counts.loans_property_count += 1;
+            }
+        }
+
+        for prop in tx.all_rows("property").map_err(map_kit_err)? {
+            if parse_row_date(&prop, "acquired_on")?.is_some_and(|a| a > today) {
+                continue;
+            }
+            if parse_row_date(&prop, "closed_on")?.is_some_and(|c| c <= today) {
+                continue;
+            }
+            if row_bool(&prop, "business") && !include_entities {
+                continue;
+            }
+            counts.loans_property_count += 1;
+        }
+
+        for pol in tx.all_rows("policy").map_err(map_kit_err)? {
+            if row_bool(&pol, "business") && !include_entities {
+                continue;
+            }
+            counts.insurance_vehicles_count += 1;
+        }
+        for veh in tx.all_rows("vehicle").map_err(map_kit_err)? {
+            if row_bool(&veh, "business") && !include_entities {
+                continue;
+            }
+            counts.insurance_vehicles_count += 1;
+        }
+
+        counts.budget_count = tx.all_rows("budget_line").map_err(map_kit_err)?.len();
+
+        let current_year = i64::from(today.year());
+        for entry in tx.all_rows("contribution_entry").map_err(map_kit_err)? {
+            let (Some(_), Some(_), Some(_), Some(ty), Some(_), Some(source_str)) = (
+                row_i64(&entry, "id"),
+                row_i64(&entry, "account_id"),
+                parse_row_date(&entry, "contributed_on")?,
+                row_i64(&entry, "tax_year"),
+                row_i64(&entry, "amount"),
+                row_str(&entry, "source"),
+            ) else {
+                continue;
+            };
+            if ty == current_year
+                && crate::contributions::contribution_source_from_str(source_str).is_some()
+            {
+                counts.contributions_count += 1;
+            }
+        }
+
+        counts.tax_count = tx.all_rows("tax_year").map_err(map_kit_err)?.len();
+        counts.loyalty_count = tx.all_rows("loyalty_program").map_err(map_kit_err)?.len();
+
+        let doc_count = tx
+            .all_rows("identity_document")
+            .map_err(map_kit_err)?
+            .len();
+        let mut latest_score_keys: HashSet<(i64, String)> = HashSet::new();
+        for score in tx.all_rows("credit_score").map_err(map_kit_err)? {
+            let row_pid = row_i64(&score, "person_id").unwrap_or(0);
+            let bureau_key = row_str(&score, "bureau")
+                .unwrap_or_default()
+                .trim()
+                .to_lowercase();
+            latest_score_keys.insert((row_pid, bureau_key));
+        }
+        counts.identity_count = doc_count + latest_score_keys.len();
+
+        counts.net_worth_count = tx.all_rows("snapshot").map_err(map_kit_err)?.len();
+        counts.agenda_count = crate::agenda::agenda_view_in_txn(&tx, today)?.items.len();
+
+        Ok(counts)
     }
 
     /// Returns book-level settings from `book_settings` plus the reporting currency scale.
@@ -3156,11 +3279,6 @@ impl Book {
         row_opt_str(&latest, "note")
             .ok_or_else(|| BookError::Other("proof note column missing".to_string()))
     }
-}
-
-#[inline]
-fn is_needs_review_staleness(s: crate::Staleness) -> bool {
-    matches!(s, crate::Staleness::Stale | crate::Staleness::Unknown)
 }
 
 fn account_is_open_on(acc: &Row, today: Date) -> Result<bool, BookError> {

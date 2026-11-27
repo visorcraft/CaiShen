@@ -62,6 +62,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::list_accounts,
             commands::create_account,
             commands::needs_review,
+            commands::get_nav_counts,
             commands::parse_money_input,
             commands::save_balance,
             commands::undo_last,

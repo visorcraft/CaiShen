@@ -21,6 +21,7 @@ import type {
   LoansViewDto,
   LoyaltyActivityDto,
   LoyaltyProgramDto,
+  NavCountsDto,
   NeedsReviewDto,
   NetWorthOverviewDto,
   NotificationSyncDto,
@@ -56,6 +57,7 @@ import {
 /** Complete in-memory state for an unlocked book. Every field is atomically wiped on PURGE_ALL. */
 export interface BookDataState {
   coreLoaded: boolean;
+  navCounts: NavCountsDto | null;
   people: PersonDto[];
   reviewData: NeedsReviewDto;
   accountsView: AccountsViewDto;
@@ -95,6 +97,7 @@ export function createEmptyBookDataState(): BookDataState {
   const { year, month } = localYearMonth();
   return {
     coreLoaded: false,
+    navCounts: null,
     people: [],
     reviewData: emptyReviewData(),
     accountsView: emptyAccountsView(),
@@ -138,7 +141,9 @@ export type BookDataAction =
       people: PersonDto[];
       currencies?: CurrencyDto[];
       subtypes?: AccountSubtypeDto[];
+      navCounts?: NavCountsDto;
     }
+  | { type: "SET_NAV_COUNTS"; navCounts: NavCountsDto }
   | { type: "SET_NEEDS_REVIEW"; reviewData: NeedsReviewDto }
   | { type: "SET_ACCOUNTS"; accountsView: AccountsViewDto }
   | {
@@ -251,7 +256,10 @@ export function bookDataReducer(state: BookDataState, action: BookDataAction): B
         people: action.people,
         ...(action.currencies !== undefined ? { currencies: action.currencies } : {}),
         ...(action.subtypes !== undefined ? { subtypes: action.subtypes } : {}),
+        ...(action.navCounts !== undefined ? { navCounts: action.navCounts } : {}),
       };
+    case "SET_NAV_COUNTS":
+      return { ...state, navCounts: action.navCounts };
     case "SET_NEEDS_REVIEW":
       return { ...state, reviewData: action.reviewData };
     case "SET_ACCOUNTS":

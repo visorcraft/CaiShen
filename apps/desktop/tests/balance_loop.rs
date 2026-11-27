@@ -2717,3 +2717,234 @@ fn desktop_create_and_open_book_record_recent_books_and_guard_non_empty_dirs() {
     assert!(opened_anyway.unlocked);
     svc_bad_settings.lock_book();
 }
+
+#[test]
+fn desktop_needs_review_dismisses_unknown_on_confirm_or_clear_and_nav_counts_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings_path = dir.path().join("config").join("settings.json");
+    let book_path = dir.path().join("qa-verify-nav-review-book");
+    let day0 = Date::from_ymd(2026, 2, 1);
+    let today = Date::from_ymd(2026, 3, 15);
+
+    let svc = DesktopService::new(settings_path);
+    svc.set_today_override(Some(day0));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "qa-verify-passphrase-1234".to_string(),
+        confirmed: "qa-verify-passphrase-1234".to_string(),
+        acknowledged_loss: true,
+        time_zone: "UTC".to_string(),
+    })
+    .unwrap();
+
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-owner-legal".to_string(),
+            preferred_name: "qa-verify-owner".to_string(),
+            kind: "adult".to_string(),
+            color: Some("#2D7FF9".to_string()),
+            relationship: None,
+        })
+        .unwrap();
+
+    // Account 1: Stale checking (saved on day0, 42 days before `today`).
+    let checking = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-stale-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let saved_checking = svc
+        .save_balance(SaveBalanceReq {
+            account_id: checking.id,
+            expected_version: checking.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::Set {
+                amount_minor: Some("250000".to_string()),
+                as_of: "2026-02-01".to_string(),
+            },
+        })
+        .unwrap();
+
+    // Advance to `today` and create Account 2 (never-checked Unknown card) + extras for nav_counts.
+    svc.set_today_override(Some(today));
+    let card = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-unknown-card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: Some("500000".to_string()),
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    svc.create_property(CreatePropertyReq {
+        nickname: "qa-verify-home".to_string(),
+        kind: "primary_residence".to_string(),
+        street: None,
+        locality: None,
+        region: None,
+        postal_code: None,
+        country: None,
+        primary_owner_id: person.id,
+        additional_owner_ids: vec![],
+        acquired_on: Some("2025-01-01".to_string()),
+        closed_on: None,
+        value_basis: None,
+        hoa_amount_minor: None,
+        hoa_cadence: None,
+        property_tax_amount_minor: None,
+        property_tax_cadence: None,
+        linked_loan_id: None,
+        linked_policy_id: None,
+        bucket: None,
+        counts_toward_net_worth: Some(true),
+        business: Some(false),
+        notes: None,
+    })
+    .unwrap();
+    svc.create_budget_line(CreateBudgetLineReq {
+        name: "qa-verify-rent".to_string(),
+        amount_minor: "150000".to_string(),
+        amount_kind: "fixed".to_string(),
+        cadence: "monthly".to_string(),
+        times_per_year: None,
+        due_rule_kind: None,
+        due_day: None,
+        due_date: None,
+        pay_from_account_id: None,
+        autopay: false,
+        url: None,
+        category: "housing".to_string(),
+        tag: None,
+        included: true,
+        prepaid_through: None,
+        link_kind: None,
+        linked_account_id: None,
+        linked_property_id: None,
+        linked_service_id: None,
+        linked_policy_ids: vec![],
+        linked_tax_year: None,
+        notes: None,
+    })
+    .unwrap();
+    svc.create_tax_year(CreateTaxYearReq {
+        year: 2026,
+        person_id: Some(person.id),
+        label: Some("Federal".to_string()),
+        seed_us_quarterly: false,
+        notes: None,
+    })
+    .unwrap();
+    svc.create_loyalty_program(CreateLoyaltyProgramReq {
+        name: "qa-verify-loyalty".to_string(),
+        kind: "airline".to_string(),
+        unit: "miles".to_string(),
+        primary_owner_id: person.id,
+        additional_owner_ids: vec![],
+        linked_account_ids: vec![],
+        expiration_policy: None,
+        next_expiration_on: None,
+        next_expiration_amount: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+    })
+    .unwrap();
+    svc.create_identity_document(CreateIdentityDocumentReq {
+        person_id: person.id,
+        doc_type: "passport".to_string(),
+        issuing_region: Some("US".to_string()),
+        document_number: None,
+        last4: None,
+        license_class: None,
+        endorsements: None,
+        restrictions: None,
+        issued_on: Some("2016-04-01".to_string()),
+        expires_on: Some("2026-04-01".to_string()),
+        name_on_document: None,
+        notes: None,
+    })
+    .unwrap();
+
+    // Initially BOTH checking (Stale) and card (Unknown) are in Needs review, and nav_counts matches!
+    let initial_review = svc.needs_review().unwrap();
+    assert_eq!(initial_review.rows.len(), 2);
+    let initial_counts = svc.get_nav_counts().unwrap();
+    assert_eq!(initial_counts.review_count, 2);
+    assert_eq!(initial_counts.register_count, 2);
+    assert_eq!(initial_counts.cards_cash_count, 2);
+    assert_eq!(initial_counts.loans_property_count, 1);
+    assert_eq!(initial_counts.budget_count, 1);
+    assert_eq!(initial_counts.tax_count, 1);
+    assert_eq!(initial_counts.loyalty_count, 1);
+    assert_eq!(initial_counts.identity_count, 1);
+    assert_eq!(initial_counts.agenda_count, 1);
+    assert_eq!(initial_counts.net_worth_count, 1);
+
+    // 1. Confirm unchanged on Unknown card removes it from svc.needs_review() and updates nav_counts.
+    let confirmed = svc
+        .save_balance(SaveBalanceReq {
+            account_id: card.id,
+            expected_version: card.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::ConfirmUnchanged,
+        })
+        .unwrap();
+    assert_eq!(confirmed.outcome, "confirmed");
+    assert_eq!(confirmed.row.staleness, "unknown");
+    assert_eq!(confirmed.row.balance_minor, None);
+    let after_confirm = svc.needs_review().unwrap();
+    assert_eq!(after_confirm.rows.len(), 1);
+    assert_eq!(after_confirm.rows[0].id, checking.id);
+    assert_eq!(svc.get_nav_counts().unwrap().review_count, 1);
+
+    // 2. Clear to unknown on Stale checking removes it from svc.needs_review() too!
+    let cleared = svc
+        .save_balance(SaveBalanceReq {
+            account_id: checking.id,
+            expected_version: saved_checking.row.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::Set {
+                amount_minor: None,
+                as_of: "2026-03-15".to_string(),
+            },
+        })
+        .unwrap();
+    assert_eq!(cleared.outcome, "applied");
+    assert_eq!(cleared.row.staleness, "unknown");
+    assert_eq!(cleared.row.balance_minor, None);
+    assert!(svc.needs_review().unwrap().rows.is_empty());
+    assert_eq!(svc.get_nav_counts().unwrap().review_count, 0);
+
+    // Locked service rejects get_nav_counts.
+    svc.lock_book();
+    assert_eq!(svc.get_nav_counts().unwrap_err().code, "locked");
+}

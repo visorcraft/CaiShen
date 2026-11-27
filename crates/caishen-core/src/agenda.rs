@@ -373,18 +373,25 @@ mod engine_agenda {
         pub fn agenda_view(&self, today: Date) -> Result<AgendaView, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
+            agenda_view_in_txn(&tx, today)
+        }
+    }
 
+    pub(crate) fn agenda_view_in_txn(
+        tx: &mongreldb_kit::Transaction<'_>,
+        today: Date,
+    ) -> Result<AgendaView, BookError> {
             let settings = tx
                 .get_by_pk("agenda_settings", &Value::from(1))
                 .map_err(map_kit_err)?
                 .as_ref()
                 .map(settings_from_row)
                 .unwrap_or_default();
-            let book_settings = load_settings_in_txn(&tx)?;
+            let book_settings = load_settings_in_txn(tx)?;
             let reporting_currency = book_settings.reporting_currency;
 
             // Load people once for every agenda section.
-            let people = load_people_names(&tx)?;
+            let people = load_people_names(tx)?;
 
             let mut items = Vec::new();
 
@@ -425,7 +432,7 @@ mod engine_agenda {
             //    next_premium_on inside 21 days; empty date never fires).
             let policy_rows = tx.all_rows("policy").map_err(map_kit_err)?;
             if !policy_rows.is_empty() {
-                let owners_by_pol = load_owner_entries(&tx, "policy_owner", "policy_id")?;
+                let owners_by_pol = load_owner_entries(tx, "policy_owner", "policy_id")?;
 
                 for row in policy_rows {
                     let renewal_date = parse_row_date(&row, "renewal_date")?;
@@ -516,7 +523,7 @@ mod engine_agenda {
                     }
                 }
 
-                let odometers_by_veh = load_latest_vehicle_odometers(&tx, today)?;
+                let odometers_by_veh = load_latest_vehicle_odometers(tx, today)?;
 
                 for row in warranty_rows {
                     let (Some(id), Some(veh_id)) =
@@ -590,7 +597,7 @@ mod engine_agenda {
 
             // 4, 5, 8 (shared): scan `account_owner` and `account` ONCE across cards, cash,
             // unified sign-up bonuses, and retirement/education contribution rooms.
-            let owners_by_acc = load_owner_entries(&tx, "account_owner", "account_id")?;
+            let owners_by_acc = load_owner_entries(tx, "account_owner", "account_id")?;
 
             let mut open_cards: Vec<AgendaCardAccount> = Vec::new();
             let mut open_cash: Vec<AgendaCashAccount> = Vec::new();
@@ -832,7 +839,7 @@ mod engine_agenda {
             }
 
             // 6. Estimated-tax installments: unsettled or unknown amount_due inside 21 days.
-            for inst in compute_agenda_tax_installments_in_txn(&tx, &people)? {
+            for inst in compute_agenda_tax_installments_in_txn(tx, &people)? {
                 if inst.settled {
                     continue;
                 }
@@ -891,7 +898,7 @@ mod engine_agenda {
 
             // 8. Contribution room at 90% and at 100% (for today's tax year).
             let rooms = compute_agenda_contribution_rooms_in_txn(
-                &tx,
+                tx,
                 today.year(),
                 &people,
                 ret_edu_accounts.iter().map(|a| KnownAccountForContrib {
@@ -933,7 +940,7 @@ mod engine_agenda {
 
             // 9. Unified multi-requirement sign-up bonus & requirement deadlines (any account kind).
             for entry in collect_active_signup_bonus_deadlines_in_txn(
-                &tx,
+                tx,
                 today,
                 &open_account_meta,
                 &owners_by_acc,
@@ -1000,6 +1007,8 @@ mod engine_agenda {
                 settings,
                 items,
             })
-        }
     }
 }
+
+#[cfg(feature = "engine")]
+pub(crate) use engine_agenda::agenda_view_in_txn;

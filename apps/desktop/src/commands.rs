@@ -10,7 +10,7 @@ use caishen_core::{
     AccountRow, AccountSubtypeRecord, BalanceEdit, BeneficiaryInput, BeneficiaryRecord,
     BenefitsRecord, Book, BookError, Bucket, CurrencyRecord, Date, ExpectedInflowDetail,
     ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth, LoanDetailInput, LoanRow,
-    MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty, NewQuote, PassphraseReject,
+    MoneyError, NavCounts, NewAccount, NewBenefitsRecord, NewPerson, NewProperty, NewQuote, PassphraseReject,
     PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry, ReceivableDetail,
     RegisterFilter, RetirementEducationDetailInput, RetirementEducationDetailRecord,
     RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit, Session, SnapshotDetail,
@@ -2495,6 +2495,13 @@ impl DesktopService {
         })
     }
 
+    pub fn get_nav_counts(&self) -> Result<NavCounts, IpcError> {
+        if let Some(res) = self.try_hosted_null("get_nav_counts") {
+            return res;
+        }
+        self.with_book_read(|book| book.nav_counts())
+    }
+
     pub fn parse_money_input(
         &self,
         input: &str,
@@ -3588,6 +3595,7 @@ desktop_commands! {
     list_accounts(filter: Option<RegisterFilterDto>) -> AccountsViewDto;
     create_account(req: CreateAccountReq) -> AccountRowDto;
     needs_review() -> NeedsReviewDto;
+    get_nav_counts() -> NavCounts;
     save_balance(req: SaveBalanceReq) -> SaveBalanceResponseDto;
     undo_last() -> UndoResponseDto;
     reveal_secret(req: RevealSecretReq) -> RevealSecretDto;
