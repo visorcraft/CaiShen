@@ -11,6 +11,7 @@ import type {
 } from "@/ipc/types";
 import { localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { parseOptionalMoneyMinor } from "./formHelpers";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
@@ -389,25 +390,14 @@ export const AddAccountDialog = memo(function AddAccountDialog({
               </div>
             </div>
 
-            {activePeople.length > 1 && (
-              <div className="field">
-                <span className="field-label">{t("dialog-account-additional-owners")}</span>
-                <div className="chip-group">
-                  {activePeople
-                    .filter((p) => p.id !== primaryOwnerId)
-                    .map((p) => (
-                      <label key={p.id} className="checkbox-field checkbox-field--center">
-                        <input
-                          type="checkbox"
-                          checked={additionalOwnerIds.includes(p.id)}
-                          onChange={() => toggleAdditionalOwner(p.id)}
-                        />
-                        <span>{p.preferred_name}</span>
-                      </label>
-                    ))}
-                </div>
-              </div>
-            )}
+            <AdditionalOwnersPicker
+              label={t("dialog-account-additional-owners")}
+              people={activePeople}
+              primaryOwnerId={primaryOwnerId}
+              selectedIds={additionalOwnerIds}
+              disabled={submitting}
+              onToggle={toggleAdditionalOwner}
+            />
 
             {kind === "credit_card" && (
               <div className="form-grid-2">

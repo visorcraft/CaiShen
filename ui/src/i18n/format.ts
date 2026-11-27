@@ -67,8 +67,11 @@ export function formatInteger(
   if (value === null || value === undefined || value === "") {
     return "";
   }
-  if (typeof value === "number" && !Number.isFinite(value)) {
-    return "";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      return "";
+    }
+    value = Object.is(value, -0) ? 0 : value;
   }
   let formatter = integerFormatCache.get(locale);
   if (!formatter) {
@@ -655,7 +658,7 @@ export function formatUtilization(
   if (!Number.isFinite(utilization)) {
     return emptyFallback;
   }
-  return formatter.format(utilization);
+  return formatter.format(Object.is(utilization, -0) ? 0 : utilization);
 }
 
 /**

@@ -135,13 +135,12 @@ pub fn next_annual_fee_anniversary(opened_on: Date, today: Date) -> Date {
         let day = opened_on.day().min(last.day());
         Date::from_ymd(year, opened_on.month(), day)
     };
-    let mut year = today.year().max(opened_on.year());
-    loop {
-        let candidate = anniversary_in_year(year);
-        if candidate >= today && candidate > opened_on {
-            return candidate;
-        }
-        year += 1;
+    let base_year = today.year().max(opened_on.year());
+    let candidate = anniversary_in_year(base_year);
+    if candidate >= today && candidate > opened_on {
+        candidate
+    } else {
+        anniversary_in_year(base_year.saturating_add(1))
     }
 }
 
@@ -158,8 +157,8 @@ mod engine_agenda {
     use crate::policies::warranty_remaining_miles;
     use crate::row_util::{
         load_latest_vehicle_odometers, load_owner_entries, load_people_names, next_version,
-        row_i64 as get_i64, row_opt_bool as get_bool, row_opt_date as get_date,
-        row_opt_str as get_str, row_parse_date as parse_row_date, row_str,
+        row_i64 as get_i64, row_opt_bool as get_bool, row_opt_str as get_str,
+        row_parse_date as parse_row_date, row_str,
     };
     use crate::tax::compute_agenda_tax_installments_in_txn;
     use crate::time::Date;
@@ -295,6 +294,7 @@ mod engine_agenda {
             input: UpdateAgendaSettings,
         ) -> Result<AgendaSettings, BookError> {
             validate_update(&input)?;
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
@@ -388,207 +388,201 @@ mod engine_agenda {
             let mut items = Vec::new();
 
             // 1. Document expiration (default 180 days).
-            if let Ok(doc_rows) = tx.all_rows("identity_document") {
-                for row in doc_rows {
-                    let Some(expires_on) = get_date(&row, "expires_on") else {
-                        continue;
+            for row in tx.all_rows("identity_document").map_err(map_kit_err)? {
+                let Some(expires_on) = parse_row_date(&row, "expires_on")? else {
+                    continue;
+                };
+                let days_remaining = expires_on.days_since(today);
+                if days_remaining <= settings.document_expiry_days {
+                    let id = get_i64(&row, "id").unwrap_or(0);
+                    let person_id = get_i64(&row, "person_id").unwrap_or(0);
+                    let person_name = people.get(&person_id).cloned().unwrap_or_default();
+                    let doc_type = get_str(&row, "doc_type").unwrap_or_default();
+                    let subtitle = match get_str(&row, "issuing_region") {
+                        Some(region) => Some(format!("{doc_type} ({region})")),
+                        None => Some(doc_type),
                     };
-                    let days_remaining = expires_on.days_since(today);
-                    if days_remaining <= settings.document_expiry_days {
-                        let id = get_i64(&row, "id").unwrap_or(0);
-                        let person_id = get_i64(&row, "person_id").unwrap_or(0);
-                        let person_name = people.get(&person_id).cloned().unwrap_or_default();
-                        let doc_type = get_str(&row, "doc_type").unwrap_or_default();
-                        let subtitle = match get_str(&row, "issuing_region") {
-                            Some(region) => Some(format!("{doc_type} ({region})")),
-                            None => Some(doc_type),
-                        };
-                        let mut item = base_agenda_item(
-                            format!("document_expiration:{id}"),
-                            AgendaKind::DocumentExpiration,
-                            person_name.clone(),
-                            subtitle,
-                            "identity_document",
-                            id,
-                            Some(person_id),
-                            Some(person_name),
-                            vec![person_id],
-                            days_remaining < 0,
-                        );
-                        item.due_on = Some(expires_on);
-                        item.days_remaining = Some(days_remaining);
-                        items.push(item);
-                    }
+                    let mut item = base_agenda_item(
+                        format!("document_expiration:{id}"),
+                        AgendaKind::DocumentExpiration,
+                        person_name.clone(),
+                        subtitle,
+                        "identity_document",
+                        id,
+                        Some(person_id),
+                        Some(person_name),
+                        vec![person_id],
+                        days_remaining < 0,
+                    );
+                    item.due_on = Some(expires_on);
+                    item.days_remaining = Some(days_remaining);
+                    items.push(item);
                 }
             }
 
             // 2. Policy renewal (default 45 days) & manual premium (no_autopay_warning +
             //    next_premium_on inside 21 days; empty date never fires).
-            if let Ok(policy_rows) = tx.all_rows("policy") {
-                if !policy_rows.is_empty() {
-                    let owners_by_pol = load_owner_entries(&tx, "policy_owner", "policy_id")?;
+            let policy_rows = tx.all_rows("policy").map_err(map_kit_err)?;
+            if !policy_rows.is_empty() {
+                let owners_by_pol = load_owner_entries(&tx, "policy_owner", "policy_id")?;
 
-                    for row in policy_rows {
-                        let renewal_date = parse_row_date(&row, "renewal_date")?;
-                        let no_autopay_warning =
-                            get_bool(&row, "no_autopay_warning").unwrap_or(false);
-                        let next_premium_on = if no_autopay_warning {
-                            parse_row_date(&row, "next_premium_on")?
-                        } else {
-                            None
-                        };
-                        let renewal_due = renewal_date
-                            .map(|d| (d, d.days_since(today)))
-                            .filter(|&(_, rem)| rem <= settings.policy_renewal_days);
-                        let manual_due = next_premium_on
-                            .map(|d| (d, d.days_since(today)))
-                            .filter(|&(_, rem)| rem <= settings.manual_premium_days);
-                        if renewal_due.is_none() && manual_due.is_none() {
-                            continue;
-                        }
+                for row in policy_rows {
+                    let renewal_date = parse_row_date(&row, "renewal_date")?;
+                    let no_autopay_warning =
+                        get_bool(&row, "no_autopay_warning").unwrap_or(false);
+                    let next_premium_on = if no_autopay_warning {
+                        parse_row_date(&row, "next_premium_on")?
+                    } else {
+                        None
+                    };
+                    let renewal_due = renewal_date
+                        .map(|d| (d, d.days_since(today)))
+                        .filter(|&(_, rem)| rem <= settings.policy_renewal_days);
+                    let manual_due = next_premium_on
+                        .map(|d| (d, d.days_since(today)))
+                        .filter(|&(_, rem)| rem <= settings.manual_premium_days);
+                    if renewal_due.is_none() && manual_due.is_none() {
+                        continue;
+                    }
 
-                        let id = get_i64(&row, "id").unwrap_or(0);
-                        let carrier_name = get_str(&row, "carrier_name").unwrap_or_default();
-                        let policy_type = get_str(&row, "policy_type").unwrap_or_default();
-                        let premium_amount = get_i64(&row, "premium_amount");
-                        let owner_ids: Vec<i64> = owners_by_pol
-                            .get(&id)
-                            .map(|list| list.iter().map(|o| o.person_id).collect())
-                            .unwrap_or_default();
-                        let primary_owner_id = owner_ids.first().copied();
-                        let primary_owner_name =
-                            primary_owner_id.and_then(|pid| people.get(&pid).cloned());
+                    let id = get_i64(&row, "id").unwrap_or(0);
+                    let carrier_name = get_str(&row, "carrier_name").unwrap_or_default();
+                    let policy_type = get_str(&row, "policy_type").unwrap_or_default();
+                    let premium_amount = get_i64(&row, "premium_amount");
+                    let owner_ids: Vec<i64> = owners_by_pol
+                        .get(&id)
+                        .map(|list| list.iter().map(|o| o.person_id).collect())
+                        .unwrap_or_default();
+                    let primary_owner_id = owner_ids.first().copied();
+                    let primary_owner_name =
+                        primary_owner_id.and_then(|pid| people.get(&pid).cloned());
 
-                        if let Some((due_on, days_remaining)) = renewal_due {
-                            let mut item = base_agenda_item(
-                                format!("policy_renewal:{id}"),
-                                AgendaKind::PolicyRenewal,
-                                carrier_name.clone(),
-                                Some(policy_type.clone()),
-                                "policy",
-                                id,
-                                primary_owner_id,
-                                primary_owner_name.clone(),
-                                owner_ids.clone(),
-                                days_remaining < 0,
-                            );
-                            item.due_on = Some(due_on);
-                            item.days_remaining = Some(days_remaining);
-                            item.amount_minor = premium_amount;
-                            item.currency = premium_amount.map(|_| reporting_currency.clone());
-                            items.push(item);
-                        }
+                    if let Some((due_on, days_remaining)) = renewal_due {
+                        let mut item = base_agenda_item(
+                            format!("policy_renewal:{id}"),
+                            AgendaKind::PolicyRenewal,
+                            carrier_name.clone(),
+                            Some(policy_type.clone()),
+                            "policy",
+                            id,
+                            primary_owner_id,
+                            primary_owner_name.clone(),
+                            owner_ids.clone(),
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(due_on);
+                        item.days_remaining = Some(days_remaining);
+                        item.amount_minor = premium_amount;
+                        item.currency = premium_amount.map(|_| reporting_currency.clone());
+                        items.push(item);
+                    }
 
-                        if let Some((due_on, days_remaining)) = manual_due {
-                            let mut item = base_agenda_item(
-                                format!("manual_premium_due:{id}"),
-                                AgendaKind::ManualPremiumDue,
-                                carrier_name,
-                                Some(policy_type),
-                                "policy",
-                                id,
-                                primary_owner_id,
-                                primary_owner_name,
-                                owner_ids,
-                                days_remaining < 0,
-                            );
-                            item.due_on = Some(due_on);
-                            item.days_remaining = Some(days_remaining);
-                            item.amount_minor = premium_amount;
-                            item.currency = premium_amount.map(|_| reporting_currency.clone());
-                            items.push(item);
-                        }
+                    if let Some((due_on, days_remaining)) = manual_due {
+                        let mut item = base_agenda_item(
+                            format!("manual_premium_due:{id}"),
+                            AgendaKind::ManualPremiumDue,
+                            carrier_name,
+                            Some(policy_type),
+                            "policy",
+                            id,
+                            primary_owner_id,
+                            primary_owner_name,
+                            owner_ids,
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(due_on);
+                        item.days_remaining = Some(days_remaining);
+                        item.amount_minor = premium_amount;
+                        item.currency = premium_amount.map(|_| reporting_currency.clone());
+                        items.push(item);
                     }
                 }
             }
 
             // 3. Vehicle warranty date (default 60 days) and remaining miles (< 1,000 miles).
-            if let Ok(warranty_rows) = tx.all_rows("vehicle_warranty") {
-                if !warranty_rows.is_empty() {
-                    let mut vehicles: HashMap<i64, (String, i64)> = HashMap::new();
-                    if let Ok(veh_rows) = tx.all_rows("vehicle") {
-                        for row in veh_rows {
-                            if let Some(id) = get_i64(&row, "id") {
-                                vehicles.insert(
-                                    id,
-                                    (
-                                        get_str(&row, "nickname").unwrap_or_default(),
-                                        get_i64(&row, "owner_person_id").unwrap_or(0),
-                                    ),
-                                );
-                            }
-                        }
+            let warranty_rows = tx.all_rows("vehicle_warranty").map_err(map_kit_err)?;
+            if !warranty_rows.is_empty() {
+                let mut vehicles: HashMap<i64, (String, i64)> = HashMap::new();
+                for row in tx.all_rows("vehicle").map_err(map_kit_err)? {
+                    if let Some(id) = get_i64(&row, "id") {
+                        vehicles.insert(
+                            id,
+                            (
+                                get_str(&row, "nickname").unwrap_or_default(),
+                                get_i64(&row, "owner_person_id").unwrap_or(0),
+                            ),
+                        );
+                    }
+                }
+
+                let odometers_by_veh = load_latest_vehicle_odometers(&tx, today)?;
+
+                for row in warranty_rows {
+                    let (Some(id), Some(veh_id)) =
+                        (get_i64(&row, "id"), get_i64(&row, "vehicle_id"))
+                    else {
+                        continue;
+                    };
+                    let Some((nickname, owner_person_id)) = vehicles.get(&veh_id) else {
+                        continue;
+                    };
+                    let current_odometer_miles =
+                        odometers_by_veh.get(&veh_id).map(|&(m, _)| m);
+                    let mileage_cap = get_i64(&row, "mileage_cap");
+                    let remaining_miles =
+                        warranty_remaining_miles(mileage_cap, current_odometer_miles);
+                    let end_date = parse_row_date(&row, "end_date")?;
+                    let date_due = end_date
+                        .map(|d| (d, d.days_since(today)))
+                        .filter(|&(_, rem)| rem <= settings.warranty_days);
+                    let mileage_due = remaining_miles.filter(|&r| r < settings.warranty_miles);
+                    if date_due.is_none() && mileage_due.is_none() {
+                        continue;
                     }
 
-                    let odometers_by_veh = load_latest_vehicle_odometers(&tx, today)?;
+                    let owner_name = people.get(owner_person_id).cloned().unwrap_or_default();
+                    let warranty_name = get_str(&row, "name").unwrap_or_default();
 
-                    for row in warranty_rows {
-                        let (Some(id), Some(veh_id)) =
-                            (get_i64(&row, "id"), get_i64(&row, "vehicle_id"))
-                        else {
-                            continue;
-                        };
-                        let Some((nickname, owner_person_id)) = vehicles.get(&veh_id) else {
-                            continue;
-                        };
-                        let current_odometer_miles =
-                            odometers_by_veh.get(&veh_id).map(|&(m, _)| m);
-                        let mileage_cap = get_i64(&row, "mileage_cap");
-                        let remaining_miles =
-                            warranty_remaining_miles(mileage_cap, current_odometer_miles);
-                        let end_date = parse_row_date(&row, "end_date")?;
-                        let date_due = end_date
-                            .map(|d| (d, d.days_since(today)))
-                            .filter(|&(_, rem)| rem <= settings.warranty_days);
-                        let mileage_due = remaining_miles.filter(|&r| r < settings.warranty_miles);
-                        if date_due.is_none() && mileage_due.is_none() {
-                            continue;
-                        }
+                    if let Some((end_d, days_remaining)) = date_due {
+                        let mut item = base_agenda_item(
+                            format!("warranty_date:{id}"),
+                            AgendaKind::WarrantyDate,
+                            nickname.clone(),
+                            Some(warranty_name.clone()),
+                            "vehicle_warranty",
+                            id,
+                            Some(*owner_person_id),
+                            Some(owner_name.clone()),
+                            vec![*owner_person_id],
+                            days_remaining < 0,
+                        );
+                        item.due_on = Some(end_d);
+                        item.days_remaining = Some(days_remaining);
+                        item.remaining_miles = remaining_miles;
+                        item.mileage_cap = mileage_cap;
+                        item.current_odometer_miles = current_odometer_miles;
+                        items.push(item);
+                    }
 
-                        let owner_name = people.get(owner_person_id).cloned().unwrap_or_default();
-                        let warranty_name = get_str(&row, "name").unwrap_or_default();
-
-                        if let Some((end_d, days_remaining)) = date_due {
-                            let mut item = base_agenda_item(
-                                format!("warranty_date:{id}"),
-                                AgendaKind::WarrantyDate,
-                                nickname.clone(),
-                                Some(warranty_name.clone()),
-                                "vehicle_warranty",
-                                id,
-                                Some(*owner_person_id),
-                                Some(owner_name.clone()),
-                                vec![*owner_person_id],
-                                days_remaining < 0,
-                            );
-                            item.due_on = Some(end_d);
-                            item.days_remaining = Some(days_remaining);
-                            item.remaining_miles = remaining_miles;
-                            item.mileage_cap = mileage_cap;
-                            item.current_odometer_miles = current_odometer_miles;
-                            items.push(item);
-                        }
-
-                        if let Some(rem) = mileage_due {
-                            let mut item = base_agenda_item(
-                                format!("warranty_mileage:{id}"),
-                                AgendaKind::WarrantyMileage,
-                                nickname.clone(),
-                                Some(warranty_name),
-                                "vehicle_warranty",
-                                id,
-                                Some(*owner_person_id),
-                                Some(owner_name),
-                                vec![*owner_person_id],
-                                rem <= 0,
-                            );
-                            item.due_on = end_date;
-                            item.days_remaining = end_date.map(|d| d.days_since(today));
-                            item.remaining_miles = Some(rem);
-                            item.mileage_cap = mileage_cap;
-                            item.current_odometer_miles = current_odometer_miles;
-                            items.push(item);
-                        }
+                    if let Some(rem) = mileage_due {
+                        let mut item = base_agenda_item(
+                            format!("warranty_mileage:{id}"),
+                            AgendaKind::WarrantyMileage,
+                            nickname.clone(),
+                            Some(warranty_name),
+                            "vehicle_warranty",
+                            id,
+                            Some(*owner_person_id),
+                            Some(owner_name),
+                            vec![*owner_person_id],
+                            rem <= 0,
+                        );
+                        item.due_on = end_date;
+                        item.days_remaining = end_date.map(|d| d.days_since(today));
+                        item.remaining_miles = Some(rem);
+                        item.mileage_cap = mileage_cap;
+                        item.current_odometer_miles = current_odometer_miles;
+                        items.push(item);
                     }
                 }
             }
@@ -667,11 +661,9 @@ mod engine_agenda {
             //    anniversary when annual_fee > 0).
             if !open_cards.is_empty() {
                 let mut card_extras: HashMap<i64, Row> = HashMap::new();
-                if let Ok(rows) = tx.all_rows("card_extras") {
-                    for row in rows {
-                        if let Some(acc_id) = get_i64(&row, "account_id") {
-                            card_extras.insert(acc_id, row);
-                        }
+                for row in tx.all_rows("card_extras").map_err(map_kit_err)? {
+                    if let Some(acc_id) = get_i64(&row, "account_id") {
+                        card_extras.insert(acc_id, row);
                     }
                 }
 
@@ -790,11 +782,9 @@ mod engine_agenda {
             // 5. Cash accounts: structured promo_ends_on (NEVER notes/secret_note).
             if !open_cash.is_empty() {
                 let mut cash_extras: HashMap<i64, Row> = HashMap::new();
-                if let Ok(rows) = tx.all_rows("cash_account_extras") {
-                    for row in rows {
-                        if let Some(acc_id) = get_i64(&row, "account_id") {
-                            cash_extras.insert(acc_id, row);
-                        }
+                for row in tx.all_rows("cash_account_extras").map_err(map_kit_err)? {
+                    if let Some(acc_id) = get_i64(&row, "account_id") {
+                        cash_extras.insert(acc_id, row);
                     }
                 }
                 for cash in open_cash {
@@ -862,30 +852,28 @@ mod engine_agenda {
             }
 
             // 7. Utility service rate-lock end (default 60 days).
-            if let Ok(svc_rows) = tx.all_rows("service") {
-                for row in svc_rows {
-                    let Some(lock_end) = get_date(&row, "rate_lock_ends_on") else {
-                        continue;
-                    };
-                    let days_remaining = lock_end.days_since(today);
-                    if days_remaining <= settings.rate_lock_days {
-                        let id = get_i64(&row, "id").unwrap_or(0);
-                        let mut item = base_agenda_item(
-                            format!("rate_lock_end:{id}"),
-                            AgendaKind::RateLockEnd,
-                            get_str(&row, "name").unwrap_or_default(),
-                            Some(get_str(&row, "provider_name").unwrap_or_default()),
-                            "service",
-                            id,
-                            None,
-                            None,
-                            Vec::new(),
-                            days_remaining < 0,
-                        );
-                        item.due_on = Some(lock_end);
-                        item.days_remaining = Some(days_remaining);
-                        items.push(item);
-                    }
+            for row in tx.all_rows("service").map_err(map_kit_err)? {
+                let Some(lock_end) = parse_row_date(&row, "rate_lock_ends_on")? else {
+                    continue;
+                };
+                let days_remaining = lock_end.days_since(today);
+                if days_remaining <= settings.rate_lock_days {
+                    let id = get_i64(&row, "id").unwrap_or(0);
+                    let mut item = base_agenda_item(
+                        format!("rate_lock_end:{id}"),
+                        AgendaKind::RateLockEnd,
+                        get_str(&row, "name").unwrap_or_default(),
+                        Some(get_str(&row, "provider_name").unwrap_or_default()),
+                        "service",
+                        id,
+                        None,
+                        None,
+                        Vec::new(),
+                        days_remaining < 0,
+                    );
+                    item.due_on = Some(lock_end);
+                    item.days_remaining = Some(days_remaining);
+                    items.push(item);
                 }
             }
 

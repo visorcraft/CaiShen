@@ -77,23 +77,20 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
               <line x1="2" y1="2" x2="22" y2="22" />
             </svg>
           </div>
-          <h2 style={{ margin: 0 }}>{t("disconnected-title")}</h2>
-          <p style={{ margin: 0, color: "var(--text-secondary)" }}>
-            {t("disconnected-subtitle")}
-          </p>
-          <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)" }}>
-            {t("disconnected-detail")}
-          </p>
+          <h2 className="curtain-title">{t("disconnected-title")}</h2>
+          <p className="curtain-subtitle">{t("disconnected-subtitle")}</p>
+          <p className="curtain-detail">{t("disconnected-detail")}</p>
           {hostUrl && (
-            <p className="mono-num" style={{ margin: 0, fontSize: "12px" }}>
+            <p className="mono-num curtain-detail">
               {t("disconnected-host", { url: hostUrl })}
             </p>
           )}
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <div className="curtain-actions">
             <button
               type="button"
               className="btn-primary"
               disabled={retrying}
+              aria-busy={retrying || undefined}
               data-testid="disconnected-retry-btn"
               onClick={() => void handleRetry()}
             >
@@ -116,8 +113,7 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
         <span>{t("app-about-origin")}</span>
         <button
           type="button"
-          className="btn-sm btn-subtle"
-          style={{ marginLeft: "10px" }}
+          className="btn-sm btn-subtle auth-origin-btn"
           onClick={onOpenAbout}
         >
           {t("nav-about")}

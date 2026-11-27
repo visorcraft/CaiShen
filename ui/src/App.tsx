@@ -6,7 +6,6 @@ import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
-import { formatInteger } from "@/i18n/format";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
 import type { DeviceSettingsDto, RegisterLayoutDto } from "@/ipc/types";
 import { AboutModal } from "./components/AboutModal";
@@ -85,7 +84,7 @@ function AppInner({
   onSaveRegisterLayout,
   onFlushSettingsSave,
 }: AppInnerProps) {
-  const { locale, t, formatDate } = useI18n();
+  const { t, formatDate, formatInt } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const topbarRef = useRef<HTMLElement | null>(null);
@@ -98,6 +97,25 @@ function AppInner({
   const session = useBookSession({ client, onFlushSettingsSave });
   const isInteractiveUnlocked =
     session.bookStatus.unlocked && !session.lockCurtain && !session.bookStatus.disconnected;
+
+  const openAddPerson = useCallback(() => session.setAddPersonOpen(true), [session.setAddPersonOpen]);
+  const closeAddPerson = useCallback(() => session.setAddPersonOpen(false), [session.setAddPersonOpen]);
+  const openAddAccount = useCallback(() => session.setAddAccountOpen(true), [session.setAddAccountOpen]);
+  const closeAddAccount = useCallback(() => session.setAddAccountOpen(false), [session.setAddAccountOpen]);
+  const closeCustomColumns = useCallback(
+    () => session.setCustomColumnsOpen(false),
+    [session.setCustomColumnsOpen],
+  );
+  const closeAttachments = useCallback(
+    () => session.setAttachmentTarget(null),
+    [session.setAttachmentTarget],
+  );
+  const handleCoreCreated = useCallback(() => {
+    void session.handleCoreEntityCreated();
+  }, [session.handleCoreEntityCreated]);
+  const handleManualRefreshClick = useCallback(() => {
+    void session.handleManualRefresh();
+  }, [session.handleManualRefresh]);
 
   const focusGlobalSearch = useCallback(() => {
     const input = topbarRef.current?.querySelector<HTMLInputElement>(
@@ -300,7 +318,7 @@ function AppInner({
             >
               <span>{t(item.labelKey)}</span>
               {item.count !== undefined && (
-                <span className="nav-count-pill">{formatInteger(locale, item.count)}</span>
+                <span className="nav-count-pill">{formatInt(item.count)}</span>
               )}
             </button>
           ))}
@@ -310,14 +328,14 @@ function AppInner({
           <button
             type="button"
             disabled={isReadOnlyMismatch}
-            onClick={() => session.setAddPersonOpen(true)}
+            onClick={openAddPerson}
           >
             {t("nav-add-person")}
           </button>
           <button
             type="button"
             disabled={isReadOnlyMismatch}
-            onClick={() => session.setAddAccountOpen(true)}
+            onClick={openAddAccount}
           >
             {t("nav-add-account")}
           </button>
@@ -360,7 +378,7 @@ function AppInner({
           <button
             type="button"
             className="btn-danger"
-            onClick={() => void session.performLock("manual")}
+            onClick={triggerManualLock}
           >
             {t("nav-lock")}
           </button>
@@ -384,7 +402,7 @@ function AppInner({
                 <button
                   type="button"
                   className="utility-standalone-btn"
-                  onClick={() => void session.handleManualRefresh()}
+                  onClick={handleManualRefreshClick}
                 >
                   <svg
                     className="utility-icon"
@@ -444,9 +462,7 @@ function AppInner({
 
           <ScreenErrorBoundary
             resetKey={`${screen}:${lockEpoch}`}
-            onRetry={() => {
-              void session.handleManualRefresh();
-            }}
+            onRetry={handleManualRefreshClick}
           >
             {screen === "needs-review" ? (
             <NeedsReviewScreen
@@ -686,7 +702,7 @@ function AppInner({
           open={session.customColumnsOpen}
           client={client}
           definitions={session.customColumnDefs}
-          onClose={() => session.setCustomColumnsOpen(false)}
+          onClose={closeCustomColumns}
           onDataUpdated={session.handleCustomColumnsUpdated}
           onLockedError={session.handleLockedError}
         />
@@ -698,7 +714,7 @@ function AppInner({
           target={session.attachmentTarget}
           lockEpoch={lockEpoch}
           sessionGenRef={sessionGenRef}
-          onClose={() => session.setAttachmentTarget(null)}
+          onClose={closeAttachments}
           onDataUpdated={session.handleAttachmentsUpdated}
           onLockedError={session.handleLockedError}
         />
@@ -710,10 +726,8 @@ function AppInner({
         <AddPersonDialog
           open={session.addPersonOpen}
           client={client}
-          onClose={() => session.setAddPersonOpen(false)}
-          onCreated={() => {
-            void session.handleCoreEntityCreated();
-          }}
+          onClose={closeAddPerson}
+          onCreated={handleCoreCreated}
           onLockedError={session.handleLockedError}
         />
       )}
@@ -726,10 +740,8 @@ function AppInner({
           currencies={session.currencies}
           subtypes={session.subtypes}
           defaultCurrency={reportingCurrency}
-          onClose={() => session.setAddAccountOpen(false)}
-          onCreated={() => {
-            void session.handleCoreEntityCreated();
-          }}
+          onClose={closeAddAccount}
+          onCreated={handleCoreCreated}
           onLockedError={session.handleLockedError}
         />
       )}

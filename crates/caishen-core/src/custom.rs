@@ -126,13 +126,43 @@ pub fn validate_custom_column_value(col_type: &str, raw: &str) -> Result<String,
                 .strip_prefix("https://")
                 .or_else(|| trimmed.strip_prefix("http://"))
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
-            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-            if host.is_empty()
-                || trimmed
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control())
+            if trimmed
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let host_port = authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, hp)| hp);
+            let (host, port_opt) = if let Some(after_open) = host_port.strip_prefix('[') {
+                let (inner, suffix) = after_open
+                    .split_once(']')
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
+                let port = if suffix.is_empty() {
+                    None
+                } else {
+                    Some(
+                        suffix
+                            .strip_prefix(':')
+                            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?,
+                    )
+                };
+                (inner, port)
+            } else {
+                match host_port.split_once(':') {
+                    Some((h, p)) => (h, Some(p)),
+                    None => (host_port, None),
+                }
+            };
+            if host.is_empty() {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            if let Some(port) = port_opt {
+                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
             }
             Ok(trimmed.to_string())
         }
@@ -635,6 +665,7 @@ mod engine_custom {
             }
             let col_type = validate_custom_column_type(&input.col_type)?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut rec = Map::new();
@@ -659,6 +690,7 @@ mod engine_custom {
             if name.is_empty() || input.sort_order < 0 {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
@@ -688,6 +720,7 @@ mod engine_custom {
 
         /// Deletes a custom column definition and all of its stored cell values in one transaction.
         pub fn delete_custom_column_def(&mut self, id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let value_ids: Vec<i64> = tx

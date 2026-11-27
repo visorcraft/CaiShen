@@ -293,13 +293,17 @@ export const OWNER_COLOR_SWATCHES: readonly string[] = [
   "#14B8A6",
 ] as const;
 
-export function isThemeId(value: string): value is ThemeId {
-  return (THEME_IDS as readonly string[]).includes(value);
-}
-
 const THEME_BY_ID: ReadonlyMap<ThemeId, ThemeDefinition> = new Map(
   GREXA_THEMES.map((theme) => [theme.id, theme]),
 );
+
+export function isThemeId(value: string): value is ThemeId {
+  return THEME_BY_ID.has(value as ThemeId);
+}
+
+export function isDensityMode(value: string): value is DensityMode {
+  return value === "compact" || value === "normal" || value === "spacious";
+}
 
 export function getThemeById(value: string | undefined | null): ThemeDefinition {
   return THEME_BY_ID.get(normalizeThemeId(value)) ?? GREXA_THEMES[0]!;
@@ -313,7 +317,7 @@ export function normalizeThemeId(value: string | undefined | null): ThemeId {
 }
 
 export function normalizeDensity(value: string | undefined | null): DensityMode {
-  if (value === "compact" || value === "normal" || value === "spacious") {
+  if (value && isDensityMode(value)) {
     return value;
   }
   return "normal";
@@ -329,18 +333,30 @@ export interface VisualPreferences {
 /**
  * Applies theme, contrast, motion, and density attributes directly onto
  * `document.documentElement` for live zero-restart switching.
+ * Skips redundant attribute writes when values already match.
  */
 export function applyVisualPreferences(prefs: VisualPreferences): void {
   if (typeof document === "undefined") {
     return;
   }
   const root = document.documentElement;
-  root.dataset.theme = normalizeThemeId(prefs.theme);
+  const nextTheme = normalizeThemeId(prefs.theme);
+  if (root.dataset.theme !== nextTheme) {
+    root.dataset.theme = nextTheme;
+  }
   if (prefs.highContrast) {
-    root.dataset.contrast = "high";
-  } else {
+    if (root.dataset.contrast !== "high") {
+      root.dataset.contrast = "high";
+    }
+  } else if ("contrast" in root.dataset) {
     delete root.dataset.contrast;
   }
-  root.dataset.motion = prefs.reducedMotion ? "reduced" : "normal";
-  root.dataset.density = normalizeDensity(prefs.density);
+  const nextMotion = prefs.reducedMotion ? "reduced" : "normal";
+  if (root.dataset.motion !== nextMotion) {
+    root.dataset.motion = nextMotion;
+  }
+  const nextDensity = normalizeDensity(prefs.density);
+  if (root.dataset.density !== nextDensity) {
+    root.dataset.density = nextDensity;
+  }
 }

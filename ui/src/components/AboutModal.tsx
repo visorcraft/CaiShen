@@ -13,7 +13,7 @@ const FALLBACK_ABOUT: AboutInfoDto = {
     "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
   license: "GPL-3.0-only",
   version: "0.1.0",
-  schema_version: 14,
+  schema_version: 16,
 };
 
 export interface AboutModalProps {
@@ -68,7 +68,7 @@ export const AboutModal = memo(function AboutModal({ open, client, onClose }: Ab
         }
       }}
     >
-      <div className="modal-panel" style={{ maxWidth: "560px", width: "92vw" }}>
+      <div className="modal-panel modal-panel--about">
         <div className="modal-header">
           <div className="brand-lockup">
             <img

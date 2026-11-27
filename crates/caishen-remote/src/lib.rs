@@ -1471,4 +1471,24 @@ mod tests {
         assert_eq!(payload["value"].as_str(), Some(""));
         assert_eq!(payload["csv"].as_str(), Some(""));
     }
+
+    #[test]
+    fn gateway_date_and_bucket_parsers_reject_non_string_json_values() {
+        let bad_date = serde_json::json!({ "as_of": 20260615 });
+        let err = gateway::parse_opt_date(&bad_date, "as_of").unwrap_err();
+        assert_eq!(err.code, "invalid_date");
+
+        let bad_bucket = serde_json::json!({ "bucket": 42 });
+        let err = gateway::parse_opt_bucket(&bad_bucket, "bucket").unwrap_err();
+        assert_eq!(err.code, "invalid_constraint");
+
+        assert_eq!(
+            gateway::parse_opt_date(&serde_json::json!({ "as_of": "  " }), "as_of").unwrap(),
+            None
+        );
+        assert_eq!(
+            gateway::parse_opt_bucket(&serde_json::json!({ "bucket": "  " }), "bucket").unwrap(),
+            None
+        );
+    }
 }

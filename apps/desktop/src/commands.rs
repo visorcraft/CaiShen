@@ -273,19 +273,8 @@ pub struct RegisterFilterDto {
 
 impl RegisterFilterDto {
     pub(crate) fn to_core(&self) -> Result<RegisterFilter, IpcError> {
-        let bucket = match self.bucket.as_deref() {
-            None => None,
-            Some(name) => Some(
-                Bucket::from_str_name(name)
-                    .ok_or_else(|| IpcError::new("invalid_constraint"))?,
-            ),
-        };
-        let as_of = match self.as_of.as_deref() {
-            None => None,
-            Some(s) => Some(
-                Date::parse_iso(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
-            ),
-        };
+        let bucket = parse_optional_bucket(self.bucket.as_deref())?;
+        let as_of = parse_optional_date(self.as_of.as_deref())?;
         Ok(RegisterFilter {
             person_id: self.person_id,
             include_closed: self.include_closed.unwrap_or(false),
@@ -1476,11 +1465,26 @@ pub(crate) fn parse_optional_minor_str(raw: Option<&str>) -> Result<Option<i64>,
 pub(crate) fn parse_required_minor_str(raw: &str) -> Result<i64, IpcError> {
     raw.trim()
         .parse::<i64>()
-        .map_err(|_| IpcError::new("invalid_constraint"))
+        .map_err(|_| IpcError::new("invalid_money"))
 }
 
 pub(crate) fn parse_required_date(raw: &str) -> Result<Date, IpcError> {
-    Date::parse_iso(raw.trim()).ok_or_else(|| IpcError::new("invalid_constraint"))
+    Date::parse_iso(raw.trim()).ok_or_else(|| IpcError::new("invalid_date"))
+}
+
+pub(crate) fn parse_optional_bucket(raw: Option<&str>) -> Result<Option<Bucket>, IpcError> {
+    match raw {
+        None => Ok(None),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            Bucket::from_str_name(trimmed)
+                .map(Some)
+                .ok_or_else(|| IpcError::new("invalid_constraint"))
+        }
+    }
 }
 
 /// Validates an external login URL before opening in the operating system browser.
@@ -1503,7 +1507,7 @@ struct ArboardClipboardBackend(arboard::Clipboard);
 
 impl DesktopClipboardBackend for ArboardClipboardBackend {
     fn set_text(&mut self, text: &str) -> Result<(), String> {
-        self.0.set_text(text.to_string()).map_err(|e| e.to_string())
+        self.0.set_text(text).map_err(|e| e.to_string())
     }
 
     fn get_text(&mut self) -> Result<String, String> {
@@ -1547,8 +1551,10 @@ fn clear_pending_secret(
     has_pending.store(false, Ordering::Release);
     if let Some((expected, _)) = pending.take() {
         if let Some(cb) = backend.as_mut() {
-            if cb.get_text().ok().as_deref() == Some(expected.as_str()) {
-                let _ = cb.clear();
+            if let Ok(current) = cb.get_text().map(Zeroizing::new) {
+                if current.as_str() == expected.as_str() {
+                    let _ = cb.clear();
+                }
             }
         }
         drop(expected);
@@ -2412,14 +2418,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("create_account", || json!({ "req": &req })) {
             return res;
         }
-        let bucket = match req.bucket.as_deref() {
-            None => None,
-            Some(s) if s.trim().is_empty() => None,
-            Some(name) => Some(
-                Bucket::from_str_name(name)
-                    .ok_or_else(|| IpcError::new("invalid_constraint"))?,
-            ),
-        };
+        let bucket = parse_optional_bucket(req.bucket.as_deref())?;
         let credit_limit = parse_optional_minor_str(req.credit_limit_minor.as_deref())?;
         let annual_fee = parse_optional_minor_str(req.annual_fee_minor.as_deref())?;
 
@@ -2508,8 +2507,7 @@ impl DesktopService {
                 amount_minor,
                 as_of,
             } => {
-                let parsed_date = Date::parse_iso(as_of.trim())
-                    .ok_or_else(|| IpcError::new("invalid_constraint"))?;
+                let parsed_date = parse_required_date(&as_of)?;
                 let amount = parse_optional_minor_str(amount_minor.as_deref())?;
                 BalanceEdit::Set {
                     amount,
@@ -2711,8 +2709,7 @@ impl DesktopService {
             .trim()
             .parse::<i64>()
             .map_err(|_| IpcError::new("bad_ratio"))?;
-        let as_of =
-            Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
+        let as_of = parse_required_date(&req.as_of)?;
 
         let created = self.with_book_write(|book| {
             book.add_quote(NewQuote {
@@ -2783,10 +2780,7 @@ impl DesktopService {
         }
         let status = ExpectedInflowStatus::from_str_name(&req.status)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let received_on = match req.received_on.as_deref() {
-            None | Some("") => None,
-            Some(s) => Some(Date::parse_iso(s).ok_or_else(|| IpcError::new("invalid_constraint"))?),
-        };
+        let received_on = parse_optional_date(req.received_on.as_deref())?;
         let (detail, footer, snapshot) = self.with_book_write(|book| {
             let detail = book.set_expected_inflow_detail(ExpectedInflowDetail {
                 account_id: req.account_id,
@@ -3049,12 +3043,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("create_property", || json!({ "req": &req })) {
             return res;
         }
-        let bucket = match req.bucket.as_deref() {
-            None | Some("") => None,
-            Some(s) => Some(
-                Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
-            ),
-        };
+        let bucket = parse_optional_bucket(req.bucket.as_deref())?;
         let acquired_on = parse_optional_date(req.acquired_on.as_deref())?;
         let closed_on = parse_optional_date(req.closed_on.as_deref())?;
         let hoa_amount = parse_optional_minor_str(req.hoa_amount_minor.as_deref())?;
@@ -3250,7 +3239,7 @@ pub(crate) fn parse_optional_date(raw: Option<&str>) -> Result<Option<Date>, Ipc
             }
             Date::parse_iso(trimmed)
                 .map(Some)
-                .ok_or_else(|| IpcError::new("invalid_constraint"))
+                .ok_or_else(|| IpcError::new("invalid_date"))
         }
     }
 }
@@ -3713,5 +3702,37 @@ mod tests {
 
         mgr.clear_immediately();
         assert!(contents.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn desktop_date_money_and_bucket_parsers_match_hosted_error_codes() {
+        assert_eq!(parse_optional_date(None).unwrap(), None);
+        assert_eq!(parse_optional_date(Some("   ")).unwrap(), None);
+        assert_eq!(
+            parse_optional_date(Some("2026-07-04")).unwrap(),
+            Some(Date::from_ymd(2026, 7, 4))
+        );
+        assert_eq!(
+            parse_optional_date(Some("not-a-date")).unwrap_err().code,
+            "invalid_date"
+        );
+        assert_eq!(
+            parse_required_date("2026-99-99").unwrap_err().code,
+            "invalid_date"
+        );
+        assert_eq!(
+            parse_required_minor_str("abc").unwrap_err().code,
+            "invalid_money"
+        );
+        assert_eq!(parse_optional_bucket(None).unwrap(), None);
+        assert_eq!(parse_optional_bucket(Some("  ")).unwrap(), None);
+        assert_eq!(
+            parse_optional_bucket(Some("cash")).unwrap(),
+            Some(Bucket::Cash)
+        );
+        assert_eq!(
+            parse_optional_bucket(Some("nope")).unwrap_err().code,
+            "invalid_constraint"
+        );
     }
 }

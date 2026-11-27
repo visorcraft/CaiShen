@@ -42,6 +42,14 @@ DEFAULT_IPC_TYPES_PATH = REPO_ROOT / "ui" / "src" / "ipc" / "types.ts"
 DEFAULT_IPC_CLIENT_PATH = REPO_ROOT / "ui" / "src" / "ipc" / "client.ts"
 DEFAULT_DESKTOP_LIB_RS_PATH = REPO_ROOT / "apps" / "desktop" / "src" / "lib.rs"
 DEFAULT_MOBILE_LIB_RS_PATH = REPO_ROOT / "apps" / "mobile" / "src" / "lib.rs"
+DEFAULT_SEARCH_RS_PATH = REPO_ROOT / "crates" / "caishen-core" / "src" / "search.rs"
+DEFAULT_APP_DEFAULTS_TS_PATH = REPO_ROOT / "ui" / "src" / "hooks" / "appDefaults.ts"
+DEFAULT_FIELD_LABELS_TS_PATH = REPO_ROOT / "ui" / "src" / "i18n" / "fieldLabels.ts"
+DEFAULT_RUST_IPC_ERROR_DIRS: tuple[Path, ...] = (
+    REPO_ROOT / "apps" / "desktop" / "src",
+    REPO_ROOT / "apps" / "mobile" / "src",
+    REPO_ROOT / "crates" / "caishen-remote" / "src",
+)
 DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
@@ -1175,10 +1183,140 @@ def parse_rust_tauri_handlers_text(
 def compare_ipc_commands(
     ts_commands: set[str], rust_handlers: set[str]
 ) -> tuple[list[str], list[str]]:
-    """Compare TypeScript `IpcCommandName` union against Rust desktop Tauri handlers."""
+    """Compare TypeScript `IpcCommandName` union against Rust Tauri handlers."""
     missing_in_rust = sorted(ts_commands - rust_handlers)
     missing_in_ts = sorted(rust_handlers - ts_commands)
     return missing_in_rust, missing_in_ts
+
+
+def parse_rust_search_contract_text(
+    source: str, filename: str = "search.rs"
+) -> tuple[set[str], set[str], list[str]]:
+    """Parse searchable table and field names emitted by `crates/caishen-core/src/search.rs`."""
+    cleaned = _strip_ts_comments(source)
+    prod = cleaned.split("#[cfg(test)]", 1)[0]
+    tables: set[str] = set()
+    fields: set[str] = set()
+
+    for m in re.finditer(
+        r'scan_table\(\s*[^,]+,\s*"([a-z0-9_]+)"\s*,\s*"([a-z0-9_]+)"\s*,\s*&\[([^\]]+)\]',
+        prod,
+        re.S,
+    ):
+        tables.add(m.group(1))
+        fields.update(re.findall(r'"([a-z0-9_]+)"', m.group(3)))
+
+    for m in re.finditer(
+        r'\(\s*"([a-z0-9_]+)"\s*,\s*"([a-z0-9_]+)"\s*,\s*&\[([^\]]+)\]\s*,?\s*\)',
+        prod,
+        re.S,
+    ):
+        tables.add(m.group(1))
+        fields.update(re.findall(r'"([a-z0-9_]+)"', m.group(3)))
+
+    if not tables:
+        return set(), set(), [f"{filename}: could not locate any searchable tables in search_in_txn"]
+    return tables, fields, []
+
+
+def parse_ts_object_keys_text(
+    source: str, const_name: str, filename: str = "<memory>"
+) -> tuple[set[str], list[str]]:
+    """Parse top-level object property keys from `const <const_name> ... = { ... };`."""
+    cleaned = _strip_ts_comments(source)
+    m = re.search(rf"\b{re.escape(const_name)}\b[^=]*=\s*\{{", cleaned)
+    if not m:
+        return set(), [f"{filename}: could not locate `{const_name}` object literal"]
+
+    pos = m.end()
+    depth = 1
+    body_start = pos
+    n = len(cleaned)
+    while pos < n and depth > 0:
+        ch = cleaned[pos]
+        if ch in ('"', "'"):
+            quote = ch
+            pos += 1
+            while pos < n:
+                if cleaned[pos] == "\\":
+                    pos += 2
+                    continue
+                if cleaned[pos] == quote:
+                    pos += 1
+                    break
+                pos += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        pos += 1
+
+    if depth != 0:
+        return set(), [f"{filename}: unterminated `{const_name}` object literal"]
+
+    body = cleaned[body_start:pos]
+    keys: set[str] = set()
+    errors: list[str] = []
+    for item in re.finditer(r'(?:["\']([A-Za-z0-9_-]+)["\']|\b([A-Za-z_][A-Za-z0-9_]*))\s*:', body):
+        key = item.group(1) or item.group(2)
+        if key in keys:
+            errors.append(f"{filename}: duplicate key '{key}' in {const_name}")
+        keys.add(key)
+    return keys, errors
+
+
+def compare_search_contract(
+    rust_tables: set[str],
+    rust_fields: set[str],
+    route_tables: set[str],
+    label_tables: set[str],
+    label_fields: set[str],
+) -> list[str]:
+    """Verify every Rust searchable table/field has a UI screen route and localized label."""
+    issues: list[str] = []
+    missing_routes = sorted(rust_tables - route_tables)
+    if missing_routes:
+        issues.append(
+            f"missing in SEARCH_TABLE_TO_SCREEN ({len(missing_routes)}): {', '.join(missing_routes)}"
+        )
+    missing_table_labels = sorted(rust_tables - label_tables)
+    if missing_table_labels:
+        issues.append(
+            f"missing in SEARCH_TABLE_LABEL_MAP ({len(missing_table_labels)}): {', '.join(missing_table_labels)}"
+        )
+    missing_field_labels = sorted(rust_fields - label_fields)
+    if missing_field_labels:
+        issues.append(
+            f"missing in FIELD_LABEL_MAP ({len(missing_field_labels)}): {', '.join(missing_field_labels)}"
+        )
+    return issues
+
+
+def collect_rust_ipc_error_codes_from_text(source: str) -> set[str]:
+    """Collect static `IpcError`/`RemoteIpcError` code literals from production Rust code."""
+    cleaned = _strip_ts_comments(source)
+    prod = cleaned.split("#[cfg(test)]", 1)[0]
+    return {
+        m.group(1)
+        for m in re.finditer(
+            r'(?:IpcError|RemoteIpcError)::(?:new|with_details)\(\s*"([a-z0-9_]+)"',
+            prod,
+        )
+    }
+
+
+def collect_rust_ipc_error_codes(dirs: tuple[Path, ...] | list[Path]) -> set[str]:
+    """Collect static IPC error code literals across Rust production source directories."""
+    codes: set[str] = set()
+    for root in dirs:
+        if not root.exists():
+            continue
+        for rs_file in sorted(root.rglob("*.rs")):
+            codes.update(collect_rust_ipc_error_codes_from_text(rs_file.read_text(encoding="utf-8")))
+    return codes
 
 
 def check_locales_dir(
@@ -1189,6 +1327,10 @@ def check_locales_dir(
     ipc_client_path: Path | None = None,
     desktop_lib_rs_path: Path | None = None,
     mobile_lib_rs_path: Path | None = None,
+    search_rs_path: Path | None = None,
+    app_defaults_ts_path: Path | None = None,
+    field_labels_ts_path: Path | None = None,
+    rust_ipc_error_dirs: tuple[Path, ...] | list[Path] | None = None,
     ui_src_root: Path | None = None,
     report_unused: bool = False,
     fail_on_unused: bool = False,
@@ -1457,6 +1599,76 @@ def check_locales_dir(
                                 f"IPC commands '{ipc_client_path.name}' <-> {target_name} '{rs_path.name}': OK ({len(ts_cmds)} commands, 100% parity)."
                             )
 
+    if rust_ipc_error_dirs and error_code_source is not None and error_code_source.exists():
+        known_codes_for_rust, known_parse_errs = parse_ipc_known_error_codes_text(
+            error_code_source.read_text(encoding="utf-8"), str(error_code_source)
+        )
+        if not known_parse_errs:
+            rust_err_codes = collect_rust_ipc_error_codes(rust_ipc_error_dirs)
+            unlocalized_rust_codes = sorted(rust_err_codes - known_codes_for_rust)
+            if unlocalized_rust_codes:
+                ok = False
+                print(
+                    f"ERROR: Rust production IPC error codes missing from {error_code_source.name} & Fluent catalogs ({len(unlocalized_rust_codes)}): {', '.join(unlocalized_rust_codes)}",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"Rust IPC error coverage: OK ({len(rust_err_codes)} production codes covered by '{error_code_source.name}' and Fluent error-*)."
+                )
+
+    if (
+        search_rs_path is not None
+        and app_defaults_ts_path is not None
+        and field_labels_ts_path is not None
+    ):
+        missing_paths = [
+            p
+            for p in (search_rs_path, app_defaults_ts_path, field_labels_ts_path)
+            if not p.exists()
+        ]
+        if missing_paths:
+            ok = False
+            for p in missing_paths:
+                print(f"ERROR: search contract file not found: {p}", file=sys.stderr)
+        else:
+            r_tables, r_fields, r_errs = parse_rust_search_contract_text(
+                search_rs_path.read_text(encoding="utf-8"), str(search_rs_path)
+            )
+            route_tables, route_errs = parse_ts_object_keys_text(
+                app_defaults_ts_path.read_text(encoding="utf-8"),
+                "SEARCH_TABLE_TO_SCREEN",
+                str(app_defaults_ts_path),
+            )
+            label_tables, tbl_errs = parse_ts_object_keys_text(
+                field_labels_ts_path.read_text(encoding="utf-8"),
+                "SEARCH_TABLE_LABEL_MAP",
+                str(field_labels_ts_path),
+            )
+            label_fields, fld_errs = parse_ts_object_keys_text(
+                field_labels_ts_path.read_text(encoding="utf-8"),
+                "FIELD_LABEL_MAP",
+                str(field_labels_ts_path),
+            )
+            all_search_parse_errs = [*r_errs, *route_errs, *tbl_errs, *fld_errs]
+            if all_search_parse_errs:
+                ok = False
+                for err in all_search_parse_errs:
+                    print(f"ERROR: {err}", file=sys.stderr)
+            else:
+                search_issues = compare_search_contract(
+                    r_tables, r_fields, route_tables, label_tables, label_fields
+                )
+                if search_issues:
+                    ok = False
+                    print("ERROR: Rust search.rs <-> UI routing/label mismatch:", file=sys.stderr)
+                    for issue in search_issues:
+                        print(f"  {issue}", file=sys.stderr)
+                else:
+                    print(
+                        f"Search contract '{search_rs_path.name}' <-> UI routes & labels: OK ({len(r_tables)} tables, {len(r_fields)} fields, 100% covered)."
+                    )
+
     if (report_unused or fail_on_unused) and ui_src_root is not None:
         unused = find_unused_keys(canonical_msgs, ui_src_root)
         if unused:
@@ -1542,6 +1754,10 @@ def main(argv: list[str] | None = None) -> int:
         ipc_client_path = None
         desktop_lib_rs_path = None
         mobile_lib_rs_path = None
+        search_rs_path = None
+        app_defaults_ts_path = None
+        field_labels_ts_path = None
+        rust_ipc_error_dirs: tuple[Path, ...] | None = None
     else:
         if args.keys_ts is not None:
             keys_ts_path = args.keys_ts
@@ -1578,6 +1794,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             mobile_lib_rs_path = None
 
+        if args.locales_dir is None:
+            search_rs_path = DEFAULT_SEARCH_RS_PATH
+            app_defaults_ts_path = DEFAULT_APP_DEFAULTS_TS_PATH
+            field_labels_ts_path = DEFAULT_FIELD_LABELS_TS_PATH
+            rust_ipc_error_dirs = DEFAULT_RUST_IPC_ERROR_DIRS
+        else:
+            search_rs_path = None
+            app_defaults_ts_path = None
+            field_labels_ts_path = None
+            rust_ipc_error_dirs = None
+
     return check_locales_dir(
         locales_dir,
         keys_ts_path=keys_ts_path,
@@ -1585,6 +1812,10 @@ def main(argv: list[str] | None = None) -> int:
         ipc_client_path=ipc_client_path,
         desktop_lib_rs_path=desktop_lib_rs_path,
         mobile_lib_rs_path=mobile_lib_rs_path,
+        search_rs_path=search_rs_path,
+        app_defaults_ts_path=app_defaults_ts_path,
+        field_labels_ts_path=field_labels_ts_path,
+        rust_ipc_error_dirs=rust_ipc_error_dirs,
         ui_src_root=args.ui_src_dir,
         report_unused=args.report_unused,
         fail_on_unused=args.fail_on_unused,

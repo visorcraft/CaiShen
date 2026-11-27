@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { LockReason } from "./appDefaults";
 
@@ -7,6 +7,8 @@ const ACTIVITY_EVENTS = [
   "mousedown",
   "keydown",
   "touchstart",
+  "pointerdown",
+  "wheel",
   "focus",
 ] as const;
 
@@ -23,12 +25,13 @@ export interface UseIdleLockResult {
 }
 
 /**
- * Enforces idle auto-lock, mobile background/app-switcher lock, and native Tauri
- * `caishen://force-lock` event handling while unlocked.
+ * Enforces idle auto-lock (including sleep/wake clock-jump checks), mobile
+ * background/app-switcher lock, and native Tauri `caishen://force-lock` handling
+ * while unlocked.
  *
  * Activity listeners record only a numeric timestamp (zero `clearTimeout`/`setTimeout`
- * churn on mousemove or keydown). The timer checks elapsed inactivity on wake and
- * reschedules for the remaining window if recent activity occurred.
+ * churn on mousemove, wheel, or keydown). If the OS suspended timers during sleep,
+ * incoming wake/activity events lock immediately instead of resetting `lastActivity`.
  */
 export function useIdleLock({
   unlocked,
@@ -39,6 +42,11 @@ export function useIdleLock({
 }: UseIdleLockOptions): UseIdleLockResult {
   const internalTimerRef = useRef<number | null>(null);
   const activeTimerRef = timerRef ?? internalTimerRef;
+  const onLockRef = useRef(onLock);
+
+  useLayoutEffect(() => {
+    onLockRef.current = onLock;
+  }, [onLock]);
 
   const clearIdleTimer = useCallback(() => {
     if (activeTimerRef.current !== null) {
@@ -47,7 +55,7 @@ export function useIdleLock({
     }
   }, [activeTimerRef]);
 
-  // Idle auto-lock timer.
+  // Idle auto-lock timer with OS sleep/wake clock-jump enforcement.
   useEffect(() => {
     if (!unlocked) {
       clearIdleTimer();
@@ -57,16 +65,28 @@ export function useIdleLock({
     const minutes = idleMinutes > 0 ? idleMinutes : 5;
     const timeoutMs = minutes * 60 * 1000;
     let lastActivity = Date.now();
+    let lockedForEffect = false;
+
+    const triggerIdleLock = () => {
+      if (lockedForEffect) {
+        return;
+      }
+      lockedForEffect = true;
+      clearIdleTimer();
+      onLockRef.current("idle");
+    };
 
     const scheduleCheck = (delayMs: number) => {
+      if (lockedForEffect) {
+        return;
+      }
       if (activeTimerRef.current !== null) {
         window.clearTimeout(activeTimerRef.current);
       }
       activeTimerRef.current = window.setTimeout(() => {
         const elapsed = Date.now() - lastActivity;
         if (elapsed >= timeoutMs) {
-          activeTimerRef.current = null;
-          onLock("idle");
+          triggerIdleLock();
         } else {
           scheduleCheck(timeoutMs - elapsed);
         }
@@ -74,11 +94,28 @@ export function useIdleLock({
     };
 
     const recordActivity = () => {
-      lastActivity = Date.now();
+      if (lockedForEffect) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastActivity >= timeoutMs) {
+        triggerIdleLock();
+        return;
+      }
+      lastActivity = now;
+    };
+
+    const handleDesktopVisibilityWake = () => {
+      if (!document.hidden && Date.now() - lastActivity >= timeoutMs) {
+        triggerIdleLock();
+      }
     };
 
     for (const ev of ACTIVITY_EVENTS) {
       window.addEventListener(ev, recordActivity, { passive: true });
+    }
+    if (!isMobile) {
+      document.addEventListener("visibilitychange", handleDesktopVisibilityWake);
     }
     scheduleCheck(timeoutMs);
 
@@ -86,9 +123,12 @@ export function useIdleLock({
       for (const ev of ACTIVITY_EVENTS) {
         window.removeEventListener(ev, recordActivity);
       }
+      if (!isMobile) {
+        document.removeEventListener("visibilitychange", handleDesktopVisibilityWake);
+      }
       clearIdleTimer();
     };
-  }, [unlocked, idleMinutes, onLock, activeTimerRef, clearIdleTimer]);
+  }, [unlocked, idleMinutes, isMobile, activeTimerRef, clearIdleTimer]);
 
   // Mobile background/app-switcher lock: leaving foreground or losing focus immediately locks.
   useEffect(() => {
@@ -97,14 +137,14 @@ export function useIdleLock({
     }
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        onLock("background");
+        onLockRef.current("background");
       }
     };
     const handlePageHide = () => {
-      onLock("background");
+      onLockRef.current("background");
     };
     const handleWindowBlur = () => {
-      onLock("background");
+      onLockRef.current("background");
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", handlePageHide);
@@ -114,7 +154,7 @@ export function useIdleLock({
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("blur", handleWindowBlur);
     };
-  }, [unlocked, isMobile, onLock]);
+  }, [unlocked, isMobile]);
 
   // Native Tauri force-lock event (`apps/mobile/src/lib.rs` & `platform.rs`).
   useEffect(() => {
@@ -129,7 +169,7 @@ export function useIdleLock({
     let unlisten: (() => void) | null = null;
     void listen("caishen://force-lock", () => {
       if (!cancelled) {
-        onLock("background");
+        onLockRef.current("background");
       }
     })
       .then((fn) => {
@@ -149,7 +189,7 @@ export function useIdleLock({
         unlisten = null;
       }
     };
-  }, [unlocked, onLock]);
+  }, [unlocked]);
 
   return { clearIdleTimer };
 }

@@ -516,4 +516,32 @@ fn quote_and_detail_validation_and_crud() {
             received_on: None,
         })
         .is_err());
+
+    // Brokerage-only investments list works without scanning receivable/inflow detail tables.
+    let brok = book
+        .create_account(NewAccount {
+            name: "qa-verify-brokerage".to_string(),
+            kind: "brokerage".to_string(),
+            subtype: None,
+            primary_owner_id: p1,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let inv_only = book.list_investments(RegisterFilter::default()).unwrap();
+    assert_eq!(inv_only.len(), 1);
+    assert_eq!(inv_only[0].account.id, brok.id);
+    assert_eq!(inv_only[0].counterparty_name, None);
+    assert_eq!(inv_only[0].inflow_status, None);
 }

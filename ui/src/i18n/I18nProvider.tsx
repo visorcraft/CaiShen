@@ -13,6 +13,7 @@ import { BoundedLruCache } from "./cache";
 import type { MessageArgs, MessageId } from "./keys";
 import {
   formatCivilDate,
+  formatInteger,
   formatMoneyExact,
   formatUtilization,
   sanitizeMoneyInputForParse,
@@ -299,6 +300,7 @@ export interface I18nContextValue {
     scale: number,
   ) => string;
   formatDate: (isoDate: string | null | undefined) => string;
+  formatInt: (value: number | bigint | string | null | undefined) => string;
   formatPercent: (ratio: number | string | null | undefined) => string;
   sanitizeMoneyInput: (raw: string) => string;
 }
@@ -354,11 +356,15 @@ export function I18nProvider({
 
   const formatError = useCallback(
     (code: string): string => {
-      const msgId = errorCodeToMessageId(code);
+      const trimmed = typeof code === "string" ? code.trim() : "";
+      if (!trimmed) {
+        return translateMessage(locale, "error-internal");
+      }
+      const msgId = errorCodeToMessageId(trimmed);
       if (msgId && msgId !== "error-unknown") {
         return translateMessage(locale, msgId);
       }
-      return translateMessage(locale, "error-unknown", { code });
+      return translateMessage(locale, "error-unknown", { code: trimmed });
     },
     [locale],
   );
@@ -377,6 +383,11 @@ export function I18nProvider({
   const formatDate = useCallback(
     (isoDate: string | null | undefined) => formatCivilDate(isoDate, locale, unknownDash),
     [locale, unknownDash],
+  );
+
+  const formatInt = useCallback(
+    (value: number | bigint | string | null | undefined) => formatInteger(locale, value),
+    [locale],
   );
 
   const formatPercent = useCallback(
@@ -399,6 +410,7 @@ export function I18nProvider({
       formatError,
       formatMoney,
       formatDate,
+      formatInt,
       formatPercent,
       sanitizeMoneyInput,
     }),
@@ -410,6 +422,7 @@ export function I18nProvider({
       formatError,
       formatMoney,
       formatDate,
+      formatInt,
       formatPercent,
       sanitizeMoneyInput,
     ],

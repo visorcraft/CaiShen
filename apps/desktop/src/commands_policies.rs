@@ -9,8 +9,8 @@ use serde_json::json;
 use zeroize::Zeroize;
 
 use crate::commands::{
-    desktop_commands, parse_optional_date, parse_optional_minor_str, parse_required_date,
-    DesktopService, IpcError, SnapshotDto,
+    desktop_commands, parse_optional_bucket, parse_optional_date, parse_optional_minor_str,
+    parse_required_date, DesktopService, IpcError, SnapshotDto,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -679,12 +679,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("create_policy", || json!({ "req": &req })) {
             return res;
         }
-        let cash_value_bucket = match req.cash_value_bucket.as_deref() {
-            None | Some("") => None,
-            Some(s) => Some(
-                Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
-            ),
-        };
+        let cash_value_bucket = parse_optional_bucket(req.cash_value_bucket.as_deref())?;
         let term_start = parse_optional_date(req.term_start.as_deref())?;
         let term_end = parse_optional_date(req.term_end.as_deref())?;
         let renewal_date = parse_optional_date(req.renewal_date.as_deref())?;
@@ -875,12 +870,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("create_vehicle", || json!({ "req": &req })) {
             return res;
         }
-        let bucket = match req.bucket.as_deref() {
-            None | Some("") => None,
-            Some(s) => Some(
-                Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
-            ),
-        };
+        let bucket = parse_optional_bucket(req.bucket.as_deref())?;
         let created = self.with_book_write(|book| {
             book.create_vehicle(NewVehicle {
                 nickname: std::mem::take(&mut req.nickname),

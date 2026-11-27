@@ -911,6 +911,7 @@ mod engine_tax {
             validate_year(input.year)?;
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let mut people = HashMap::new();
@@ -983,6 +984,7 @@ mod engine_tax {
         /// Deletes a tax year along with its child installments, payments, and pinned links.
         pub fn delete_tax_year(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             for row in tx.all_rows("tax_payment").map_err(map_kit_err)? {
                 if get_i64(&row, "tax_year_id") == Some(id) {
@@ -1068,6 +1070,7 @@ mod engine_tax {
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let ty_row = tx
                 .get_by_pk("tax_year", &Value::from(input.tax_year_id))
@@ -1123,6 +1126,7 @@ mod engine_tax {
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("tax_installment", &Value::from(input.id))
@@ -1179,6 +1183,7 @@ mod engine_tax {
         /// Deletes an installment (fails with FK restrict if payments are linked directly to it).
         pub fn delete_tax_installment(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "tax_installment", id)?;
             tx.delete("tax_installment", &Value::from(id))
@@ -1199,6 +1204,7 @@ mod engine_tax {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             if tx
@@ -1288,6 +1294,7 @@ mod engine_tax {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -1384,6 +1391,7 @@ mod engine_tax {
         /// Deletes a tax payment by id.
         pub fn delete_tax_payment(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "tax_payment", id)?;
             tx.delete("tax_payment", &Value::from(id))
@@ -1421,6 +1429,7 @@ mod engine_tax {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut rec = Map::new();
             rec.insert("label".to_string(), Value::from(input.label.trim()));
@@ -1455,6 +1464,7 @@ mod engine_tax {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("pinned_link", &Value::from(input.id))
@@ -1497,6 +1507,7 @@ mod engine_tax {
         /// Deletes a pinned link by id.
         pub fn delete_pinned_link(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "pinned_link", id)?;
             tx.delete("pinned_link", &Value::from(id))

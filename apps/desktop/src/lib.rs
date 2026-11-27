@@ -36,6 +36,11 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<DesktopService>().lock_book();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_device_settings,
             commands::save_device_settings,

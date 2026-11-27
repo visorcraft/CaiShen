@@ -334,13 +334,13 @@ mod engine_accounts {
     use serde_json::{Map, Value};
 
     use crate::book::{
-        build_account_row, collect_accounts_and_footer_in_txn, load_row_context_with_obs,
-        map_kit_err, AccountRowContext, Book,
+        build_single_account_row_in_txn, collect_accounts_and_footer_in_txn, map_kit_err,
+        AccountRowContext, Book,
     };
     use crate::money::MoneyError;
     use crate::row_util::{
-        clean_opt_ref, derive_last4, load_people_names, next_version, row_bool,
-        row_has_nonempty_str, row_i64, row_opt_str, row_parse_date as parse_row_date, row_str,
+        clean_opt_ref, derive_last4, next_version, row_bool, row_has_nonempty_str, row_i64,
+        row_opt_str, row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
     };
     use crate::schema::{
         AUTOPAY_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS, RETIREMENT_EDUCATION_KINDS,
@@ -434,11 +434,7 @@ mod engine_accounts {
         let mut inst_row = Map::new();
         inst_row.insert("name".to_string(), Value::from(inst_name));
         let inst = tx.insert("institution", inst_row).map_err(map_kit_err)?;
-        let inst_id = inst
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("institution.id missing".to_string()))?;
+        let inst_id = row_req_i64(&inst, "institution", "id")?;
 
         let mut login_row = Map::new();
         login_row.insert("institution_id".to_string(), Value::from(inst_id));
@@ -454,12 +450,41 @@ mod engine_accounts {
         );
         login_row.insert("last4".to_string(), Value::Null);
         let login = tx.insert("login", login_row).map_err(map_kit_err)?;
-        let lid = login
-            .values
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| BookError::Other("login.id missing".to_string()))?;
+        let lid = row_req_i64(&login, "login", "id")?;
         Ok(Some(lid))
+    }
+
+    fn apply_secret_field(
+        fields: &mut Map<String, Value>,
+        col: &str,
+        new_value: Option<&str>,
+        clear: bool,
+        is_update: bool,
+    ) {
+        if clear {
+            fields.insert(col.to_string(), Value::Null);
+        } else if let Some(v) = new_value {
+            fields.insert(col.to_string(), Value::from(v));
+        } else if !is_update {
+            fields.insert(col.to_string(), Value::Null);
+        }
+    }
+
+    fn fetch_person_names_by_pk(
+        tx: &Transaction<'_>,
+        person_ids: impl IntoIterator<Item = i64>,
+    ) -> Result<HashMap<i64, String>, BookError> {
+        let mut names = HashMap::new();
+        for pid in person_ids {
+            if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(pid) {
+                let p = tx
+                    .get_by_pk("person", &Value::from(pid))
+                    .map_err(map_kit_err)?
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                entry.insert(row_str_or_empty(&p, "preferred_name"));
+            }
+        }
+        Ok(names)
     }
 
     impl Book {
@@ -478,38 +503,19 @@ mod engine_accounts {
             let tx = db.begin().map_err(map_kit_err)?;
             let mut out = Vec::new();
             for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
-                let kind = row
-                    .values
-                    .get("account_kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                let kind = row_str(&row, "account_kind").unwrap_or_default();
                 if let Some(filter_kind) = account_kind {
                     if kind != filter_kind {
                         continue;
                     }
                 }
-                let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-                let code = row
-                    .values
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let label = row
-                    .values
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let seeded = row
-                    .values
-                    .get("seeded")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                let id = row_i64(&row, "id").unwrap_or(0);
+                let code = row_str_or_empty(&row, "code");
+                let label = row_str_or_empty(&row, "label");
+                let seeded = row_bool(&row, "seeded");
                 out.push(AccountSubtypeRecord {
                     id,
-                    account_kind: kind,
+                    account_kind: kind.to_string(),
                     code,
                     label,
                     seeded,
@@ -542,6 +548,7 @@ mod engine_accounts {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut row = Map::new();
@@ -550,11 +557,7 @@ mod engine_accounts {
             row.insert("label".to_string(), Value::from(clean_label));
             row.insert("seeded".to_string(), Value::from(false));
             let inserted = tx.insert("account_subtype", row).map_err(map_kit_err)?;
-            let id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("account_subtype.id missing".to_string()))?;
+            let id = row_req_i64(&inserted, "account_subtype", "id")?;
             tx.commit().map_err(map_kit_err)?;
 
             Ok(AccountSubtypeRecord {
@@ -572,6 +575,7 @@ mod engine_accounts {
             &mut self,
             req: RetirementEducationDetailInput,
         ) -> Result<RetirementEducationDetailRecord, BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
@@ -579,11 +583,7 @@ mod engine_accounts {
                 .get_by_pk("account", &Value::from(req.account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {} not found", req.account_id)))?;
-            let kind = acc
-                .values
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let kind = row_str(&acc, "kind").unwrap_or_default();
             if !is_retirement_or_education_kind(kind) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
@@ -593,10 +593,7 @@ mod engine_accounts {
                     .get_by_pk("person", &Value::from(cid))
                     .map_err(map_kit_err)?
                     .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-                p.values
-                    .get("preferred_name")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned)
+                row_opt_str(&p, "preferred_name")
             } else {
                 None
             };
@@ -718,27 +715,20 @@ mod engine_accounts {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let acc = tx
                 .get_by_pk("account", &Value::from(account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-            let kind = acc
-                .values
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let kind = row_str(&acc, "kind").unwrap_or_default();
             if !is_retirement_or_education_kind(kind) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
-            let people = load_people_names(&tx)?;
-            for b in &beneficiaries {
-                if !people.contains_key(&b.person_id) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-                }
-            }
+            let people =
+                fetch_person_names_by_pk(&tx, beneficiaries.iter().map(|b| b.person_id))?;
 
             // Reconcile beneficiary rows in place (update existing, delete removed, insert new)
             // so `uq_account_beneficiary_pair` never self-collides inside a single transaction.
@@ -750,14 +740,12 @@ mod engine_accounts {
                 .all_rows("account_beneficiary")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("account_id").and_then(Value::as_i64) == Some(account_id))
+                .filter(|r| row_i64(r, "account_id") == Some(account_id))
                 .collect();
             let mut out = Vec::with_capacity(beneficiaries.len());
             for row in existing_rows {
-                let Some(id) = row.values.get("id").and_then(Value::as_i64) else {
-                    continue;
-                };
-                let Some(pid) = row.values.get("person_id").and_then(Value::as_i64) else {
+                let (Some(id), Some(pid)) = (row_i64(&row, "id"), row_i64(&row, "person_id"))
+                else {
                     continue;
                 };
                 if let Some(pct) = desired.remove(&pid) {
@@ -791,11 +779,7 @@ mod engine_accounts {
                     pct.map_or(Value::Null, Value::from),
                 );
                 let inserted = tx.insert("account_beneficiary", row).map_err(map_kit_err)?;
-                let id = inserted
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("account_beneficiary.id missing".to_string()))?;
+                let id = row_req_i64(&inserted, "account_beneficiary", "id")?;
                 out.push(BeneficiaryRecord {
                     id,
                     account_id,
@@ -868,63 +852,62 @@ mod engine_accounts {
         ) -> Result<Vec<BenefitsRecord>, BookError> {
             let db = self.db_ref()?;
             let tx = db.begin().map_err(map_kit_err)?;
-            let people = load_people_names(&tx)?;
-
-            let mut logins: HashMap<i64, (Option<String>, Option<String>)> = HashMap::new();
-            for row in tx.all_rows("login").map_err(map_kit_err)? {
-                if let Some(id) = row.values.get("id").and_then(Value::as_i64) {
-                    let username = row
-                        .values
-                        .get("username")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned);
-                    let url = row
-                        .values
-                        .get("url")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned);
-                    logins.insert(id, (username, url));
-                }
-            }
+            let mut people_cache: HashMap<i64, String> = HashMap::new();
+            let mut login_cache: HashMap<i64, (Option<String>, Option<String>)> = HashMap::new();
 
             let mut out = Vec::new();
             for row in tx.all_rows("benefits_record").map_err(map_kit_err)? {
-                let pid = row
-                    .values
-                    .get("person_id")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
+                let pid = row_i64(&row, "person_id").unwrap_or(0);
                 if let Some(filter_pid) = person_id {
                     if pid != filter_pid {
                         continue;
                     }
                 }
-                let id = row.values.get("id").and_then(Value::as_i64).unwrap_or(0);
-                let login_id = row.values.get("login_id").and_then(Value::as_i64);
-                let (login_username, login_url) = login_id
-                    .and_then(|lid| logins.get(&lid).cloned())
-                    .unwrap_or((None, None));
+                let person_name = match people_cache.entry(pid) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let name = tx
+                            .get_by_pk("person", &Value::from(pid))
+                            .map_err(map_kit_err)?
+                            .map(|p| row_str_or_empty(&p, "preferred_name"))
+                            .unwrap_or_default();
+                        e.insert(name).clone()
+                    }
+                };
+                let login_id = row_i64(&row, "login_id");
+                let (login_username, login_url) = match login_id {
+                    Some(lid) => match login_cache.entry(lid) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            let val = match tx
+                                .get_by_pk("login", &Value::from(lid))
+                                .map_err(map_kit_err)?
+                            {
+                                Some(ref l) => (
+                                    row_str(l, "username")
+                                        .filter(|s| !s.is_empty())
+                                        .map(ToOwned::to_owned),
+                                    row_str(l, "url")
+                                        .filter(|s| !s.is_empty())
+                                        .map(ToOwned::to_owned),
+                                ),
+                                None => (None, None),
+                            };
+                            e.insert(val).clone()
+                        }
+                    },
+                    None => (None, None),
+                };
                 out.push(BenefitsRecord {
-                    id,
+                    id: row_i64(&row, "id").unwrap_or(0),
                     person_id: pid,
-                    person_name: people.get(&pid).cloned().unwrap_or_default(),
-                    program_name: row
-                        .values
-                        .get("program_name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    person_name,
+                    program_name: row_str_or_empty(&row, "program_name"),
                     login_id,
                     login_username,
                     login_url,
-                    notes: row
-                        .values
-                        .get("notes")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                    version: row.values.get("version").and_then(Value::as_i64).unwrap_or(1),
+                    notes: row_opt_str(&row, "notes"),
+                    version: row_i64(&row, "version").unwrap_or(1),
                 });
             }
             out.sort_by_cached_key(|a| (a.program_name.to_lowercase(), a.id));
@@ -940,18 +923,14 @@ mod engine_accounts {
             if program.is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let person = tx
                 .get_by_pk("person", &Value::from(req.person_id))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            let person_name = person
-                .values
-                .get("preferred_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let person_name = row_str_or_empty(&person, "preferred_name");
 
             let login_id = upsert_optional_login(
                 &mut tx,
@@ -962,12 +941,7 @@ mod engine_accounts {
                 req.login_username.as_deref(),
             )?;
 
-            let notes = req
-                .notes
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
+            let notes = clean_opt_ref(req.notes.as_deref());
             let mut row = Map::new();
             row.insert("person_id".to_string(), Value::from(req.person_id));
             row.insert("program_name".to_string(), Value::from(program));
@@ -981,11 +955,7 @@ mod engine_accounts {
             );
             row.insert("version".to_string(), Value::from(1));
             let inserted = tx.insert("benefits_record", row).map_err(map_kit_err)?;
-            let id = inserted
-                .values
-                .get("id")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| BookError::Other("benefits_record.id missing".to_string()))?;
+            let id = row_req_i64(&inserted, "benefits_record", "id")?;
             tx.commit().map_err(map_kit_err)?;
 
             Ok(BenefitsRecord {
@@ -994,18 +964,8 @@ mod engine_accounts {
                 person_name,
                 program_name: program.to_string(),
                 login_id,
-                login_username: req
-                    .login_username
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned),
-                login_url: req
-                    .login_url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned),
+                login_username: clean_opt_ref(req.login_username.as_deref()),
+                login_url: clean_opt_ref(req.login_url.as_deref()),
                 notes,
                 version: 1,
             })
@@ -1020,6 +980,7 @@ mod engine_accounts {
             if program.is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
@@ -1036,14 +997,9 @@ mod engine_accounts {
                 .get_by_pk("person", &Value::from(req.person_id))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            let person_name = person
-                .values
-                .get("preferred_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let person_name = row_str_or_empty(&person, "preferred_name");
 
-            let existing_login_id = existing.values.get("login_id").and_then(Value::as_i64);
+            let existing_login_id = row_i64(&existing, "login_id");
             let login_id = upsert_optional_login(
                 &mut tx,
                 existing_login_id,
@@ -1053,12 +1009,7 @@ mod engine_accounts {
                 req.login_username.as_deref(),
             )?;
 
-            let notes = req
-                .notes
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
+            let notes = clean_opt_ref(req.notes.as_deref());
             let mut patch = Map::new();
             patch.insert("person_id".to_string(), Value::from(req.person_id));
             patch.insert("program_name".to_string(), Value::from(program));
@@ -1090,6 +1041,7 @@ mod engine_accounts {
 
         /// Deletes a `benefits_record` by id.
         pub fn delete_benefits_record(&mut self, id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
@@ -1138,6 +1090,7 @@ mod engine_accounts {
                 }
             }
 
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -1150,24 +1103,24 @@ mod engine_accounts {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
-            if let Some(aid) = req.pay_from_account_id {
-                if tx
+            let pay_from_account_name = if let Some(aid) = req.pay_from_account_id {
+                let ref_acc = tx
                     .get_by_pk("account", &Value::from(aid))
                     .map_err(map_kit_err)?
-                    .is_none()
-                {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-                }
-            }
-            if let Some(did) = req.debit_draws_from_account_id {
-                if tx
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                row_opt_str(&ref_acc, "name")
+            } else {
+                None
+            };
+            let debit_draws_from_account_name = if let Some(did) = req.debit_draws_from_account_id {
+                let ref_acc = tx
                     .get_by_pk("account", &Value::from(did))
                     .map_err(map_kit_err)?
-                    .is_none()
-                {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-                }
-            }
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                row_opt_str(&ref_acc, "name")
+            } else {
+                None
+            };
 
             let new_num = clean_opt_ref(req.full_number.as_deref());
             let new_exp = clean_opt_ref(req.expiration.as_deref());
@@ -1176,66 +1129,18 @@ mod engine_accounts {
             let payoff_cadence = clean_opt_ref(req.payoff_cadence.as_deref());
             let autopay_kind = clean_opt_ref(req.autopay_kind.as_deref());
 
-            let existing = tx
+            let is_update = tx
                 .get_by_pk("card_extras", &Value::from(req.account_id))
-                .map_err(map_kit_err)?;
+                .map_err(map_kit_err)?
+                .is_some();
             let mut fields = Map::new();
-            if existing.is_some() {
-                if req.clear_full_number {
-                    fields.insert("full_number".to_string(), Value::Null);
-                } else if let Some(ref v) = new_num {
-                    fields.insert("full_number".to_string(), Value::from(v.as_str()));
-                }
-                if req.clear_expiration {
-                    fields.insert("expiration".to_string(), Value::Null);
-                } else if let Some(ref v) = new_exp {
-                    fields.insert("expiration".to_string(), Value::from(v.as_str()));
-                }
-                if req.clear_cvv {
-                    fields.insert("cvv".to_string(), Value::Null);
-                } else if let Some(ref v) = new_cvv {
-                    fields.insert("cvv".to_string(), Value::from(v.as_str()));
-                }
-                if req.clear_pin {
-                    fields.insert("pin".to_string(), Value::Null);
-                } else if let Some(ref v) = new_pin {
-                    fields.insert("pin".to_string(), Value::from(v.as_str()));
-                }
-            } else {
+            if !is_update {
                 fields.insert("account_id".to_string(), Value::from(req.account_id));
-                fields.insert(
-                    "full_number".to_string(),
-                    if req.clear_full_number {
-                        Value::Null
-                    } else {
-                        new_num.as_deref().map_or(Value::Null, Value::from)
-                    },
-                );
-                fields.insert(
-                    "expiration".to_string(),
-                    if req.clear_expiration {
-                        Value::Null
-                    } else {
-                        new_exp.as_deref().map_or(Value::Null, Value::from)
-                    },
-                );
-                fields.insert(
-                    "cvv".to_string(),
-                    if req.clear_cvv {
-                        Value::Null
-                    } else {
-                        new_cvv.as_deref().map_or(Value::Null, Value::from)
-                    },
-                );
-                fields.insert(
-                    "pin".to_string(),
-                    if req.clear_pin {
-                        Value::Null
-                    } else {
-                        new_pin.as_deref().map_or(Value::Null, Value::from)
-                    },
-                );
             }
+            apply_secret_field(&mut fields, "full_number", new_num.as_deref(), req.clear_full_number, is_update);
+            apply_secret_field(&mut fields, "expiration", new_exp.as_deref(), req.clear_expiration, is_update);
+            apply_secret_field(&mut fields, "cvv", new_cvv.as_deref(), req.clear_cvv, is_update);
+            apply_secret_field(&mut fields, "pin", new_pin.as_deref(), req.clear_pin, is_update);
 
             fields.insert(
                 "network".to_string(),
@@ -1302,12 +1207,12 @@ mod engine_accounts {
                     .map_or(Value::Null, Value::from),
             );
 
-            if existing.is_some() {
+            let saved_extras = if is_update {
                 tx.update("card_extras", &Value::from(req.account_id), fields)
-                    .map_err(map_kit_err)?;
+                    .map_err(map_kit_err)?
             } else {
-                tx.insert("card_extras", fields).map_err(map_kit_err)?;
-            }
+                tx.insert("card_extras", fields).map_err(map_kit_err)?
+            };
 
             // Sync account.last4, account.autopay_kind, account.pay_from_account_id.
             let mut acc_patch = Map::new();
@@ -1334,31 +1239,81 @@ mod engine_accounts {
 
             let obs = self.cached_observations_in_exclusive_tx(&tx)?;
             let scales = self.cached_currency_scales_in_txn(&tx)?;
-            let ctx = load_row_context_with_obs(&tx, obs, scales, today)?;
-            let account_row = build_account_row(&updated_acc, &ctx, today)?;
-            let mut acc_names: HashMap<i64, String> = HashMap::new();
-            for ref_id in [req.pay_from_account_id, req.debit_draws_from_account_id]
-                .into_iter()
-                .flatten()
-            {
-                if let Some(ref_acc) = tx
-                    .get_by_pk("account", &Value::from(ref_id))
-                    .map_err(map_kit_err)?
+            let account_row =
+                build_single_account_row_in_txn(&tx, &updated_acc, &obs, &scales, today)?;
+
+            let mut prior_products = Vec::new();
+            for row in tx.all_rows("card_prior_product").map_err(map_kit_err)? {
+                if row_i64(&row, "account_id") != Some(req.account_id) {
+                    continue;
+                }
+                if let (Some(id), Some(changed_on)) =
+                    (row_i64(&row, "id"), parse_row_date(&row, "changed_on")?)
                 {
-                    if let Some(name) = row_str(&ref_acc, "name") {
-                        acc_names.insert(ref_id, name.to_string());
-                    }
+                    prior_products.push(CardPriorProductRecord {
+                        id,
+                        account_id: req.account_id,
+                        changed_on,
+                        prior_name: row_str_or_empty(&row, "prior_name"),
+                    });
                 }
             }
-            let mut acc_autopay: HashMap<i64, (Option<String>, Option<i64>)> = HashMap::new();
-            acc_autopay.insert(req.account_id, (autopay_kind, req.pay_from_account_id));
-            let card_row =
-                enrich_cards_in_txn(&tx, &ctx, today, vec![account_row], acc_names, acc_autopay)?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| {
-                        BookError::Other(format!("card {} missing after update", req.account_id))
-                    })?;
+            prior_products.sort_by_key(|r| (r.changed_on, r.id));
+
+            let mut authorized_users = Vec::new();
+            for row in tx.all_rows("card_authorized_user").map_err(map_kit_err)? {
+                if row_i64(&row, "account_id") != Some(req.account_id) {
+                    continue;
+                }
+                if let (Some(id), Some(pid)) = (row_i64(&row, "id"), row_i64(&row, "person_id")) {
+                    let person_name = tx
+                        .get_by_pk("person", &Value::from(pid))
+                        .map_err(map_kit_err)?
+                        .map(|p| row_str_or_empty(&p, "preferred_name"))
+                        .unwrap_or_default();
+                    authorized_users.push(CardAuthorizedUserRecord {
+                        id,
+                        account_id: req.account_id,
+                        person_id: pid,
+                        person_name,
+                    });
+                }
+            }
+            authorized_users.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
+
+            let mut reward_rules = Vec::new();
+            for row in tx.all_rows("card_reward_rule").map_err(map_kit_err)? {
+                if row_i64(&row, "account_id") != Some(req.account_id) {
+                    continue;
+                }
+                if let Some(id) = row_i64(&row, "id") {
+                    reward_rules.push(CardRewardRuleRecord {
+                        id,
+                        account_id: req.account_id,
+                        category: row_str_or_empty(&row, "category"),
+                        rate_bps: row_i64(&row, "rate_bps").unwrap_or(0),
+                        cap_amount: row_i64(&row, "cap_amount"),
+                        ends_on: parse_row_date(&row, "ends_on")?,
+                    });
+                }
+            }
+            reward_rules.sort_by_cached_key(|a| (a.category.to_lowercase(), a.id));
+
+            let loyalty =
+                crate::loyalty::linked_loyalty_for_account_in_txn(&tx, req.account_id)?;
+            let card_row = build_card_row_from_parts(
+                account_row,
+                Some(&saved_extras),
+                today,
+                autopay_kind,
+                req.pay_from_account_id,
+                pay_from_account_name,
+                debit_draws_from_account_name,
+                prior_products,
+                authorized_users,
+                reward_rules,
+                loyalty.as_ref(),
+            )?;
             tx.commit().map_err(map_kit_err)?;
             Ok(card_row)
         }
@@ -1374,21 +1329,22 @@ mod engine_accounts {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let acc = tx
                 .get_by_pk("account", &Value::from(account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-            if !is_card_kind(acc.values.get("kind").and_then(Value::as_str).unwrap_or_default()) {
+            if !is_card_kind(row_str(&acc, "kind").unwrap_or_default()) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let old_ids: Vec<i64> = tx
                 .all_rows("card_prior_product")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("account_id").and_then(Value::as_i64) == Some(account_id))
-                .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                .filter(|r| row_i64(r, "account_id") == Some(account_id))
+                .filter_map(|r| row_i64(&r, "id"))
                 .collect();
             for oid in old_ids {
                 tx.delete("card_prior_product", &Value::from(oid))
@@ -1402,11 +1358,7 @@ mod engine_accounts {
                 row.insert("changed_on".to_string(), Value::from(item.changed_on.to_string()));
                 row.insert("prior_name".to_string(), Value::from(prior_name.as_str()));
                 let ins = tx.insert("card_prior_product", row).map_err(map_kit_err)?;
-                let id = ins
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("card_prior_product.id missing".to_string()))?;
+                let id = row_req_i64(&ins, "card_prior_product", "id")?;
                 out.push(CardPriorProductRecord {
                     id,
                     account_id,
@@ -1425,35 +1377,28 @@ mod engine_accounts {
             account_id: i64,
             person_ids: Vec<i64>,
         ) -> Result<Vec<CardAuthorizedUserRecord>, BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let acc = tx
                 .get_by_pk("account", &Value::from(account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-            if !is_card_kind(acc.values.get("kind").and_then(Value::as_str).unwrap_or_default()) {
+            if !is_card_kind(row_str(&acc, "kind").unwrap_or_default()) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
-            let people = load_people_names(&tx)?;
-            let mut desired: HashSet<i64> = HashSet::new();
-            for pid in person_ids {
-                if !people.contains_key(&pid) {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-                }
-                desired.insert(pid);
-            }
+            let people = fetch_person_names_by_pk(&tx, person_ids.iter().copied())?;
+            let mut desired: HashSet<i64> = person_ids.into_iter().collect();
 
             let mut out = Vec::new();
             for row in tx
                 .all_rows("card_authorized_user")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("account_id").and_then(Value::as_i64) == Some(account_id))
+                .filter(|r| row_i64(r, "account_id") == Some(account_id))
             {
-                let (Some(id), Some(pid)) = (
-                    row.values.get("id").and_then(Value::as_i64),
-                    row.values.get("person_id").and_then(Value::as_i64),
-                ) else {
+                let (Some(id), Some(pid)) = (row_i64(&row, "id"), row_i64(&row, "person_id"))
+                else {
                     continue;
                 };
                 if desired.remove(&pid) {
@@ -1473,11 +1418,7 @@ mod engine_accounts {
                 row.insert("account_id".to_string(), Value::from(account_id));
                 row.insert("person_id".to_string(), Value::from(pid));
                 let ins = tx.insert("card_authorized_user", row).map_err(map_kit_err)?;
-                let id = ins
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("card_authorized_user.id missing".to_string()))?;
+                let id = row_req_i64(&ins, "card_authorized_user", "id")?;
                 out.push(CardAuthorizedUserRecord {
                     id,
                     account_id,
@@ -1504,21 +1445,22 @@ mod engine_accounts {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let acc = tx
                 .get_by_pk("account", &Value::from(account_id))
                 .map_err(map_kit_err)?
                 .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
-            if !is_card_kind(acc.values.get("kind").and_then(Value::as_str).unwrap_or_default()) {
+            if !is_card_kind(row_str(&acc, "kind").unwrap_or_default()) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let old_ids: Vec<i64> = tx
                 .all_rows("card_reward_rule")
                 .map_err(map_kit_err)?
                 .into_iter()
-                .filter(|r| r.values.get("account_id").and_then(Value::as_i64) == Some(account_id))
-                .filter_map(|r| r.values.get("id").and_then(Value::as_i64))
+                .filter(|r| row_i64(r, "account_id") == Some(account_id))
+                .filter_map(|r| row_i64(&r, "id"))
                 .collect();
             for oid in old_ids {
                 tx.delete("card_reward_rule", &Value::from(oid))
@@ -1540,11 +1482,7 @@ mod engine_accounts {
                     r.ends_on.map_or(Value::Null, |d| Value::from(d.to_string())),
                 );
                 let ins = tx.insert("card_reward_rule", row).map_err(map_kit_err)?;
-                let id = ins
-                    .values
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| BookError::Other("card_reward_rule.id missing".to_string()))?;
+                let id = row_req_i64(&ins, "card_reward_rule", "id")?;
                 out.push(CardRewardRuleRecord {
                     id,
                     account_id,
@@ -1625,6 +1563,7 @@ mod engine_accounts {
                 }
             }
 
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -1639,40 +1578,28 @@ mod engine_accounts {
             let new_acc_num = clean_opt_ref(req.account_number.as_deref());
             let new_mbr_num = clean_opt_ref(req.member_number.as_deref());
 
-            let existing = tx
+            let is_update = tx
                 .get_by_pk("cash_account_extras", &Value::from(req.account_id))
-                .map_err(map_kit_err)?;
+                .map_err(map_kit_err)?
+                .is_some();
             let mut fields = Map::new();
-            if existing.is_some() {
-                if req.clear_account_number {
-                    fields.insert("account_number".to_string(), Value::Null);
-                } else if let Some(ref v) = new_acc_num {
-                    fields.insert("account_number".to_string(), Value::from(v.as_str()));
-                }
-                if req.clear_member_number {
-                    fields.insert("member_number".to_string(), Value::Null);
-                } else if let Some(ref v) = new_mbr_num {
-                    fields.insert("member_number".to_string(), Value::from(v.as_str()));
-                }
-            } else {
+            if !is_update {
                 fields.insert("account_id".to_string(), Value::from(req.account_id));
-                fields.insert(
-                    "account_number".to_string(),
-                    if req.clear_account_number {
-                        Value::Null
-                    } else {
-                        new_acc_num.as_deref().map_or(Value::Null, Value::from)
-                    },
-                );
-                fields.insert(
-                    "member_number".to_string(),
-                    if req.clear_member_number {
-                        Value::Null
-                    } else {
-                        new_mbr_num.as_deref().map_or(Value::Null, Value::from)
-                    },
-                );
             }
+            apply_secret_field(
+                &mut fields,
+                "account_number",
+                new_acc_num.as_deref(),
+                req.clear_account_number,
+                is_update,
+            );
+            apply_secret_field(
+                &mut fields,
+                "member_number",
+                new_mbr_num.as_deref(),
+                req.clear_member_number,
+                is_update,
+            );
 
             fields.insert("apy_bps".to_string(), req.apy_bps.map_or(Value::Null, Value::from));
             fields.insert(
@@ -1713,13 +1640,13 @@ mod engine_accounts {
                 clean_opt_ref(req.atm_rebate.as_deref()).map_or(Value::Null, Value::from),
             );
 
-            if existing.is_some() {
+            let saved_extras = if is_update {
                 tx.update("cash_account_extras", &Value::from(req.account_id), fields)
-                    .map_err(map_kit_err)?;
+                    .map_err(map_kit_err)?
             } else {
                 tx.insert("cash_account_extras", fields)
-                    .map_err(map_kit_err)?;
-            }
+                    .map_err(map_kit_err)?
+            };
 
             let next_last4 = if let Some(explicit) = clean_opt_ref(req.last4.as_deref()) {
                 Some(Some(explicit))
@@ -1742,14 +1669,9 @@ mod engine_accounts {
 
             let obs = self.cached_observations_in_exclusive_tx(&tx)?;
             let scales = self.cached_currency_scales_in_txn(&tx)?;
-            let ctx = load_row_context_with_obs(&tx, obs, scales, today)?;
-            let account_row = build_account_row(&updated_acc, &ctx, today)?;
-            let cash_row = enrich_cash_accounts_in_txn(&tx, vec![account_row])?
-                .into_iter()
-                .next()
-                .ok_or_else(|| {
-                    BookError::Other(format!("cash account {} missing", req.account_id))
-                })?;
+            let account_row =
+                build_single_account_row_in_txn(&tx, &updated_acc, &obs, &scales, today)?;
+            let cash_row = build_cash_account_row_from_extras(account_row, Some(&saved_extras))?;
             tx.commit().map_err(map_kit_err)?;
             Ok(cash_row)
         }
@@ -1968,6 +1890,108 @@ mod engine_accounts {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn build_card_row_from_parts(
+        account: crate::AccountRow,
+        extras: Option<&Row>,
+        today: crate::time::Date,
+        autopay_kind: Option<String>,
+        pay_from_account_id: Option<i64>,
+        pay_from_account_name: Option<String>,
+        debit_draws_from_account_name: Option<String>,
+        prior_products: Vec<CardPriorProductRecord>,
+        authorized_users: Vec<CardAuthorizedUserRecord>,
+        reward_rules: Vec<CardRewardRuleRecord>,
+        loyalty: Option<&crate::loyalty::CardLoyaltySummary>,
+    ) -> Result<CardRow, BookError> {
+        let loyalty_program_id = loyalty.map(|l| l.program_id);
+        let loyalty_program_name = loyalty.map(|l| l.program_name.clone());
+        let loyalty_program_unit = loyalty.map(|l| l.unit.clone());
+        let loyalty_points_balance = loyalty.and_then(|l| l.balance);
+        let loyalty_program_version = loyalty.map(|l| l.version);
+
+        if let Some(ex) = extras {
+            let status = row_str(ex, "signup_bonus_status")
+                .unwrap_or("not_applicable")
+                .to_string();
+            let deadline = parse_row_date(ex, "signup_bonus_deadline")?;
+            let urgent = signup_bonus_highlight(&status, deadline, today);
+            let days_left = deadline.map(|d| d.days_since(today));
+            let debit_id = row_i64(ex, "debit_draws_from_account_id");
+            Ok(CardRow {
+                has_full_number: row_has_nonempty_str(ex, "full_number"),
+                has_expiration: row_has_nonempty_str(ex, "expiration"),
+                has_cvv: row_has_nonempty_str(ex, "cvv"),
+                has_pin: row_has_nonempty_str(ex, "pin"),
+                network: row_opt_str(ex, "network"),
+                product: row_opt_str(ex, "product"),
+                annual_fee_due_on: parse_row_date(ex, "annual_fee_due_on")?,
+                promo_apr_ends_on: parse_row_date(ex, "promo_apr_ends_on")?,
+                payoff_payment_amount: row_i64(ex, "payoff_payment_amount"),
+                payoff_cadence: row_opt_str(ex, "payoff_cadence"),
+                payoff_target_date: parse_row_date(ex, "payoff_target_date")?,
+                signup_bonus_status: status,
+                signup_bonus_spend_required: row_i64(ex, "signup_bonus_spend_required"),
+                signup_bonus_spend_so_far: row_i64(ex, "signup_bonus_spend_so_far"),
+                signup_bonus_deadline: deadline,
+                signup_bonus_reward_text: row_opt_str(ex, "signup_bonus_reward_text"),
+                signup_bonus_urgent: urgent,
+                signup_bonus_days_left: days_left,
+                autopay_kind,
+                autopay_day: row_i64(ex, "autopay_day"),
+                pay_from_account_id,
+                pay_from_account_name,
+                debit_draws_from_account_id: debit_id,
+                debit_draws_from_account_name,
+                prior_products,
+                authorized_users,
+                reward_rules,
+                loyalty_program_id,
+                loyalty_program_name,
+                loyalty_program_unit,
+                loyalty_points_balance,
+                loyalty_program_version,
+                account,
+            })
+        } else {
+            Ok(CardRow {
+                has_full_number: false,
+                has_expiration: false,
+                has_cvv: false,
+                has_pin: false,
+                network: None,
+                product: None,
+                annual_fee_due_on: None,
+                promo_apr_ends_on: None,
+                payoff_payment_amount: None,
+                payoff_cadence: None,
+                payoff_target_date: None,
+                signup_bonus_status: "not_applicable".to_string(),
+                signup_bonus_spend_required: None,
+                signup_bonus_spend_so_far: None,
+                signup_bonus_deadline: None,
+                signup_bonus_reward_text: None,
+                signup_bonus_urgent: false,
+                signup_bonus_days_left: None,
+                autopay_kind,
+                autopay_day: None,
+                pay_from_account_id,
+                pay_from_account_name,
+                debit_draws_from_account_id: None,
+                debit_draws_from_account_name: None,
+                prior_products,
+                authorized_users,
+                reward_rules,
+                loyalty_program_id,
+                loyalty_program_name,
+                loyalty_program_unit,
+                loyalty_points_balance,
+                loyalty_program_version,
+                account,
+            })
+        }
+    }
+
     fn enrich_cards_in_txn(
         tx: &Transaction<'_>,
         ctx: &AccountRowContext,
@@ -1976,19 +2000,20 @@ mod engine_accounts {
         acc_names: HashMap<i64, String>,
         mut acc_autopay: HashMap<i64, (Option<String>, Option<i64>)>,
     ) -> Result<Vec<CardRow>, BookError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut extras: HashMap<i64, Row> = HashMap::new();
         for row in tx.all_rows("card_extras").map_err(map_kit_err)? {
-            if let Some(id) = row.values.get("account_id").and_then(Value::as_i64) {
+            if let Some(id) = row_i64(&row, "account_id") {
                 extras.insert(id, row);
             }
         }
 
         let mut priors_by_acc: HashMap<i64, Vec<CardPriorProductRecord>> = HashMap::new();
         for row in tx.all_rows("card_prior_product").map_err(map_kit_err)? {
-            let (Some(id), Some(acc_id)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("account_id").and_then(Value::as_i64),
-            ) else {
+            let (Some(id), Some(acc_id)) = (row_i64(&row, "id"), row_i64(&row, "account_id"))
+            else {
                 continue;
             };
             if let Some(changed_on) = parse_row_date(&row, "changed_on")? {
@@ -1999,12 +2024,7 @@ mod engine_accounts {
                         id,
                         account_id: acc_id,
                         changed_on,
-                        prior_name: row
-                            .values
-                            .get("prior_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
+                        prior_name: row_str_or_empty(&row, "prior_name"),
                     });
             }
         }
@@ -2015,9 +2035,9 @@ mod engine_accounts {
         let mut auth_by_acc: HashMap<i64, Vec<CardAuthorizedUserRecord>> = HashMap::new();
         for row in tx.all_rows("card_authorized_user").map_err(map_kit_err)? {
             let (Some(id), Some(acc_id), Some(pid)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("account_id").and_then(Value::as_i64),
-                row.values.get("person_id").and_then(Value::as_i64),
+                row_i64(&row, "id"),
+                row_i64(&row, "account_id"),
+                row_i64(&row, "person_id"),
             ) else {
                 continue;
             };
@@ -2041,10 +2061,8 @@ mod engine_accounts {
 
         let mut rules_by_acc: HashMap<i64, Vec<CardRewardRuleRecord>> = HashMap::new();
         for row in tx.all_rows("card_reward_rule").map_err(map_kit_err)? {
-            let (Some(id), Some(acc_id)) = (
-                row.values.get("id").and_then(Value::as_i64),
-                row.values.get("account_id").and_then(Value::as_i64),
-            ) else {
+            let (Some(id), Some(acc_id)) = (row_i64(&row, "id"), row_i64(&row, "account_id"))
+            else {
                 continue;
             };
             rules_by_acc
@@ -2053,14 +2071,9 @@ mod engine_accounts {
                 .push(CardRewardRuleRecord {
                     id,
                     account_id: acc_id,
-                    category: row
-                        .values
-                        .get("category")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    rate_bps: row.values.get("rate_bps").and_then(Value::as_i64).unwrap_or(0),
-                    cap_amount: row.values.get("cap_amount").and_then(Value::as_i64),
+                    category: row_str_or_empty(&row, "category"),
+                    rate_bps: row_i64(&row, "rate_bps").unwrap_or(0),
+                    cap_amount: row_i64(&row, "cap_amount"),
                     ends_on: parse_row_date(&row, "ends_on")?,
                 });
         }
@@ -2072,107 +2085,78 @@ mod engine_accounts {
 
         let mut out = Vec::with_capacity(accounts.len());
         for account in accounts {
-            let (autopay_kind, pay_from_account_id) = acc_autopay
-                .remove(&account.id)
-                .unwrap_or((None, None));
+            let acc_id = account.id;
+            let (autopay_kind, pay_from_account_id) =
+                acc_autopay.remove(&acc_id).unwrap_or((None, None));
             let pay_from_account_name =
                 pay_from_account_id.and_then(|aid| acc_names.get(&aid).cloned());
-            let loy = loyalty_by_acc.get(&account.id);
-            let loyalty_program_id = loy.map(|l| l.program_id);
-            let loyalty_program_name = loy.map(|l| l.program_name.clone());
-            let loyalty_program_unit = loy.map(|l| l.unit.clone());
-            let loyalty_points_balance = loy.and_then(|l| l.balance);
-            let loyalty_program_version = loy.map(|l| l.version);
-
-            if let Some(ex) = extras.get(&account.id) {
-                let status = row_str(ex, "signup_bonus_status")
-                    .unwrap_or("not_applicable")
-                    .to_string();
-                let deadline = parse_row_date(ex, "signup_bonus_deadline")?;
-                let urgent = signup_bonus_highlight(&status, deadline, today);
-                let days_left = deadline.map(|d| d.days_since(today));
-                let debit_id = row_i64(ex, "debit_draws_from_account_id");
-                out.push(CardRow {
-                    has_full_number: row_has_nonempty_str(ex, "full_number"),
-                    has_expiration: row_has_nonempty_str(ex, "expiration"),
-                    has_cvv: row_has_nonempty_str(ex, "cvv"),
-                    has_pin: row_has_nonempty_str(ex, "pin"),
-                    network: row_opt_str(ex, "network"),
-                    product: row_opt_str(ex, "product"),
-                    annual_fee_due_on: parse_row_date(ex, "annual_fee_due_on")?,
-                    promo_apr_ends_on: parse_row_date(ex, "promo_apr_ends_on")?,
-                    payoff_payment_amount: row_i64(ex, "payoff_payment_amount"),
-                    payoff_cadence: row_opt_str(ex, "payoff_cadence"),
-                    payoff_target_date: parse_row_date(ex, "payoff_target_date")?,
-                    signup_bonus_status: status,
-                    signup_bonus_spend_required: row_i64(ex, "signup_bonus_spend_required"),
-                    signup_bonus_spend_so_far: row_i64(ex, "signup_bonus_spend_so_far"),
-                    signup_bonus_deadline: deadline,
-                    signup_bonus_reward_text: row_opt_str(ex, "signup_bonus_reward_text"),
-                    signup_bonus_urgent: urgent,
-                    signup_bonus_days_left: days_left,
-                    autopay_kind,
-                    autopay_day: row_i64(ex, "autopay_day"),
-                    pay_from_account_id,
-                    pay_from_account_name,
-                    debit_draws_from_account_name: debit_id
-                        .and_then(|did| acc_names.get(&did).cloned()),
-                    debit_draws_from_account_id: debit_id,
-                    prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
-                    authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
-                    reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
-                    loyalty_program_id,
-                    loyalty_program_name,
-                    loyalty_program_unit,
-                    loyalty_points_balance,
-                    loyalty_program_version,
-                    account,
-                });
-            } else {
-                out.push(CardRow {
-                    has_full_number: false,
-                    has_expiration: false,
-                    has_cvv: false,
-                    has_pin: false,
-                    network: None,
-                    product: None,
-                    annual_fee_due_on: None,
-                    promo_apr_ends_on: None,
-                    payoff_payment_amount: None,
-                    payoff_cadence: None,
-                    payoff_target_date: None,
-                    signup_bonus_status: "not_applicable".to_string(),
-                    signup_bonus_spend_required: None,
-                    signup_bonus_spend_so_far: None,
-                    signup_bonus_deadline: None,
-                    signup_bonus_reward_text: None,
-                    signup_bonus_urgent: false,
-                    signup_bonus_days_left: None,
-                    autopay_kind,
-                    autopay_day: None,
-                    pay_from_account_id,
-                    pay_from_account_name,
-                    debit_draws_from_account_id: None,
-                    debit_draws_from_account_name: None,
-                    prior_products: priors_by_acc.remove(&account.id).unwrap_or_default(),
-                    authorized_users: auth_by_acc.remove(&account.id).unwrap_or_default(),
-                    reward_rules: rules_by_acc.remove(&account.id).unwrap_or_default(),
-                    loyalty_program_id,
-                    loyalty_program_name,
-                    loyalty_program_unit,
-                    loyalty_points_balance,
-                    loyalty_program_version,
-                    account,
-                });
-            }
+            let ex = extras.get(&acc_id);
+            let debit_draws_from_account_name = ex
+                .and_then(|r| row_i64(r, "debit_draws_from_account_id"))
+                .and_then(|did| acc_names.get(&did).cloned());
+            out.push(build_card_row_from_parts(
+                account,
+                ex,
+                today,
+                autopay_kind,
+                pay_from_account_id,
+                pay_from_account_name,
+                debit_draws_from_account_name,
+                priors_by_acc.remove(&acc_id).unwrap_or_default(),
+                auth_by_acc.remove(&acc_id).unwrap_or_default(),
+                rules_by_acc.remove(&acc_id).unwrap_or_default(),
+                loyalty_by_acc.get(&acc_id),
+            )?);
         }
         Ok(out)
+    }
+
+    fn build_cash_account_row_from_extras(
+        account: crate::AccountRow,
+        extras: Option<&Row>,
+    ) -> Result<CashAccountRow, BookError> {
+        if let Some(ex) = extras {
+            Ok(CashAccountRow {
+                apy_bps: row_i64(ex, "apy_bps"),
+                has_account_number: row_has_nonempty_str(ex, "account_number"),
+                has_member_number: row_has_nonempty_str(ex, "member_number"),
+                routing_number: row_opt_str(ex, "routing_number"),
+                min_balance_waive_fee: row_i64(ex, "min_balance_waive_fee"),
+                monthly_fee: row_i64(ex, "monthly_fee"),
+                fee_waived_when: row_opt_str(ex, "fee_waived_when"),
+                direct_deposit_req: row_opt_str(ex, "direct_deposit_req"),
+                overdraft_limit: row_i64(ex, "overdraft_limit"),
+                promo_text: row_opt_str(ex, "promo_text"),
+                promo_ends_on: parse_row_date(ex, "promo_ends_on")?,
+                atm_rebate: row_opt_str(ex, "atm_rebate"),
+                account,
+            })
+        } else {
+            Ok(CashAccountRow {
+                account,
+                apy_bps: None,
+                has_account_number: false,
+                has_member_number: false,
+                routing_number: None,
+                min_balance_waive_fee: None,
+                monthly_fee: None,
+                fee_waived_when: None,
+                direct_deposit_req: None,
+                overdraft_limit: None,
+                promo_text: None,
+                promo_ends_on: None,
+                atm_rebate: None,
+            })
+        }
     }
 
     fn enrich_cash_accounts_in_txn(
         tx: &Transaction<'_>,
         accounts: Vec<crate::AccountRow>,
     ) -> Result<Vec<CashAccountRow>, BookError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut extras: HashMap<i64, Row> = HashMap::new();
         for row in tx.all_rows("cash_account_extras").map_err(map_kit_err)? {
             if let Some(id) = row_i64(&row, "account_id") {
@@ -2182,39 +2166,8 @@ mod engine_accounts {
 
         let mut out = Vec::with_capacity(accounts.len());
         for account in accounts {
-            if let Some(ex) = extras.get(&account.id) {
-                out.push(CashAccountRow {
-                    apy_bps: row_i64(ex, "apy_bps"),
-                    has_account_number: row_has_nonempty_str(ex, "account_number"),
-                    has_member_number: row_has_nonempty_str(ex, "member_number"),
-                    routing_number: row_opt_str(ex, "routing_number"),
-                    min_balance_waive_fee: row_i64(ex, "min_balance_waive_fee"),
-                    monthly_fee: row_i64(ex, "monthly_fee"),
-                    fee_waived_when: row_opt_str(ex, "fee_waived_when"),
-                    direct_deposit_req: row_opt_str(ex, "direct_deposit_req"),
-                    overdraft_limit: row_i64(ex, "overdraft_limit"),
-                    promo_text: row_opt_str(ex, "promo_text"),
-                    promo_ends_on: parse_row_date(ex, "promo_ends_on")?,
-                    atm_rebate: row_opt_str(ex, "atm_rebate"),
-                    account,
-                });
-            } else {
-                out.push(CashAccountRow {
-                    account,
-                    apy_bps: None,
-                    has_account_number: false,
-                    has_member_number: false,
-                    routing_number: None,
-                    min_balance_waive_fee: None,
-                    monthly_fee: None,
-                    fee_waived_when: None,
-                    direct_deposit_req: None,
-                    overdraft_limit: None,
-                    promo_text: None,
-                    promo_ends_on: None,
-                    atm_rebate: None,
-                });
-            }
+            let acc_id = account.id;
+            out.push(build_cash_account_row_from_extras(account, extras.get(&acc_id))?);
         }
         Ok(out)
     }

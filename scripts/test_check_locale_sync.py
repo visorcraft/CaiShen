@@ -330,6 +330,53 @@ fn build() {
             )
             self.assertEqual(rc, 1)
 
+    def test_search_contract_parser_and_drift_detection(self) -> None:
+        search_rs = '''
+fn search() {
+    scanner.scan_table(rows, "account", "name", &["name", "notes"]);
+    let optional_tables = &[
+        ("vehicle", "nickname", &["nickname", "plate"]),
+    ];
+}
+'''
+        r_tables, r_fields, r_errs = cls.parse_rust_search_contract_text(search_rs)
+        self.assertEqual(r_errs, [])
+        self.assertEqual(r_tables, {"account", "vehicle"})
+        self.assertEqual(r_fields, {"name", "notes", "nickname", "plate"})
+
+        routes, route_errs = cls.parse_ts_object_keys_text(
+            'export const SEARCH_TABLE_TO_SCREEN = { account: "register" };',
+            "SEARCH_TABLE_TO_SCREEN",
+        )
+        self.assertEqual(route_errs, [])
+        issues = cls.compare_search_contract(
+            r_tables,
+            r_fields,
+            routes,
+            {"account"},
+            {"name", "notes", "nickname"},
+        )
+        joined = "\n".join(issues)
+        self.assertIn("SEARCH_TABLE_TO_SCREEN (1): vehicle", joined)
+        self.assertIn("SEARCH_TABLE_LABEL_MAP (1): vehicle", joined)
+        self.assertIn("FIELD_LABEL_MAP (1): plate", joined)
+
+    def test_rust_ipc_error_code_coverage_ignores_cfg_test(self) -> None:
+        rs_src = '''
+fn prod() {
+    let _ = IpcError::new("locked");
+    let _ = RemoteIpcError::with_details("keychain_unavailable", json!({}));
+}
+#[cfg(test)]
+mod tests {
+    fn test_only() {
+        let _ = IpcError::new("test_only_fake_code");
+    }
+}
+'''
+        codes = cls.collect_rust_ipc_error_codes_from_text(rs_src)
+        self.assertEqual(codes, {"locked", "keychain_unavailable"})
+
     def test_repo_locales_keys_ts_and_ipc_codes_pass_in_sync(self) -> None:
         rc = cls.check_locales_dir(
             cls.LOCALES_ROOT,
@@ -338,6 +385,10 @@ fn build() {
             ipc_client_path=cls.DEFAULT_IPC_CLIENT_PATH,
             desktop_lib_rs_path=cls.DEFAULT_DESKTOP_LIB_RS_PATH,
             mobile_lib_rs_path=cls.DEFAULT_MOBILE_LIB_RS_PATH,
+            search_rs_path=cls.DEFAULT_SEARCH_RS_PATH,
+            app_defaults_ts_path=cls.DEFAULT_APP_DEFAULTS_TS_PATH,
+            field_labels_ts_path=cls.DEFAULT_FIELD_LABELS_TS_PATH,
+            rust_ipc_error_dirs=cls.DEFAULT_RUST_IPC_ERROR_DIRS,
         )
         self.assertEqual(rc, 0)
 

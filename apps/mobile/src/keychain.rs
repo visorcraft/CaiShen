@@ -109,15 +109,18 @@ pub(crate) fn decode_stored_payload(plaintext: &[u8]) -> Result<KeychainEntry, K
 
 #[allow(dead_code)]
 pub(crate) fn read_bounded_blob(path: &Path) -> Result<Vec<u8>, KeychainError> {
-    let file = File::open(path).map_err(|e| KeychainError::Io(e.to_string()))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| KeychainError::Io(e.to_string()))?;
-    if meta.is_dir() {
+    let sym_meta = fs::symlink_metadata(path).map_err(|e| KeychainError::Io(e.to_string()))?;
+    if sym_meta.file_type().is_symlink() {
+        return Err(KeychainError::Io(
+            "refusing to read keychain blob through symlink".to_string(),
+        ));
+    }
+    if sym_meta.is_dir() {
         return Err(KeychainError::Io(
             "keychain blob path is a directory".to_string(),
         ));
     }
+    let file = File::open(path).map_err(|e| KeychainError::Io(e.to_string()))?;
     let mut blob = Vec::new();
     file.take((MAX_KEYCHAIN_BLOB_BYTES + 1) as u64)
         .read_to_end(&mut blob)
@@ -142,25 +145,25 @@ pub(crate) fn write_blob_atomic_0600(path: &Path, blob: &[u8]) -> Result<(), Key
 
 #[allow(dead_code)]
 pub(crate) fn wipe_and_remove_file(path: &Path) -> Result<(), KeychainError> {
-    if !path.exists() {
-        return Ok(());
-    }
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if !meta.file_type().is_symlink() && meta.is_file() {
-            if let Ok(mut file) = OpenOptions::new().write(true).open(path) {
-                let zeros = [0u8; 4096];
-                let mut remaining = meta
-                    .len()
-                    .min((MAX_KEYCHAIN_BLOB_BYTES as u64).saturating_mul(2));
-                while remaining > 0 {
-                    let chunk = (remaining as usize).min(zeros.len());
-                    if file.write_all(&zeros[..chunk]).is_err() {
-                        break;
-                    }
-                    remaining -= chunk as u64;
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(KeychainError::Io(e.to_string())),
+    };
+    if !meta.file_type().is_symlink() && meta.is_file() {
+        if let Ok(mut file) = OpenOptions::new().write(true).open(path) {
+            let zeros = [0u8; 4096];
+            let mut remaining = meta
+                .len()
+                .min((MAX_KEYCHAIN_BLOB_BYTES as u64).saturating_mul(2));
+            while remaining > 0 {
+                let chunk = (remaining as usize).min(zeros.len());
+                if file.write_all(&zeros[..chunk]).is_err() {
+                    break;
                 }
-                let _ = file.sync_all();
+                remaining -= chunk as u64;
             }
+            let _ = file.sync_all();
         }
     }
     fs::remove_file(path).map_err(|e| KeychainError::Io(e.to_string()))
@@ -1162,5 +1165,20 @@ mod tests {
         assert_eq!(entry.url, "https://127.0.0.1:8443");
         assert_eq!(entry.token.expose_secret(), "bearer-secret-value");
         assert_eq!(entry.trusted_cert_pem, "PEM");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            write_blob_atomic_0600(&blob_path, &encoded).unwrap();
+            let link_path = tmp.path().join("blob_link.bin");
+            symlink(&blob_path, &link_path).unwrap();
+            assert!(read_bounded_blob(&link_path).is_err());
+
+            // Removing a dangling symlink must succeed rather than short-circuiting on exists().
+            let dangling = tmp.path().join("dangling_link.bin");
+            symlink(tmp.path().join("missing.bin"), &dangling).unwrap();
+            wipe_and_remove_file(&dangling).unwrap();
+            assert!(fs::symlink_metadata(&dangling).is_err());
+        }
     }
 }

@@ -42,7 +42,7 @@ export const LockCurtain = memo(function LockCurtain({
       data-testid="lock-privacy-curtain"
     >
       <div className="lock-curtain-card">
-        <div aria-hidden="true" style={{ fontSize: "32px" }}>
+        <div aria-hidden="true">
           <svg
             width="42"
             height="42"
@@ -56,15 +56,11 @@ export const LockCurtain = memo(function LockCurtain({
             <path d="M8 11V7a4 4 0 0 1 8 0v4" />
           </svg>
         </div>
-        <h1 id="lock-curtain-heading" style={{ margin: 0 }}>
+        <h1 id="lock-curtain-heading" className="curtain-title">
           {t("lock-curtain-title")}
         </h1>
-        <p style={{ margin: 0, color: "var(--text-secondary)" }}>
-          {t("lock-curtain-subtitle")}
-        </p>
-        <p style={{ margin: 0, fontSize: "12px", color: "var(--text-muted)" }}>
-          {reasonText}
-        </p>
+        <p className="curtain-subtitle">{t("lock-curtain-subtitle")}</p>
+        <p className="curtain-detail">{reasonText}</p>
         <button type="button" className="btn-primary" onClick={onProceedToUnlock}>
           {isMobile ? t("lock-curtain-mobile-unlock-action") : t("lock-curtain-unlock-action")}
         </button>

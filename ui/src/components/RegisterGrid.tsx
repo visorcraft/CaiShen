@@ -914,7 +914,6 @@ export const RegisterGrid = memo(function RegisterGrid({
   const [headerHeight, setHeaderHeight] = useState(36);
   const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
   const filterRef = useRef(filter);
-  filterRef.current = filter;
   const filterDebounceTimerRef = useRef<number | null>(null);
   const lastPropFilterValueRef = useRef<string>(filter.filter_value ?? "");
 
@@ -991,21 +990,17 @@ export const RegisterGrid = memo(function RegisterGrid({
     colIndex: 0,
   });
   const activeCellRef = useRef(activeCell);
-  activeCellRef.current = activeCell;
 
   const [editing, setEditing] = useState<EditingState | null>(null);
   const editingRef = useRef(editing);
-  editingRef.current = editing;
 
   const [customEditing, setCustomEditing] = useState<CustomEditingState | null>(null);
   const customEditingRef = useRef(customEditing);
-  customEditingRef.current = customEditing;
 
   const [invalidDrafts, setInvalidDrafts] = useState<Map<string, InvalidDraftEntry>>(
     () => new Map(),
   );
   const invalidDraftsRef = useRef(invalidDrafts);
-  invalidDraftsRef.current = invalidDrafts;
 
   const customInvalidDraftsByRow = useMemo(() => {
     const byRow = new Map<number, Map<number, InvalidDraftEntry>>();
@@ -1190,7 +1185,14 @@ export const RegisterGrid = memo(function RegisterGrid({
 
   const virtualItems = rowVirtualizer.getVirtualItems();
   const virtualItemsRef = useRef(virtualItems);
-  virtualItemsRef.current = virtualItems;
+  useLayoutEffect(() => {
+    filterRef.current = filter;
+    activeCellRef.current = activeCell;
+    editingRef.current = editing;
+    customEditingRef.current = customEditing;
+    invalidDraftsRef.current = invalidDrafts;
+    virtualItemsRef.current = virtualItems;
+  });
   const firstVirtualIdx = virtualItems.length > 0 ? virtualItems[0]!.index : -1;
   const lastVirtualIdx =
     virtualItems.length > 0 ? virtualItems[virtualItems.length - 1]!.index : -1;

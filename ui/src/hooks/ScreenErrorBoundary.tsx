@@ -96,3 +96,69 @@ export function ScreenErrorBoundary({
     </ScreenErrorBoundaryInner>
   );
 }
+
+export interface RootErrorBoundaryProps {
+  onReload?: () => void;
+  children: ReactNode;
+}
+
+/**
+ * Top-level render error boundary mounted outside `I18nProvider` in `main.tsx`.
+ * Prevents a blank white screen on catastrophic shell failures without ever
+ * printing decrypted ledger state or error details.
+ */
+export class RootErrorBoundary extends Component<
+  RootErrorBoundaryProps,
+  ScreenErrorBoundaryState
+> {
+  state: ScreenErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ScreenErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo): void {
+    // Never log props/state that could contain decrypted ledger data.
+  }
+
+  private handleReload = () => {
+    this.setState({ hasError: false });
+    if (this.props.onReload) {
+      this.props.onReload();
+    } else if (typeof window !== "undefined") {
+      window.location.reload();
+    }
+  };
+
+  render(): ReactNode {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+
+    return (
+      <main className="auth-shell">
+        <section
+          className="auth-card"
+          role="alert"
+          aria-live="assertive"
+          data-testid="root-error-boundary"
+        >
+          <h1>CaiShen</h1>
+          <p className="muted-text">
+            An unexpected display error occurred. Reload the window to continue.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="root-error-reload-btn"
+              onClick={this.handleReload}
+            >
+              Reload
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+}

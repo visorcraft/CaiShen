@@ -409,6 +409,13 @@ export function normalizeIpcError(err: unknown): IpcClientError {
     }
     return new IpcClientError("internal", { message: err.message });
   }
+  if (isPlainRecord(err) && typeof err.message === "string") {
+    const fromMessage = parseIpcErrorString(err.message);
+    if (fromMessage) {
+      return fromMessage;
+    }
+    return new IpcClientError("internal", { message: err.message });
+  }
   return new IpcClientError("internal");
 }
 

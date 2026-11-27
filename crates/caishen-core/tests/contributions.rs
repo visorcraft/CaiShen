@@ -484,3 +484,103 @@ fn over_limit_contribution_is_stored_and_marked_over_and_person_in_use() {
     let del_p3 = book.run_txn(|tx| tx.delete("person", &json!(p3_id)));
     assert_eq!(del_p3.err(), Some(BookError::PersonInUse));
 }
+
+#[test]
+fn scoped_contribution_limit_and_entry_mutations_match_overview_across_sibling_accounts() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book, p1_id, p2_id) = open_contrib_book(today);
+
+    let roth_a = create_ret_edu_account(&mut book, "Roth A", "retirement", "roth_ira", p1_id, vec![p2_id]);
+    let roth_b = create_ret_edu_account(&mut book, "Roth B", "retirement", "roth_ira", p1_id, vec![]);
+    let sub_roth = book
+        .list_account_subtypes(Some("retirement"))
+        .unwrap()
+        .into_iter()
+        .find(|s| s.code == "roth_ira")
+        .unwrap();
+
+    // Upsert limit insert + update returns exact ContributionLimitRow without full context scan.
+    let lim1 = book
+        .upsert_contribution_limit(UpsertContributionLimit {
+            person_id: p1_id,
+            subtype_id: sub_roth.id,
+            tax_year: 2026,
+            limit_amount: 700_000,
+            note: Some("  custom cap  ".to_string()),
+        })
+        .unwrap();
+    assert_eq!(lim1.person_name, "qa-verify-owner");
+    assert_eq!(lim1.subtype_code, "roth_ira");
+    assert_eq!(lim1.note.as_deref(), Some("custom cap"));
+    assert!(!lim1.seeded);
+
+    let lim2 = book
+        .upsert_contribution_limit(UpsertContributionLimit {
+            person_id: p1_id,
+            subtype_id: sub_roth.id,
+            tax_year: 2026,
+            limit_amount: 750_000,
+            note: None,
+        })
+        .unwrap();
+    assert_eq!(lim2.id, lim1.id);
+    assert_eq!(lim2.version, lim1.version + 1);
+    assert_eq!(lim2.limit_amount, 750_000);
+    assert_eq!(lim2.note, None);
+
+    // Add entry on Roth A, then add & update entry on sibling Roth B: shared room aggregates both!
+    let e_a = book
+        .add_contribution_entry(NewContributionEntry {
+            account_id: roth_a,
+            contributed_on: Date::from_ymd(2026, 2, 1),
+            tax_year: 2026,
+            amount: 400_000,
+            source: "employee".to_string(),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(e_a.shared_remaining_room_minor, Some(350_000));
+    assert!(!e_a.over_limit);
+
+    let e_b = book
+        .add_contribution_entry(NewContributionEntry {
+            account_id: roth_b,
+            contributed_on: Date::from_ymd(2026, 3, 1),
+            tax_year: 2026,
+            amount: 300_000,
+            source: "employee".to_string(),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(e_b.shared_remaining_room_minor, Some(50_000));
+    assert!(!e_b.over_limit);
+
+    let e_b_updated = book
+        .update_contribution_entry(UpdateContributionEntry {
+            id: e_b.id,
+            expected_version: e_b.version,
+            account_id: roth_b,
+            contributed_on: Date::from_ymd(2026, 3, 15),
+            tax_year: 2026,
+            amount: 450_000,
+            source: "employee".to_string(),
+            notes: Some("bumped".to_string()),
+        })
+        .unwrap();
+    assert_eq!(e_b_updated.shared_remaining_room_minor, Some(-100_000));
+    assert!(e_b_updated.over_limit);
+    assert_eq!(
+        e_b_updated.primary_owner_name.as_deref(),
+        Some("qa-verify-owner")
+    );
+
+    let overview = book.contributions_overview(2026).unwrap();
+    assert_eq!(
+        overview.entries.iter().find(|e| e.id == e_b_updated.id),
+        Some(&e_b_updated)
+    );
+    assert_eq!(
+        overview.limits.iter().find(|l| l.id == lim2.id),
+        Some(&lim2)
+    );
+}

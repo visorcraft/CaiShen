@@ -2,13 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
-import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
+import { RootErrorBoundary, ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import {
   bookDataReducer,
   createEmptyBookDataState,
   findSelectedAccountRow,
 } from "@/hooks/useBookDataStore";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
+import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { useIdleLock } from "@/hooks/useIdleLock";
 import { BoundedLruCache } from "@/i18n/cache";
 import {
@@ -773,5 +774,175 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
       expect(translateMessage("en", msgId!)).not.toBe(msgId);
       expect(translateMessage("th", msgId!)).not.toBe(msgId);
     }
+  });
+
+  it("Wave 5 (I-21): enforces idle lock across OS sleep/wake clock jumps, tracks wheel/pointerdown activity, flushes layouts on pagehide, skips no-op settings saves, and suppresses Ctrl+K inside modal dialogs", async () => {
+    vi.useFakeTimers();
+    const baseTime = new Date("2026-11-27T12:00:00Z").getTime();
+    vi.setSystemTime(baseTime);
+
+    const onLock = vi.fn();
+    const { unmount: unmountIdle } = renderHook(() =>
+      useIdleLock({
+        unlocked: true,
+        idleMinutes: 1,
+        isMobile: false,
+        onLock,
+      }),
+    );
+
+    // Wheel and pointerdown events extend the active idle window cleanly.
+    act(() => {
+      vi.advanceTimersByTime(40_000);
+    });
+    fireEvent(window, new Event("wheel"));
+    act(() => {
+      vi.advanceTimersByTime(40_000);
+    });
+    expect(onLock).not.toHaveBeenCalled();
+
+    fireEvent(window, new Event("pointerdown"));
+    act(() => {
+      vi.advanceTimersByTime(40_000);
+    });
+    expect(onLock).not.toHaveBeenCalled();
+
+    // Simulate OS laptop sleep: system clock jumps 2 minutes ahead WITHOUT timers firing.
+    // Incoming wake mousemove MUST lock immediately (once!) rather than resetting lastActivity.
+    vi.setSystemTime(Date.now() + 120_000);
+    fireEvent(window, new Event("mousemove"));
+    fireEvent(document, new Event("visibilitychange"));
+    expect(onLock).toHaveBeenCalledTimes(1);
+    expect(onLock).toHaveBeenCalledWith("idle");
+    unmountIdle();
+    vi.useRealTimers();
+
+    // useDevicePreferences: skips no-op updateSettings and flushes debounced layouts on pagehide.
+    const savedPayloads: DeviceSettingsDto[] = [];
+    const prefsClient = createClient({
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "get_device_settings") {
+          return {
+            theme: "system",
+            language: "en",
+            high_contrast: false,
+            reduced_motion: false,
+            density: "normal",
+            register_layouts: {},
+          } as T;
+        }
+        if (command === "save_device_settings") {
+          savedPayloads.push(args?.settings as DeviceSettingsDto);
+          return undefined as T;
+        }
+        throw new Error(`Unexpected command ${command}`);
+      },
+    });
+
+    const { result: prefsResult, unmount: unmountPrefs } = renderHook(() =>
+      useDevicePreferences(prefsClient),
+    );
+    await waitFor(() => {
+      expect(prefsResult.current.settings.theme).toBe("system");
+    });
+
+    const savesBeforeNoop = savedPayloads.length;
+    act(() => {
+      prefsResult.current.updateSettings({ ...prefsResult.current.settings });
+    });
+    expect(savedPayloads.length).toBe(savesBeforeNoop);
+
+    act(() => {
+      prefsResult.current.saveRegisterLayout("register:all", {
+        order: ["name", "balance"],
+        hidden: [],
+        widths: { balance: 180 },
+      });
+    });
+    expect(savedPayloads.length).toBe(savesBeforeNoop);
+    fireEvent(window, new Event("pagehide"));
+    expect(savedPayloads.length).toBe(savesBeforeNoop + 1);
+    expect(savedPayloads.at(-1)?.register_layouts["register:all"]?.widths.balance).toBe(180);
+    unmountPrefs();
+
+    // useGlobalShortcuts: suppresses Ctrl+K while an aria-modal dialog is open, keeps Ctrl+Shift+L active.
+    const onFocusSearch = vi.fn();
+    const onLockShortcut = vi.fn();
+    const { unmount: unmountShortcuts } = renderHook(() =>
+      useGlobalShortcuts({
+        enabled: true,
+        onFocusSearch,
+        onLockBook: onLockShortcut,
+      }),
+    );
+
+    const modalEl = document.createElement("div");
+    modalEl.setAttribute("role", "dialog");
+    modalEl.setAttribute("aria-modal", "true");
+    document.body.appendChild(modalEl);
+    try {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      expect(onFocusSearch).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
+      expect(onLockShortcut).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeChild(modalEl);
+      unmountShortcuts();
+    }
+  });
+
+  it("Wave 5 (I-22 & I-23): provides RootErrorBoundary fallback, normalizes -0 formatting, exposes formatInt & safe blank formatError, and normalizes plain error-like IPC objects", async () => {
+    const user = userEvent.setup();
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onReload = vi.fn();
+
+    function CrashingShell(): never {
+      throw new Error("sensitive-secret-value-do-not-display");
+    }
+
+    try {
+      render(
+        <RootErrorBoundary onReload={onReload}>
+          <CrashingShell />
+        </RootErrorBoundary>,
+      );
+      const fallback = screen.getByTestId("root-error-boundary");
+      expect(fallback).toHaveAttribute("role", "alert");
+      expect(fallback).not.toHaveTextContent("sensitive-secret-value-do-not-display");
+      await user.click(screen.getByTestId("root-error-reload-btn"));
+      expect(onReload).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+
+    // Negative zero must format cleanly without "-0" or "-0.0%".
+    expect(formatInteger("en", -0)).toBe("0");
+    expect(formatUtilization(-0, "en-US")).toBe("0.0%");
+
+    // useI18n().formatInt and blank formatError guard.
+    function I18nHelperProbe() {
+      const { formatInt, formatError } = useI18n();
+      return (
+        <div>
+          <span data-testid="probe-int">{formatInt(1234567)}</span>
+          <span data-testid="probe-err">{formatError("   ")}</span>
+        </div>
+      );
+    }
+    render(
+      <I18nProvider initialLocale="en">
+        <I18nHelperProbe />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("probe-int")).toHaveTextContent("1,234,567");
+    expect(screen.getByTestId("probe-err")).toHaveTextContent(
+      translateMessage("en", "error-internal"),
+    );
+
+    // Cross-realm plain `{ message }` objects normalize cleanly.
+    expect(normalizeIpcError({ message: '{"code":"locked"}' }).code).toBe("locked");
+    expect(normalizeIpcError({ message: "disconnected" }).code).toBe("disconnected");
+    expect(normalizeIpcError({ message: "opaque failure" }).code).toBe("internal");
   });
 });

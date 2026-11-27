@@ -2025,6 +2025,7 @@ mod engine_budget {
                 }
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("budget_settings", &Value::from(1))
@@ -2065,6 +2066,7 @@ mod engine_budget {
             let today = self.today()?;
             let (_, month_end) = Date::month_bounds(today.year(), today.month())
                 .ok_or_else(|| BookError::Other("invalid today".into()))?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let tag = clean_opt(input.tag);
@@ -2180,6 +2182,7 @@ mod engine_budget {
             let today = self.today()?;
             let (_, month_end) = Date::month_bounds(today.year(), today.month())
                 .ok_or_else(|| BookError::Other("invalid today".into()))?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -2307,6 +2310,7 @@ mod engine_budget {
         /// Deletes a budget line and any policy link rows.
         pub fn delete_budget_line(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             sync_budget_line_policies(&mut tx, id, &[])?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "budget_line", id)?;
@@ -2328,6 +2332,7 @@ mod engine_budget {
             let today = self.today()?;
             let (_, month_end) = Date::month_bounds(today.year(), today.month())
                 .ok_or_else(|| BookError::Other("invalid today".into()))?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -2398,6 +2403,7 @@ mod engine_budget {
                 input.annual_match_cap,
             )?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut rec = Map::new();
             rec.insert("person_id".to_string(), Value::from(input.person_id));
@@ -2462,6 +2468,7 @@ mod engine_budget {
                 input.annual_match_cap,
             )?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("employment", &Value::from(input.id))
@@ -2524,6 +2531,7 @@ mod engine_budget {
         /// Deletes an employment record and its ordered payroll splits.
         pub fn delete_employment(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             for row in tx.all_rows("payroll_split").map_err(map_kit_err)? {
                 if get_i64(&row, "employment_id") == Some(id) {
@@ -2550,6 +2558,7 @@ mod engine_budget {
             splits: Vec<PayrollSplitInput>,
         ) -> Result<Vec<PayrollSplitRecord>, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             if tx
@@ -2693,6 +2702,7 @@ mod engine_budget {
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut rec = Map::new();
             rec.insert("name".to_string(), Value::from(input.name.trim()));
@@ -2727,6 +2737,7 @@ mod engine_budget {
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("income_line", &Value::from(input.id))
@@ -2761,6 +2772,7 @@ mod engine_budget {
         /// Deletes a non-paycheck income line.
         pub fn delete_income_line(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "income_line", id)?;
             tx.delete("income_line", &Value::from(id))
@@ -2778,6 +2790,7 @@ mod engine_budget {
                 input.rate_numeric_bps,
             )?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let institution_id = upsert_institution_by_name(&mut tx, &input.provider_name)?;
             let login_id = upsert_service_login(
@@ -2834,6 +2847,7 @@ mod engine_budget {
                 input.rate_numeric_bps,
             )?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("service", &Value::from(input.id))
@@ -2901,6 +2915,7 @@ mod engine_budget {
         /// Deletes a utility/subscription service (refused by FK if referenced by a budget line).
         pub fn delete_service(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "service", id)?;
             tx.delete("service", &Value::from(id)).map_err(map_kit_err)?;

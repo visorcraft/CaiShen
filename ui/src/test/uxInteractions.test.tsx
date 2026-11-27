@@ -356,4 +356,37 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     await user.click(openLoginBtn);
     expect(await screen.findByTestId("lock-privacy-curtain")).toBeInTheDocument();
   });
+
+  it("wires PasswordInput aria-controls/aria-pressed and keeps modal focus trapped on Ctrl+K while allowing Ctrl+Shift+L lock", async () => {
+    const user = userEvent.setup();
+    const lockedBackend = createMockBackend({ unlocked: false });
+
+    const { unmount } = render(<App client={lockedBackend.client} />);
+    const passphraseInput = (await screen.findByLabelText("Passphrase")) as HTMLInputElement;
+    const revealBtn = screen.getByRole("button", { name: "Reveal" });
+    expect(passphraseInput.id).toBeTruthy();
+    expect(revealBtn).toHaveAttribute("aria-controls", passphraseInput.id);
+    expect(revealBtn).toHaveAttribute("aria-pressed", "false");
+    await user.click(revealBtn);
+    expect(screen.getByRole("button", { name: "Hide" })).toHaveAttribute("aria-pressed", "true");
+    unmount();
+
+    const unlockedBackend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+    render(<App client={unlockedBackend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // Open Settings modal -> Ctrl+K must NOT steal focus to background SearchBar.
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const settingsDialog = await screen.findByRole("dialog", {
+      name: /Display & language settings/i,
+    });
+    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(document.activeElement).not.toBe(searchInput);
+    expect(settingsDialog.contains(document.activeElement)).toBe(true);
+
+    // Emergency Ctrl+Shift+L lock STILL works immediately even with a modal open.
+    fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
+    expect(await screen.findByTestId("lock-privacy-curtain")).toBeInTheDocument();
+  });
 });

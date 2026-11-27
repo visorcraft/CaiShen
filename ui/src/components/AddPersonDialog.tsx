@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { PersonDto, PersonKind } from "@/ipc/types";
@@ -24,6 +24,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
 }: AddPersonDialogProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const swatchRowRef = useRef<HTMLDivElement | null>(null);
   const [legalName, setLegalName] = useState("");
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
@@ -79,6 +80,30 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSwatchKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    const total = OWNER_COLOR_SWATCHES.length;
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIndex = (index + 1) % total;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIndex = (index - 1 + total) % total;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = total - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
+    e.preventDefault();
+    const nextColor = OWNER_COLOR_SWATCHES[nextIndex];
+    if (nextColor) {
+      setColor(nextColor);
+    }
+    const buttons = swatchRowRef.current?.querySelectorAll<HTMLButtonElement>(".color-swatch-btn");
+    buttons?.[nextIndex]?.focus();
   };
 
   return (
@@ -165,8 +190,13 @@ export const AddPersonDialog = memo(function AddPersonDialog({
 
           <div className="field">
             <span className="field-label">{t("dialog-person-color")}</span>
-            <div className="color-swatch-row">
-              {OWNER_COLOR_SWATCHES.map((swatch) => (
+            <div
+              ref={swatchRowRef}
+              className="color-swatch-row"
+              role="group"
+              aria-label={t("dialog-person-color")}
+            >
+              {OWNER_COLOR_SWATCHES.map((swatch, index) => (
                 <button
                   key={swatch}
                   type="button"
@@ -175,6 +205,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
                   aria-pressed={color === swatch}
                   style={{ background: swatch }}
                   onClick={() => setColor(swatch)}
+                  onKeyDown={(e) => handleSwatchKeyDown(index, e)}
                 />
               ))}
             </div>

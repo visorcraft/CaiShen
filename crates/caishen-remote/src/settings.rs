@@ -12,6 +12,8 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Upper bound on `settings.json` file size (1 MiB) to prevent unbounded allocation on load.
 pub const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
+/// Upper bound on distinct register layout entries persisted in `settings.json`.
+pub const MAX_REGISTER_LAYOUT_ENTRIES: usize = 64;
 
 /// Structured failure returned by [`write_file_atomic_0600`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +183,7 @@ impl Default for DeviceSettings {
 }
 
 impl DeviceSettings {
-    /// Validates theme, language, and density values.
+    /// Validates theme, language, density, and register layout map bounds.
     pub fn validate(&self) -> Result<(), String> {
         if !GREXA_THEMES.contains(&self.theme.as_str()) {
             return Err(format!("unknown theme: {}", self.theme));
@@ -193,25 +195,47 @@ impl DeviceSettings {
         if lang.is_empty() || lang.len() > 64 || lang.chars().any(char::is_control) {
             return Err("language must be a non-empty locale tag".to_string());
         }
+        if self.register_layouts.len() > MAX_REGISTER_LAYOUT_ENTRIES {
+            return Err(format!(
+                "register_layouts exceeds maximum of {MAX_REGISTER_LAYOUT_ENTRIES} entries"
+            ));
+        }
+        for key in self.register_layouts.keys() {
+            let trimmed = key.trim();
+            if trimmed.is_empty() || key.len() > 64 || key.chars().any(char::is_control) {
+                return Err("register layout key must be a valid non-empty identifier".to_string());
+            }
+        }
         Ok(())
     }
 }
 
 /// Loads per-device settings from `path`, returning defaults if the file does not exist yet.
 ///
-/// Enforces a [`MAX_SETTINGS_BYTES`] read cap and refuses directory targets so corrupted or
-/// oversized files cannot exhaust memory on startup.
+/// Enforces a [`MAX_SETTINGS_BYTES`] read cap and refuses symlink or directory targets so
+/// corrupted, redirected, or oversized files cannot exhaust memory on startup.
 pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
-    if !path.exists() {
-        return Ok(DeviceSettings::default());
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DeviceSettings::default());
+        }
+        Err(e) => return Err(format!("stat settings failed: {e}")),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("refusing to read settings through symlink".to_string());
+            }
+            if meta.is_dir() {
+                return Err("settings path is a directory".to_string());
+            }
+        }
     }
-    let file = File::open(path).map_err(|e| format!("read settings failed: {e}"))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("stat settings failed: {e}"))?;
-    if meta.is_dir() {
-        return Err("settings path is a directory".to_string());
-    }
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DeviceSettings::default());
+        }
+        Err(e) => return Err(format!("read settings failed: {e}")),
+    };
     let mut raw = Vec::new();
     file.take((MAX_SETTINGS_BYTES + 1) as u64)
         .read_to_end(&mut raw)
@@ -231,7 +255,8 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
 /// (created with `0o600` permissions on Unix before writing any bytes) followed by atomic rename.
 ///
 /// Omits `File::sync_all()` so UI layout/theme saves never stall on disk fsync while remaining
-/// atomic across renames.
+/// atomic across renames. Enforces [`MAX_SETTINGS_BYTES`] before writing so saved files can
+/// always be loaded back cleanly.
 pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<(), String> {
     settings.validate()?;
     if path.parent().is_none() {
@@ -239,6 +264,11 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
     }
     let payload =
         serde_json::to_vec_pretty(settings).map_err(|e| format!("serialize settings: {e}"))?;
+    if payload.len() > MAX_SETTINGS_BYTES {
+        return Err(format!(
+            "serialized settings exceed maximum size of {MAX_SETTINGS_BYTES} bytes"
+        ));
+    }
     write_file_atomic_0600(path, &payload, false).map_err(|e| e.to_string())
 }
 
@@ -322,6 +352,29 @@ mod tests {
                 write_file_atomic_0600(&link, b"nope", true),
                 Err(AtomicWriteError::InvalidTarget(_))
             ));
+            assert!(load_settings(&link).is_err());
         }
+
+        // Validation rejects excessive or malformed register layout keys and >MAX_SETTINGS_BYTES payloads.
+        let mut too_many = DeviceSettings::default();
+        for idx in 0..=MAX_REGISTER_LAYOUT_ENTRIES {
+            too_many
+                .register_layouts
+                .insert(format!("reg_{idx}"), Value::Null);
+        }
+        assert!(too_many.validate().is_err());
+
+        let mut bad_key = DeviceSettings::default();
+        bad_key
+            .register_layouts
+            .insert("bad\nkey".to_string(), Value::Null);
+        assert!(bad_key.validate().is_err());
+
+        let mut oversized_settings = DeviceSettings::default();
+        oversized_settings.register_layouts.insert(
+            "accounts".to_string(),
+            Value::String("x".repeat(MAX_SETTINGS_BYTES + 16)),
+        );
+        assert!(save_settings_atomic(&tmp.path().join("too_big.json"), &oversized_settings).is_err());
     }
 }

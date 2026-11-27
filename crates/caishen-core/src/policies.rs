@@ -847,6 +847,7 @@ mod engine_policies {
 
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let mut owner_ids = vec![req.primary_owner_id];
@@ -1032,6 +1033,7 @@ mod engine_policies {
 
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -1257,6 +1259,7 @@ mod engine_policies {
         pub fn delete_policy(&mut self, policy_id: i64) -> Result<(), BookError> {
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
                 .get_by_pk("policy", &Value::from(policy_id))
@@ -1305,6 +1308,7 @@ mod engine_policies {
                 validate_opt_nonneg(c.premium_allocation)?;
             }
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
                 .get_by_pk("policy", &Value::from(policy_id))
@@ -1403,6 +1407,7 @@ mod engine_policies {
             }
 
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
                 .get_by_pk("policy", &Value::from(policy_id))
@@ -1485,6 +1490,7 @@ mod engine_policies {
             validate_opt_nonneg(req.amount)?;
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -1593,6 +1599,7 @@ mod engine_policies {
             }
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let owner = tx
@@ -1672,6 +1679,7 @@ mod engine_policies {
             }
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -1756,6 +1764,7 @@ mod engine_policies {
         pub fn delete_vehicle(&mut self, vehicle_id: i64) -> Result<(), BookError> {
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
                 .get_by_pk("vehicle", &Value::from(vehicle_id))
@@ -1808,6 +1817,7 @@ mod engine_policies {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
                 .get_by_pk("vehicle", &Value::from(req.vehicle_id))
@@ -1843,6 +1853,7 @@ mod engine_policies {
             validate_opt_nonneg(req.amount)?;
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let existing = tx
@@ -1919,6 +1930,7 @@ mod engine_policies {
             }
             let today = self.today()?;
             let db = self.db_ref()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
                 .get_by_pk("vehicle", &Value::from(vehicle_id))

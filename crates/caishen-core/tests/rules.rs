@@ -821,6 +821,8 @@ fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
         "https://example.com",
         "http://bank.example.invalid/path?a=1#frag",
         "https://sub.domain.test:8443?x=1",
+        "https://[::1]:8443/local",
+        "http://[::1]/status",
     ] {
         assert_eq!(validate_custom_column_value("url", good).unwrap(), good);
     }
@@ -830,6 +832,13 @@ fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
         "https://?query=1",
         "https://#frag",
         "http://?a=b",
+        "https://:8080/path",
+        "https://user@/path",
+        "https://[]:8080",
+        "https://[::1",
+        "https://example.com:abc",
+        "https://example.com:99999",
+        "https://example.com:",
         "https://example.com/\x07bell",
         "https://example.com/a\nb",
         "javascript:alert(1)",
@@ -840,4 +849,131 @@ fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
             "expected Validation error for url {bad:?}"
         );
     }
+}
+
+#[test]
+fn annual_fee_anniversary_and_calendar_date_boundaries() {
+    // Leap-day opened_on clamps to Feb 28 in non-leap years and restores Feb 29 in leap years.
+    let leap_open = Date::from_ymd(2024, 2, 29);
+    assert_eq!(
+        next_annual_fee_anniversary(leap_open, Date::from_ymd(2024, 2, 29)),
+        Date::from_ymd(2025, 2, 28)
+    );
+    assert_eq!(
+        next_annual_fee_anniversary(leap_open, Date::from_ymd(2025, 2, 28)),
+        Date::from_ymd(2025, 2, 28)
+    );
+    assert_eq!(
+        next_annual_fee_anniversary(leap_open, Date::from_ymd(2025, 3, 1)),
+        Date::from_ymd(2026, 2, 28)
+    );
+    assert_eq!(
+        next_annual_fee_anniversary(leap_open, Date::from_ymd(2028, 2, 29)),
+        Date::from_ymd(2028, 2, 29)
+    );
+    // Future-dated opened_on advances strictly past opened_on.
+    assert_eq!(
+        next_annual_fee_anniversary(Date::from_ymd(2027, 6, 15), Date::from_ymd(2026, 1, 1)),
+        Date::from_ymd(2028, 6, 15)
+    );
+
+    // Gregorian century leap-year rules & month_bounds.
+    assert!(!Date::is_leap_year(1900));
+    assert!(Date::is_leap_year(2000));
+    assert!(!Date::is_leap_year(2100));
+    assert_eq!(Date::days_in_month(1900, 2), 28);
+    assert_eq!(Date::days_in_month(2000, 2), 29);
+    assert_eq!(Date::try_from_ymd(2026, 2, 29), None);
+    assert_eq!(Date::try_from_ymd(2026, 0, 1), None);
+    assert_eq!(Date::try_from_ymd(2026, 13, 1), None);
+    assert_eq!(
+        Date::from_ymd(2025, 3, 1).days_since(Date::from_ymd(2024, 3, 1)),
+        365
+    );
+    assert_eq!(
+        Date::from_ymd(2024, 3, 1).days_since(Date::from_ymd(2023, 3, 1)),
+        366
+    );
+}
+
+#[test]
+fn csv_escaping_and_custom_column_type_boundaries() {
+    assert_eq!(escape_csv_field(""), "");
+    assert_eq!(escape_csv_field("plain-text-123"), "plain-text-123");
+    assert_eq!(escape_csv_field("a,b"), "\"a,b\"");
+    assert_eq!(escape_csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
+    assert_eq!(escape_csv_field("line1\r\nline2"), "\"line1\r\nline2\"");
+    assert_eq!(escape_csv_field("ไฉ่ซิงเอี๊ย"), "ไฉ่ซิงเอี๊ย");
+
+    assert_eq!(validate_custom_column_value("text", "  hello  ").unwrap(), "hello");
+    assert_eq!(
+        validate_custom_column_value("money", " -9223372036854775808 ").unwrap(),
+        i64::MIN.to_string()
+    );
+    assert_eq!(
+        validate_custom_column_value("money", "9223372036854775807").unwrap(),
+        i64::MAX.to_string()
+    );
+    assert!(validate_custom_column_value("money", "12.34").is_err());
+    assert!(validate_custom_column_value("money", "9223372036854775808").is_err());
+    assert_eq!(
+        validate_custom_column_value("date", " 2024-02-29 ").unwrap(),
+        "2024-02-29"
+    );
+    assert!(validate_custom_column_value("date", "2025-02-29").is_err());
+    assert_eq!(validate_custom_column_value("boolean", "true").unwrap(), "true");
+    assert_eq!(validate_custom_column_value("boolean", "false").unwrap(), "false");
+    assert!(validate_custom_column_value("boolean", "TRUE").is_err());
+    assert!(validate_custom_column_value("unknown_type", "x").is_err());
+}
+
+#[test]
+fn backup_gate_drains_in_flight_writes_and_blocks_new_writes_engine_free() {
+    use std::sync::{mpsc, Arc};
+    use std::thread;
+    use std::time::Duration;
+
+    let gate = Arc::new(BackupGate::new());
+    let w1 = gate.enter_write();
+    let c1 = gate.enter_compaction();
+
+    let (backup_entered_tx, backup_entered_rx) = mpsc::channel();
+    let (release_backup_tx, release_backup_rx) = mpsc::channel();
+    let gate_b = Arc::clone(&gate);
+    let backup_thread = thread::spawn(move || {
+        let _bg = gate_b.enter_backup();
+        let _ = backup_entered_tx.send(());
+        let _ = release_backup_rx.recv();
+    });
+
+    // Backup must wait while w1 & c1 are active.
+    assert!(backup_entered_rx
+        .recv_timeout(Duration::from_millis(60))
+        .is_err());
+
+    // Drop w1 and c1 -> backup acquires exclusive gate immediately.
+    drop(w1);
+    drop(c1);
+    backup_entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("backup acquired gate after drain");
+
+    // New write must block while BackupGuard is active.
+    let (w2_acquired_tx, w2_acquired_rx) = mpsc::channel();
+    let gate_w = Arc::clone(&gate);
+    let writer_thread = thread::spawn(move || {
+        let _wg = gate_w.enter_write();
+        let _ = w2_acquired_tx.send(());
+    });
+    assert!(w2_acquired_rx
+        .recv_timeout(Duration::from_millis(60))
+        .is_err());
+
+    // Release backup -> waiting writer unblocks immediately.
+    release_backup_tx.send(()).unwrap();
+    w2_acquired_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("writer unblocked after backup released");
+    backup_thread.join().unwrap();
+    writer_thread.join().unwrap();
 }

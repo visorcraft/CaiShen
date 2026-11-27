@@ -345,3 +345,62 @@ fn loyalty_programs_are_absent_from_net_worth_expiration_stored_and_person_in_us
     let del_person = book.run_txn(|tx| tx.delete("person", &json!(p_loyalty)));
     assert_eq!(del_person.err(), Some(BookError::PersonInUse));
 }
+
+#[test]
+fn scoped_loyalty_mutations_and_backdated_activity_match_full_list() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book, person_id, card_id) = open_loyalty_book(today);
+
+    let p = book
+        .create_loyalty_program(NewLoyaltyProgram {
+            name: "Airline Miles".to_string(),
+            kind: "airline".to_string(),
+            unit: "miles".to_string(),
+            primary_owner_id: person_id,
+            additional_owner_ids: Vec::new(),
+            linked_account_ids: vec![card_id],
+            expiration_policy: None,
+            next_expiration_on: None,
+            next_expiration_amount: None,
+            login_url: Some("https://airline.example.invalid".to_string()),
+            login_username: Some("flyer".to_string()),
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(p.balance, None);
+    assert_eq!(p.staleness, Staleness::Unknown);
+    assert_eq!(p.linked_accounts.len(), 1);
+    assert_eq!(p.login_username.as_deref(), Some("flyer"));
+    assert_eq!(book.get_loyalty_program(p.id).unwrap(), p);
+
+    let p2 = book
+        .save_loyalty_balance(LoyaltyBalanceEdit {
+            program_id: p.id,
+            expected_version: p.version,
+            balance: Some(20_000),
+            as_of: today,
+        })
+        .unwrap();
+    assert_eq!(p2.balance, Some(20_000));
+    assert_eq!(p2.staleness, Staleness::Fresh);
+
+    // Backdated earn activity keeps newer today balance as latest, matching list_loyalty_programs.
+    let p3 = book
+        .record_loyalty_activity(LoyaltyActivityInput {
+            program_id: p.id,
+            expected_version: p2.version,
+            activity_on: Date::from_ymd(2026, 6, 1),
+            kind: "earn".to_string(),
+            delta_points: 5_000,
+            notes: Some("retro flight".to_string()),
+        })
+        .unwrap();
+    assert_eq!(p3.balance, Some(20_000));
+    assert_eq!(p3.balance_as_of, Some(today));
+    assert_eq!(book.list_loyalty_programs().unwrap(), vec![p3.clone()]);
+
+    let acts = book.list_loyalty_activities(Some(p.id)).unwrap();
+    assert_eq!(acts.len(), 1);
+    assert_eq!(acts[0].program_name, "Airline Miles");
+    assert_eq!(acts[0].delta_points, 5_000);
+}

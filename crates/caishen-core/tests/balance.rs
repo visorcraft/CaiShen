@@ -1058,3 +1058,115 @@ fn locked_book_rejects_footer_needs_review_and_search() {
     assert_eq!(book.needs_review(today).err(), Some(BookError::Locked));
     assert_eq!(book.search("qa-verify").err(), Some(BookError::Locked));
 }
+
+#[test]
+fn scoped_single_account_row_undo_needs_review_and_uncached_edit_match_full_views() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let p1 = insert_person(&mut book, "Alice", "adult");
+    let p2 = insert_person(&mut book, "Bob", "adult");
+    book.upsert_currency("EUR", 2).unwrap();
+    book.add_quote(NewQuote {
+        base_code: "EUR".to_string(),
+        quote_currency: "USD".to_string(),
+        numerator: 110,
+        denominator: 100,
+        as_of: today,
+    })
+    .unwrap();
+
+    let fx_acc = book
+        .create_account(NewAccount {
+            name: "qa-verify-eur-joint".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            currency: "EUR".to_string(),
+            bucket: None,
+            business: Some(false),
+            primary_owner_id: p1,
+            additional_owner_ids: vec![p2],
+            notes: Some("joint euro".to_string()),
+            secret_note: None,
+            last4: Some("4242".to_string()),
+            due_day: None,
+            statement_close_day: None,
+            credit_limit: None,
+            annual_fee: None,
+            login_url: Some("https://eurbank.example.invalid".to_string()),
+            login_username: Some("alice-eur".to_string()),
+        })
+        .unwrap();
+
+    // Unknown balance -> appears in needs_review (single-row fast path).
+    let review_unknown = book.needs_review(today).unwrap();
+    assert_eq!(review_unknown.len(), 1);
+    assert_eq!(review_unknown[0], book.get_account_row(fx_acc.id, today).unwrap());
+
+    // Save balance in session and confirm get_account_row matches list_accounts with FX conversion.
+    let session = Session::new();
+    let save_out = book
+        .save_balance_in_session(
+            &session,
+            SaveBalance {
+                account_id: fx_acc.id,
+                expected_version: fx_acc.version,
+                idempotency_key: Uuid::new_v4(),
+                edit: BalanceEdit::Set {
+                    amount: Some(10_000),
+                    as_of: today,
+                },
+            },
+        )
+        .unwrap();
+    assert!(matches!(save_out, SaveOutcome::Applied(_)));
+
+    let single = book.get_account_row(fx_acc.id, today).unwrap();
+    let listed = book.list_accounts(RegisterFilter::default()).unwrap();
+    assert_eq!(listed, vec![single.clone()]);
+    assert_eq!(single.balance_minor, Some(10_000));
+    assert_eq!(single.converted_balance_minor, Some(11_000));
+    assert_eq!(single.owner_ids, vec![p1, p2]);
+    assert_eq!(single.login_username.as_deref(), Some("alice-eur"));
+    assert_eq!(single.staleness, Staleness::Fresh);
+
+    // All open accounts fresh -> needs_review returns empty via zero-context fast path.
+    assert!(book.needs_review(today).unwrap().is_empty());
+
+    // Undo restores Unknown balance via scoped single-row builder and matches get_account_row.
+    let undone = book.undo_last(&session).unwrap();
+    match undone {
+        UndoOutcome::Undone(row) => {
+            assert_eq!(row.balance_minor, None);
+            assert_eq!(row.converted_balance_minor, None);
+            assert_eq!(row.staleness, Staleness::Unknown);
+            assert_eq!(row, book.get_account_row(fx_acc.id, today).unwrap());
+        }
+        other => panic!("expected Undone, got {other:?}"),
+    }
+
+    // Direct uncached `apply_balance_edit_in_txn` streaming scan updates balance and version cleanly.
+    let next_ver = book.get_account_row(fx_acc.id, today).unwrap().version;
+    let applied = book
+        .run_txn(|tx| {
+            apply_balance_edit_in_txn(
+                tx,
+                &SaveBalance {
+                    account_id: fx_acc.id,
+                    expected_version: next_ver,
+                    idempotency_key: Uuid::new_v4(),
+                    edit: BalanceEdit::Set {
+                        amount: Some(25_000),
+                        as_of: today,
+                    },
+                },
+                today,
+            )
+            .map_err(|e| mongreldb_kit::KitError::Validation(e.to_string()))
+        })
+        .unwrap();
+    assert!(matches!(applied.outcome, SaveOutcome::Applied(_)));
+    let after_direct = book.get_account_row(fx_acc.id, today).unwrap();
+    assert_eq!(after_direct.balance_minor, Some(25_000));
+    assert_eq!(after_direct.converted_balance_minor, Some(27_500));
+    assert_eq!(after_direct.last_checked, Some(today));
+}

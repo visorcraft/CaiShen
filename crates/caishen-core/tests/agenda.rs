@@ -796,3 +796,87 @@ fn agenda_settings_override_lead_times_and_enforce_optimistic_version() {
         .expect_err("negative lead time rejected");
     assert!(matches!(neg_err, BookError::InvalidConstraint(_)));
 }
+
+#[test]
+fn agenda_handles_leap_day_fee_anniversary_and_closed_or_future_accounts() {
+    let today = Date::from_ymd(2025, 2, 1);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "Alice Leap".to_string(),
+            preferred_name: "Alice".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    // Card opened on leap day (2024-02-29) with annual_fee > 0 -> 2025 anniversary clamps to
+    // 2025-02-28 (27 days from 2025-02-01, inside default 45-day window).
+    let leap_card = book
+        .create_account(NewAccount {
+            name: "Leap Day Card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: Some(500_000),
+            annual_fee: Some(9_500),
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        let mut patch = serde_json::Map::new();
+        patch.insert("opened_on".to_string(), serde_json::Value::from("2024-02-29"));
+        tx.update("account", &serde_json::Value::from(leap_card.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Closed card with annual_fee > 0 must NOT appear in agenda.
+    let closed_card = book
+        .create_account(NewAccount {
+            name: "Closed Card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: owner.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: Some(500_000),
+            annual_fee: Some(9_500),
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    book.run_txn(|tx| {
+        let mut patch = serde_json::Map::new();
+        patch.insert("opened_on".to_string(), serde_json::Value::from("2024-02-20"));
+        patch.insert("closed_on".to_string(), serde_json::Value::from("2025-02-01"));
+        tx.update("account", &serde_json::Value::from(closed_card.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+
+    let items = book.agenda(today).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].kind, AgendaKind::AnnualFeeDue);
+    assert_eq!(items[0].source_id, leap_card.id);
+    assert_eq!(items[0].due_on, Some(Date::from_ymd(2025, 2, 28)));
+    assert_eq!(items[0].days_remaining, Some(27));
+}

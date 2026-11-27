@@ -19,6 +19,7 @@ import type {
   PropertyKind,
   PropertyRowDto,
 } from "@/ipc/types";
+import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
 import { ScreenHeader } from "./ScreenHeader";
@@ -1056,6 +1057,21 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         </select>
                       </label>
                     </div>
+
+                    <AdditionalOwnersPicker
+                      label={t("dialog-account-additional-owners")}
+                      people={activePeople}
+                      primaryOwnerId={primaryOwnerId}
+                      selectedIds={additionalOwnerIds}
+                      disabled={propFormBusy}
+                      onToggle={(personId) =>
+                        setAdditionalOwnerIds((prev) =>
+                          prev.includes(personId)
+                            ? prev.filter((id) => id !== personId)
+                            : [...prev, personId],
+                        )
+                      }
+                    />
 
                     <div className="form-grid-2">
                       <label className="field">

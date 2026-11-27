@@ -237,9 +237,9 @@ mod engine_contributions {
     use crate::accounts::is_retirement_or_education_kind;
     use crate::book::map_kit_err;
     use crate::row_util::{
-        checked_i64, clean_opt, load_people_names, load_primary_owners, next_version,
-        row_bool as get_bool, row_i64 as get_i64, row_opt_date as get_date,
-        row_opt_str as get_str, row_str,
+        checked_i64, clean_opt, load_people_names, load_primary_owner_for_parent,
+        load_primary_owners, next_version, row_bool as get_bool, row_i64 as get_i64,
+        row_opt_date as get_date, row_opt_str as get_str, row_str, row_str_or_empty,
     };
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind};
@@ -427,74 +427,69 @@ mod engine_contributions {
         let subtypes_by_id = subtypes.by_id;
 
         let mut limits_by_key = HashMap::new();
-        if let Ok(rows) = tx.all_rows("contribution_limit") {
-            for row in rows {
-                if let (Some(id), Some(person_id), Some(subtype_id), Some(ty), Some(limit_amount)) = (
-                    get_i64(&row, "id"),
-                    get_i64(&row, "person_id"),
-                    get_i64(&row, "subtype_id"),
-                    get_i64(&row, "tax_year"),
-                    get_i64(&row, "limit_amount"),
-                ) {
-                    let tax_year = ty as i32;
-                    limits_by_key.insert(
-                        (person_id, subtype_id, tax_year),
-                        LimitRecord {
-                            id,
-                            person_id,
-                            subtype_id,
-                            tax_year,
-                            limit_amount,
-                            note: get_str(&row, "note"),
-                            seeded: get_bool(&row, "seeded"),
-                            version: get_i64(&row, "version").unwrap_or(1),
-                        },
-                    );
-                }
+        for row in tx.all_rows("contribution_limit").map_err(map_kit_err)? {
+            if let (Some(id), Some(person_id), Some(subtype_id), Some(ty), Some(limit_amount)) = (
+                get_i64(&row, "id"),
+                get_i64(&row, "person_id"),
+                get_i64(&row, "subtype_id"),
+                get_i64(&row, "tax_year"),
+                get_i64(&row, "limit_amount"),
+            ) {
+                let tax_year = ty as i32;
+                limits_by_key.insert(
+                    (person_id, subtype_id, tax_year),
+                    LimitRecord {
+                        id,
+                        person_id,
+                        subtype_id,
+                        tax_year,
+                        limit_amount,
+                        note: get_str(&row, "note"),
+                        seeded: get_bool(&row, "seeded"),
+                        version: get_i64(&row, "version").unwrap_or(1),
+                    },
+                );
             }
         }
 
         let mut entries = Vec::new();
         let mut employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("contribution_entry") {
-            for row in rows {
-                let (Some(id), Some(account_id), Some(contributed_on), Some(ty), Some(amount), Some(source_str)) = (
-                    get_i64(&row, "id"),
-                    get_i64(&row, "account_id"),
-                    get_date(&row, "contributed_on"),
-                    get_i64(&row, "tax_year"),
-                    get_i64(&row, "amount"),
-                    get_str(&row, "source"),
-                ) else {
-                    continue;
-                };
-                let Some(source) = contribution_source_from_str(&source_str) else {
-                    continue;
-                };
-                let tax_year = ty as i32;
-                if source == Source::Employee {
-                    if let Some(acc) = accounts.get(&account_id) {
-                        if let (Some(owner), Some(subtype_id)) =
-                            (acc.primary_owner_id, acc.subtype_id)
-                        {
-                            *employee_used_by_key
-                                .entry((PersonId(owner), SubtypeId(subtype_id), tax_year))
-                                .or_default() += amount as i128;
-                        }
+        for row in tx.all_rows("contribution_entry").map_err(map_kit_err)? {
+            let (Some(id), Some(account_id), Some(contributed_on), Some(ty), Some(amount), Some(source_str)) = (
+                get_i64(&row, "id"),
+                get_i64(&row, "account_id"),
+                get_date(&row, "contributed_on"),
+                get_i64(&row, "tax_year"),
+                get_i64(&row, "amount"),
+                get_str(&row, "source"),
+            ) else {
+                continue;
+            };
+            let Some(source) = contribution_source_from_str(&source_str) else {
+                continue;
+            };
+            let tax_year = ty as i32;
+            if source == Source::Employee {
+                if let Some(acc) = accounts.get(&account_id) {
+                    if let (Some(owner), Some(subtype_id)) = (acc.primary_owner_id, acc.subtype_id)
+                    {
+                        *employee_used_by_key
+                            .entry((PersonId(owner), SubtypeId(subtype_id), tax_year))
+                            .or_default() += amount as i128;
                     }
                 }
-                entries.push(RawEntry {
-                    id,
-                    account_id,
-                    contributed_on,
-                    tax_year,
-                    amount,
-                    source,
-                    source_str,
-                    notes: get_str(&row, "notes"),
-                    version: get_i64(&row, "version").unwrap_or(1),
-                });
             }
+            entries.push(RawEntry {
+                id,
+                account_id,
+                contributed_on,
+                tax_year,
+                amount,
+                source,
+                source_str,
+                notes: get_str(&row, "notes"),
+                version: get_i64(&row, "version").unwrap_or(1),
+            });
         }
 
         Ok(ContribContext {
@@ -521,10 +516,9 @@ mod engine_contributions {
     }
 
     fn ensure_notice_row_in_txn(tx: &mut Transaction<'_>, tax_year: i32) -> Result<(), BookError> {
-        let existing = match tx.get_by_pk("contribution_starter_notice", &Value::from(tax_year)) {
-            Ok(v) => v,
-            Err(_) => return Ok(()),
-        };
+        let existing = tx
+            .get_by_pk("contribution_starter_notice", &Value::from(tax_year))
+            .map_err(map_kit_err)?;
         if existing.is_none() {
             let mut rec = Map::new();
             rec.insert("tax_year".to_string(), Value::from(tax_year));
@@ -543,12 +537,8 @@ mod engine_contributions {
         if person_ids.is_empty() {
             return Ok(0);
         }
-        let Ok(subtypes) = tx.all_rows("account_subtype") else {
-            return Ok(0);
-        };
-        let Ok(existing_rows) = tx.all_rows("contribution_limit") else {
-            return Ok(0);
-        };
+        let subtypes = tx.all_rows("account_subtype").map_err(map_kit_err)?;
+        let existing_rows = tx.all_rows("contribution_limit").map_err(map_kit_err)?;
 
         let mut existing_keys: BTreeSet<(i64, i64, i32)> = BTreeSet::new();
         for row in existing_rows {
@@ -634,42 +624,38 @@ mod engine_contributions {
         }
 
         let mut limits_by_key: HashMap<(i64, i64), i64> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("contribution_limit") {
-            for row in rows {
-                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
-                    continue;
-                }
-                if let (Some(person_id), Some(subtype_id), Some(limit_amount)) = (
-                    get_i64(&row, "person_id"),
-                    get_i64(&row, "subtype_id"),
-                    get_i64(&row, "limit_amount"),
-                ) {
-                    limits_by_key.insert((person_id, subtype_id), limit_amount);
-                }
+        for row in tx.all_rows("contribution_limit").map_err(map_kit_err)? {
+            if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                continue;
+            }
+            if let (Some(person_id), Some(subtype_id), Some(limit_amount)) = (
+                get_i64(&row, "person_id"),
+                get_i64(&row, "subtype_id"),
+                get_i64(&row, "limit_amount"),
+            ) {
+                limits_by_key.insert((person_id, subtype_id), limit_amount);
             }
         }
 
         let mut ytd_by_account: HashMap<i64, i128> = HashMap::new();
         let mut employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("contribution_entry") {
-            for row in rows {
-                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
-                    continue;
-                }
-                if row_str(&row, "source") != Some("employee") {
-                    continue;
-                }
-                let (Some(account_id), Some(amount)) =
-                    (get_i64(&row, "account_id"), get_i64(&row, "amount"))
-                else {
-                    continue;
-                };
-                *ytd_by_account.entry(account_id).or_default() += amount as i128;
-                if let Some(&(Some(owner), Some(subtype_id))) = acc_owner_subtype.get(&account_id) {
-                    *employee_used_by_key
-                        .entry((PersonId(owner), SubtypeId(subtype_id), tax_year))
-                        .or_default() += amount as i128;
-                }
+        for row in tx.all_rows("contribution_entry").map_err(map_kit_err)? {
+            if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                continue;
+            }
+            if row_str(&row, "source") != Some("employee") {
+                continue;
+            }
+            let (Some(account_id), Some(amount)) =
+                (get_i64(&row, "account_id"), get_i64(&row, "amount"))
+            else {
+                continue;
+            };
+            *ytd_by_account.entry(account_id).or_default() += amount as i128;
+            if let Some(&(Some(owner), Some(subtype_id))) = acc_owner_subtype.get(&account_id) {
+                *employee_used_by_key
+                    .entry((PersonId(owner), SubtypeId(subtype_id), tax_year))
+                    .or_default() += amount as i128;
             }
         }
 
@@ -731,20 +717,18 @@ mod engine_contributions {
         }
 
         let mut limits: Vec<(i64, i64, i64, i64)> = Vec::new();
-        if let Ok(rows) = tx.all_rows("contribution_limit") {
-            for row in rows {
-                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
-                    continue;
-                }
-                if let (Some(id), Some(person_id), Some(subtype_id), Some(limit_amount)) = (
-                    get_i64(&row, "id"),
-                    get_i64(&row, "person_id"),
-                    get_i64(&row, "subtype_id"),
-                    get_i64(&row, "limit_amount"),
-                ) {
-                    if limit_amount > 0 {
-                        limits.push((id, person_id, subtype_id, limit_amount));
-                    }
+        for row in tx.all_rows("contribution_limit").map_err(map_kit_err)? {
+            if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                continue;
+            }
+            if let (Some(id), Some(person_id), Some(subtype_id), Some(limit_amount)) = (
+                get_i64(&row, "id"),
+                get_i64(&row, "person_id"),
+                get_i64(&row, "subtype_id"),
+                get_i64(&row, "limit_amount"),
+            ) {
+                if limit_amount > 0 {
+                    limits.push((id, person_id, subtype_id, limit_amount));
                 }
             }
         }
@@ -753,24 +737,22 @@ mod engine_contributions {
         }
 
         let mut employee_used_by_key: HashMap<(PersonId, SubtypeId, i32), i128> = HashMap::new();
-        if let Ok(rows) = tx.all_rows("contribution_entry") {
-            for row in rows {
-                if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
-                    continue;
-                }
-                if row_str(&row, "source") != Some("employee") {
-                    continue;
-                }
-                let (Some(account_id), Some(amount)) =
-                    (get_i64(&row, "account_id"), get_i64(&row, "amount"))
-                else {
-                    continue;
-                };
-                if let Some(&(owner, sid)) = acc_owner_subtype.get(&account_id) {
-                    *employee_used_by_key
-                        .entry((PersonId(owner), SubtypeId(sid), tax_year))
-                        .or_default() += amount as i128;
-                }
+        for row in tx.all_rows("contribution_entry").map_err(map_kit_err)? {
+            if get_i64(&row, "tax_year") != Some(i64::from(tax_year)) {
+                continue;
+            }
+            if row_str(&row, "source") != Some("employee") {
+                continue;
+            }
+            let (Some(account_id), Some(amount)) =
+                (get_i64(&row, "account_id"), get_i64(&row, "amount"))
+            else {
+                continue;
+            };
+            if let Some(&(owner, sid)) = acc_owner_subtype.get(&account_id) {
+                *employee_used_by_key
+                    .entry((PersonId(owner), SubtypeId(sid), tax_year))
+                    .or_default() += amount as i128;
             }
         }
 
@@ -890,6 +872,130 @@ mod engine_contributions {
         }
     }
 
+    /// Builds a single [`ContributionEntryRow`] reusing the already PK-fetched `account` row and
+    /// scoping room summation to only sibling accounts matching `(primary_owner, subtype, tax_year)`.
+    #[allow(clippy::too_many_arguments)]
+    fn build_single_entry_row_in_txn(
+        tx: &Transaction<'_>,
+        id: i64,
+        account_id: i64,
+        acc_row: &mongreldb_kit::Row,
+        contributed_on: Date,
+        tax_year: i32,
+        amount: i64,
+        source: Source,
+        source_str: String,
+        notes: Option<String>,
+        version: i64,
+    ) -> Result<ContributionEntryRow, BookError> {
+        let account_name = row_str_or_empty(acc_row, "name");
+        let account_kind = row_str_or_empty(acc_row, "kind");
+        let subtype_code = row_str(acc_row, "subtype");
+        let (subtype_id, subtype_label) = match subtype_code {
+            Some(code) => {
+                let mut found = (None, None);
+                for row in tx.all_rows("account_subtype").map_err(map_kit_err)? {
+                    if row_str(&row, "account_kind") == Some(account_kind.as_str())
+                        && row_str(&row, "code") == Some(code)
+                    {
+                        found = (get_i64(&row, "id"), get_str(&row, "label"));
+                        break;
+                    }
+                }
+                found
+            }
+            None => (None, None),
+        };
+        let primary_owner_id =
+            load_primary_owner_for_parent(tx, "account_owner", "account_id", account_id)?;
+        let primary_owner_name = match primary_owner_id {
+            Some(pid) => tx
+                .get_by_pk("person", &Value::from(pid))
+                .map_err(map_kit_err)?
+                .map(|p| row_str_or_empty(&p, "preferred_name")),
+            None => None,
+        };
+
+        let shared_remaining_room_minor = match (primary_owner_id, subtype_id, subtype_code) {
+            (Some(owner), Some(sid), Some(code)) => {
+                let limit_amount = tx
+                    .all_rows("contribution_limit")
+                    .map_err(map_kit_err)?
+                    .into_iter()
+                    .find(|r| {
+                        get_i64(r, "person_id") == Some(owner)
+                            && get_i64(r, "subtype_id") == Some(sid)
+                            && get_i64(r, "tax_year") == Some(i64::from(tax_year))
+                    })
+                    .and_then(|r| get_i64(&r, "limit_amount"));
+                if let Some(lim) = limit_amount {
+                    let mut candidate_accs = BTreeSet::new();
+                    for row in tx.all_rows("account").map_err(map_kit_err)? {
+                        if row_str(&row, "kind") == Some(account_kind.as_str())
+                            && row_str(&row, "subtype") == Some(code)
+                        {
+                            if let Some(aid) = get_i64(&row, "id") {
+                                candidate_accs.insert(aid);
+                            }
+                        }
+                    }
+                    let mut sibling_accs = BTreeSet::new();
+                    sibling_accs.insert(account_id);
+                    if candidate_accs.len() > 1 {
+                        let primary_owners =
+                            load_primary_owners(tx, "account_owner", "account_id")?;
+                        for aid in candidate_accs {
+                            if primary_owners.get(&aid).copied() == Some(owner) {
+                                sibling_accs.insert(aid);
+                            }
+                        }
+                    }
+                    let mut used: i128 = 0;
+                    for row in tx.all_rows("contribution_entry").map_err(map_kit_err)? {
+                        if get_i64(&row, "tax_year") != Some(i64::from(tax_year))
+                            || row_str(&row, "source") != Some("employee")
+                        {
+                            continue;
+                        }
+                        if let (Some(aid), Some(amt)) =
+                            (get_i64(&row, "account_id"), get_i64(&row, "amount"))
+                        {
+                            if sibling_accs.contains(&aid) {
+                                used += i128::from(amt);
+                            }
+                        }
+                    }
+                    let remaining = i128::from(lim) - used;
+                    Some(remaining.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let over_limit =
+            source == Source::Employee && shared_remaining_room_minor.is_some_and(|rem| rem < 0);
+
+        Ok(ContributionEntryRow {
+            id,
+            account_id,
+            account_name,
+            account_kind,
+            subtype_id,
+            subtype_label,
+            primary_owner_id,
+            primary_owner_name,
+            contributed_on,
+            tax_year,
+            amount,
+            source: source_str,
+            notes,
+            over_limit,
+            shared_remaining_room_minor,
+            version,
+        })
+    }
+
     impl Book {
         /// Idempotently seeds starter US retirement/HSA contribution limits for all active
         /// non-entity people in `tax_year`, and ensures the first-use "check these numbers" notice
@@ -900,12 +1006,13 @@ mod engine_contributions {
             tax_year: i32,
         ) -> Result<usize, BookError> {
             validate_tax_year(tax_year)?;
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
             let mut person_ids = Vec::new();
             for row in tx.all_rows("person").map_err(map_kit_err)? {
-                let kind = get_str(&row, "kind").unwrap_or_default();
+                let kind = row_str(&row, "kind").unwrap_or_default();
                 let archived = get_bool(&row, "archived");
                 if kind != "entity" && !archived {
                     if let Some(pid) = get_i64(&row, "id") {
@@ -928,6 +1035,7 @@ mod engine_contributions {
             tax_year: i32,
         ) -> Result<(), BookError> {
             validate_tax_year(tax_year)?;
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
@@ -963,23 +1071,18 @@ mod engine_contributions {
             if input.limit_amount < 0 {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
-            if tx
+            let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
-            if tx
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+            let subtype = tx
                 .get_by_pk("account_subtype", &Value::from(input.subtype_id))
                 .map_err(map_kit_err)?
-                .is_none()
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
-            }
+                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
 
             let existing = tx
                 .all_rows("contribution_limit")
@@ -992,20 +1095,20 @@ mod engine_contributions {
                 });
 
             let clean_note = clean_opt(input.note);
-            let saved_id = if let Some(row) = existing {
+            let (saved_id, saved_version) = if let Some(row) = existing {
                 let id = get_i64(&row, "id").unwrap_or(0);
                 let next_ver = next_version(get_i64(&row, "version").unwrap_or(1))?;
                 let mut patch = Map::new();
                 patch.insert("limit_amount".to_string(), Value::from(input.limit_amount));
                 patch.insert(
                     "note".to_string(),
-                    clean_note.map_or(Value::Null, Value::from),
+                    clean_note.as_deref().map_or(Value::Null, Value::from),
                 );
                 patch.insert("seeded".to_string(), Value::from(false));
                 patch.insert("version".to_string(), Value::from(next_ver));
                 tx.update("contribution_limit", &Value::from(id), patch)
                     .map_err(map_kit_err)?;
-                id
+                (id, next_ver)
             } else {
                 let mut rec = Map::new();
                 rec.insert("person_id".to_string(), Value::from(input.person_id));
@@ -1014,28 +1117,36 @@ mod engine_contributions {
                 rec.insert("limit_amount".to_string(), Value::from(input.limit_amount));
                 rec.insert(
                     "note".to_string(),
-                    clean_note.map_or(Value::Null, Value::from),
+                    clean_note.as_deref().map_or(Value::Null, Value::from),
                 );
                 rec.insert("seeded".to_string(), Value::from(false));
                 rec.insert("version".to_string(), Value::from(1));
                 let inserted = tx.insert("contribution_limit", rec).map_err(map_kit_err)?;
-                get_i64(&inserted, "id")
-                    .ok_or_else(|| BookError::Other("contribution_limit id missing".into()))?
+                let id = get_i64(&inserted, "id")
+                    .ok_or_else(|| BookError::Other("contribution_limit id missing".into()))?;
+                (id, 1)
             };
 
-            let ctx = load_contrib_context(&tx)?;
-            let lim = ctx
-                .limits_by_key
-                .values()
-                .find(|l| l.id == saved_id)
-                .ok_or_else(|| BookError::Other("saved contribution_limit not found".into()))?;
-            let out = build_limit_row(lim, &ctx);
             tx.commit().map_err(map_kit_err)?;
-            Ok(out)
+            Ok(ContributionLimitRow {
+                id: saved_id,
+                person_id: input.person_id,
+                person_name: row_str_or_empty(&person, "preferred_name"),
+                subtype_id: input.subtype_id,
+                account_kind: row_str_or_empty(&subtype, "account_kind"),
+                subtype_code: row_str_or_empty(&subtype, "code"),
+                subtype_label: row_str_or_empty(&subtype, "label"),
+                tax_year: input.tax_year,
+                limit_amount: input.limit_amount,
+                note: clean_note,
+                seeded: false,
+                version: saved_version,
+            })
         }
 
         /// Deletes a contribution limit by id (removes room calculation until a limit is re-added).
         pub fn delete_contribution_limit(&mut self, id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "contribution_limit", id)?;
@@ -1053,9 +1164,13 @@ mod engine_contributions {
             input: NewContributionEntry,
         ) -> Result<ContributionEntryRow, BookError> {
             validate_tax_year(input.tax_year)?;
-            if input.amount <= 0 || contribution_source_from_str(&input.source).is_none() {
+            let Some(source) = contribution_source_from_str(&input.source) else {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            };
+            if input.amount <= 0 {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
@@ -1063,11 +1178,12 @@ mod engine_contributions {
                 .get_by_pk("account", &Value::from(input.account_id))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            let acc_kind = get_str(&acc, "kind").unwrap_or_default();
-            if !is_retirement_or_education_kind(&acc_kind) {
+            let acc_kind = row_str(&acc, "kind").unwrap_or_default();
+            if !is_retirement_or_education_kind(acc_kind) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
+            let notes = clean_opt(input.notes);
             let mut rec = Map::new();
             rec.insert("account_id".to_string(), Value::from(input.account_id));
             rec.insert(
@@ -1076,10 +1192,10 @@ mod engine_contributions {
             );
             rec.insert("tax_year".to_string(), Value::from(input.tax_year));
             rec.insert("amount".to_string(), Value::from(input.amount));
-            rec.insert("source".to_string(), Value::from(input.source));
+            rec.insert("source".to_string(), Value::from(input.source.as_str()));
             rec.insert(
                 "notes".to_string(),
-                clean_opt(input.notes).map_or(Value::Null, Value::from),
+                notes.as_deref().map_or(Value::Null, Value::from),
             );
             rec.insert("version".to_string(), Value::from(1));
 
@@ -1087,13 +1203,19 @@ mod engine_contributions {
             let id = get_i64(&inserted, "id")
                 .ok_or_else(|| BookError::Other("contribution_entry id missing".into()))?;
 
-            let ctx = load_contrib_context(&tx)?;
-            let raw = ctx
-                .entries
-                .iter()
-                .find(|e| e.id == id)
-                .ok_or_else(|| BookError::Other("saved contribution_entry not found".into()))?;
-            let out = build_entry_row(raw, &ctx);
+            let out = build_single_entry_row_in_txn(
+                &tx,
+                id,
+                input.account_id,
+                &acc,
+                input.contributed_on,
+                input.tax_year,
+                input.amount,
+                source,
+                input.source,
+                notes,
+                1,
+            )?;
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
@@ -1104,9 +1226,13 @@ mod engine_contributions {
             input: UpdateContributionEntry,
         ) -> Result<ContributionEntryRow, BookError> {
             validate_tax_year(input.tax_year)?;
-            if input.amount <= 0 || contribution_source_from_str(&input.source).is_none() {
+            let Some(source) = contribution_source_from_str(&input.source) else {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            };
+            if input.amount <= 0 {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
 
@@ -1125,11 +1251,13 @@ mod engine_contributions {
                 .get_by_pk("account", &Value::from(input.account_id))
                 .map_err(map_kit_err)?
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
-            let acc_kind = get_str(&acc, "kind").unwrap_or_default();
-            if !is_retirement_or_education_kind(&acc_kind) {
+            let acc_kind = row_str(&acc, "kind").unwrap_or_default();
+            if !is_retirement_or_education_kind(acc_kind) {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
 
+            let next_ver = next_version(current_version)?;
+            let notes = clean_opt(input.notes);
             let mut patch = Map::new();
             patch.insert("account_id".to_string(), Value::from(input.account_id));
             patch.insert(
@@ -1138,32 +1266,36 @@ mod engine_contributions {
             );
             patch.insert("tax_year".to_string(), Value::from(input.tax_year));
             patch.insert("amount".to_string(), Value::from(input.amount));
-            patch.insert("source".to_string(), Value::from(input.source));
+            patch.insert("source".to_string(), Value::from(input.source.as_str()));
             patch.insert(
                 "notes".to_string(),
-                clean_opt(input.notes).map_or(Value::Null, Value::from),
+                notes.as_deref().map_or(Value::Null, Value::from),
             );
-            patch.insert(
-                "version".to_string(),
-                Value::from(next_version(current_version)?),
-            );
+            patch.insert("version".to_string(), Value::from(next_ver));
 
             tx.update("contribution_entry", &Value::from(input.id), patch)
                 .map_err(map_kit_err)?;
 
-            let ctx = load_contrib_context(&tx)?;
-            let raw = ctx
-                .entries
-                .iter()
-                .find(|e| e.id == input.id)
-                .ok_or_else(|| BookError::Other("updated contribution_entry not found".into()))?;
-            let out = build_entry_row(raw, &ctx);
+            let out = build_single_entry_row_in_txn(
+                &tx,
+                input.id,
+                input.account_id,
+                &acc,
+                input.contributed_on,
+                input.tax_year,
+                input.amount,
+                source,
+                input.source,
+                notes,
+                next_ver,
+            )?;
             tx.commit().map_err(map_kit_err)?;
             Ok(out)
         }
 
         /// Deletes a contribution ledger entry by id.
         pub fn delete_contribution_entry(&mut self, id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "contribution_entry", id)?;

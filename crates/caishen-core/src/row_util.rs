@@ -329,6 +329,87 @@ pub(crate) fn load_owner_entries(
     Ok(map)
 }
 
+/// Loads sorted [`OwnerEntry`] rows for one parent record from `table`, avoiding a full-book map.
+pub(crate) fn load_owner_entries_for_parent(
+    tx: &Transaction<'_>,
+    table: &str,
+    fk_col: &str,
+    parent_id: i64,
+) -> Result<Vec<OwnerEntry>, BookError> {
+    let mut entries = Vec::new();
+    for row in tx.all_rows(table).map_err(map_kit_err)? {
+        if row_i64(&row, fk_col) != Some(parent_id) {
+            continue;
+        }
+        let Some(person_id) = row_i64(&row, "person_id") else {
+            continue;
+        };
+        entries.push(OwnerEntry {
+            position: row_i64(&row, "position").unwrap_or(0),
+            person_id,
+            share_weight: row_i64(&row, "share_weight").unwrap_or(1),
+        });
+    }
+    entries.sort_by_key(|o| (o.position, o.person_id));
+    Ok(entries)
+}
+
+/// Loads `(owner_ids, owners, is_joint)` display summaries for one parent record by PK-fetching
+/// only its owners from `person`.
+pub(crate) fn load_owner_summaries_for_parent(
+    tx: &Transaction<'_>,
+    table: &str,
+    fk_col: &str,
+    parent_id: i64,
+) -> Result<(Vec<i64>, Vec<OwnerSummary>, bool), BookError> {
+    let entries = load_owner_entries_for_parent(tx, table, fk_col, parent_id)?;
+    let mut owner_ids = Vec::with_capacity(entries.len());
+    let mut owners = Vec::with_capacity(entries.len());
+    for o in entries {
+        owner_ids.push(o.person_id);
+        let person = tx
+            .get_by_pk("person", &Value::from(o.person_id))
+            .map_err(map_kit_err)?;
+        let (preferred_name, color) = match person {
+            Some(ref p) => (row_str_or_empty(p, "preferred_name"), row_opt_str(p, "color")),
+            None => (String::new(), None),
+        };
+        owners.push(OwnerSummary {
+            person_id: o.person_id,
+            preferred_name,
+            color,
+            position: o.position,
+            share_weight: o.share_weight,
+        });
+    }
+    let is_joint = owner_ids.len() > 1;
+    Ok((owner_ids, owners, is_joint))
+}
+
+/// Finds the primary owner (`person_id` with minimal `(position, person_id)`) for one parent
+/// record without building a full-book map.
+pub(crate) fn load_primary_owner_for_parent(
+    tx: &Transaction<'_>,
+    table: &str,
+    fk_col: &str,
+    parent_id: i64,
+) -> Result<Option<i64>, BookError> {
+    let mut best: Option<(i64, i64)> = None;
+    for row in tx.all_rows(table).map_err(map_kit_err)? {
+        if row_i64(&row, fk_col) != Some(parent_id) {
+            continue;
+        }
+        let Some(person_id) = row_i64(&row, "person_id") else {
+            continue;
+        };
+        let key = (row_i64(&row, "position").unwrap_or(0), person_id);
+        if best.is_none_or(|prev| key < prev) {
+            best = Some(key);
+        }
+    }
+    Ok(best.map(|(_, pid)| pid))
+}
+
 /// Loads the primary owner (`person_id` with minimal `(position, person_id)`) for each parent row
 /// in `table` in a single O(N) pass without allocating per-parent `Vec`s.
 pub(crate) fn load_primary_owners(

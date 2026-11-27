@@ -721,107 +721,62 @@ mod engine_snapshot {
 
         // Properties contribute using the exact same acquired_on/closed_on/counts/business/unknown
         // rules as accounts (`SPEC.md` sections 9 and 10). Equity is NEVER a stored bucket.
-        if let Ok(properties) = tx.all_rows("property") {
-            if !properties.is_empty() {
-                let prop_owners = if person_id.is_some() {
-                    Some(load_owner_entries(tx, "property_owner", "property_id")?)
-                } else {
-                    None
-                };
-                let prop_obs =
-                    load_dated_observations(tx, "property_value_observation", "property_id")?;
-                for prop in properties {
-                    let prop_id = row_req_i64(&prop, "property", "id")?;
-                    let owners = prop_owners
-                        .as_ref()
-                        .and_then(|m| m.get(&prop_id))
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-                    if let Some(pid) = person_id {
-                        if !owners.iter().any(|o| o.person_id == pid) {
-                            continue;
-                        }
-                    }
-
-                    let acquired_on = parse_row_date(&prop, "acquired_on")?;
-                    let closed_on = parse_row_date(&prop, "closed_on")?;
-                    let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
-                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                        BookError::Other(format!("invalid property bucket: {bucket_str}"))
-                    })?;
-                    let counts_toward_net_worth =
-                        row_bool_or(&prop, "counts_toward_net_worth", true);
-                    let business = row_bool(&prop, "business");
-                    let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
-
-                    let status = contributor_status(
-                        ContributorInput {
-                            opened_on: acquired_on,
-                            closed_on,
-                            is_debt: false,
-                            counts_toward_net_worth,
-                            business,
-                            balance_minor: value_minor,
-                        },
-                        as_of,
-                        include_entities,
-                    );
-                    match status {
-                        ContributorStatus::Excluded => continue,
-                        ContributorStatus::GapUnknownBalance => {
-                            gaps.push(SnapshotGapRow {
-                                account_id: None,
-                                property_id: Some(prop_id),
-                                reason: "unknown_balance".to_string(),
-                            });
-                        }
-                        ContributorStatus::Included => {
-                            let val = value_minor.expect("included property has value");
-                            let share = owner_share_for_person(val, owners, person_id)?;
-                            let signed = signed_bucket_contribution(bucket, share)?;
-                            let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
-                            *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Insurance policy cash values count ONLY when enabled and a value observation exists;
-        // death benefit NEVER counts (`SPEC.md` section 11).
-        if let Ok(policies) = tx.all_rows("policy") {
-            if !policies.is_empty() {
-                let pol_owners = if person_id.is_some() {
-                    Some(load_owner_entries(tx, "policy_owner", "policy_id")?)
-                } else {
-                    None
-                };
-                let cash_obs =
-                    load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
-                for pol in policies {
-                    let pol_id = row_req_i64(&pol, "policy", "id")?;
-                    let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
-                    let business = row_bool(&pol, "business");
-                    if !counts || (business && !include_entities) {
+        let properties = tx.all_rows("property").map_err(map_kit_err)?;
+        if !properties.is_empty() {
+            let prop_owners = if person_id.is_some() {
+                Some(load_owner_entries(tx, "property_owner", "property_id")?)
+            } else {
+                None
+            };
+            let prop_obs =
+                load_dated_observations(tx, "property_value_observation", "property_id")?;
+            for prop in properties {
+                let prop_id = row_req_i64(&prop, "property", "id")?;
+                let owners = prop_owners
+                    .as_ref()
+                    .and_then(|m| m.get(&prop_id))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if let Some(pid) = person_id {
+                    if !owners.iter().any(|o| o.person_id == pid) {
                         continue;
                     }
-                    let owners = pol_owners
-                        .as_ref()
-                        .and_then(|m| m.get(&pol_id))
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-                    if let Some(pid) = person_id {
-                        if !owners.iter().any(|o| o.person_id == pid) {
-                            continue;
-                        }
+                }
+
+                let acquired_on = parse_row_date(&prop, "acquired_on")?;
+                let closed_on = parse_row_date(&prop, "closed_on")?;
+                let bucket_str = row_str(&prop, "bucket").unwrap_or("real_estate");
+                let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                    BookError::Other(format!("invalid property bucket: {bucket_str}"))
+                })?;
+                let counts_toward_net_worth = row_bool_or(&prop, "counts_toward_net_worth", true);
+                let business = row_bool(&prop, "business");
+                let (value_minor, _) = latest_dated_amount_as_of(&prop_obs, prop_id, as_of);
+
+                let status = contributor_status(
+                    ContributorInput {
+                        opened_on: acquired_on,
+                        closed_on,
+                        is_debt: false,
+                        counts_toward_net_worth,
+                        business,
+                        balance_minor: value_minor,
+                    },
+                    as_of,
+                    include_entities,
+                );
+                match status {
+                    ContributorStatus::Excluded => continue,
+                    ContributorStatus::GapUnknownBalance => {
+                        gaps.push(SnapshotGapRow {
+                            account_id: None,
+                            property_id: Some(prop_id),
+                            reason: "unknown_balance".to_string(),
+                        });
                     }
-                    let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
-                    if let Some(val) = val_opt {
+                    ContributorStatus::Included => {
+                        let val = value_minor.expect("included property has value");
                         let share = owner_share_for_person(val, owners, person_id)?;
-                        let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
-                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                            BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
-                        })?;
                         let signed = signed_bucket_contribution(bucket, share)?;
                         let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
                         *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
@@ -830,33 +785,73 @@ mod engine_snapshot {
             }
         }
 
-        // Vehicle values count ONLY when explicitly enabled (`SPEC.md` section 12).
-        if let Ok(vehicles) = tx.all_rows("vehicle") {
-            if !vehicles.is_empty() {
-                let veh_obs =
-                    load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
-                for veh in vehicles {
-                    let veh_id = row_req_i64(&veh, "vehicle", "id")?;
-                    let counts = row_bool(&veh, "counts_toward_net_worth");
-                    let business = row_bool(&veh, "business");
-                    if !counts || (business && !include_entities) {
+        // Insurance policy cash values count ONLY when enabled and a value observation exists;
+        // death benefit NEVER counts (`SPEC.md` section 11).
+        let policies = tx.all_rows("policy").map_err(map_kit_err)?;
+        if !policies.is_empty() {
+            let pol_owners = if person_id.is_some() {
+                Some(load_owner_entries(tx, "policy_owner", "policy_id")?)
+            } else {
+                None
+            };
+            let cash_obs =
+                load_dated_observations(tx, "policy_cash_value_observation", "policy_id")?;
+            for pol in policies {
+                let pol_id = row_req_i64(&pol, "policy", "id")?;
+                let counts = row_bool(&pol, "cash_value_counts_toward_net_worth");
+                let business = row_bool(&pol, "business");
+                if !counts || (business && !include_entities) {
+                    continue;
+                }
+                let owners = pol_owners
+                    .as_ref()
+                    .and_then(|m| m.get(&pol_id))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if let Some(pid) = person_id {
+                    if !owners.iter().any(|o| o.person_id == pid) {
                         continue;
                     }
-                    if let Some(pid) = person_id {
-                        if row_i64(&veh, "owner_person_id") != Some(pid) {
-                            continue;
-                        }
+                }
+                let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
+                if let Some(val) = val_opt {
+                    let share = owner_share_for_person(val, owners, person_id)?;
+                    let bucket_str = row_str(&pol, "cash_value_bucket").unwrap_or("retirement");
+                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                        BookError::Other(format!("invalid cash_value_bucket: {bucket_str}"))
+                    })?;
+                    let signed = signed_bucket_contribution(bucket, share)?;
+                    let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
+                    *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
+                }
+            }
+        }
+
+        // Vehicle values count ONLY when explicitly enabled (`SPEC.md` section 12).
+        let vehicles = tx.all_rows("vehicle").map_err(map_kit_err)?;
+        if !vehicles.is_empty() {
+            let veh_obs = load_dated_observations(tx, "vehicle_value_observation", "vehicle_id")?;
+            for veh in vehicles {
+                let veh_id = row_req_i64(&veh, "vehicle", "id")?;
+                let counts = row_bool(&veh, "counts_toward_net_worth");
+                let business = row_bool(&veh, "business");
+                if !counts || (business && !include_entities) {
+                    continue;
+                }
+                if let Some(pid) = person_id {
+                    if row_i64(&veh, "owner_person_id") != Some(pid) {
+                        continue;
                     }
-                    let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
-                    if let Some(val) = val_opt {
-                        let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
-                        let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
-                            BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
-                        })?;
-                        let signed = signed_bucket_contribution(bucket, val)?;
-                        let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
-                        *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
-                    }
+                }
+                let (val_opt, _) = latest_dated_amount_as_of(&veh_obs, veh_id, as_of);
+                if let Some(val) = val_opt {
+                    let bucket_str = row_str(&veh, "bucket").unwrap_or("other_asset");
+                    let bucket = Bucket::from_str_name(bucket_str).ok_or_else(|| {
+                        BookError::Other(format!("invalid vehicle bucket: {bucket_str}"))
+                    })?;
+                    let signed = signed_bucket_contribution(bucket, val)?;
+                    let entry = bucket_totals.entry(bucket.as_str()).or_insert(0);
+                    *entry = entry.checked_add(signed).ok_or(MoneyError::Overflow)?;
                 }
             }
         }

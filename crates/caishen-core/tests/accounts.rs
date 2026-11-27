@@ -750,3 +750,183 @@ fn cash_account_extras_promo_ends_on_routing_and_secrets() {
         Some("qa-verify-mbr-1122")
     );
 }
+
+#[test]
+fn scoped_card_cash_and_benefits_mutations_match_full_listings() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let alice = add_person(&mut book, "Alice", "adult");
+    let bob = add_person(&mut book, "Bob", "adult");
+
+    let checking = book
+        .create_account(NewAccount {
+            name: "Main Checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: alice,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let card = book
+        .create_account(NewAccount {
+            name: "Travel Card".to_string(),
+            kind: "credit_card".to_string(),
+            subtype: None,
+            primary_owner_id: alice,
+            additional_owner_ids: vec![bob],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit: Some(500_000),
+            annual_fee: Some(9_500),
+            due_day: Some(12),
+            statement_close_day: Some(18),
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+
+    // Link a loyalty program to the card and add children before updating card extras.
+    let loyalty = book
+        .create_loyalty_program(NewLoyaltyProgram {
+            name: "Ultimate Points".to_string(),
+            kind: "card_program".to_string(),
+            unit: "points".to_string(),
+            primary_owner_id: alice,
+            additional_owner_ids: Vec::new(),
+            linked_account_ids: vec![card.id],
+            expiration_policy: None,
+            next_expiration_on: None,
+            next_expiration_amount: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .unwrap();
+    book.save_loyalty_balance(LoyaltyBalanceEdit {
+        program_id: loyalty.id,
+        expected_version: loyalty.version,
+        balance: Some(42_000),
+        as_of: today,
+    })
+    .unwrap();
+    book.set_card_authorized_users(card.id, vec![bob]).unwrap();
+    book.set_card_prior_products(
+        card.id,
+        vec![CardPriorProductInput {
+            changed_on: Date::from_ymd(2024, 5, 1),
+            prior_name: "Starter Card".to_string(),
+        }],
+    )
+    .unwrap();
+    book.set_card_reward_rules(
+        card.id,
+        vec![CardRewardRuleInput {
+            category: "travel".to_string(),
+            rate_bps: 300,
+            cap_amount: None,
+            ends_on: None,
+        }],
+    )
+    .unwrap();
+
+    // Scoped set_card_extras return row must match list_cards 100%, including loyalty & children.
+    let card_row = book
+        .set_card_extras(CardExtrasInput {
+            account_id: card.id,
+            full_number: Some("4242-0000-0000-9876".to_string()),
+            clear_full_number: false,
+            expiration: None,
+            clear_expiration: false,
+            cvv: None,
+            clear_cvv: false,
+            pin: None,
+            clear_pin: false,
+            last4: None,
+            network: Some("Visa".to_string()),
+            product: Some("Travel Pro".to_string()),
+            annual_fee_due_on: None,
+            promo_apr_ends_on: None,
+            payoff_payment_amount: None,
+            payoff_cadence: None,
+            payoff_target_date: None,
+            signup_bonus_status: "not_applicable".to_string(),
+            signup_bonus_spend_required: None,
+            signup_bonus_spend_so_far: None,
+            signup_bonus_deadline: None,
+            signup_bonus_reward_text: None,
+            autopay_kind: Some("statement".to_string()),
+            autopay_day: Some(12),
+            pay_from_account_id: Some(checking.id),
+            debit_draws_from_account_id: None,
+        })
+        .unwrap();
+    assert_eq!(card_row.pay_from_account_name.as_deref(), Some("Main Checking"));
+    assert_eq!(card_row.loyalty_program_id, Some(loyalty.id));
+    assert_eq!(card_row.loyalty_points_balance, Some(42_000));
+    assert_eq!(card_row.authorized_users.len(), 1);
+    assert_eq!(card_row.authorized_users[0].person_name, "Bob");
+    assert_eq!(book.list_cards(RegisterFilter::default()).unwrap(), vec![card_row]);
+
+    // Scoped set_cash_account_extras return row must match list_cash_accounts 100%.
+    let cash_row = book
+        .set_cash_account_extras(CashExtrasInput {
+            account_id: checking.id,
+            apy_bps: Some(350),
+            account_number: Some("99887766".to_string()),
+            clear_account_number: false,
+            last4: None,
+            routing_number: Some("021000021".to_string()),
+            member_number: None,
+            clear_member_number: false,
+            min_balance_waive_fee: None,
+            monthly_fee: None,
+            fee_waived_when: None,
+            direct_deposit_req: None,
+            overdraft_limit: None,
+            promo_text: None,
+            promo_ends_on: None,
+            atm_rebate: None,
+        })
+        .unwrap();
+    assert_eq!(
+        book.list_cash_accounts(RegisterFilter::default()).unwrap(),
+        vec![cash_row]
+    );
+
+    // Lazy PK-cached list_benefits_records filters cleanly by person_id and resolves login.
+    let ben_a = book
+        .create_benefits_record(NewBenefitsRecord {
+            person_id: alice,
+            program_name: "SSA".to_string(),
+            login_url: Some("https://ssa.example.invalid".to_string()),
+            login_username: Some("alice-ssa".to_string()),
+            notes: None,
+        })
+        .unwrap();
+    let _ben_b = book
+        .create_benefits_record(NewBenefitsRecord {
+            person_id: bob,
+            program_name: "Pension".to_string(),
+            login_url: None,
+            login_username: None,
+            notes: None,
+        })
+        .unwrap();
+    assert_eq!(book.list_benefits_records(Some(alice)).unwrap(), vec![ben_a]);
+}

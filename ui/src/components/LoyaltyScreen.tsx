@@ -10,6 +10,7 @@ import type {
   LoyaltyProgramKind,
   PersonDto,
 } from "@/ipc/types";
+import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
@@ -486,31 +487,20 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                     ))}
                   </select>
                 </div>
-                {activePeople.length > 1 && (
-                  <div className="field-group">
-                    <span>{t("loy-prog-additional-owners")}</span>
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                      {activePeople
-                        .filter((p) => p.id !== progPrimaryOwnerId)
-                        .map((p) => (
-                          <label key={p.id} className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={progAdditionalOwners.includes(p.id)}
-                              onChange={(e) =>
-                                setProgAdditionalOwners((prev) =>
-                                  e.target.checked
-                                    ? [...new Set([...prev, p.id])]
-                                    : prev.filter((id) => id !== p.id),
-                                )
-                              }
-                            />
-                            <span>{p.preferred_name}</span>
-                          </label>
-                        ))}
-                    </div>
-                  </div>
-                )}
+                <AdditionalOwnersPicker
+                  label={t("loy-prog-additional-owners")}
+                  people={activePeople}
+                  primaryOwnerId={progPrimaryOwnerId}
+                  selectedIds={progAdditionalOwners}
+                  disabled={progBusy}
+                  onToggle={(personId) =>
+                    setProgAdditionalOwners((prev) =>
+                      prev.includes(personId)
+                        ? prev.filter((id) => id !== personId)
+                        : [...prev, personId],
+                    )
+                  }
+                />
                 {openCards.length > 0 && (
                   <div className="field-group">
                     <span>{t("loy-prog-linked-cards")}</span>

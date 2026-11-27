@@ -388,11 +388,19 @@ pub(crate) fn parse_req_minor(v: &Value, key: &str) -> Result<i64, RemoteIpcErro
 }
 
 pub(crate) fn parse_opt_date(v: &Value, key: &str) -> Result<Option<Date>, RemoteIpcError> {
-    match v.get(key).and_then(Value::as_str).map(str::trim) {
-        None | Some("") => Ok(None),
-        Some(s) => Date::parse_iso(s)
-            .map(Some)
-            .ok_or_else(|| RemoteIpcError::new("invalid_date")),
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let s = raw.trim();
+            if s.is_empty() {
+                Ok(None)
+            } else {
+                Date::parse_iso(s)
+                    .map(Some)
+                    .ok_or_else(|| RemoteIpcError::new("invalid_date"))
+            }
+        }
+        Some(_) => Err(RemoteIpcError::new("invalid_date")),
     }
 }
 
@@ -452,11 +460,19 @@ pub(crate) fn opt_vec_i64(v: &Value, key: &str) -> Vec<i64> {
 }
 
 pub(crate) fn parse_opt_bucket(v: &Value, key: &str) -> Result<Option<Bucket>, RemoteIpcError> {
-    match v.get(key).and_then(Value::as_str).map(str::trim) {
-        None | Some("") => Ok(None),
-        Some(s) => Bucket::from_str_name(s)
-            .map(Some)
-            .ok_or_else(|| RemoteIpcError::new("invalid_constraint")),
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let s = raw.trim();
+            if s.is_empty() {
+                Ok(None)
+            } else {
+                Bucket::from_str_name(s)
+                    .map(Some)
+                    .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))
+            }
+        }
+        Some(_) => Err(RemoteIpcError::new("invalid_constraint")),
     }
 }
 

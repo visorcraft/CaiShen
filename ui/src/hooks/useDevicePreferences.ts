@@ -70,7 +70,14 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
   }, [client]);
 
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return () => {
+        flushPendingSettingsSave();
+      };
+    }
+    window.addEventListener("pagehide", flushPendingSettingsSave);
     return () => {
+      window.removeEventListener("pagehide", flushPendingSettingsSave);
       flushPendingSettingsSave();
     };
   }, [flushPendingSettingsSave]);
@@ -112,6 +119,9 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         normalized.reduced_motion !== prev.reduced_motion ||
         normalized.density !== prev.density;
       const languageChanged = normalized.language !== prev.language;
+      if (!visualChanged && !languageChanged && normalized.register_layouts === prev.register_layouts) {
+        return;
+      }
 
       localEditGenRef.current += 1;
       settingsRef.current = normalized;

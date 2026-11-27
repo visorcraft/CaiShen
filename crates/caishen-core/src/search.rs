@@ -139,9 +139,8 @@ mod engine_search {
         ];
 
         for &(table, label_col, fields) in optional_tables {
-            if let Ok(rows) = tx.all_rows(table) {
-                scanner.scan_table(rows, table, label_col, fields);
-            }
+            let rows = tx.all_rows(table).map_err(map_kit_err)?;
+            scanner.scan_table(rows, table, label_col, fields);
         }
 
         let mut hits = scanner.hits;

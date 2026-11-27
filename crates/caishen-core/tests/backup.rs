@@ -530,3 +530,37 @@ fn export_csv_handles_colliding_custom_headers_multiline_cells_and_pk_ordering()
     let pos2 = csv.find("Second Account").unwrap();
     assert!(pos1 < pos2, "rows must be sorted deterministically by PK");
 }
+
+#[test]
+fn backup_gate_blocks_non_balance_mutations_while_backup_is_active() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-gate-writers");
+    let today = Date::from_ymd(2026, 4, 1);
+    let mut book = open_migrated_book(&dir, "qa-verify-gate-pass-1234", today);
+    let gate = book.backup_gate();
+
+    // Acquire exclusive backup access on the main thread, then spawn a non-balance writer
+    // (`upsert_currency`) and verify it waits until the backup guard drops.
+    let backup_guard = gate.enter_backup();
+    let (done_tx, done_rx) = mpsc::channel();
+    let writer = thread::spawn(move || {
+        let res = book.upsert_currency("EUR", 2);
+        let _ = done_tx.send(res.is_ok());
+        book
+    });
+
+    assert!(
+        done_rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        "non-balance writer must block while BackupGuard is held"
+    );
+
+    drop(backup_guard);
+    assert!(
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("writer unblocked after BackupGuard dropped"),
+        "upsert_currency succeeded once backup finished"
+    );
+    let book = writer.join().unwrap();
+    assert!(book.list_currencies().unwrap().iter().any(|c| c.code == "EUR"));
+}

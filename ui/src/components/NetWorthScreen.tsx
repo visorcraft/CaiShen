@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type KeyboardEvent } from "react";
+import { memo, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
@@ -82,6 +82,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<number | null>(null);
+  const chartSvgRef = useRef<SVGSVGElement | null>(null);
   const { handleError } = useScreenActions({
     client,
     onLockedError,
@@ -221,10 +222,46 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     return chartModel.points.find((pt) => pt.snap.id === selectedSnapshotId) ?? null;
   }, [chartModel, selectedSnapshotId]);
 
-  const handlePointKeyDown = (snapId: number, e: KeyboardEvent<SVGCircleElement>) => {
+  const handlePointKeyDown = (
+    snapId: number,
+    index: number,
+    e: KeyboardEvent<SVGCircleElement>,
+  ) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       setSelectedSnapshotId((prev) => (prev === snapId ? null : snapId));
+      return;
+    }
+    if (e.key === "Escape") {
+      if (selectedSnapshotId !== null) {
+        e.preventDefault();
+        setSelectedSnapshotId(null);
+      }
+      return;
+    }
+    if (!chartModel || chartModel.points.length <= 1) {
+      return;
+    }
+    const count = chartModel.points.length;
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIndex = (index + 1) % count;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIndex = (index - 1 + count) % count;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = count - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
+    e.preventDefault();
+    const targetPoint = chartModel.points[nextIndex];
+    if (targetPoint) {
+      setSelectedSnapshotId(targetPoint.snap.id);
+      const circles = chartSvgRef.current?.querySelectorAll<SVGCircleElement>(".nw-chart-point");
+      circles?.[nextIndex]?.focus();
     }
   };
 
@@ -342,7 +379,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
             onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
           />
 
-          <label className="checkbox-field" style={{ alignItems: "center" }}>
+          <label className="checkbox-field checkbox-field--center">
             <input
               type="checkbox"
               checked={effectiveIncludeEntities}
@@ -388,7 +425,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
                   : t("nw-badge-entities-off")}
               </span>
             </div>
-            <div className="metric-value" style={{ fontSize: "22px" }} data-testid="nw-live-total">
+            <div className="metric-value nw-live-total" data-testid="nw-live-total">
               {formatMoney(overview.live.total_minor, reportingCurrency, reportingScale)}
             </div>
           </div>
@@ -404,12 +441,12 @@ export const NetWorthScreen = memo(function NetWorthScreen({
             ))}
           </div>
 
-          <div style={{ paddingTop: "8px", borderTop: "1px solid var(--separator)" }}>
+          <div className="card-subsection">
             <strong>{t("nw-gaps-title")}</strong>
             {overview.live.gaps.length === 0 ? (
               <div className="field-hint">{t("nw-gaps-empty")}</div>
             ) : (
-              <div className="chip-group" style={{ marginTop: "6px" }} data-testid="nw-live-gaps">
+              <div className="chip-group nw-gaps-list" data-testid="nw-live-gaps">
                 {overview.live.gaps.map((g, idx) => (
                   <span
                     key={`${g.account_id ?? "p"}-${g.property_id ?? "a"}-${idx}`}
@@ -434,11 +471,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
               </span>
             ))}
             <span className="nw-legend-item">
-              <span
-                className="nw-legend-swatch"
-                style={{ background: "var(--chart-total-line)", height: "3px" }}
-                aria-hidden="true"
-              />
+              <span className="nw-legend-swatch nw-legend-swatch--line" aria-hidden="true" />
               <span>{t("nw-chart-total-series")}</span>
             </span>
           </div>
@@ -448,6 +481,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
           ) : (
             <>
               <svg
+                ref={chartSvgRef}
                 className="nw-chart-svg"
                 viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
                 role="img"
@@ -487,7 +521,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
                     <g
                       key={pt.snap.id}
                       data-snapshot-bar={pt.snap.as_of}
-                      style={{ cursor: "pointer" }}
+                      className="nw-snapshot-bar"
                       onClick={() =>
                         setSelectedSnapshotId((prev) => (prev === pt.snap.id ? null : pt.snap.id))
                       }
@@ -536,7 +570,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
                   />
                 )}
 
-                {chartModel.points.map((pt) => {
+                {chartModel.points.map((pt, index) => {
                   const isSelected = selectedSnapshotId === pt.snap.id;
                   const dotLabel = `${formatDate(pt.snap.as_of)} - ${t("snapshot-total")}: ${formatMoney(pt.snap.total_minor, reportingCurrency, reportingScale)}`;
                   return (
@@ -557,7 +591,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
                       onClick={() =>
                         setSelectedSnapshotId((prev) => (prev === pt.snap.id ? null : pt.snap.id))
                       }
-                      onKeyDown={(e) => handlePointKeyDown(pt.snap.id, e)}
+                      onKeyDown={(e) => handlePointKeyDown(pt.snap.id, index, e)}
                     >
                       <title>{dotLabel}</title>
                     </circle>

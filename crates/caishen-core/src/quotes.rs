@@ -131,11 +131,7 @@ mod engine_quotes {
         as_of: Date,
     ) -> Result<HashSet<i64>, BookError> {
         let mut received = HashSet::new();
-        let rows = match tx.all_rows("expected_inflow_detail") {
-            Ok(rows) => rows,
-            Err(_) => return Ok(received),
-        };
-        for row in rows {
+        for row in tx.all_rows("expected_inflow_detail").map_err(map_kit_err)? {
             let Some(account_id) = row_i64(&row, "account_id") else {
                 continue;
             };
@@ -182,16 +178,14 @@ mod engine_quotes {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("currency", &Value::from(normalized.as_str()))
                 .map_err(map_kit_err)?;
             if let Some(existing_row) = existing {
-                let existing_scale = existing_row
-                    .values
-                    .get("scale")
-                    .and_then(Value::as_i64)
+                let existing_scale = row_i64(&existing_row, "scale")
                     .and_then(|s| u32::try_from(s).ok())
                     .ok_or_else(|| BookError::Other("currency.scale invalid".to_string()))?;
                 if existing_scale != scale {
@@ -252,6 +246,7 @@ mod engine_quotes {
             if req.numerator < 0 || req.denominator <= 0 {
                 return Err(BookError::Money(MoneyError::BadRatio));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
@@ -291,6 +286,7 @@ mod engine_quotes {
 
         /// Deletes a stored quote by id without rewriting existing snapshots that copied it.
         pub fn delete_quote(&mut self, quote_id: i64) -> Result<(), BookError> {
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             if tx
@@ -316,6 +312,7 @@ mod engine_quotes {
             if trimmed.is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
+            let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
             let acc = tx
@@ -359,6 +356,7 @@ mod engine_quotes {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
             }
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -487,33 +485,43 @@ mod engine_quotes {
         tx: &Transaction<'_>,
         accounts: Vec<crate::AccountRow>,
     ) -> Result<Vec<InvestmentRow>, BookError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let has_receivables = accounts.iter().any(|a| a.kind == "receivable");
+        let has_inflows = accounts.iter().any(|a| a.kind == "expected_inflow");
+
         let mut receivables: HashMap<i64, String> = HashMap::new();
-        for row in tx.all_rows("receivable_detail").map_err(map_kit_err)? {
-            if let (Some(acc_id), Some(cp)) =
-                (row_i64(&row, "account_id"), row_str(&row, "counterparty_name"))
-            {
-                receivables.insert(acc_id, cp.to_string());
+        if has_receivables {
+            for row in tx.all_rows("receivable_detail").map_err(map_kit_err)? {
+                if let (Some(acc_id), Some(cp)) =
+                    (row_i64(&row, "account_id"), row_str(&row, "counterparty_name"))
+                {
+                    receivables.insert(acc_id, cp.to_string());
+                }
             }
         }
 
         let mut inflows: HashMap<i64, ExpectedInflowDetail> = HashMap::new();
-        for row in tx.all_rows("expected_inflow_detail").map_err(map_kit_err)? {
-            let Some(acc_id) = row_i64(&row, "account_id") else {
-                continue;
-            };
-            let status = row_str(&row, "status")
-                .and_then(ExpectedInflowStatus::from_str_name)
-                .unwrap_or(ExpectedInflowStatus::Open);
-            inflows.insert(
-                acc_id,
-                ExpectedInflowDetail {
-                    account_id: acc_id,
-                    reason: row_opt_str(&row, "reason"),
-                    tax_year: row_i64(&row, "tax_year"),
-                    status,
-                    received_on: parse_row_date(&row, "received_on")?,
-                },
-            );
+        if has_inflows {
+            for row in tx.all_rows("expected_inflow_detail").map_err(map_kit_err)? {
+                let Some(acc_id) = row_i64(&row, "account_id") else {
+                    continue;
+                };
+                let status = row_str(&row, "status")
+                    .and_then(ExpectedInflowStatus::from_str_name)
+                    .unwrap_or(ExpectedInflowStatus::Open);
+                inflows.insert(
+                    acc_id,
+                    ExpectedInflowDetail {
+                        account_id: acc_id,
+                        reason: row_opt_str(&row, "reason"),
+                        tax_year: row_i64(&row, "tax_year"),
+                        status,
+                        received_on: parse_row_date(&row, "received_on")?,
+                    },
+                );
+            }
         }
 
         let mut out = Vec::with_capacity(accounts.len());

@@ -223,6 +223,7 @@ mod engine_identity {
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
@@ -299,6 +300,7 @@ mod engine_identity {
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let today = self.today()?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("identity_document", &Value::from(input.id))
@@ -381,6 +383,7 @@ mod engine_identity {
         /// Deletes an identity document by id.
         pub fn delete_identity_document(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "identity_document", id)?;
             tx.delete("identity_document", &Value::from(id))
@@ -479,6 +482,7 @@ mod engine_identity {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let person = tx
                 .get_by_pk("person", &Value::from(input.person_id))
@@ -514,6 +518,7 @@ mod engine_identity {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             let existing = tx
                 .get_by_pk("credit_score", &Value::from(input.id))
@@ -557,6 +562,7 @@ mod engine_identity {
         /// Deletes a credit score row by id.
         pub fn delete_credit_score(&mut self, id: i64) -> Result<(), BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let _write_guard = self.backup_gate.enter_write();
             let mut tx = db.begin().map_err(map_kit_err)?;
             crate::custom::delete_record_sidecars_in_txn(&mut tx, "credit_score", id)?;
             tx.delete("credit_score", &Value::from(id))

@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -236,10 +237,13 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 
   const prevRowsRef = useRef(data.rows);
   const draftsRef = useRef(drafts);
-  draftsRef.current = drafts;
   const rowErrorsRef = useRef(rowErrors);
-  rowErrorsRef.current = rowErrors;
   const inFlightRowsRef = useRef<Set<number>>(new Set());
+
+  useLayoutEffect(() => {
+    draftsRef.current = drafts;
+    rowErrorsRef.current = rowErrors;
+  });
 
   useEffect(() => {
     if (prevRowsRef.current === data.rows) {

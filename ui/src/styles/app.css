@@ -4,6 +4,11 @@
   box-sizing: border-box;
 }
 
+html {
+  scrollbar-color: var(--separator-strong) transparent;
+  scrollbar-width: thin;
+}
+
 html,
 body,
 #root {
@@ -153,6 +158,16 @@ textarea {
 select option {
   background: var(--surface-card);
   color: var(--text-primary);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 1;
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  border-color: var(--separator);
+  cursor: not-allowed;
 }
 
 input[type="checkbox"] {
@@ -926,6 +941,31 @@ input[type="checkbox"] {
   text-align: center;
 }
 
+.curtain-title {
+  margin: 0;
+}
+
+.curtain-subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.curtain-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.curtain-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.auth-origin-btn {
+  margin-left: 10px;
+}
+
 /* ---- Search Bar ---- */
 .search-box {
   position: relative;
@@ -1560,6 +1600,11 @@ input[type="checkbox"] {
   gap: var(--space-m);
 }
 
+.modal-panel--about {
+  max-width: 560px;
+  width: 92vw;
+}
+
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -1922,6 +1967,24 @@ input[type="checkbox"] {
   border: 1px solid var(--separator-strong);
 }
 
+.nw-legend-swatch--line {
+  background: var(--chart-total-line);
+  height: 3px;
+  border: none;
+}
+
+.nw-live-total {
+  font-size: 22px;
+}
+
+.nw-gaps-list {
+  margin-top: 6px;
+}
+
+.nw-snapshot-bar {
+  cursor: pointer;
+}
+
 .nw-snapshot-list {
   display: flex;
   flex-direction: column;
@@ -2136,5 +2199,42 @@ input[type="checkbox"] {
   [tabindex]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+}
+
+/* ---- Clean Statement Printing ---- */
+@media print {
+  html,
+  body,
+  #root,
+  .app-shell,
+  .main-pane,
+  .content-area,
+  .screen-shell,
+  .screen-shell--fixed,
+  .review-list-scroll,
+  .nw-scroll,
+  .investments-layout,
+  .investments-list,
+  .quotes-panel,
+  .grid-shell,
+  .grid-scroll {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .app-shell {
+    display: block;
+  }
+
+  .sidebar,
+  .topbar,
+  .auth-topbar,
+  .register-toolbar,
+  .grid-keyboard-bar,
+  .modal-backdrop,
+  .drawer-backdrop,
+  .lock-curtain {
+    display: none !important;
   }
 }

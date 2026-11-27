@@ -182,8 +182,8 @@ mod engine_property {
     use serde_json::{Map, Value};
 
     use crate::book::{
-        build_account_row, collect_accounts_and_footer_in_txn, load_row_context_with_obs,
-        load_settings_in_txn, map_kit_err, Book,
+        build_single_account_row_in_txn, collect_accounts_and_footer_in_txn, load_settings_in_txn,
+        map_kit_err, Book,
     };
     use crate::money::MoneyError;
     use crate::row_util::{
@@ -500,6 +500,7 @@ mod engine_property {
             let payment_cadence = validate_opt_cadence(req.payment_cadence.as_deref())?;
             let payoff_cadence = validate_opt_cadence(req.payoff_cadence.as_deref())?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -579,8 +580,7 @@ mod engine_property {
 
             let obs = self.cached_observations_in_exclusive_tx(&tx)?;
             let scales = self.cached_currency_scales_in_txn(&tx)?;
-            let ctx = load_row_context_with_obs(&tx, obs, scales, today)?;
-            let account = build_account_row(&acc, &ctx, today)?;
+            let account = build_single_account_row_in_txn(&tx, &acc, &obs, &scales, today)?;
             tx.commit().map_err(map_kit_err)?;
             Ok(LoanRow {
                 account,
@@ -639,6 +639,7 @@ mod engine_property {
             let hoa_cadence = validate_opt_cadence(req.hoa_cadence.as_deref())?;
             let tax_cadence = validate_opt_cadence(req.property_tax_cadence.as_deref())?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -774,6 +775,7 @@ mod engine_property {
             let hoa_cadence = validate_opt_cadence(req.hoa_cadence.as_deref())?;
             let tax_cadence = validate_opt_cadence(req.property_tax_cadence.as_deref())?;
 
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -951,6 +953,7 @@ mod engine_property {
             req: PropertyValueEdit,
         ) -> Result<PropertyRow, BookError> {
             validate_opt_nonneg(req.amount)?;
+            let _write_guard = self.backup_gate.enter_write();
             let today = self.today()?;
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
