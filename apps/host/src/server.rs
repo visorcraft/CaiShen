@@ -1,15 +1,21 @@
+use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
+use axum::http::header::HeaderName;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use caishen_core::{about_info, BalanceEdit, Book, Date, SaveBalance, Uuid, SCHEMA_VERSION};
+use caishen_core::{
+    about_info, BalanceEdit, Book, Date, SaveBalance, SaveOutcome, Session, SessionEdit,
+    UndoOutcome, Uuid, MAX_UNDO_HISTORY, SCHEMA_VERSION,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
@@ -24,12 +30,148 @@ use crate::config::{
 use crate::rpc::{dispatch_rpc, is_mutating_rpc, RpcError};
 
 pub const HEADER_SCHEMA_VERSION: &str = "x-caishen-schema-version";
+pub const HEADER_UNDO_TOKEN: &str = "x-caishen-undo-token";
+
+pub const MAX_COMMAND_REQUEST_BYTES: usize = 64 * 1024;
+pub const MAX_EMPTY_COMMAND_REQUEST_BYTES: usize = 16 * 1024;
+pub const MAX_RPC_REQUEST_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_ATTACHMENT_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+enum UndoEntry {
+    Account(SessionEdit),
+    SessionBacked {
+        session: Arc<Session>,
+        account_id: i64,
+        previous_version: i64,
+    },
+}
+
+/// Server-side bounded undo ledger issuing opaque [`Uuid`] tokens for host-committed edits.
+///
+/// Clients never construct or submit [`SessionEdit`] records; `undo_edit` accepts only an opaque
+/// server-issued `undo_token` and replays the server-recorded edit.
+#[derive(Default)]
+pub struct UndoLedger {
+    entries: Mutex<VecDeque<(Uuid, UndoEntry)>>,
+}
+
+impl UndoLedger {
+    pub fn new() -> Self {
+        Self {
+            entries: Mutex::new(VecDeque::with_capacity(MAX_UNDO_HISTORY)),
+        }
+    }
+
+    pub fn record(&self, edit: SessionEdit) -> Uuid {
+        self.record_entry(UndoEntry::Account(edit))
+    }
+
+    pub fn record_session_edit(
+        &self,
+        session: Session,
+        account_id: i64,
+        previous_version: i64,
+    ) -> Uuid {
+        self.record_entry(UndoEntry::SessionBacked {
+            session: Arc::new(session),
+            account_id,
+            previous_version,
+        })
+    }
+
+    fn record_entry(&self, entry: UndoEntry) -> Uuid {
+        let token = Uuid::new_v4();
+        let mut guard = self.entries.lock().expect("undo ledger lock poisoned");
+        while guard.len() >= MAX_UNDO_HISTORY {
+            guard.pop_front();
+        }
+        guard.push_back((token, entry));
+        token
+    }
+
+    fn peek_entry(&self, token: Uuid) -> Option<UndoEntry> {
+        let guard = self.entries.lock().expect("undo ledger lock poisoned");
+        guard.iter().find(|(t, _)| *t == token).map(|(_, e)| e.clone())
+    }
+
+    pub fn undo_token(&self, token: Uuid, book: &mut Book) -> Result<UndoOutcome, RpcError> {
+        let Some(entry) = self.peek_entry(token) else {
+            return Err(RpcError::bad_request(
+                "invalid_undo_token",
+                "unknown or expired undo token",
+            ));
+        };
+        let (outcome, account_id, previous_version) = match entry {
+            UndoEntry::Account(edit) => {
+                let session = Session::new();
+                session.note_edit(edit.clone());
+                let outcome = book.undo_last(&session).map_err(RpcError::from_book)?;
+                (outcome, edit.account_id, edit.previous_version)
+            }
+            UndoEntry::SessionBacked {
+                session,
+                account_id,
+                previous_version,
+            } => {
+                let outcome = book.undo_last(&session).map_err(RpcError::from_book)?;
+                (outcome, account_id, previous_version)
+            }
+        };
+        match &outcome {
+            UndoOutcome::Undone(restored) => {
+                self.complete_undone(token, account_id, previous_version, restored.version);
+            }
+            UndoOutcome::VersionMismatch { .. } | UndoOutcome::Empty => {
+                self.remove(token);
+            }
+        }
+        Ok(outcome)
+    }
+
+    pub fn complete_undone(
+        &self,
+        token: Uuid,
+        account_id: i64,
+        previous_version: i64,
+        new_version: i64,
+    ) {
+        let mut guard = self.entries.lock().expect("undo ledger lock poisoned");
+        if let Some(pos) = guard.iter().position(|(t, _)| *t == token) {
+            guard.remove(pos);
+        }
+        // Keep chained undo entries valid under monotonic version bumps after undo.
+        for (_, entry) in guard.iter_mut() {
+            if let UndoEntry::Account(edit) = entry {
+                if edit.account_id == account_id && edit.written_version == previous_version {
+                    edit.written_version = new_version;
+                }
+            }
+        }
+    }
+
+    pub fn remove(&self, token: Uuid) {
+        let mut guard = self.entries.lock().expect("undo ledger lock poisoned");
+        if let Some(pos) = guard.iter().position(|(t, _)| *t == token) {
+            guard.remove(pos);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.lock().expect("undo ledger lock poisoned").len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
 
 pub struct HostState {
     book: Arc<RwLock<Book>>,
     token: Zeroizing<Vec<u8>>,
     backup_dir: Option<PathBuf>,
     backup_seq: AtomicU64,
+    undo_ledger: Arc<UndoLedger>,
 }
 
 impl HostState {
@@ -50,15 +192,54 @@ impl HostState {
         }
         bool::from(a.ct_eq(b))
     }
+
+    pub fn undo_ledger(&self) -> &Arc<UndoLedger> {
+        &self.undo_ledger
+    }
 }
 
-fn check_schema_version(headers: &HeaderMap) -> Option<Response> {
-    let raw = headers
-        .get(HEADER_SCHEMA_VERSION)
-        .and_then(|v| v.to_str().ok())?;
+/// Validates the required `X-Caishen-Schema-Version` header on every mutating route.
+///
+/// Absent, blank, duplicate, non-UTF-8, or non-integer values are rejected with `400`;
+/// mismatched integer versions are rejected with `409 schema_mismatch`.
+pub(crate) fn check_schema_version(headers: &HeaderMap) -> Option<Response> {
+    let mut values = headers.get_all(HEADER_SCHEMA_VERSION).iter();
+    let Some(first) = values.next() else {
+        return Some(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "missing_schema_version_header" })),
+            )
+                .into_response(),
+        );
+    };
+    if values.next().is_some() {
+        return Some(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "invalid_schema_version_header" })),
+            )
+                .into_response(),
+        );
+    }
+    let Ok(raw) = first.to_str() else {
+        return Some(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "invalid_schema_version_header" })),
+            )
+                .into_response(),
+        );
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return None;
+        return Some(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "invalid_schema_version_header" })),
+            )
+                .into_response(),
+        );
     }
     let client_version: i64 = match trimmed.parse() {
         Ok(v) => v,
@@ -98,6 +279,88 @@ fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, Json(json!({ "code": "unauthorized" }))).into_response()
 }
 
+/// Middleware enforcing bearer authentication BEFORE any request body extraction or buffering.
+async fn require_bearer_auth(
+    State(state): State<Arc<HostState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if !state.verify_bearer(req.headers()) {
+        return unauthorized();
+    }
+    next.run(req).await
+}
+
+/// Middleware enforcing `X-Caishen-Schema-Version` BEFORE body extraction on mutating commands.
+async fn require_schema_version_mw(req: Request, next: Next) -> Response {
+    if let Some(resp) = check_schema_version(req.headers()) {
+        return resp;
+    }
+    next.run(req).await
+}
+
+/// Middleware enforcing `X-Caishen-Schema-Version` BEFORE body extraction on mutating RPC routes.
+async fn require_schema_version_for_rpc_mw(req: Request, next: Next) -> Response {
+    if let Some(method) = req.uri().path().strip_prefix("/api/v1/rpc/") {
+        if is_mutating_rpc(method) {
+            if let Some(resp) = check_schema_version(req.headers()) {
+                return resp;
+            }
+        }
+    }
+    next.run(req).await
+}
+
+pub(crate) fn validate_backup_root_and_dest(
+    backup_root: &Path,
+    backup_name: &str,
+) -> Result<PathBuf, RpcError> {
+    let root_meta = std::fs::symlink_metadata(backup_root).map_err(|e| RpcError {
+        status: 503,
+        code: "backup_dir_unavailable".to_string(),
+        detail: Some(e.to_string()),
+    })?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err(RpcError::bad_request(
+            "invalid_backup_root",
+            "host backup directory must be a non-symlink directory",
+        ));
+    }
+    let dest = backup_root.join(backup_name);
+    match std::fs::symlink_metadata(&dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(dest),
+        Ok(_) => Err(RpcError {
+            status: 409,
+            code: "backup_destination_exists".to_string(),
+            detail: Some("backup destination path already exists".to_string()),
+        }),
+        Err(e) => Err(RpcError {
+            status: 500,
+            code: "internal".to_string(),
+            detail: Some(e.to_string()),
+        }),
+    }
+}
+
+pub(crate) fn save_balance_and_record_undo(
+    book: &Book,
+    undo_ledger: &UndoLedger,
+    cmd: SaveBalance,
+) -> Result<(SaveOutcome, Option<Uuid>), caishen_core::BookError> {
+    let (outcome, edit) = book.save_balance_shared_with_edit(cmd)?;
+    let undo_token = edit.map(|e| undo_ledger.record(e));
+    Ok((outcome, undo_token))
+}
+
+fn attach_undo_token(resp: &mut Response, undo_token: Option<Uuid>) {
+    if let Some(tok) = undo_token {
+        if let Ok(val) = HeaderValue::from_str(&tok.to_string()) {
+            resp.headers_mut()
+                .insert(HeaderName::from_static(HEADER_UNDO_TOKEN), val);
+        }
+    }
+}
+
 /// Strict command envelope forbidding client-supplied snapshot rows (`SPEC.md` §5, `PLAN.md` Task 11).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,10 +375,7 @@ async fn handle_health() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "ok": true })))
 }
 
-async fn handle_status(State(state): State<Arc<HostState>>, headers: HeaderMap) -> Response {
-    if !state.verify_bearer(&headers) {
-        return unauthorized();
-    }
+async fn handle_status(State(state): State<Arc<HostState>>) -> Response {
     let book_lock = Arc::clone(&state.book);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
@@ -155,16 +415,8 @@ async fn handle_status(State(state): State<Arc<HostState>>, headers: HeaderMap) 
 
 async fn handle_save_balance(
     State(state): State<Arc<HostState>>,
-    headers: HeaderMap,
     Json(payload): Json<SaveBalancePayload>,
 ) -> Response {
-    if !state.verify_bearer(&headers) {
-        return unauthorized();
-    }
-    if let Some(resp) = check_schema_version(&headers) {
-        return resp;
-    }
-
     let cmd = SaveBalance {
         account_id: payload.account_id,
         expected_version: payload.expected_version,
@@ -172,14 +424,19 @@ async fn handle_save_balance(
         edit: payload.edit,
     };
     let book_lock = Arc::clone(&state.book);
+    let undo_ledger = Arc::clone(&state.undo_ledger);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
-        book.save_balance_shared(cmd)
+        save_balance_and_record_undo(&book, &undo_ledger, cmd)
     })
     .await;
 
     match res {
-        Ok(Ok(outcome)) => (StatusCode::OK, Json(outcome)).into_response(),
+        Ok(Ok((outcome, undo_token))) => {
+            let mut resp = (StatusCode::OK, Json(outcome)).into_response();
+            attach_undo_token(&mut resp, undo_token);
+            resp
+        }
         Ok(Err(err)) => {
             let rpc = RpcError::from_book(err);
             let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -195,16 +452,8 @@ async fn handle_save_balance(
 
 async fn handle_backup(
     State(state): State<Arc<HostState>>,
-    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !state.verify_bearer(&headers) {
-        return unauthorized();
-    }
-    if let Some(resp) = check_schema_version(&headers) {
-        return resp;
-    }
-
     // Hosted backup NEVER accepts a destination path from the client (`SPEC.md` §19, `PLAN.md` Task 11).
     if !body.is_empty() {
         let parsed: Result<Value, _> = serde_json::from_slice(&body);
@@ -238,7 +487,13 @@ async fn handle_backup(
         .unwrap_or(0);
     let seq = state.backup_seq.fetch_add(1, Ordering::Relaxed);
     let backup_name = format!("backup-{ts_ms}-{seq}");
-    let dest = backup_root.join(&backup_name);
+    let dest = match validate_backup_root_and_dest(backup_root, &backup_name) {
+        Ok(path) => path,
+        Err(rpc) => {
+            let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            return (status, Json(rpc.to_json())).into_response();
+        }
+    };
 
     let book_lock = Arc::clone(&state.book);
     let dest_clone = dest.clone();
@@ -272,14 +527,7 @@ async fn handle_backup(
     }
 }
 
-async fn handle_compact(State(state): State<Arc<HostState>>, headers: HeaderMap) -> Response {
-    if !state.verify_bearer(&headers) {
-        return unauthorized();
-    }
-    if let Some(resp) = check_schema_version(&headers) {
-        return resp;
-    }
-
+async fn handle_compact(State(state): State<Arc<HostState>>) -> Response {
     let book_lock = Arc::clone(&state.book);
     let res = tokio::task::spawn_blocking(move || {
         let book = book_lock.read().expect("book lock poisoned");
@@ -306,21 +554,11 @@ async fn handle_compact(State(state): State<Arc<HostState>>, headers: HeaderMap)
     }
 }
 
-async fn handle_rpc(
-    State(state): State<Arc<HostState>>,
-    headers: HeaderMap,
-    AxumPath(method): AxumPath<String>,
+async fn handle_rpc_inner(
+    state: Arc<HostState>,
+    method: String,
     body: axum::body::Bytes,
 ) -> Response {
-    if !state.verify_bearer(&headers) {
-        return unauthorized();
-    }
-    if is_mutating_rpc(&method) {
-        if let Some(resp) = check_schema_version(&headers) {
-            return resp;
-        }
-    }
-
     let params: Value = if body.is_empty() {
         Value::Null
     } else {
@@ -337,10 +575,18 @@ async fn handle_rpc(
     };
 
     let book_lock = Arc::clone(&state.book);
-    let res = tokio::task::spawn_blocking(move || dispatch_rpc(&book_lock, &method, params)).await;
+    let undo_ledger = Arc::clone(&state.undo_ledger);
+    let res = tokio::task::spawn_blocking(move || {
+        dispatch_rpc(&book_lock, &undo_ledger, &method, params)
+    })
+    .await;
 
     match res {
-        Ok(Ok(val)) => (StatusCode::OK, Json(val)).into_response(),
+        Ok(Ok((val, undo_token))) => {
+            let mut resp = (StatusCode::OK, Json(val)).into_response();
+            attach_undo_token(&mut resp, undo_token);
+            resp
+        }
         Ok(Err(rpc)) => {
             let status = StatusCode::from_u16(rpc.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             (status, Json(rpc.to_json())).into_response()
@@ -353,14 +599,67 @@ async fn handle_rpc(
     }
 }
 
+async fn handle_add_attachment_rpc(
+    State(state): State<Arc<HostState>>,
+    body: axum::body::Bytes,
+) -> Response {
+    handle_rpc_inner(state, "add_attachment".to_string(), body).await
+}
+
+async fn handle_rpc(
+    State(state): State<Arc<HostState>>,
+    AxumPath(method): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    handle_rpc_inner(state, method, body).await
+}
+
 pub fn build_router(state: Arc<HostState>) -> Router {
+    let commands_router = Router::new()
+        .route(
+            "/api/v1/commands/save_balance",
+            post(handle_save_balance).layer(DefaultBodyLimit::max(MAX_COMMAND_REQUEST_BYTES)),
+        )
+        .route(
+            "/api/v1/commands/backup",
+            post(handle_backup).layer(DefaultBodyLimit::max(MAX_EMPTY_COMMAND_REQUEST_BYTES)),
+        )
+        .route(
+            "/api/v1/commands/compact",
+            post(handle_compact).layer(DefaultBodyLimit::max(MAX_EMPTY_COMMAND_REQUEST_BYTES)),
+        )
+        .layer(middleware::from_fn(require_schema_version_mw));
+
+    let rpc_router = Router::new()
+        .route(
+            "/api/v1/rpc/add_attachment",
+            post(handle_add_attachment_rpc)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_REQUEST_BYTES)),
+        )
+        .route(
+            "/api/v1/rpc/{method}",
+            post(handle_rpc).layer(DefaultBodyLimit::max(MAX_RPC_REQUEST_BYTES)),
+        )
+        .layer(middleware::from_fn(require_schema_version_for_rpc_mw));
+
+    let authed_router = Router::new()
+        .route(
+            "/api/v1/status",
+            get(handle_status).layer(DefaultBodyLimit::max(MAX_EMPTY_COMMAND_REQUEST_BYTES)),
+        )
+        .merge(commands_router)
+        .merge(rpc_router)
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_bearer_auth,
+        ));
+
     Router::new()
-        .route("/api/v1/health", get(handle_health))
-        .route("/api/v1/status", get(handle_status))
-        .route("/api/v1/commands/save_balance", post(handle_save_balance))
-        .route("/api/v1/commands/backup", post(handle_backup))
-        .route("/api/v1/commands/compact", post(handle_compact))
-        .route("/api/v1/rpc/{method}", post(handle_rpc))
+        .route(
+            "/api/v1/health",
+            get(handle_health).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .merge(authed_router)
         .with_state(state)
 }
 
@@ -368,6 +667,7 @@ pub fn build_router(state: Arc<HostState>) -> Router {
 pub struct HostServerHandle {
     addr: SocketAddr,
     book: Arc<RwLock<Book>>,
+    undo_ledger: Arc<UndoLedger>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: Option<tokio::task::JoinHandle<()>>,
 }
@@ -379,6 +679,10 @@ impl HostServerHandle {
 
     pub fn book(&self) -> &Arc<RwLock<Book>> {
         &self.book
+    }
+
+    pub fn undo_ledger(&self) -> &Arc<UndoLedger> {
+        &self.undo_ledger
     }
 
     pub async fn shutdown(mut self) {
@@ -408,11 +712,13 @@ pub async fn run_host_for_test(
     book.set_today_override(today_override);
 
     let book = Arc::new(RwLock::new(book));
+    let undo_ledger = Arc::new(UndoLedger::new());
     let state = Arc::new(HostState {
         book: Arc::clone(&book),
         token: tok_z,
         backup_dir: cfg.backup_dir.clone(),
         backup_seq: AtomicU64::new(1),
+        undo_ledger: Arc::clone(&undo_ledger),
     });
 
     let listener = TcpListener::bind(bind_addr)
@@ -433,6 +739,7 @@ pub async fn run_host_for_test(
     Ok(HostServerHandle {
         addr: local_addr,
         book,
+        undo_ledger,
         shutdown_tx: Some(shutdown_tx),
         join: Some(join),
     })
@@ -451,6 +758,7 @@ pub async fn serve_book(
         token,
         backup_dir: cfg.backup_dir.clone(),
         backup_seq: AtomicU64::new(1),
+        undo_ledger: Arc::new(UndoLedger::new()),
     });
 
     let listener = TcpListener::bind(bind_addr)

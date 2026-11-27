@@ -7,7 +7,7 @@ use caishen_core::{
     LoyaltyTransferInput, NewBudgetLine, NewContributionEntry, NewCreditScore,
     NewCustomColumnDef, NewEmployment, NewIdentityDocument, NewIncomeLine, NewLoyaltyProgram,
     NewPinnedLink, NewService, NewTaxInstallment, NewTaxPayment, NewTaxYear, PayrollSplitInput,
-    PayrollSplitRecord, PinnedLinkRow, ServiceRow, SetCustomColumnValue, TaxInstallmentRow,
+    PayrollSplitRecord, PinnedLinkRow, ServiceRow, SetCustomColumnValueChecked, TaxInstallmentRow,
     TaxPaymentRow, TaxYearRow, UpdateAgendaSettings, UpdateBudgetLine, UpdateContributionEntry,
     UpdateCreditScore, UpdateCustomColumnDef, UpdateEmployment, UpdateIdentityDocument,
     UpdateIncomeLine, UpdateLoyaltyProgram, UpdatePinnedLink, UpdateService, UpdateTaxInstallment,
@@ -16,9 +16,9 @@ use caishen_core::{
 use serde_json::{json, Value};
 
 use crate::gateway::{
-    map_remote_error, opt_bool, opt_date_str, opt_i64, opt_minor_str, opt_str, opt_vec_i64,
-    parse_opt_date, parse_opt_minor, parse_req_date, parse_req_minor, req_i64, req_str,
-    staleness_str, RemoteIpcError,
+    map_remote_error, opt_bool, opt_date_str, opt_i32, opt_i64, opt_minor_str, opt_str,
+    opt_vec_i64, parse_opt_date, parse_opt_minor, parse_req_date, parse_req_minor, req_i32,
+    req_i64, req_str, req_u8, staleness_str, RemoteIpcError,
 };
 use crate::Client;
 
@@ -462,7 +462,7 @@ pub(crate) fn dispatch_ext(
             let view: BudgetView = client
                 .rpc(
                     "get_budget_view",
-                    json!({ "year": req_i64(&args, "year")?, "month": req_i64(&args, "month")? }),
+                    json!({ "year": req_i32(&args, "year")?, "month": req_u8(&args, "month")? }),
                 )
                 .map_err(map_remote_error)?;
             Ok(budget_view_dto(view))
@@ -502,7 +502,7 @@ pub(crate) fn dispatch_ext(
                 linked_property_id: opt_i64(req, "linked_property_id"),
                 linked_service_id: opt_i64(req, "linked_service_id"),
                 linked_policy_ids: opt_vec_i64(req, "linked_policy_ids"),
-                linked_tax_year: opt_i64(req, "linked_tax_year").map(|n| n as i32),
+                linked_tax_year: opt_i32(req, "linked_tax_year")?,
                 notes: opt_str(req, "notes"),
             };
             let row: BudgetLineRow = client
@@ -535,7 +535,7 @@ pub(crate) fn dispatch_ext(
                 linked_property_id: opt_i64(req, "linked_property_id"),
                 linked_service_id: opt_i64(req, "linked_service_id"),
                 linked_policy_ids: opt_vec_i64(req, "linked_policy_ids"),
-                linked_tax_year: opt_i64(req, "linked_tax_year").map(|n| n as i32),
+                linked_tax_year: opt_i32(req, "linked_tax_year")?,
                 notes: opt_str(req, "notes"),
             };
             let row: BudgetLineRow = client
@@ -765,7 +765,7 @@ pub(crate) fn dispatch_ext(
             Ok(Value::Null)
         }
         "get_contributions_overview" => {
-            let tax_year = req_i64(&args, "tax_year")?;
+            let tax_year = req_i32(&args, "tax_year")?;
             let ov: ContributionsOverview = client
                 .rpc("contributions_overview", json!({ "tax_year": tax_year }))
                 .map_err(map_remote_error)?;
@@ -778,7 +778,7 @@ pub(crate) fn dispatch_ext(
             }))
         }
         "seed_starter_contribution_limits" => {
-            let tax_year = req_i64(&args, "tax_year")?;
+            let tax_year = req_i32(&args, "tax_year")?;
             let res: Value = client
                 .rpc(
                     "seed_starter_contribution_limits",
@@ -792,7 +792,7 @@ pub(crate) fn dispatch_ext(
             let _: Value = client
                 .rpc(
                     "acknowledge_contribution_starter_notice",
-                    json!({ "tax_year": req_i64(&args, "tax_year")? }),
+                    json!({ "tax_year": req_i32(&args, "tax_year")? }),
                 )
                 .map_err(map_remote_error)?;
             Ok(Value::Null)
@@ -802,7 +802,7 @@ pub(crate) fn dispatch_ext(
             let input = UpsertContributionLimit {
                 person_id: req_i64(req, "person_id")?,
                 subtype_id: req_i64(req, "subtype_id")?,
-                tax_year: req_i64(req, "tax_year")? as i32,
+                tax_year: req_i32(req, "tax_year")?,
                 limit_amount: parse_req_minor(req, "limit_amount_minor")?,
                 note: opt_str(req, "note"),
             };
@@ -825,7 +825,7 @@ pub(crate) fn dispatch_ext(
             let input = NewContributionEntry {
                 account_id: req_i64(req, "account_id")?,
                 contributed_on: parse_req_date(req, "contributed_on")?,
-                tax_year: req_i64(req, "tax_year")? as i32,
+                tax_year: req_i32(req, "tax_year")?,
                 amount: parse_req_minor(req, "amount_minor")?,
                 source: req_str(req, "source")?,
                 notes: opt_str(req, "notes"),
@@ -842,7 +842,7 @@ pub(crate) fn dispatch_ext(
                 expected_version: req_i64(req, "expected_version")?,
                 account_id: req_i64(req, "account_id")?,
                 contributed_on: parse_req_date(req, "contributed_on")?,
-                tax_year: req_i64(req, "tax_year")? as i32,
+                tax_year: req_i32(req, "tax_year")?,
                 amount: parse_req_minor(req, "amount_minor")?,
                 source: req_str(req, "source")?,
                 notes: opt_str(req, "notes"),
@@ -876,10 +876,10 @@ pub(crate) fn dispatch_ext(
         "create_tax_year" => {
             let req = args.get("req").unwrap_or(&args);
             let input = NewTaxYear {
-                year: req_i64(req, "year")? as i32,
+                year: req_i32(req, "year")?,
                 person_id: opt_i64(req, "person_id"),
                 label: opt_str(req, "label"),
-                seed_us_quarterly: opt_bool(req, "seed_us_quarterly").unwrap_or(false),
+                seed_us_quarterly: opt_bool(req, "seed_us_quarterly").unwrap_or(true),
                 notes: opt_str(req, "notes"),
             };
             let row: TaxYearRow = client
@@ -1386,16 +1386,40 @@ pub(crate) fn dispatch_ext(
         }
         "set_custom_column_value" => {
             let req = args.get("req").unwrap_or(&args);
-            let input = SetCustomColumnValue {
+            let expected_record_version =
+                opt_i64(req, "expected_record_version").or_else(|| opt_i64(req, "expected_version"));
+            let expected_cell_version = match req.get("expected_cell_version") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::Number(n)) => Some(Some(
+                    n.as_i64()
+                        .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?,
+                )),
+                Some(_) => return Err(RemoteIpcError::new("invalid_constraint")),
+            };
+            let input = SetCustomColumnValueChecked {
                 column_def_id: req_i64(req, "column_def_id")?,
                 record_id: req_i64(req, "record_id")?,
                 value_text: opt_str(req, "value_text"),
+                expected_record_version,
+                expected_cell_version,
             };
+            let mut payload = serde_json::to_value(&input).unwrap();
+            if let Value::Object(ref mut map) = payload {
+                match expected_cell_version {
+                    None => {
+                        map.remove("expected_cell_version");
+                    }
+                    Some(None) => {
+                        map.insert("expected_cell_version".to_string(), Value::Null);
+                    }
+                    Some(Some(v)) => {
+                        map.insert("expected_cell_version".to_string(), Value::from(v));
+                    }
+                }
+            }
             let row: Option<CustomColumnValueRow> = client
-                .rpc(
-                    "set_custom_column_value",
-                    serde_json::to_value(input).unwrap(),
-                )
+                .rpc("set_custom_column_value", payload)
                 .map_err(map_remote_error)?;
             Ok(serde_json::to_value(row).unwrap())
         }

@@ -9,7 +9,7 @@ use caishen_core::{
     PolicyBeneficiaryRecord, PolicyCashValueEdit, PolicyCoverageInput, PolicyCoverageRecord,
     PolicyRow, PropertyFooter, PropertyRow, PropertyValueEdit, QuoteEntry, ReceivableDetail,
     RegisterFilter, RetirementEducationDetailInput, RetirementEducationDetailRecord,
-    RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit, Session, SessionEdit,
+    RetirementEducationRow, SaveBalance, SaveOutcome, SearchHit, Session,
     SnapshotDetail, SnapshotOrigin, SortDirection, Staleness, UndoOutcome, UpdateBenefitsRecord,
     UpdatePolicy, UpdateProperty, UpdateVehicle, Uuid, VehicleOdometerInput, VehicleOdometerRecord,
     VehicleRow, VehicleValueEdit, VehicleWarrantyInput, VehicleWarrantyRecord, INVESTMENT_KINDS,
@@ -179,6 +179,30 @@ pub(crate) fn req_i64(v: &Value, key: &str) -> Result<i64, RemoteIpcError> {
     opt_i64(v, key).ok_or_else(|| RemoteIpcError::new("invalid_constraint"))
 }
 
+pub(crate) fn req_i32(v: &Value, key: &str) -> Result<i32, RemoteIpcError> {
+    let raw = req_i64(v, key)?;
+    i32::try_from(raw).map_err(|_| RemoteIpcError::new("invalid_constraint"))
+}
+
+pub(crate) fn opt_i32(v: &Value, key: &str) -> Result<Option<i32>, RemoteIpcError> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(val) => {
+            let raw = val
+                .as_i64()
+                .ok_or_else(|| RemoteIpcError::new("invalid_constraint"))?;
+            i32::try_from(raw)
+                .map(Some)
+                .map_err(|_| RemoteIpcError::new("invalid_constraint"))
+        }
+    }
+}
+
+pub(crate) fn req_u8(v: &Value, key: &str) -> Result<u8, RemoteIpcError> {
+    let raw = req_i64(v, key)?;
+    u8::try_from(raw).map_err(|_| RemoteIpcError::new("invalid_constraint"))
+}
+
 pub(crate) fn opt_bool(v: &Value, key: &str) -> Option<bool> {
     v.get(key).and_then(Value::as_bool)
 }
@@ -295,6 +319,7 @@ pub(crate) fn footer_dto(f: Footer) -> Value {
         "credit_limit_total_minor": f.credit_limit_total_minor.to_string(),
         "pending_total_minor": f.pending_total_minor.to_string(),
         "annual_fee_total_minor": f.annual_fee_total_minor.to_string(),
+        "open_card_balance_total_minor": f.open_card_balance_total_minor.to_string(),
     })
 }
 
@@ -680,6 +705,17 @@ pub(crate) fn fetch_today_snapshot(client: &Client) -> Result<(Date, Option<Snap
     Ok((today, snap))
 }
 
+/// Fetches the derived [`caishen_core::AgendaView`] from the remote host for client-side
+/// OS notification mirroring (desktop and mobile shells).
+pub fn fetch_agenda_view(
+    client: &Client,
+    as_of: Option<&str>,
+) -> Result<caishen_core::AgendaView, RemoteIpcError> {
+    client
+        .rpc("get_agenda", json!({ "as_of": as_of }))
+        .map_err(map_remote_error)
+}
+
 #[derive(Deserialize)]
 struct AccountsListRpc {
     rows: Vec<AccountRow>,
@@ -690,7 +726,7 @@ struct AccountsListRpc {
 /// exact JSON DTO shape consumed by the shared Cai Shen UI (`ui/src/ipc/types.ts`).
 pub fn dispatch(
     client: &Client,
-    session: &Session,
+    _session: &Session,
     command: &str,
     args: Value,
 ) -> Result<Value, RemoteIpcError> {
@@ -785,12 +821,17 @@ pub fn dispatch(
                 .find(|c| c.code.eq_ignore_ascii_case(&code))
                 .map(|c| c.scale)
                 .unwrap_or(2);
+            if scale > 18 {
+                return Err(RemoteIpcError::new("invalid_constraint"));
+            }
             let cleaned = input
                 .trim()
                 .trim_start_matches(['$', '€', '£', '¥', '฿'])
                 .replace([',', ' '], "");
-            let minor = parse_minor_units(&cleaned, scale)
-                .map_err(|_| RemoteIpcError::new("invalid_money"))?;
+            let minor = parse_minor_units(&cleaned, scale).map_err(|err| match err {
+                MoneyError::Overflow => RemoteIpcError::new("money_overflow"),
+                MoneyError::BadRatio => RemoteIpcError::new("invalid_money"),
+            })?;
             Ok(Value::String(minor.to_string()))
         }
         "save_balance" => {
@@ -814,59 +855,17 @@ pub fn dispatch(
                 _ => return Err(RemoteIpcError::new("invalid_constraint")),
             };
 
-            // Capture previous last_checked for session undo metadata.
-            let before_list: AccountsListRpc = client
-                .rpc(
-                    "list_accounts",
-                    serde_json::to_value(RegisterFilter {
-                        include_closed: true,
-                        include_entities: Some(true),
-                        ..Default::default()
-                    })
-                    .unwrap(),
-                )
-                .map_err(map_remote_error)?;
-            let prev_last_checked = before_list
-                .rows
-                .iter()
-                .find(|r| r.id == account_id)
-                .and_then(|r| r.last_checked);
-
             let cmd = SaveBalance {
                 account_id,
                 expected_version,
                 idempotency_key,
-                edit: edit.clone(),
+                edit,
             };
-            let outcome = client.save_balance(cmd).map_err(map_remote_error)?;
-
-            match &outcome {
-                SaveOutcome::Applied(obs) => {
-                    session.note_edit(SessionEdit {
-                        account_id,
-                        previous_version: expected_version,
-                        written_version: obs.version,
-                        previous_last_checked: prev_last_checked,
-                        inserted_observation_id: Some(obs.id),
-                        edit_as_of: Some(obs.as_of),
-                        previous_notes: None,
-                        previous_secret_note: None,
-                    });
-                }
-                SaveOutcome::Confirmed => {
-                    session.note_edit(SessionEdit {
-                        account_id,
-                        previous_version: expected_version,
-                        written_version: expected_version + 1,
-                        previous_last_checked: prev_last_checked,
-                        inserted_observation_id: None,
-                        edit_as_of: None,
-                        previous_notes: None,
-                        previous_secret_note: None,
-                    });
-                }
-                SaveOutcome::Replay(_) | SaveOutcome::Conflict { .. } => {}
-            }
+            // Server records the edit in its bounded undo ledger and issues an opaque `undo_token`
+            // response header stored automatically on `client`.
+            let (outcome, _) = client
+                .save_balance_with_undo(cmd)
+                .map_err(map_remote_error)?;
 
             let after_list: AccountsListRpc = client
                 .rpc(
@@ -904,15 +903,22 @@ pub fn dispatch(
             }))
         }
         "undo_last" => {
-            let Some(edit) = session.pop_last() else {
+            let Some(undo_token) = client.peek_undo_token() else {
                 return Ok(json!({
                     "status": "refused",
                     "reason": "empty",
                 }));
             };
-            let outcome: UndoOutcome = client
-                .rpc("undo_edit", serde_json::to_value(edit).unwrap())
-                .map_err(map_remote_error)?;
+            let outcome: UndoOutcome =
+                match client.rpc("undo_edit", json!({ "undo_token": undo_token })) {
+                    Ok(o) => o,
+                    Err(RemoteError::Transport(ref msg)) if msg.contains("invalid_undo_token") => {
+                        client.remove_undo_token(undo_token);
+                        return Ok(json!({ "status": "refused", "reason": "empty" }));
+                    }
+                    Err(err) => return Err(map_remote_error(err)),
+                };
+            client.remove_undo_token(undo_token);
             match outcome {
                 UndoOutcome::Undone(row) => {
                     let footer: Footer = client

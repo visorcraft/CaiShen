@@ -1,5 +1,6 @@
+use std::fmt;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use caishen_core::{
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
+use zeroize::Zeroizing;
 
 use crate::settings::{load_settings, save_settings_atomic, DeviceSettings};
 
@@ -100,7 +102,7 @@ pub struct PassphraseCheckDto {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateBookReq {
     pub path: String,
     pub passphrase: String,
@@ -109,19 +111,51 @@ pub struct CreateBookReq {
     pub time_zone: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for CreateBookReq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateBookReq")
+            .field("path", &self.path)
+            .field("passphrase", &"[REDACTED]")
+            .field("confirmed", &"[REDACTED]")
+            .field("acknowledged_loss", &self.acknowledged_loss)
+            .field("time_zone", &self.time_zone)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenBookReq {
     pub path: String,
     pub passphrase: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for OpenBookReq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenBookReq")
+            .field("path", &self.path)
+            .field("passphrase", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectHostedReq {
     pub url: String,
     pub token: String,
     pub trusted_cert_pem: String,
     #[serde(default)]
     pub save_to_keychain: Option<bool>,
+}
+
+impl fmt::Debug for ConnectHostedReq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectHostedReq")
+            .field("url", &self.url)
+            .field("token", &"[REDACTED]")
+            .field("trusted_cert_pem_len", &self.trusted_cert_pem.len())
+            .field("save_to_keychain", &self.save_to_keychain)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,6 +397,8 @@ pub struct FooterDto {
     pub credit_limit_total_minor: String,
     pub pending_total_minor: String,
     pub annual_fee_total_minor: String,
+    #[serde(default)]
+    pub open_card_balance_total_minor: String,
 }
 
 impl From<Footer> for FooterDto {
@@ -376,6 +412,7 @@ impl From<Footer> for FooterDto {
             credit_limit_total_minor: f.credit_limit_total_minor.to_string(),
             pending_total_minor: f.pending_total_minor.to_string(),
             annual_fee_total_minor: f.annual_fee_total_minor.to_string(),
+            open_card_balance_total_minor: f.open_card_balance_total_minor.to_string(),
         }
     }
 }
@@ -467,7 +504,7 @@ fn default_currency_usd() -> String {
     "USD".to_string()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateAccountReq {
     pub name: String,
     pub kind: String,
@@ -500,6 +537,18 @@ pub struct CreateAccountReq {
     pub last4: Option<String>,
     #[serde(default)]
     pub business: Option<bool>,
+}
+
+impl fmt::Debug for CreateAccountReq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateAccountReq")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("primary_owner_id", &self.primary_owner_id)
+            .field("currency", &self.currency)
+            .field("secret_note", &self.secret_note.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -570,9 +619,17 @@ pub struct RevealSecretReq {
     pub field: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevealSecretDto {
     pub value: Option<String>,
+}
+
+impl fmt::Debug for RevealSecretDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RevealSecretDto")
+            .field("value", &self.value.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -795,7 +852,7 @@ impl From<BeneficiaryRecord> for BeneficiaryDto {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetRetirementEducationDetailReq {
     pub account_id: i64,
     #[serde(default)]
@@ -808,6 +865,25 @@ pub struct SetRetirementEducationDetailReq {
     pub custodian_person_id: Option<i64>,
     #[serde(default)]
     pub accepts_employer_contributions: bool,
+}
+
+impl fmt::Debug for SetRetirementEducationDetailReq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetRetirementEducationDetailReq")
+            .field("account_id", &self.account_id)
+            .field(
+                "account_number",
+                &self.account_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("clear_account_number", &self.clear_account_number)
+            .field("last4", &self.last4)
+            .field("custodian_person_id", &self.custodian_person_id)
+            .field(
+                "accepts_employer_contributions",
+                &self.accepts_employer_contributions,
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1356,6 +1432,200 @@ pub fn validate_external_url(url: &str) -> Result<String, IpcError> {
     Ok(trimmed.to_string())
 }
 
+/// Abstraction over the OS clipboard handle so `DesktopService` keeps the native clipboard
+/// instance alive (preventing X11/Wayland premature drop) and supports deterministic tests.
+pub trait DesktopClipboardBackend: Send {
+    fn set_text(&mut self, text: &str) -> Result<(), String>;
+    fn get_text(&mut self) -> Result<String, String>;
+    fn clear(&mut self) -> Result<(), String>;
+    fn supports_auto_clear(&self) -> bool {
+        true
+    }
+}
+
+struct ArboardClipboardBackend(arboard::Clipboard);
+
+impl DesktopClipboardBackend for ArboardClipboardBackend {
+    fn set_text(&mut self, text: &str) -> Result<(), String> {
+        self.0.set_text(text.to_string()).map_err(|e| e.to_string())
+    }
+
+    fn get_text(&mut self) -> Result<String, String> {
+        self.0.get_text().map_err(|e| e.to_string())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        self.0.clear().map_err(|e| e.to_string())
+    }
+}
+
+pub type ClipboardFactory =
+    Box<dyn Fn() -> Result<Box<dyn DesktopClipboardBackend>, String> + Send>;
+
+struct ClipboardSlot {
+    backend: Option<Box<dyn DesktopClipboardBackend>>,
+    factory: ClipboardFactory,
+    generation: u64,
+    active_secret: Option<Zeroizing<String>>,
+    cancelled: bool,
+}
+
+/// Persistent, lock-cancellable clipboard manager for revealed secrets (`SPEC.md` §17, M19/M22).
+///
+/// Keeps the underlying `arboard::Clipboard` handle alive in application state, wraps any pending
+/// clear secret in `Zeroizing<String>`, and immediately cancels timers, wipes matching clipboard
+/// content, and zeroizes secret buffers when `lock_book()` runs.
+pub struct ClipboardManager {
+    inner: Arc<(Mutex<ClipboardSlot>, Condvar)>,
+    clear_after: Duration,
+}
+
+impl ClipboardManager {
+    pub fn new() -> Self {
+        Self::with_factory(
+            Box::new(|| {
+                arboard::Clipboard::new()
+                    .map(|cb| Box::new(ArboardClipboardBackend(cb)) as Box<dyn DesktopClipboardBackend>)
+                    .map_err(|e| e.to_string())
+            }),
+            Duration::from_secs(CLIPBOARD_CLEAR_SECONDS),
+        )
+    }
+
+    pub fn with_factory(factory: ClipboardFactory, clear_after: Duration) -> Self {
+        Self {
+            inner: Arc::new((
+                Mutex::new(ClipboardSlot {
+                    backend: None,
+                    factory,
+                    generation: 0,
+                    active_secret: None,
+                    cancelled: false,
+                }),
+                Condvar::new(),
+            )),
+            clear_after,
+        }
+    }
+
+    pub fn copy_secret(&self, secret: Zeroizing<String>) -> CopySecretDto {
+        let clear_after_seconds = self.clear_after.as_secs().max(1);
+        let (lock, cvar) = &*self.inner;
+        let mut slot = lock.lock().expect("clipboard lock poisoned");
+
+        if slot.backend.is_none() {
+            match (slot.factory)() {
+                Ok(cb) => slot.backend = Some(cb),
+                Err(_) => {
+                    return CopySecretDto {
+                        copied: false,
+                        auto_clear_supported: false,
+                        clear_after_seconds,
+                    };
+                }
+            }
+        }
+
+        let Some(ref mut backend) = slot.backend else {
+            return CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds,
+            };
+        };
+
+        if backend.set_text(secret.as_str()).is_err() {
+            return CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds,
+            };
+        }
+
+        // Verify honestly whether the backend supports reading back + clearing the secret.
+        let auto_clear_supported = backend.supports_auto_clear()
+            && backend
+                .get_text()
+                .map(|cur| cur == secret.as_str())
+                .unwrap_or(false);
+
+        slot.generation = slot.generation.wrapping_add(1);
+        let my_gen = slot.generation;
+        slot.cancelled = false;
+
+        if auto_clear_supported {
+            slot.active_secret = Some(secret);
+            cvar.notify_all();
+
+            let inner_clone = Arc::clone(&self.inner);
+            let clear_after = self.clear_after;
+            std::thread::spawn(move || {
+                let (lock, cvar) = &*inner_clone;
+                let guard = lock.lock().expect("clipboard lock poisoned");
+                let (mut guard, _) = cvar
+                    .wait_timeout_while(guard, clear_after, |s| {
+                        s.generation == my_gen && !s.cancelled
+                    })
+                    .expect("clipboard condvar poisoned");
+                if guard.generation == my_gen {
+                    if let Some(expected) = guard.active_secret.take() {
+                        if let Some(ref mut cb) = guard.backend {
+                            if cb.get_text().ok().as_deref() == Some(expected.as_str()) {
+                                let _ = cb.clear();
+                            }
+                        }
+                        drop(expected);
+                    }
+                }
+            });
+        } else {
+            // Do not retain plaintext in memory if auto-clear is unavailable.
+            slot.active_secret = None;
+            cvar.notify_all();
+        }
+
+        CopySecretDto {
+            copied: true,
+            auto_clear_supported,
+            clear_after_seconds,
+        }
+    }
+
+    /// Immediately cancels any pending clear timer, clears the clipboard if it still contains
+    /// the pending secret, and drops/zeroizes the secret buffer.
+    pub fn clear_immediately(&self) {
+        let (lock, cvar) = &*self.inner;
+        let mut slot = lock.lock().expect("clipboard lock poisoned");
+        slot.generation = slot.generation.wrapping_add(1);
+        slot.cancelled = true;
+        if let Some(expected) = slot.active_secret.take() {
+            if let Some(ref mut cb) = slot.backend {
+                if cb.get_text().ok().as_deref() == Some(expected.as_str()) {
+                    let _ = cb.clear();
+                }
+            }
+            drop(expected);
+        }
+        cvar.notify_all();
+    }
+
+    /// Returns `true` if a pending secret buffer is currently held for timed clear.
+    pub fn has_pending_secret(&self) -> bool {
+        self.inner
+            .0
+            .lock()
+            .expect("clipboard lock poisoned")
+            .active_secret
+            .is_some()
+    }
+}
+
+impl Default for ClipboardManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub(crate) struct DesktopState {
     pub(crate) book: Option<Book>,
     pub(crate) book_path: Option<PathBuf>,
@@ -1363,6 +1633,7 @@ pub(crate) struct DesktopState {
     pub(crate) host_url: Option<String>,
     pub(crate) disconnected: bool,
     pub(crate) session: Session,
+    pub(crate) session_gen: u64,
     pub(crate) today_override: Option<Date>,
     pub(crate) dispatched_agenda_keys: std::collections::HashSet<String>,
 }
@@ -1376,6 +1647,7 @@ impl Default for DesktopState {
             host_url: None,
             disconnected: false,
             session: Session::new(),
+            session_gen: 0,
             today_override: None,
             dispatched_agenda_keys: std::collections::HashSet::new(),
         }
@@ -1394,6 +1666,13 @@ pub struct DesktopService {
     pub(crate) state: Mutex<DesktopState>,
     settings_path: PathBuf,
     pub(crate) notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+    clipboard: ClipboardManager,
+}
+
+impl Drop for DesktopService {
+    fn drop(&mut self) {
+        self.clipboard.clear_immediately();
+    }
 }
 
 impl DesktopService {
@@ -1412,7 +1691,26 @@ impl DesktopService {
             state: Mutex::new(DesktopState::default()),
             settings_path,
             notifier,
+            clipboard: ClipboardManager::new(),
         }
+    }
+
+    pub fn new_with_backends(
+        settings_path: PathBuf,
+        notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+        clipboard_factory: ClipboardFactory,
+        clear_after: Duration,
+    ) -> Self {
+        Self {
+            state: Mutex::new(DesktopState::default()),
+            settings_path,
+            notifier,
+            clipboard: ClipboardManager::with_factory(clipboard_factory, clear_after),
+        }
+    }
+
+    pub fn has_pending_clipboard_secret(&self) -> bool {
+        self.clipboard.has_pending_secret()
     }
 
     /// Overrides civil "today" for deterministic desktop integration tests.
@@ -1451,10 +1749,10 @@ impl DesktopService {
     }
 
     pub fn create_book(&self, req: CreateBookReq) -> Result<BookStatusDto, IpcError> {
-        let path = PathBuf::from(req.path.trim());
         if req.path.trim().is_empty() {
             return Err(IpcError::new("invalid_constraint"));
         }
+        let path = PathBuf::from(&req.path);
         let tz = if req.time_zone.trim().is_empty() {
             "UTC"
         } else {
@@ -1476,6 +1774,7 @@ impl DesktopService {
         if let Some(mut old) = guard.book.take() {
             old.lock();
         }
+        guard.session_gen = guard.session_gen.wrapping_add(1);
         guard.remote = None;
         guard.host_url = None;
         guard.disconnected = false;
@@ -1489,10 +1788,10 @@ impl DesktopService {
     }
 
     pub fn open_book(&self, req: OpenBookReq) -> Result<BookStatusDto, IpcError> {
-        let path = PathBuf::from(req.path.trim());
         if req.path.trim().is_empty() {
             return Err(IpcError::new("invalid_constraint"));
         }
+        let path = PathBuf::from(&req.path);
 
         let mut book = Book::open(&path, &req.passphrase).map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
@@ -1501,6 +1800,7 @@ impl DesktopService {
         if let Some(mut old) = guard.book.take() {
             old.lock();
         }
+        guard.session_gen = guard.session_gen.wrapping_add(1);
         guard.remote = None;
         guard.host_url = None;
         guard.disconnected = false;
@@ -1524,14 +1824,23 @@ impl DesktopService {
         req: ConnectHostedReq,
         client_schema_version: i64,
     ) -> Result<BookStatusDto, IpcError> {
+        let started_gen = self
+            .state
+            .lock()
+            .expect("desktop state lock poisoned")
+            .session_gen;
         let token = SecretString::new(req.token);
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
         let res = Client::connect_with_schema_version(&req.url, token, &cert, client_schema_version);
 
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        if guard.session_gen != started_gen {
+            return Err(IpcError::new("locked"));
+        }
         if let Some(mut old) = guard.book.take() {
             old.lock();
         }
+        guard.session_gen = guard.session_gen.wrapping_add(1);
         guard.book_path = None;
         guard.session = Session::new();
         guard.dispatched_agenda_keys.clear();
@@ -1557,10 +1866,7 @@ impl DesktopService {
         }
     }
 
-    pub fn unlock_from_keychain(
-        &self,
-        _os_unlock_confirmed: bool,
-    ) -> Result<BookStatusDto, IpcError> {
+    pub fn unlock_from_keychain(&self) -> Result<BookStatusDto, IpcError> {
         Err(IpcError::new("hosted_mode_unsupported"))
     }
 
@@ -1575,39 +1881,70 @@ impl DesktopService {
         }
     }
 
-    /// Dispatches `command` via the active hosted [`Client`] if the desktop is in hosted mode.
+    pub(crate) fn snapshot_hosted_client(&self) -> Result<Option<(Client, u64)>, IpcError> {
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        if let Some(ref client) = guard.remote {
+            return Ok(Some((client.clone(), guard.session_gen)));
+        }
+        if guard.disconnected {
+            return Err(IpcError::new("disconnected"));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn handle_hosted_error(&self, started_gen: u64, err: &RemoteIpcError) {
+        if err.code == "disconnected" {
+            let mut guard = self.state.lock().expect("desktop state lock poisoned");
+            if guard.session_gen == started_gen {
+                guard.session_gen = guard.session_gen.wrapping_add(1);
+                guard.remote = None;
+                guard.disconnected = true;
+                guard.session = Session::new();
+                guard.dispatched_agenda_keys.clear();
+            }
+        }
+    }
+
+    /// Dispatches `command` via the active hosted [`Client`] if the desktop is in hosted mode,
+    /// NEVER holding `self.state` mutex across blocking HTTP I/O (`H2`).
     /// Returns `None` when in embedded mode so callers proceed to their local `Book` branch.
     pub(crate) fn try_hosted<T: DeserializeOwned>(
         &self,
         command: &str,
         args: Value,
     ) -> Option<Result<T, IpcError>> {
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        if guard.remote.is_none() {
-            if guard.disconnected {
-                return Some(Err(IpcError::new("disconnected")));
-            }
-            return None;
+        let (client, started_gen) = match self.snapshot_hosted_client() {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return None,
+            Err(err) => return Some(Err(err)),
+        };
+
+        let res = gateway::dispatch(&client, &Session::new(), command, args);
+
+        let guard = self.state.lock().expect("desktop state lock poisoned");
+        if guard.session_gen != started_gen {
+            return Some(Err(IpcError::new("locked")));
         }
-        let client = guard.remote.as_ref().expect("remote checked");
-        let res = gateway::dispatch(client, &guard.session, command, args);
+        drop(guard);
+
         match res {
             Ok(val) => Some(serde_json::from_value(val).map_err(|e| {
-                IpcError::with_details("internal", json!({ "detail": format!("hosted dto decode: {e}") }))
+                IpcError::with_details(
+                    "internal",
+                    json!({ "detail": format!("hosted dto decode: {e}") }),
+                )
             })),
             Err(err) => {
-                if err.code == "disconnected" {
-                    guard.remote = None;
-                    guard.disconnected = true;
-                    guard.session = Session::new();
-                }
+                self.handle_hosted_error(started_gen, &err);
                 Some(Err(map_remote_ipc_error(err)))
             }
         }
     }
 
     pub fn lock_book(&self) {
+        self.clipboard.clear_immediately();
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        guard.session_gen = guard.session_gen.wrapping_add(1);
         if let Some(mut book) = guard.book.take() {
             book.lock();
         }
@@ -1949,43 +2286,7 @@ impl DesktopService {
                 clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
             });
         };
-
-        let mut clipboard = match arboard::Clipboard::new() {
-            Ok(cb) => cb,
-            Err(_) => {
-                return Ok(CopySecretDto {
-                    copied: false,
-                    auto_clear_supported: false,
-                    clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
-                });
-            }
-        };
-
-        if clipboard.set_text(secret.clone()).is_err() {
-            return Ok(CopySecretDto {
-                copied: false,
-                auto_clear_supported: false,
-                clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
-            });
-        }
-        drop(clipboard);
-
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(CLIPBOARD_CLEAR_SECONDS));
-            if let Ok(mut cb) = arboard::Clipboard::new() {
-                if let Ok(current) = cb.get_text() {
-                    if current == secret {
-                        let _ = cb.clear();
-                    }
-                }
-            }
-        });
-
-        Ok(CopySecretDto {
-            copied: true,
-            auto_clear_supported: true,
-            clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
-        })
+        Ok(self.clipboard.copy_secret(Zeroizing::new(secret)))
     }
 
     pub fn list_currencies(&self) -> Result<Vec<CurrencyDto>, IpcError> {
@@ -2796,11 +3097,8 @@ pub fn connect_hosted(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn unlock_from_keychain(
-    state: State<'_, DesktopService>,
-    os_unlock_confirmed: bool,
-) -> Result<BookStatusDto, IpcError> {
-    state.unlock_from_keychain(os_unlock_confirmed)
+pub fn unlock_from_keychain(state: State<'_, DesktopService>) -> Result<BookStatusDto, IpcError> {
+    state.unlock_from_keychain()
 }
 
 #[tauri::command(rename_all = "snake_case")]

@@ -243,7 +243,7 @@ pub struct UpdateTaxInstallmentReq {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddTaxPaymentReq {
     pub tax_year_id: i64,
     #[serde(default)]
@@ -266,7 +266,22 @@ pub struct AddTaxPaymentReq {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl std::fmt::Debug for AddTaxPaymentReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddTaxPaymentReq")
+            .field("tax_year_id", &self.tax_year_id)
+            .field("paid_on", &self.paid_on)
+            .field("amount_minor", &self.amount_minor)
+            .field(
+                "confirmation_number",
+                &self.confirmation_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("eft_number", &self.eft_number.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateTaxPaymentReq {
     pub id: i64,
     pub expected_version: i64,
@@ -292,6 +307,21 @@ pub struct UpdateTaxPaymentReq {
     pub clear_eft_number: bool,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl std::fmt::Debug for UpdateTaxPaymentReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateTaxPaymentReq")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("paid_on", &self.paid_on)
+            .field(
+                "confirmation_number",
+                &self.confirmation_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("eft_number", &self.eft_number.as_ref().map(|_| "[REDACTED]"))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -13,21 +13,29 @@ RUN cargo build --release -p caishen-host --bin caishen
 
 FROM docker.io/library/debian:trixie AS runtime
 
-RUN apt-get update \
+RUN groupadd --gid 10001 caishen \
+    && useradd --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin caishen \
+    && apt-get update \
     && apt-get install -y --no-install-recommends nginx-light ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/book /data/backups /run/secrets /run/certs /etc/caishen /var/log/nginx
+    && mkdir -p /data/book /data/backups /run/secrets /run/certs /etc/caishen /run/caishen /var/log/nginx /var/lib/nginx \
+    && chown -R 10001:10001 /data/book /data/backups /run/caishen /var/log/nginx /var/lib/nginx \
+    && chmod 750 /data/book /data/backups /run/caishen
 
 COPY --from=builder /src/target/release/caishen /usr/local/bin/caishen
 COPY container/nginx.conf /etc/caishen/nginx.conf
 COPY container/entrypoint.sh /usr/local/bin/entrypoint.sh
 
-RUN chmod 755 /usr/local/bin/caishen /usr/local/bin/entrypoint.sh
+RUN chmod 755 /usr/local/bin/caishen /usr/local/bin/entrypoint.sh \
+    && chmod 644 /etc/caishen/nginx.conf
 
 ENV CAISHEN_BOOK_DIR=/data/book
 ENV CAISHEN_BACKUP_DIR=/data/backups
 ENV CAISHEN_BIND=127.0.0.1:8080
 ENV CAISHEN_TIME_ZONE=UTC
+
+# Run both caishen host and nginx as dedicated unprivileged user `caishen` (UID/GID 10001).
+USER 10001:10001
 
 # Only the TLS proxy port is exposed; caishen host itself listens strictly on 127.0.0.1:8080.
 EXPOSE 8443

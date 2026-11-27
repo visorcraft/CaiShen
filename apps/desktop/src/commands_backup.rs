@@ -71,7 +71,7 @@ fn book_display_name(book_path: Option<&PathBuf>) -> String {
     book_path
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().to_string())
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "caishen".to_string())
 }
 
@@ -131,9 +131,9 @@ impl DesktopService {
         let book_name = book_display_name(guard.book_path.as_ref());
 
         // Server-side defense-in-depth gate matching SPEC.md section 19 & PLAN.md Task 9:
-        // including secrets requires both explicit plaintext confirmation AND exact typed book name.
+        // including secrets requires both explicit plaintext confirmation AND exact untrimmed book name.
         if req.include_secrets {
-            let typed = req.typed_book_name.as_deref().map(str::trim).unwrap_or("");
+            let typed = req.typed_book_name.as_deref().unwrap_or("");
             if !req.plaintext_confirmed || typed.is_empty() || typed != book_name {
                 return Err(IpcError::new("secrets_export_confirmation_required"));
             }

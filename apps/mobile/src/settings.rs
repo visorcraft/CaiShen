@@ -117,6 +117,15 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
             .map_err(|e| format!("sync temp settings file: {e}"))?;
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!("chmod 0600 temp settings file: {e}")
+        })?;
+    }
+
     fs::rename(&tmp_path, path).map_err(|e| {
         let _ = fs::remove_file(&tmp_path);
         format!("rename settings file: {e}")

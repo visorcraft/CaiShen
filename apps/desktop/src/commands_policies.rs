@@ -212,7 +212,7 @@ impl From<PolicyRow> for PolicyRowDto {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatePolicyReq {
     pub policy_type: String,
     pub carrier_name: String,
@@ -269,7 +269,21 @@ pub struct CreatePolicyReq {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl std::fmt::Debug for CreatePolicyReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatePolicyReq")
+            .field("policy_type", &self.policy_type)
+            .field("carrier_name", &self.carrier_name)
+            .field(
+                "policy_number",
+                &self.policy_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatePolicyReq {
     pub id: i64,
     pub expected_version: i64,
@@ -325,6 +339,21 @@ pub struct UpdatePolicyReq {
     pub business: bool,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl std::fmt::Debug for UpdatePolicyReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdatePolicyReq")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("policy_type", &self.policy_type)
+            .field(
+                "policy_number",
+                &self.policy_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,7 +514,7 @@ impl From<VehicleRow> for VehicleRowDto {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateVehicleReq {
     pub nickname: String,
     #[serde(default)]
@@ -513,7 +542,17 @@ pub struct CreateVehicleReq {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl std::fmt::Debug for CreateVehicleReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateVehicleReq")
+            .field("nickname", &self.nickname)
+            .field("vin", &self.vin.as_ref().map(|_| "[REDACTED]"))
+            .field("vin_last", &self.vin_last)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateVehicleReq {
     pub id: i64,
     pub expected_version: i64,
@@ -540,6 +579,18 @@ pub struct UpdateVehicleReq {
     pub business: bool,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl std::fmt::Debug for UpdateVehicleReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateVehicleReq")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("nickname", &self.nickname)
+            .field("vin", &self.vin.as_ref().map(|_| "[REDACTED]"))
+            .field("vin_last", &self.vin_last)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

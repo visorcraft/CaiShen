@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -28,10 +29,23 @@ pub struct HostConfig {
 }
 
 /// Source for loading host secrets (real process environment or isolated test inputs).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum SecretSource {
     ProcessEnv,
     ProcessEnvWithVars(Option<String>, Option<String>),
+}
+
+impl fmt::Debug for SecretSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SecretSource::ProcessEnv => f.write_str("SecretSource::ProcessEnv"),
+            SecretSource::ProcessEnvWithVars(pass, tok) => f
+                .debug_tuple("SecretSource::ProcessEnvWithVars")
+                .field(&pass.as_ref().map(|_| "[REDACTED]"))
+                .field(&tok.as_ref().map(|_| "[REDACTED]"))
+                .finish(),
+        }
+    }
 }
 
 /// Validated, zeroizing startup secrets loaded once before opening or creating the book.
@@ -70,8 +84,8 @@ impl LoadedSecrets {
         match source {
             SecretSource::ProcessEnv => Self::load_and_clear_env(),
             SecretSource::ProcessEnvWithVars(pass, tok) => {
-                let p = validate_nonempty_secret(pass, "passphrase")?;
-                let t = validate_nonempty_secret(tok, "token")?;
+                let p = validate_nonempty_secret(pass.map(Zeroizing::new), "passphrase")?;
+                let t = validate_nonempty_secret(tok.map(Zeroizing::new), "token")?;
                 let token = Zeroizing::new(t.as_bytes().to_vec());
                 drop(t);
                 Ok(Self {
@@ -100,16 +114,21 @@ impl LoadedSecrets {
     }
 }
 
-fn trim_secret_file(raw: String) -> String {
-    raw.trim_end_matches(['\r', '\n']).to_string()
+fn trim_secret_file_in_place(raw: &mut Zeroizing<String>) {
+    while raw.ends_with(['\r', '\n']) {
+        raw.pop();
+    }
 }
 
-fn validate_nonempty_secret(raw: Option<String>, label: &str) -> Result<Zeroizing<String>, String> {
+fn validate_nonempty_secret(
+    raw: Option<Zeroizing<String>>,
+    label: &str,
+) -> Result<Zeroizing<String>, String> {
     let val = raw.ok_or_else(|| format!("missing required host {label}"))?;
     if val.trim().is_empty() {
         return Err(format!("empty host {label} is rejected"));
     }
-    Ok(Zeroizing::new(val))
+    Ok(val)
 }
 
 fn read_secret_from_env(
@@ -122,12 +141,14 @@ fn read_secret_from_env(
         if trimmed.is_empty() {
             return Err(format!("empty {file_var} path for host {label}"));
         }
-        let content = fs::read_to_string(trimmed)
-            .map_err(|e| format!("unable to read {file_var} ({label}): {e}"))?;
-        let cleaned = trim_secret_file(content);
-        return validate_nonempty_secret(Some(cleaned), label);
+        let mut content = Zeroizing::new(
+            fs::read_to_string(trimmed)
+                .map_err(|e| format!("unable to read {file_var} ({label}): {e}"))?,
+        );
+        trim_secret_file_in_place(&mut content);
+        return validate_nonempty_secret(Some(content), label);
     }
-    let env_val = std::env::var(env_var).ok();
+    let env_val = std::env::var(env_var).ok().map(Zeroizing::new);
     validate_nonempty_secret(env_val, label)
 }
 
@@ -172,14 +193,16 @@ where
     let mut idx = 2usize;
     while idx < items.len() {
         let arg = &items[idx];
-        // Explicitly reject any attempt to pass secrets on the command line.
-        if arg == "--passphrase"
-            || arg.starts_with("--passphrase=")
-            || arg == "--token"
-            || arg.starts_with("--token=")
-        {
+        // Explicitly reject any attempt to pass secrets on the command line without echoing values.
+        if let Some(flag_name) = if arg == "--passphrase" || arg.starts_with("--passphrase=") {
+            Some("--passphrase")
+        } else if arg == "--token" || arg.starts_with("--token=") {
+            Some("--token")
+        } else {
+            None
+        } {
             return Err(format!(
-                "secret CLI flag '{arg}' is forbidden; use CAISHEN_PASSPHRASE_FILE/CAISHEN_TOKEN_FILE or env vars"
+                "secret CLI flag '{flag_name}' is forbidden; use CAISHEN_PASSPHRASE_FILE/CAISHEN_TOKEN_FILE or env vars"
             ));
         }
         match arg.as_str() {

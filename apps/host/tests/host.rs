@@ -757,3 +757,420 @@ async fn concurrent_save_balance_merges_snapshot_conflicts_same_row_replays_idem
 
     handle.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn host_hardening_regression_suite_undo_tokens_headers_auth_limits_scale_symlink_and_csv() {
+    let tmp = tempfile::tempdir().unwrap();
+    // L11: Book directory name with leading/trailing spaces tests exact untrimmed confirmation.
+    let book_dir = tmp.path().join(" spaced host book ");
+    let backup_dir = tmp.path().join("host-backups");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let pass = "qa-verify-harden-pass-1234";
+    let tok = "qa-verify-harden-tok-5678";
+    let today = Date::from_ymd(2026, 4, 25);
+
+    // L4: CLI secret flag rejection must NEVER echo the secret value to stderr!
+    let cli_out = Command::new(caishen_bin())
+        .args([
+            "host",
+            "--book-dir",
+            book_dir.to_str().unwrap(),
+            "--token=TOP_SECRET_SHOULD_NOT_ECHO_123",
+        ])
+        .output()
+        .unwrap();
+    assert!(!cli_out.status.success());
+    let stderr = String::from_utf8_lossy(&cli_out.stderr);
+    assert!(
+        !stderr.contains("TOP_SECRET_SHOULD_NOT_ECHO_123"),
+        "stderr leaked --token value: {stderr}"
+    );
+    assert!(stderr.contains("--token"));
+
+    let cli_pass_out = Command::new(caishen_bin())
+        .args([
+            "host",
+            "--book-dir",
+            book_dir.to_str().unwrap(),
+            "--passphrase=TOP_SECRET_PASS_456",
+        ])
+        .output()
+        .unwrap();
+    assert!(!cli_pass_out.status.success());
+    let stderr_p = String::from_utf8_lossy(&cli_pass_out.stderr);
+    assert!(!stderr_p.contains("TOP_SECRET_PASS_456"));
+    assert!(stderr_p.contains("--passphrase"));
+
+    // L4: SecretSource Debug redacts secrets.
+    let src_dbg = format!(
+        "{:?}",
+        SecretSource::ProcessEnvWithVars(
+            Some("secret-pass-xyz".to_string()),
+            Some("secret-tok-xyz".to_string()),
+        )
+    );
+    assert!(!src_dbg.contains("secret-pass-xyz"));
+    assert!(!src_dbg.contains("secret-tok-xyz"));
+
+    let cfg = HostConfig {
+        book_dir: book_dir.clone(),
+        backup_dir: Some(backup_dir.clone()),
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let handle = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host");
+
+    let (acc1_id, acc1_v1, acc2_id) = {
+        let mut book = handle.book().write().unwrap();
+        let p = book
+            .create_person(NewPerson {
+                legal_name: "Hardening Owner".into(),
+                preferred_name: "Owner".into(),
+                kind: "adult".into(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap();
+        let a1 = book
+            .create_account(NewAccount {
+                name: "Primary Checking".into(),
+                kind: "checking".into(),
+                subtype: None,
+                primary_owner_id: p.id,
+                additional_owner_ids: vec![],
+                currency: "USD".into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: Some("pin-9876".into()),
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        let a2 = book
+            .create_account(NewAccount {
+                name: "Secondary Savings".into(),
+                kind: "savings".into(),
+                subtype: None,
+                primary_owner_id: p.id,
+                additional_owner_ids: vec![],
+                currency: "USD".into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: Some(false),
+            })
+            .unwrap();
+        (a1.id, a1.version, a2.id)
+    };
+
+    let base = format!("http://{}", handle.addr());
+    let client = reqwest::Client::new();
+
+    // M11: Missing, blank, or malformed X-Caishen-Schema-Version MUST fail closed on ALL mutating routes!
+    for bad_header in [None, Some(""), Some("   "), Some("not-an-int")] {
+        let mut req = client
+            .post(format!("{base}/api/v1/commands/compact"))
+            .header("Authorization", format!("Bearer {tok}"));
+        if let Some(val) = bad_header {
+            req = req.header("X-Caishen-Schema-Version", val);
+        }
+        let resp = req.send().await.unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            400,
+            "compact with header {:?} must be rejected with 400",
+            bad_header
+        );
+
+        let mut rpc_req = client
+            .post(format!("{base}/api/v1/rpc/set_include_entities"))
+            .header("Authorization", format!("Bearer {tok}"))
+            .json(&serde_json::json!({ "include": true }));
+        if let Some(val) = bad_header {
+            rpc_req = rpc_req.header("X-Caishen-Schema-Version", val);
+        }
+        let rpc_resp = rpc_req.send().await.unwrap();
+        assert_eq!(
+            rpc_resp.status().as_u16(),
+            400,
+            "mutating RPC with header {:?} must be rejected with 400",
+            bad_header
+        );
+    }
+
+    // M13 + M17: Unauthenticated request with a huge Content-Length receives 401 IMMEDIATELY
+    // after headers, BEFORE sending a single body byte (proving auth runs before body buffering)!
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut raw = tokio::net::TcpStream::connect(handle.addr()).await.unwrap();
+        let req_headers = format!(
+            "POST /api/v1/rpc/add_attachment HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Caishen-Schema-Version: {SCHEMA_VERSION}\r\nContent-Type: application/json\r\nContent-Length: 5242880\r\n\r\n"
+        );
+        raw.write_all(req_headers.as_bytes()).await.unwrap();
+        let mut resp_buf = [0u8; 512];
+        let n = tokio::time::timeout(Duration::from_secs(3), raw.read(&mut resp_buf))
+            .await
+            .expect("host must reply 401 immediately without waiting for unauthenticated body")
+            .unwrap();
+        let resp_str = String::from_utf8_lossy(&resp_buf[..n]);
+        assert!(
+            resp_str.starts_with("HTTP/1.1 401"),
+            "expected immediate 401 before body read, got: {resp_str}"
+        );
+    }
+
+    // Tight limit on save_balance rejects oversized authenticated body (> 64 KiB) with 413!
+    let oversized_save = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .header("Content-Type", "application/json")
+        .body(vec![b' '; 80 * 1024])
+        .send()
+        .await;
+    match oversized_save {
+        Ok(resp) => assert_eq!(resp.status().as_u16(), 413),
+        Err(err) => {
+            // Early rejection closing the connection before body write finishes is also valid,
+            // verify explicit 413 via raw headers with Content-Length > 64 KiB.
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let _ = err;
+            let mut raw = tokio::net::TcpStream::connect(handle.addr()).await.unwrap();
+            let req_headers = format!(
+                "POST /api/v1/commands/save_balance HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\nX-Caishen-Schema-Version: {SCHEMA_VERSION}\r\nContent-Type: application/json\r\nContent-Length: 102400\r\n\r\n"
+            );
+            raw.write_all(req_headers.as_bytes()).await.unwrap();
+            let mut resp_buf = [0u8; 512];
+            let n = tokio::time::timeout(Duration::from_secs(3), raw.read(&mut resp_buf))
+                .await
+                .unwrap()
+                .unwrap();
+            let resp_str = String::from_utf8_lossy(&resp_buf[..n]);
+            assert!(
+                resp_str.starts_with("HTTP/1.1 413"),
+                "expected 413 for oversized save_balance, got: {resp_str}"
+            );
+        }
+    }
+
+    // M17: Authenticated 4 MiB binary attachment (~5.33 MiB base64 JSON) succeeds on /api/v1/rpc/add_attachment!
+    let raw_4mib = vec![0x5Au8; 4 * 1024 * 1024];
+    let b64_4mib = caishen_core::encode_base64(&raw_4mib);
+    let att_resp = client
+        .post(format!("{base}/api/v1/rpc/add_attachment"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({
+            "record_table": "account",
+            "record_id": acc1_id,
+            "filename": "statement-4mib.bin",
+            "mime_type": "application/octet-stream",
+            "bytes_base64": b64_4mib,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(att_resp.status().as_u16(), 200);
+    let att_meta: serde_json::Value = att_resp.json().await.unwrap();
+    assert_eq!(att_meta["byte_len"].as_i64(), Some(4 * 1024 * 1024));
+
+    // H3: save_balance issues an opaque X-Caishen-Undo-Token; forged SessionEdit & forged tokens are rejected!
+    let save_resp = client
+        .post(format!("{base}/api/v1/commands/save_balance"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&SaveBalance {
+            account_id: acc1_id,
+            expected_version: acc1_v1,
+            idempotency_key: Uuid::new_v4(),
+            edit: BalanceEdit::Set {
+                amount: Some(123_456),
+                as_of: today,
+            },
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(save_resp.status().as_u16(), 200);
+    let undo_token = save_resp
+        .headers()
+        .get("x-caishen-undo-token")
+        .expect("server must issue X-Caishen-Undo-Token")
+        .to_str()
+        .unwrap()
+        .to_string();
+    let save_outcome: SaveOutcome = save_resp.json().await.unwrap();
+    let obs_id = match save_outcome {
+        SaveOutcome::Applied(obs) => obs.id,
+        other => panic!("expected Applied, got {other:?}"),
+    };
+
+    // Attempt forged SessionEdit trying to delete acc1's observation via acc2 -> REJECTED 400!
+    let forged_edit_resp = client
+        .post(format!("{base}/api/v1/rpc/undo_edit"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({
+            "account_id": acc2_id,
+            "previous_version": 1,
+            "written_version": 1,
+            "previous_last_checked": null,
+            "inserted_observation_id": obs_id,
+            "edit_as_of": today.to_string(),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forged_edit_resp.status().as_u16(), 400);
+
+    // Attempt unknown forged UUID undo_token -> REJECTED 400 invalid_undo_token!
+    let forged_tok_resp = client
+        .post(format!("{base}/api/v1/rpc/undo_edit"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({ "undo_token": Uuid::new_v4() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forged_tok_resp.status().as_u16(), 400);
+    let forged_tok_body: serde_json::Value = forged_tok_resp.json().await.unwrap();
+    assert_eq!(forged_tok_body["code"].as_str(), Some("invalid_undo_token"));
+
+    // Valid server-issued undo_token succeeds and undoes acc1's edit!
+    let valid_undo_resp = client
+        .post(format!("{base}/api/v1/rpc/undo_edit"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({ "undo_token": undo_token }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(valid_undo_resp.status().as_u16(), 200);
+    let undone_body: serde_json::Value = valid_undo_resp.json().await.unwrap();
+    assert!(undone_body.get("Undone").is_some());
+
+    // Reusing the already-consumed undo_token fails with 400 invalid_undo_token!
+    let reuse_resp = client
+        .post(format!("{base}/api/v1/rpc/undo_edit"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+        .json(&serde_json::json!({ "undo_token": undo_token }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reuse_resp.status().as_u16(), 400);
+
+    // M16: Huge scale in parse_money_input is rejected immediately (no 4B-iteration CPU DoS)!
+    for bad_scale in [19i64, -1, 4_000_000_000] {
+        let resp = client
+            .post(format!("{base}/api/v1/rpc/parse_money_input"))
+            .header("Authorization", format!("Bearer {tok}"))
+            .json(&serde_json::json!({ "input": "0", "scale": bad_scale }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 400);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["code"].as_str(), Some("invalid_constraint"));
+    }
+
+    // L7: Narrowing integer overflow on year/month/tax_year/scale rejected with 400 invalid_constraint!
+    let bad_budget = client
+        .post(format!("{base}/api/v1/rpc/get_budget_view"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&serde_json::json!({ "year": i64::MAX, "month": 300 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_budget.status().as_u16(), 400);
+
+    let bad_contrib = client
+        .post(format!("{base}/api/v1/rpc/contributions_overview"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&serde_json::json!({ "tax_year": i64::MAX }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_contrib.status().as_u16(), 400);
+
+    // L11: export_csv with include_secrets matches exact untrimmed book directory name!
+    let trimmed_fail = client
+        .post(format!("{base}/api/v1/rpc/export_csv"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&serde_json::json!({
+            "register": "account",
+            "include_secrets": true,
+            "plaintext_confirmed": true,
+            "typed_book_name": "spaced host book",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(trimmed_fail.status().as_u16(), 400);
+
+    let exact_ok = client
+        .post(format!("{base}/api/v1/rpc/export_csv"))
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&serde_json::json!({
+            "register": "account",
+            "include_secrets": true,
+            "plaintext_confirmed": true,
+            "typed_book_name": " spaced host book ",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(exact_ok.status().as_u16(), 200);
+    let csv_body: serde_json::Value = exact_ok.json().await.unwrap();
+    assert!(csv_body["csv"].as_str().unwrap().contains("pin-9876"));
+
+    handle.shutdown().await;
+
+    // L6: Symlinked backup_root MUST be rejected closed!
+    #[cfg(unix)]
+    {
+        let real_dir = tmp.path().join("real-backups");
+        let symlink_backup_dir = tmp.path().join("symlink-backups");
+        fs::create_dir_all(&real_dir).unwrap();
+        std::os::unix::fs::symlink(&real_dir, &symlink_backup_dir).unwrap();
+
+        let sym_cfg = HostConfig {
+            book_dir: tmp.path().join("sym-book"),
+            backup_dir: Some(symlink_backup_dir),
+            bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+            time_zone: "UTC".to_string(),
+            fail_migrate_for_test: false,
+        };
+        let sym_handle = run_host_for_test(sym_cfg, pass, tok, Some(today))
+            .await
+            .expect("start sym host");
+        let sym_base = format!("http://{}", sym_handle.addr());
+        let resp = client
+            .post(format!("{sym_base}/api/v1/commands/backup"))
+            .header("Authorization", format!("Bearer {tok}"))
+            .header("X-Caishen-Schema-Version", SCHEMA_VERSION.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 400);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["code"].as_str(), Some("invalid_backup_root"));
+        sym_handle.shutdown().await;
+    }
+}

@@ -2318,6 +2318,8 @@ fn desktop_custom_columns_and_attachments_ipc_loop() {
             column_def_id: col2.id,
             record_id: acc.id,
             value_text: Some("Gold".to_string()),
+            expected_version: Some(acc.version),
+            expected_cell_version: Some(None),
         })
         .unwrap()
         .unwrap();

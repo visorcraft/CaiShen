@@ -210,7 +210,7 @@ pub struct CardsViewDto {
     pub snapshot: Option<SnapshotDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetCardExtrasReq {
     pub account_id: i64,
     #[serde(default)]
@@ -262,6 +262,19 @@ pub struct SetCardExtrasReq {
     pub pay_from_account_id: Option<i64>,
     #[serde(default)]
     pub debit_draws_from_account_id: Option<i64>,
+}
+
+impl std::fmt::Debug for SetCardExtrasReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetCardExtrasReq")
+            .field("account_id", &self.account_id)
+            .field("full_number", &self.full_number.as_ref().map(|_| "[REDACTED]"))
+            .field("expiration", &self.expiration.as_ref().map(|_| "[REDACTED]"))
+            .field("cvv", &self.cvv.as_ref().map(|_| "[REDACTED]"))
+            .field("pin", &self.pin.as_ref().map(|_| "[REDACTED]"))
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,7 +350,7 @@ pub struct CashAccountsViewDto {
     pub snapshot: Option<SnapshotDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetCashAccountExtrasReq {
     pub account_id: i64,
     #[serde(default)]
@@ -370,6 +383,23 @@ pub struct SetCashAccountExtrasReq {
     pub promo_ends_on: Option<String>,
     #[serde(default)]
     pub atm_rebate: Option<String>,
+}
+
+impl std::fmt::Debug for SetCashAccountExtrasReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetCashAccountExtrasReq")
+            .field("account_id", &self.account_id)
+            .field(
+                "account_number",
+                &self.account_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "member_number",
+                &self.member_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DesktopService {

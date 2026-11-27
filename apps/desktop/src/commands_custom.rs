@@ -1,11 +1,18 @@
 use caishen_core::{
     decode_base64, encode_base64, AttachmentMetaRow, CustomColumnDefRow, CustomColumnValueRow,
-    NewAttachment, NewCustomColumnDef, SetCustomColumnValue, UpdateCustomColumnDef,
+    NewAttachment, NewCustomColumnDef, SetCustomColumnValueChecked, UpdateCustomColumnDef,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tauri::State;
 
-use crate::commands::{map_book_error, DesktopService, IpcError};
+use crate::commands::{map_book_error, DesktopService, DesktopState, IpcError};
+
+fn deserialize_double_option_i64<'de, D>(de: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<i64>::deserialize(de).map(Some)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomColumnDefDto {
@@ -76,6 +83,14 @@ pub struct SetCustomColumnValueReq {
     pub record_id: i64,
     #[serde(default)]
     pub value_text: Option<String>,
+    #[serde(default, alias = "expected_record_version")]
+    pub expected_version: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option_i64"
+    )]
+    pub expected_cell_version: Option<Option<i64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,13 +242,23 @@ impl DesktopService {
             return res;
         }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let DesktopState {
+            ref mut book,
+            ref session,
+            ..
+        } = *guard;
+        let book = book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
-            .set_custom_column_value(SetCustomColumnValue {
-                column_def_id: req.column_def_id,
-                record_id: req.record_id,
-                value_text: req.value_text,
-            })
+            .set_custom_column_value_checked(
+                SetCustomColumnValueChecked {
+                    column_def_id: req.column_def_id,
+                    record_id: req.record_id,
+                    value_text: req.value_text,
+                    expected_record_version: req.expected_version,
+                    expected_cell_version: req.expected_cell_version,
+                },
+                Some(session),
+            )
             .map_err(map_book_error)?;
         Ok(saved.map(CustomColumnValueDto::from))
     }

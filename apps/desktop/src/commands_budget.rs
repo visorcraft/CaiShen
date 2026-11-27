@@ -102,7 +102,7 @@ impl From<ServiceRow> for ServiceDto {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateServiceReq {
     pub name: String,
     pub provider_name: String,
@@ -142,7 +142,21 @@ pub struct CreateServiceReq {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl std::fmt::Debug for CreateServiceReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateServiceReq")
+            .field("name", &self.name)
+            .field("provider_name", &self.provider_name)
+            .field(
+                "account_number",
+                &self.account_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateServiceReq {
     pub id: i64,
     pub expected_version: i64,
@@ -184,6 +198,21 @@ pub struct UpdateServiceReq {
     pub url: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl std::fmt::Debug for UpdateServiceReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateServiceReq")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("name", &self.name)
+            .field(
+                "account_number",
+                &self.account_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

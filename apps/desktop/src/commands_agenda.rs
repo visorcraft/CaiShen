@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, AgendaView, UpdateAgendaSettings};
+use caishen_remote::gateway;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -204,8 +206,21 @@ pub struct NotificationSyncDto {
     pub dispatched_keys: Vec<String>,
 }
 
-fn format_notification_text(item: &AgendaItem) -> (String, String) {
-    let label = match item.kind {
+/// Formats an agenda notification title and body, preferring UI-supplied localized `labels`
+/// (either per-item `item_title:<item_key>` / `item_body:<item_key>` or kind + suffix labels)
+/// before falling back to neutral defaults.
+pub(crate) fn format_notification_text(
+    item: &AgendaItem,
+    labels: Option<&HashMap<String, String>>,
+) -> (String, String) {
+    if let Some(map) = labels {
+        let title_key = format!("item_title:{}", item.item_key);
+        let body_key = format!("item_body:{}", item.item_key);
+        if let (Some(t), Some(b)) = (map.get(&title_key), map.get(&body_key)) {
+            return (t.clone(), b.clone());
+        }
+    }
+    let default_label = match item.kind {
         AgendaKind::DocumentExpiration => "Document expiration",
         AgendaKind::PolicyRenewal => "Policy renewal",
         AgendaKind::WarrantyDate => "Warranty expiration",
@@ -219,21 +234,34 @@ fn format_notification_text(item: &AgendaItem) -> (String, String) {
         AgendaKind::ContributionRoom90 => "Contribution room at 90%",
         AgendaKind::ContributionRoom100 => "Contribution room at 100%",
     };
+    let label = labels
+        .and_then(|m| m.get(item.kind.as_str()).map(String::as_str))
+        .unwrap_or(default_label);
+    let due_prefix = labels
+        .and_then(|m| m.get("due_prefix").map(String::as_str))
+        .unwrap_or("Due");
+    let miles_suffix = labels
+        .and_then(|m| m.get("miles_remaining").map(String::as_str))
+        .unwrap_or("mi remaining");
+    let percent_suffix = labels
+        .and_then(|m| m.get("percent_used").map(String::as_str))
+        .unwrap_or("% used");
+
     let title = format!("{label}: {}", item.title);
     let mut parts = Vec::new();
     if let Some(sub) = item.subtitle.as_deref() {
         parts.push(sub.to_string());
     }
     if let Some(due) = item.due_on {
-        parts.push(format!("Due {due}"));
+        parts.push(format!("{due_prefix} {due}"));
     }
     if let Some(miles) = item.remaining_miles {
         if item.kind == AgendaKind::WarrantyMileage {
-            parts.push(format!("{miles} mi remaining"));
+            parts.push(format!("{miles} {miles_suffix}"));
         }
     }
     if let Some(bps) = item.percent_used_bps {
-        parts.push(format!("{}% used", bps / 100));
+        parts.push(format!("{}{percent_suffix}", bps / 100));
     }
     let body = if parts.is_empty() {
         item.title.clone()
@@ -249,7 +277,10 @@ impl DesktopService {
         as_of: Option<String>,
         person_id: Option<i64>,
     ) -> Result<AgendaViewDto, IpcError> {
-        if let Some(res) = self.try_hosted("get_agenda", serde_json::json!({ "as_of": &as_of, "person_id": &person_id })) {
+        if let Some(res) = self.try_hosted(
+            "get_agenda",
+            serde_json::json!({ "as_of": &as_of, "person_id": &person_id }),
+        ) {
             return res;
         }
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
@@ -281,7 +312,14 @@ impl DesktopService {
         &self,
         req: UpdateAgendaSettingsReq,
     ) -> Result<AgendaSettingsDto, IpcError> {
-        if let Some(res) = self.try_hosted("update_agenda_settings", serde_json::json!({ "req": &req })) {
+        if let Some(res) = self.try_hosted::<AgendaSettingsDto>(
+            "update_agenda_settings",
+            serde_json::json!({ "req": &req }),
+        ) {
+            if res.is_ok() {
+                let mut guard = self.state.lock().expect("desktop state lock poisoned");
+                guard.dispatched_agenda_keys.clear();
+            }
             return res;
         }
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
@@ -308,14 +346,40 @@ impl DesktopService {
 
     /// Mirrors current derived agenda items to OS notifications when `notifications_enabled` is on.
     ///
-    /// Deduplicates by `item_key` for the current unlock session and NEVER notifies on staleness.
+    /// Works identically in both embedded and hosted modes, deduplicates by `item_key` for the
+    /// current unlock session, and NEVER notifies on staleness.
     pub fn sync_agenda_notifications(
         &self,
         as_of: Option<String>,
     ) -> Result<NotificationSyncDto, IpcError> {
-        if let Some(res) = self.try_hosted("sync_agenda_notifications", serde_json::json!({ "as_of": &as_of })) {
-            return res;
+        self.sync_agenda_notifications_with_labels(as_of, None)
+    }
+
+    pub fn sync_agenda_notifications_with_labels(
+        &self,
+        as_of: Option<String>,
+        labels: Option<HashMap<String, String>>,
+    ) -> Result<NotificationSyncDto, IpcError> {
+        // Hosted mode: snapshot client outside mutex, fetch `AgendaView` from host, then run
+        // local OS notification dispatch + per-session deduplication identically to embedded mode.
+        if let Some((client, started_gen)) = self.snapshot_hosted_client()? {
+            let view = match gateway::fetch_agenda_view(&client, as_of.as_deref()) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.handle_hosted_error(started_gen, &err);
+                    return Err(IpcError {
+                        code: err.code,
+                        details: err.details,
+                    });
+                }
+            };
+            let mut guard = self.state.lock().expect("desktop state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(IpcError::new("locked"));
+            }
+            return Ok(self.dispatch_agenda_view(&view, &mut guard.dispatched_agenda_keys, labels.as_ref()));
         }
+
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
         let mut guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -324,35 +388,44 @@ impl DesktopService {
             None => book.today().map_err(map_book_error)?,
         };
         let view = book.agenda_view(today).map_err(map_book_error)?;
+        Ok(self.dispatch_agenda_view(&view, &mut guard.dispatched_agenda_keys, labels.as_ref()))
+    }
+
+    fn dispatch_agenda_view(
+        &self,
+        view: &AgendaView,
+        dispatched_agenda_keys: &mut std::collections::HashSet<String>,
+        labels: Option<&HashMap<String, String>>,
+    ) -> NotificationSyncDto {
         let evaluated_count = view.items.len();
         if !view.settings.notifications_enabled {
-            return Ok(NotificationSyncDto {
+            return NotificationSyncDto {
                 notifications_enabled: false,
                 evaluated_count,
                 dispatched_count: 0,
                 dispatched_keys: Vec::new(),
-            });
+            };
         }
 
         let mut dispatched_keys = Vec::new();
         for item in &view.items {
-            if guard.dispatched_agenda_keys.contains(&item.item_key) {
+            if dispatched_agenda_keys.contains(&item.item_key) {
                 continue;
             }
-            let (title, body) = format_notification_text(item);
+            let (title, body) = format_notification_text(item, labels);
             // Best-effort OS delivery; headless servers without a notification daemon still keep app responsive.
             if self.notifier.send(&item.item_key, &title, &body).is_ok() {
-                guard.dispatched_agenda_keys.insert(item.item_key.clone());
+                dispatched_agenda_keys.insert(item.item_key.clone());
                 dispatched_keys.push(item.item_key.clone());
             }
         }
 
-        Ok(NotificationSyncDto {
+        NotificationSyncDto {
             notifications_enabled: true,
             evaluated_count,
             dispatched_count: dispatched_keys.len(),
             dispatched_keys,
-        })
+        }
     }
 }
 
@@ -384,6 +457,7 @@ pub fn update_agenda_settings(
 pub fn sync_agenda_notifications(
     state: State<'_, DesktopService>,
     as_of: Option<String>,
+    labels: Option<HashMap<String, String>>,
 ) -> Result<NotificationSyncDto, IpcError> {
-    state.sync_agenda_notifications(as_of)
+    state.sync_agenda_notifications_with_labels(as_of, labels)
 }

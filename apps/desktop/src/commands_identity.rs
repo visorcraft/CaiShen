@@ -64,7 +64,7 @@ impl From<IdentityDocumentRow> for IdentityDocumentDto {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateIdentityDocumentReq {
     pub person_id: i64,
     pub doc_type: String,
@@ -90,7 +90,21 @@ pub struct CreateIdentityDocumentReq {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl std::fmt::Debug for CreateIdentityDocumentReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateIdentityDocumentReq")
+            .field("person_id", &self.person_id)
+            .field("doc_type", &self.doc_type)
+            .field(
+                "document_number",
+                &self.document_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateIdentityDocumentReq {
     pub id: i64,
     pub expected_version: i64,
@@ -118,6 +132,22 @@ pub struct UpdateIdentityDocumentReq {
     pub name_on_document: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+impl std::fmt::Debug for UpdateIdentityDocumentReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateIdentityDocumentReq")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("person_id", &self.person_id)
+            .field("doc_type", &self.doc_type)
+            .field(
+                "document_number",
+                &self.document_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

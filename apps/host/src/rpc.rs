@@ -9,15 +9,22 @@ use caishen_core::{
     NewIncomeLine, NewLoyaltyProgram, NewPerson, NewPinnedLink, NewPolicy, NewProperty, NewQuote,
     NewService, NewTaxInstallment, NewTaxPayment, NewTaxYear, NewVehicle, PayrollSplitInput,
     PolicyBeneficiaryInput, PolicyCashValueEdit, PolicyCoverageInput, PropertyValueEdit,
-    RegisterFilter, RetirementEducationDetailInput, SaveBalance,
-    SetCustomColumnValue, UpdateAgendaSettings, UpdateBenefitsRecord, UpdateBudgetLine,
+    RegisterFilter, RetirementEducationDetailInput, SaveBalance, Session,
+    SetCustomColumnValueChecked, UpdateAgendaSettings, UpdateBenefitsRecord, UpdateBudgetLine,
     UpdateContributionEntry, UpdateCreditScore, UpdateCustomColumnDef, UpdateEmployment,
-    UpdateIdentityDocument, UpdateIncomeLine, UpdateLoyaltyProgram, UpdatePinnedLink, UpdatePolicy,
-    UpdateProperty, UpdateService, UpdateTaxInstallment, UpdateTaxPayment, UpdateVehicle,
-    UpsertContributionLimit, VehicleOdometerInput, VehicleValueEdit, VehicleWarrantyInput,
+    UpdateIdentityDocument, UpdateIncomeLine, UpdateLoyaltyProgram, UpdatePinnedLink,
+    UpdatePolicy, UpdateProperty, UpdateService, UpdateTaxInstallment, UpdateTaxPayment,
+    UpdateVehicle, UpsertContributionLimit, Uuid, VehicleOdometerInput, VehicleValueEdit,
+    VehicleWarrantyInput,
 };
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::{json, Value};
+
+use crate::server::{save_balance_and_record_undo, UndoLedger};
+
+pub use caishen_core::MAX_CURRENCY_SCALE;
+pub const MAX_ATTACHMENT_DECODED_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct RpcError {
@@ -144,7 +151,60 @@ fn opt_i64(params: &Value, key: &str) -> Option<i64> {
 }
 
 fn req_i64(params: &Value, key: &str) -> Result<i64, RpcError> {
-    opt_i64(params, key).ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
+    opt_i64(params, key)
+        .ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
+}
+
+fn req_i32(params: &Value, key: &str) -> Result<i32, RpcError> {
+    let raw = req_i64(params, key)?;
+    i32::try_from(raw)
+        .map_err(|_| RpcError::bad_request("invalid_constraint", format!("{key} out of i32 range")))
+}
+
+fn req_u8(params: &Value, key: &str) -> Result<u8, RpcError> {
+    let raw = req_i64(params, key)?;
+    u8::try_from(raw)
+        .map_err(|_| RpcError::bad_request("invalid_constraint", format!("{key} out of u8 range")))
+}
+
+fn parse_scale_param(params: &Value, key: &str, default_if_absent: Option<u32>) -> Result<u32, RpcError> {
+    match params.get(key) {
+        None | Some(Value::Null) => default_if_absent
+            .ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}"))),
+        Some(v) => {
+            let raw = v.as_i64().ok_or_else(|| {
+                RpcError::bad_request("invalid_constraint", format!("{key} must be an integer"))
+            })?;
+            let scale = u32::try_from(raw).map_err(|_| {
+                RpcError::bad_request("invalid_constraint", format!("{key} must be between 0 and {MAX_CURRENCY_SCALE}"))
+            })?;
+            if scale > MAX_CURRENCY_SCALE {
+                return Err(RpcError::bad_request(
+                    "invalid_constraint",
+                    format!("{key} must be <= {MAX_CURRENCY_SCALE}"),
+                ));
+            }
+            Ok(scale)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UndoEditParams {
+    undo_token: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportCsvParams {
+    register: String,
+    #[serde(default)]
+    include_secrets: bool,
+    #[serde(default)]
+    typed_book_name: Option<String>,
+    #[serde(default)]
+    plaintext_confirmed: bool,
 }
 
 fn opt_bool(params: &Value, key: &str) -> Option<bool> {
@@ -159,11 +219,25 @@ fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     opt_str(params, key).ok_or_else(|| RpcError::bad_request("invalid_params", format!("missing {key}")))
 }
 
-/// Dispatches an authenticated RPC method against the hosted [`Book`] handle.
+/// Dispatches an authenticated RPC method against the hosted [`Book`] handle, returning the
+/// JSON response payload plus an optional server-issued opaque `undo_token`.
 pub fn dispatch_rpc(
     book_lock: &Arc<RwLock<Book>>,
+    undo_ledger: &UndoLedger,
     method: &str,
     params: Value,
+) -> Result<(Value, Option<Uuid>), RpcError> {
+    let mut undo_token = None;
+    let value = dispatch_rpc_inner(book_lock, undo_ledger, method, params, &mut undo_token)?;
+    Ok((value, undo_token))
+}
+
+fn dispatch_rpc_inner(
+    book_lock: &Arc<RwLock<Book>>,
+    undo_ledger: &UndoLedger,
+    method: &str,
+    params: Value,
+    undo_token_out: &mut Option<Uuid>,
 ) -> Result<Value, RpcError> {
     match method {
         // ---- Read-only queries (shared read lock) ----
@@ -190,11 +264,11 @@ pub fn dispatch_rpc(
             to_json(book.snapshot_on(as_of).map_err(RpcError::from_book)?)
         }
         "undo_edit" => {
-            let edit: caishen_core::SessionEdit = parse_params(params)?;
-            let session = caishen_core::Session::new();
-            session.note_edit(edit);
+            // Strictly accept ONLY a server-issued opaque `undo_token`; never trust a client-forged `SessionEdit`.
+            let req: UndoEditParams = parse_params(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
-            to_json(book.undo_last(&session).map_err(RpcError::from_book)?)
+            let outcome = undo_ledger.undo_token(req.undo_token, &mut book)?;
+            to_json(outcome)
         }
         "list_people" => {
             let book = book_lock.read().expect("book lock poisoned");
@@ -232,7 +306,7 @@ pub fn dispatch_rpc(
         }
         "parse_money_input" => {
             let raw = req_str(&params, "input")?;
-            let scale = params.get("scale").and_then(Value::as_u64).unwrap_or(2) as u32;
+            let scale = parse_scale_param(&params, "scale", Some(2))?;
             let cleaned = raw
                 .trim()
                 .trim_start_matches(['$', '€', '£', '¥', '฿'])
@@ -364,8 +438,8 @@ pub fn dispatch_rpc(
             to_json(book.list_cash_accounts(filter).map_err(RpcError::from_book)?)
         }
         "get_budget_view" => {
-            let year = req_i64(&params, "year")? as i32;
-            let month = req_i64(&params, "month")? as u8;
+            let year = req_i32(&params, "year")?;
+            let month = req_u8(&params, "month")?;
             let book = book_lock.read().expect("book lock poisoned");
             to_json(book.budget_view(year, month).map_err(RpcError::from_book)?)
         }
@@ -374,7 +448,7 @@ pub fn dispatch_rpc(
             to_json(book.list_services().map_err(RpcError::from_book)?)
         }
         "contributions_overview" => {
-            let tax_year = req_i64(&params, "tax_year")? as i32;
+            let tax_year = req_i32(&params, "tax_year")?;
             let book = book_lock.read().expect("book lock poisoned");
             to_json(
                 book.contributions_overview(tax_year)
@@ -491,18 +565,16 @@ pub fn dispatch_rpc(
             to_json(json!({ "book_name": book_name, "registers": registers }))
         }
         "export_csv" => {
-            let register = req_str(&params, "register")?;
-            let include_secrets = opt_bool(&params, "include_secrets").unwrap_or(false);
+            let req: ExportCsvParams = parse_params(params)?;
             let book = book_lock.read().expect("book lock poisoned");
-            if include_secrets {
-                let confirmed = opt_bool(&params, "plaintext_confirmed").unwrap_or(false);
-                let typed = opt_str(&params, "typed_book_name").map(str::trim).unwrap_or("");
+            if req.include_secrets {
+                let typed = req.typed_book_name.as_deref().unwrap_or("");
                 let book_name = book
                     .book_path()
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "caishen".to_string());
-                if !confirmed || typed.is_empty() || typed != book_name {
+                if !req.plaintext_confirmed || typed.is_empty() || typed != book_name {
                     return Err(RpcError::bad_request(
                         "secrets_export_confirmation_required",
                         "typed book name and plaintext confirmation required",
@@ -510,16 +582,23 @@ pub fn dispatch_rpc(
                 }
             }
             let csv = book
-                .export_csv(register, include_secrets)
+                .export_csv(&req.register, req.include_secrets)
                 .map_err(RpcError::from_book)?;
-            to_json(json!({ "register": register, "include_secrets": include_secrets, "csv": csv }))
+            to_json(json!({
+                "register": req.register,
+                "include_secrets": req.include_secrets,
+                "csv": csv
+            }))
         }
 
-        // ---- Concurrent balance save (shared read lock + BackupGate) ----
+        // ---- Concurrent balance save (shared read lock + BackupGate + server undo ledger) ----
         "save_balance" => {
             let cmd: SaveBalance = parse_params(params)?;
             let book = book_lock.read().expect("book lock poisoned");
-            to_json(book.save_balance_shared(cmd).map_err(RpcError::from_book)?)
+            let (outcome, token) = save_balance_and_record_undo(&book, undo_ledger, cmd)
+                .map_err(RpcError::from_book)?;
+            *undo_token_out = token;
+            to_json(outcome)
         }
 
         // ---- Mutating register RPCs (write lock) ----
@@ -535,7 +614,7 @@ pub fn dispatch_rpc(
         }
         "upsert_currency" => {
             let code = req_str(&params, "code")?.to_string();
-            let scale = req_i64(&params, "scale")? as u32;
+            let scale = parse_scale_param(&params, "scale", None)?;
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(book.upsert_currency(&code, scale).map_err(RpcError::from_book)?)
         }
@@ -861,7 +940,7 @@ pub fn dispatch_rpc(
             Ok(Value::Null)
         }
         "seed_starter_contribution_limits" => {
-            let tax_year = req_i64(&params, "tax_year")? as i32;
+            let tax_year = req_i32(&params, "tax_year")?;
             let mut book = book_lock.write().expect("book lock poisoned");
             let count = book
                 .seed_starter_contribution_limits(tax_year)
@@ -869,7 +948,7 @@ pub fn dispatch_rpc(
             to_json(json!({ "seeded_count": count }))
         }
         "acknowledge_contribution_starter_notice" => {
-            let tax_year = req_i64(&params, "tax_year")? as i32;
+            let tax_year = req_i32(&params, "tax_year")?;
             let mut book = book_lock.write().expect("book lock poisoned");
             book.acknowledge_contribution_starter_notice(tax_year)
                 .map_err(RpcError::from_book)?;
@@ -1070,12 +1149,41 @@ pub fn dispatch_rpc(
             Ok(Value::Null)
         }
         "set_custom_column_value" => {
-            let req: SetCustomColumnValue = parse_params(params)?;
+            let mut req: SetCustomColumnValueChecked = parse_params(params.clone())?;
+            if let Some(cell_val) = params.get("expected_cell_version") {
+                req.expected_cell_version = match cell_val {
+                    Value::Null => Some(None),
+                    Value::Number(n) => {
+                        let v = n.as_i64().ok_or_else(|| {
+                            RpcError::bad_request("invalid_constraint", "expected_cell_version must be an integer or null")
+                        })?;
+                        Some(Some(v))
+                    }
+                    _ => {
+                        return Err(RpcError::bad_request(
+                            "invalid_constraint",
+                            "expected_cell_version must be an integer or null",
+                        ));
+                    }
+                };
+            }
+            let record_id = req.record_id;
             let mut book = book_lock.write().expect("book lock poisoned");
-            to_json(
-                book.set_custom_column_value(req)
-                    .map_err(RpcError::from_book)?,
-            )
+            let session = Session::new();
+            let saved = book
+                .set_custom_column_value_checked(req, Some(&session))
+                .map_err(RpcError::from_book)?;
+            if !session.is_empty() {
+                let today = book.today().map_err(RpcError::from_book)?;
+                let current_version = book
+                    .get_account_row(record_id, today)
+                    .map_err(RpcError::from_book)?
+                    .version;
+                let prev_version = current_version.saturating_sub(1);
+                *undo_token_out =
+                    Some(undo_ledger.record_session_edit(session, record_id, prev_version));
+            }
+            to_json(saved)
         }
         "add_attachment" => {
             let record_table = req_str(&params, "record_table")?.to_string();
@@ -1084,6 +1192,14 @@ pub fn dispatch_rpc(
             let mime_type = req_str(&params, "mime_type")?.to_string();
             let bytes_b64 = req_str(&params, "bytes_base64")?;
             let bytes = caishen_core::decode_base64(bytes_b64).map_err(RpcError::from_book)?;
+            if bytes.len() > MAX_ATTACHMENT_DECODED_BYTES {
+                return Err(RpcError::bad_request(
+                    "attachment_too_large",
+                    format!(
+                        "decoded attachment exceeds maximum of {MAX_ATTACHMENT_DECODED_BYTES} bytes"
+                    ),
+                ));
+            }
             let notes = opt_str(&params, "notes").map(ToOwned::to_owned);
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(

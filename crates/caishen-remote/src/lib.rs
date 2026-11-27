@@ -1,11 +1,12 @@
+use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt;
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use caishen_core::{
     AboutInfo, BookError, BookSettingsSummary, ConstraintKind, MoneyError, PassphraseReject,
-    SaveBalance, SaveOutcome, SCHEMA_VERSION,
+    SaveBalance, SaveOutcome, Uuid, MAX_UNDO_HISTORY, SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,14 @@ pub mod gateway;
 mod gateway_ext;
 
 pub const HEADER_SCHEMA_VERSION: &str = "X-Caishen-Schema-Version";
+pub const HEADER_UNDO_TOKEN: &str = "X-Caishen-Undo-Token";
+
+/// Maximum response body size read for normal RPC payloads (16 MiB; covers 4 MiB base64 attachments).
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum response body size read for status / save_balance / backup endpoints (1 MiB).
+pub const MAX_STATUS_RESPONSE_BYTES: usize = 1024 * 1024;
+/// Maximum response body size read for non-2xx error responses (64 KiB).
+pub const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// Connection bearer token wrapper that redacts its value in `Debug` output and zeroizes on drop.
 #[derive(Clone, PartialEq, Eq)]
@@ -182,13 +191,98 @@ where
     rx.recv().map_err(|_| RemoteError::Disconnected)?
 }
 
-fn validate_https_url(raw: &str) -> Result<String> {
+/// Validates and normalizes the remote endpoint URL.
+///
+/// Requires `https://` with a host and strictly rejects embedded userinfo (`username`/`password`),
+/// `?query`, and `#fragment`.
+fn validate_https_url(raw: &str) -> Result<(url::Url, String)> {
     let trimmed = raw.trim();
     let parsed = url::Url::parse(trimmed).map_err(|_| RemoteError::InsecureScheme)?;
     if parsed.scheme() != "https" || parsed.host_str().is_none() {
         return Err(RemoteError::InsecureScheme);
     }
-    Ok(trimmed.trim_end_matches('/').to_string())
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(RemoteError::Transport(
+            "endpoint URL must not contain credentials".to_string(),
+        ));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(RemoteError::Transport(
+            "endpoint URL must not contain query or fragment".to_string(),
+        ));
+    }
+    let display_url = parsed.as_str().trim_end_matches('/').to_string();
+    let mut base_dir = parsed;
+    if !base_dir.path().ends_with('/') {
+        let normalized_path = format!("{}/", base_dir.path());
+        base_dir.set_path(&normalized_path);
+    }
+    Ok((base_dir, display_url))
+}
+
+fn join_endpoint(base_dir: &url::Url, rel_path: &str) -> Result<url::Url> {
+    base_dir
+        .join(rel_path)
+        .map_err(|e| RemoteError::Transport(format!("invalid endpoint path: {e}")))
+}
+
+fn build_auth_header(token: &SecretString) -> Result<reqwest::header::HeaderValue> {
+    let raw = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
+    let mut val =
+        reqwest::header::HeaderValue::from_str(&raw).map_err(|_| RemoteError::Unauthorized)?;
+    val.set_sensitive(true);
+    Ok(val)
+}
+
+fn parse_undo_token_header(headers: &reqwest::header::HeaderMap) -> Option<Uuid> {
+    headers
+        .get(HEADER_UNDO_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| Uuid::parse_str(s.trim()).ok())
+}
+
+async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(RemoteError::Transport(format!(
+                "response body exceeds limit of {max_bytes} bytes"
+            )));
+        }
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| classify_reqwest_error(&e))? {
+        let new_len = buf.len().saturating_add(chunk.len());
+        if new_len > max_bytes {
+            return Err(RemoteError::Transport(format!(
+                "response body exceeds limit of {max_bytes} bytes"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+/// Inspects status BEFORE reading the body (immediately rejecting 3xx/401/403 with zero reads),
+/// and applies strict byte caps on both error and success responses.
+async fn read_checked_response(
+    resp: reqwest::Response,
+    max_ok_bytes: usize,
+) -> Result<(Vec<u8>, Option<Uuid>)> {
+    let status = resp.status();
+    let code_u16 = status.as_u16();
+    if (300..400).contains(&code_u16) {
+        return Err(RemoteError::RedirectRefused);
+    }
+    if code_u16 == 401 || code_u16 == 403 {
+        return Err(RemoteError::Unauthorized);
+    }
+    let undo_token = parse_undo_token_header(resp.headers());
+    if !status.is_success() {
+        let bytes = read_bounded_body(resp, MAX_ERROR_RESPONSE_BYTES).await?;
+        return Err(parse_error_response(status, &bytes));
+    }
+    let bytes = read_bounded_body(resp, max_ok_bytes).await?;
+    Ok((bytes, undo_token))
 }
 
 fn classify_reqwest_error(err: &reqwest::Error) -> RemoteError {
@@ -371,16 +465,18 @@ pub fn is_mutating_rpc(method: &str) -> bool {
 ///
 /// Links `caishen-core` with `default-features = false` (no `engine`, no `mongreldb-core`,
 /// no `mongreldb-query`). Enforces `https://` only, zero redirects, pinned user-accepted
-/// certificate with no system-root fallback, bearer-token authentication, and schema-version
-/// edit gating.
+/// certificate with no system-root fallback, bearer-token authentication, bounded response reads,
+/// opaque server-issued undo tokens, and schema-version edit gating.
 #[derive(Clone)]
 pub struct Client {
+    base_dir: url::Url,
     base_url: String,
     token: SecretString,
     http: reqwest::Client,
     client_schema_version: i64,
     schema_mismatch: Option<SchemaMismatchInfo>,
     cached_status: HostStatus,
+    undo_tokens: Arc<Mutex<VecDeque<Uuid>>>,
 }
 
 impl fmt::Debug for Client {
@@ -398,9 +494,9 @@ impl Client {
     /// Connects to a `caishen host` HTTPS endpoint using a bearer token and user-accepted TLS
     /// certificate.
     ///
-    /// Rejects non-`https://` URLs, disables HTTP redirects, trusts ONLY `trusted`, and never
-    /// accepts or transmits the book passphrase. A schema-version mismatch still connects,
-    /// records [`SchemaMismatchInfo`], and refuses every edit.
+    /// Rejects non-`https://` URLs, userinfo/query/fragment components, disables HTTP redirects,
+    /// trusts ONLY `trusted`, and never accepts or transmits the book passphrase. A schema-version
+    /// mismatch still connects, records [`SchemaMismatchInfo`], and refuses every edit.
     pub fn connect(url: &str, token: SecretString, trusted: &Certificate) -> Result<Self> {
         Self::connect_with_schema_version(url, token, trusted, SCHEMA_VERSION)
     }
@@ -413,7 +509,7 @@ impl Client {
         trusted: &Certificate,
         client_schema_version: i64,
     ) -> Result<Self> {
-        let base_url = validate_https_url(url)?;
+        let (base_dir, base_url) = validate_https_url(url)?;
         if token.is_empty() {
             return Err(RemoteError::Unauthorized);
         }
@@ -427,7 +523,7 @@ impl Client {
             .build()
             .map_err(|_| RemoteError::UntrustedCertificate)?;
 
-        let status = fetch_status(&http, &base_url, &token, client_schema_version)?;
+        let status = fetch_status(&http, &base_dir, &token, client_schema_version)?;
         let schema_mismatch = if status.schema_version != client_schema_version {
             let upgrade_side = if client_schema_version < status.schema_version {
                 UpgradeSide::Client
@@ -444,12 +540,14 @@ impl Client {
         };
 
         Ok(Self {
+            base_dir,
             base_url,
             token,
             http,
             client_schema_version,
             schema_mismatch,
             cached_status: status,
+            undo_tokens: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_UNDO_HISTORY))),
         })
     }
 
@@ -465,11 +563,37 @@ impl Client {
         &self.cached_status
     }
 
+    /// Records a server-issued opaque undo token in this client session's bounded stack.
+    pub fn record_undo_token(&self, token: Uuid) {
+        let mut guard = self.undo_tokens.lock().expect("undo tokens lock poisoned");
+        while guard.len() >= MAX_UNDO_HISTORY {
+            guard.pop_front();
+        }
+        guard.push_back(token);
+    }
+
+    /// Peeks the most recently recorded server-issued undo token without removing it.
+    pub fn peek_undo_token(&self) -> Option<Uuid> {
+        self.undo_tokens
+            .lock()
+            .expect("undo tokens lock poisoned")
+            .back()
+            .copied()
+    }
+
+    /// Removes a specific server-issued undo token from this session stack.
+    pub fn remove_undo_token(&self, token: Uuid) {
+        let mut guard = self.undo_tokens.lock().expect("undo tokens lock poisoned");
+        if let Some(pos) = guard.iter().rposition(|t| *t == token) {
+            guard.remove(pos);
+        }
+    }
+
     /// Fetches fresh status from `GET /api/v1/status` on the connected host.
     pub fn status(&self) -> Result<HostStatus> {
         fetch_status(
             &self.http,
-            &self.base_url,
+            &self.base_dir,
             &self.token,
             self.client_schema_version,
         )
@@ -486,73 +610,91 @@ impl Client {
         Ok(())
     }
 
-    /// Sends a [`SaveBalance`] command to `caishen host`. The client never computes or transmits
-    /// snapshot rows.
-    pub fn save_balance(&self, cmd: SaveBalance) -> Result<SaveOutcome> {
+    /// Sends a [`SaveBalance`] command to `caishen host`, returning both the [`SaveOutcome`] and
+    /// any server-issued opaque `undo_token` (also recorded in this client session).
+    pub fn save_balance_with_undo(&self, cmd: SaveBalance) -> Result<(SaveOutcome, Option<Uuid>)> {
         self.require_matching_schema()?;
-        let endpoint = format!("{}/api/v1/commands/save_balance", self.base_url);
+        let endpoint = join_endpoint(&self.base_dir, "api/v1/commands/save_balance")?;
         let http = self.http.clone();
-        let auth = format!("Bearer {}", self.token.expose_secret());
+        let auth = build_auth_header(&self.token)?;
         let schema_ver = self.client_schema_version.to_string();
 
-        run_io(async move {
+        let (bytes, undo_token) = run_io(async move {
             let resp = http
-                .post(&endpoint)
+                .post(endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth)
                 .header(HEADER_SCHEMA_VERSION, schema_ver)
                 .json(&cmd)
                 .send()
                 .await
                 .map_err(|e| classify_reqwest_error(&e))?;
-            let status = resp.status();
-            let bytes = resp.bytes().await.map_err(|e| classify_reqwest_error(&e))?;
-            if !status.is_success() {
-                return Err(parse_error_response(status, &bytes));
-            }
-            serde_json::from_slice(&bytes)
-                .map_err(|e| RemoteError::Transport(format!("invalid save_balance response: {e}")))
-        })
+            read_checked_response(resp, MAX_STATUS_RESPONSE_BYTES).await
+        })?;
+
+        let outcome: SaveOutcome = serde_json::from_slice(&bytes)
+            .map_err(|e| RemoteError::Transport(format!("invalid save_balance response: {e}")))?;
+        if let Some(tok) = undo_token {
+            self.record_undo_token(tok);
+        }
+        Ok((outcome, undo_token))
+    }
+
+    /// Sends a [`SaveBalance`] command to `caishen host`. The client never computes or transmits
+    /// snapshot rows.
+    pub fn save_balance(&self, cmd: SaveBalance) -> Result<SaveOutcome> {
+        let (outcome, _) = self.save_balance_with_undo(cmd)?;
+        Ok(outcome)
     }
 
     /// Asks the host to write an encrypted backup into its configured server backup directory.
     /// Takes no path parameter.
     pub fn request_backup(&self) -> Result<()> {
         self.require_matching_schema()?;
-        let endpoint = format!("{}/api/v1/commands/backup", self.base_url);
+        let endpoint = join_endpoint(&self.base_dir, "api/v1/commands/backup")?;
         let http = self.http.clone();
-        let auth = format!("Bearer {}", self.token.expose_secret());
+        let auth = build_auth_header(&self.token)?;
         let schema_ver = self.client_schema_version.to_string();
 
         run_io(async move {
             let resp = http
-                .post(&endpoint)
+                .post(endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth)
                 .header(HEADER_SCHEMA_VERSION, schema_ver)
                 .send()
                 .await
                 .map_err(|e| classify_reqwest_error(&e))?;
-            let status = resp.status();
-            let bytes = resp.bytes().await.map_err(|e| classify_reqwest_error(&e))?;
-            if !status.is_success() {
-                return Err(parse_error_response(status, &bytes));
-            }
+            let _ = read_checked_response(resp, MAX_STATUS_RESPONSE_BYTES).await?;
             Ok(())
         })
     }
 
-    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}`.
-    pub fn rpc<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}` and returns any
+    /// server-issued opaque `undo_token` header alongside the decoded payload.
+    pub fn rpc_with_undo<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(T, Option<Uuid>)> {
+        if method.is_empty()
+            || !method
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(RemoteError::Transport(format!(
+                "invalid RPC method name: {method}"
+            )));
+        }
         if is_mutating_rpc(method) {
             self.require_matching_schema()?;
         }
-        let endpoint = format!("{}/api/v1/rpc/{method}", self.base_url);
+        let endpoint = join_endpoint(&self.base_dir, &format!("api/v1/rpc/{method}"))?;
         let http = self.http.clone();
-        let auth = format!("Bearer {}", self.token.expose_secret());
+        let auth = build_auth_header(&self.token)?;
         let schema_ver = self.client_schema_version.to_string();
 
-        let bytes = run_io(async move {
+        let (bytes, undo_token) = run_io(async move {
             let mut req = http
-                .post(&endpoint)
+                .post(endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth)
                 .header(HEADER_SCHEMA_VERSION, schema_ver);
             if !params.is_null() {
@@ -562,47 +704,50 @@ impl Client {
                 .send()
                 .await
                 .map_err(|e| classify_reqwest_error(&e))?;
-            let status = resp.status();
-            let bytes = resp.bytes().await.map_err(|e| classify_reqwest_error(&e))?;
-            if !status.is_success() {
-                return Err(parse_error_response(status, &bytes));
-            }
-            Ok(bytes.to_vec())
+            read_checked_response(resp, MAX_RESPONSE_BYTES).await
         })?;
 
-        if bytes.is_empty() {
-            return serde_json::from_value(Value::Null)
-                .map_err(|e| RemoteError::Transport(format!("empty RPC response: {e}")));
+        if let Some(tok) = undo_token {
+            self.record_undo_token(tok);
         }
-        serde_json::from_slice(&bytes)
-            .map_err(|e| RemoteError::Transport(format!("invalid RPC response: {e}")))
+
+        let parsed = if bytes.is_empty() {
+            serde_json::from_value(Value::Null)
+                .map_err(|e| RemoteError::Transport(format!("empty RPC response: {e}")))?
+        } else {
+            serde_json::from_slice(&bytes)
+                .map_err(|e| RemoteError::Transport(format!("invalid RPC response: {e}")))?
+        };
+        Ok((parsed, undo_token))
+    }
+
+    /// Calls an authenticated host RPC method at `POST /api/v1/rpc/{method}`.
+    pub fn rpc<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+        let (parsed, _) = self.rpc_with_undo(method, params)?;
+        Ok(parsed)
     }
 }
 
 fn fetch_status(
     http: &reqwest::Client,
-    base_url: &str,
+    base_dir: &url::Url,
     token: &SecretString,
     client_schema_version: i64,
 ) -> Result<HostStatus> {
-    let endpoint = format!("{base_url}/api/v1/status");
+    let endpoint = join_endpoint(base_dir, "api/v1/status")?;
     let http = http.clone();
-    let auth = format!("Bearer {}", token.expose_secret());
+    let auth = build_auth_header(token)?;
     let schema_ver = client_schema_version.to_string();
 
     run_io(async move {
         let resp = http
-            .get(&endpoint)
+            .get(endpoint)
             .header(reqwest::header::AUTHORIZATION, auth)
             .header(HEADER_SCHEMA_VERSION, schema_ver)
             .send()
             .await
             .map_err(|e| classify_reqwest_error(&e))?;
-        let status = resp.status();
-        let bytes = resp.bytes().await.map_err(|e| classify_reqwest_error(&e))?;
-        if !status.is_success() {
-            return Err(parse_error_response(status, &bytes));
-        }
+        let (bytes, _) = read_checked_response(resp, MAX_STATUS_RESPONSE_BYTES).await?;
         serde_json::from_slice(&bytes)
             .map_err(|e| RemoteError::Transport(format!("invalid status response: {e}")))
     })
@@ -613,15 +758,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn secret_redaction_and_url_scheme_validation() {
+    fn secret_redaction_and_url_validation() {
         let token = SecretString::new("qa-verify-bearer-token");
         assert_eq!(format!("{token:?}"), "SecretString([REDACTED])");
+
+        let auth = build_auth_header(&token).unwrap();
+        assert!(auth.is_sensitive(), "Authorization header must be marked sensitive");
 
         let cert = Certificate::from_pem("invalid-pem");
         assert_eq!(
             Client::connect("http://127.0.0.1:8443", token.clone(), &cert).err(),
             Some(RemoteError::InsecureScheme)
         );
+        // L5: Reject userinfo, query, and fragment in endpoint URLs.
+        assert!(matches!(
+            Client::connect("https://user:pass@127.0.0.1:8443", token.clone(), &cert).err(),
+            Some(RemoteError::Transport(_))
+        ));
+        assert!(matches!(
+            Client::connect("https://user@127.0.0.1:8443", token.clone(), &cert).err(),
+            Some(RemoteError::Transport(_))
+        ));
+        assert!(matches!(
+            Client::connect("https://127.0.0.1:8443?foo=bar", token.clone(), &cert).err(),
+            Some(RemoteError::Transport(_))
+        ));
+        assert!(matches!(
+            Client::connect("https://127.0.0.1:8443#frag", token.clone(), &cert).err(),
+            Some(RemoteError::Transport(_))
+        ));
         assert_eq!(
             Client::connect("https://127.0.0.1:8443", SecretString::new("   "), &cert).err(),
             Some(RemoteError::Unauthorized)
@@ -629,6 +794,13 @@ mod tests {
         assert_eq!(
             Client::connect("https://127.0.0.1:8443", token, &cert).err(),
             Some(RemoteError::UntrustedCertificate)
+        );
+
+        let (base_dir, display) = validate_https_url("https://127.0.0.1:8443/subpath/").unwrap();
+        assert_eq!(display, "https://127.0.0.1:8443/subpath");
+        assert_eq!(
+            join_endpoint(&base_dir, "api/v1/status").unwrap().as_str(),
+            "https://127.0.0.1:8443/subpath/api/v1/status"
         );
     }
 }

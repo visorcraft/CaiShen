@@ -495,3 +495,200 @@ async fn remote_client_saves_balances_merges_concurrent_snapshots_conflicts_repl
     proxy_task.abort();
     host.shutdown().await;
 }
+
+/// Spawns a TLS server returning an oversized response body to verify M15 response caps.
+async fn spawn_tls_oversized_server(
+    cert: &GeneratedCert,
+    status_line: &'static str,
+    body_len: usize,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let acceptor = make_tls_acceptor(cert);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let local_addr = listener.local_addr().unwrap();
+
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                break;
+            };
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut tls_stream) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let mut buf = [0u8; 2048];
+                let _ = tls_stream.read(&mut buf).await;
+                let header = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = tls_stream.write_all(header.as_bytes()).await;
+                let chunk = vec![b'X'; 32 * 1024];
+                let mut sent = 0usize;
+                while sent < body_len {
+                    let take = (body_len - sent).min(chunk.len());
+                    if tls_stream.write_all(&chunk[..take]).await.is_err() {
+                        break;
+                    }
+                    sent += take;
+                }
+                let _ = tls_stream.shutdown().await;
+            });
+        }
+    });
+
+    (local_addr, task)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_client_enforces_response_caps_server_undo_tax_defaults_and_money_overflow() {
+    let cert = generate_localhost_cert();
+    let trusted = Certificate(cert.cert_pem.clone());
+
+    // M15: Oversized status (> 1 MiB) and oversized 500 error (> 64 KiB) are refused!
+    let (big_ok_addr, big_ok_task) =
+        spawn_tls_oversized_server(&cert, "200 OK", 2 * 1024 * 1024).await;
+    let (big_err_addr, big_err_task) =
+        spawn_tls_oversized_server(&cert, "500 Internal Server Error", 128 * 1024).await;
+    let (big_unauth_addr, big_unauth_task) =
+        spawn_tls_oversized_server(&cert, "401 Unauthorized", 2 * 1024 * 1024).await;
+
+    let res_ok = Client::connect(
+        &format!("https://127.0.0.1:{}", big_ok_addr.port()),
+        SecretString::new("tok"),
+        &trusted,
+    );
+    assert!(matches!(
+        res_ok,
+        Err(RemoteError::Transport(ref m)) if m.contains("exceeds limit")
+    ));
+
+    let res_err = Client::connect(
+        &format!("https://127.0.0.1:{}", big_err_addr.port()),
+        SecretString::new("tok"),
+        &trusted,
+    );
+    assert!(matches!(
+        res_err,
+        Err(RemoteError::Transport(ref m)) if m.contains("exceeds limit")
+    ));
+
+    // 401 is rejected immediately without buffering body!
+    let res_unauth = Client::connect(
+        &format!("https://127.0.0.1:{}", big_unauth_addr.port()),
+        SecretString::new("tok"),
+        &trusted,
+    );
+    assert_eq!(res_unauth.err(), Some(RemoteError::Unauthorized));
+
+    big_ok_task.abort();
+    big_err_task.abort();
+    big_unauth_task.abort();
+
+    // H3 + L7 + L10 against a real host over TLS:
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("remote-h3-l7-l10");
+    let pass = "qa-verify-remote-h3-pass-1234";
+    let tok = "qa-verify-remote-h3-tok-5678";
+    let today = Date::from_ymd(2026, 4, 25);
+
+    let cfg = HostConfig {
+        book_dir,
+        backup_dir: None,
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let host = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host");
+    let (proxy_addr, proxy_task) = spawn_tls_proxy(&cert, host.addr()).await;
+    let https_url = format!("https://127.0.0.1:{}", proxy_addr.port());
+    let client = Client::connect(&https_url, SecretString::new(tok), &trusted).expect("connect");
+
+    // L10: parse_money_input overflow maps to `"money_overflow"` (matching desktop)!
+    let overflow_err = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "parse_money_input",
+        serde_json::json!({
+            "input": "999999999999999999999999999",
+            "currency_code": "USD",
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(overflow_err.code, "money_overflow");
+
+    // L7: create_tax_year defaults seed_us_quarterly to true (matching desktop)!
+    let ty = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "create_tax_year",
+        serde_json::json!({ "req": { "year": 2026 } }),
+    )
+    .expect("create_tax_year");
+    assert_eq!(
+        ty["installments"].as_array().map(Vec::len),
+        Some(4),
+        "hosted create_tax_year must default seed_us_quarterly to true"
+    );
+
+    // L7: out-of-range year rejected with invalid_constraint (no silent wrapping cast)!
+    let bad_ty = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "create_tax_year",
+        serde_json::json!({ "req": { "year": i64::MAX } }),
+    )
+    .unwrap_err();
+    assert_eq!(bad_ty.code, "invalid_constraint");
+
+    // H3: Gateway save_balance records opaque server-issued undo token & undo_last undoes it cleanly!
+    let person = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "create_person",
+        serde_json::json!({
+            "req": { "legal_name": "Alice", "preferred_name": "Alice", "kind": "adult" }
+        }),
+    )
+    .unwrap();
+    let acc = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "create_account",
+        serde_json::json!({
+            "req": { "name": "Checking", "kind": "checking", "primary_owner_id": person["id"] }
+        }),
+    )
+    .unwrap();
+    let saved = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "save_balance",
+        serde_json::json!({
+            "req": {
+                "account_id": acc["id"],
+                "expected_version": acc["version"],
+                "idempotency_key": Uuid::new_v4().to_string(),
+                "edit": { "kind": "set", "amount_minor": "75000", "as_of": "2026-04-25" }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(saved["outcome"].as_str(), Some("applied"));
+    assert!(client.peek_undo_token().is_some());
+
+    let undone = caishen_remote::gateway::dispatch(
+        &client,
+        &caishen_core::Session::new(),
+        "undo_last",
+        serde_json::Value::Null,
+    )
+    .unwrap();
+    assert_eq!(undone["status"].as_str(), Some("undone"));
+    assert!(undone["row"]["balance_minor"].is_null());
+    assert!(client.peek_undo_token().is_none());
+
+    proxy_task.abort();
+    host.shutdown().await;
+}

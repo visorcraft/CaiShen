@@ -1,12 +1,12 @@
 #!/bin/bash
 set -eu
 
-check_secret() {
+check_secret() (
     file_var="$1"
     env_var="$2"
     label="$3"
-    file_path="$(eval "printf '%s' \"\${$file_var:-}\"")"
-    env_val="$(eval "printf '%s' \"\${$env_var:-}\"")"
+    file_path="${!file_var:-}"
+    env_val="${!env_var:-}"
 
     if [ -n "$file_path" ]; then
         if [ ! -r "$file_path" ]; then
@@ -18,7 +18,7 @@ check_secret() {
             echo "caishen entrypoint error: empty $file_var ($label)" >&2
             exit 1
         fi
-        return 0
+        exit 0
     fi
 
     cleaned="$(printf '%s' "$env_val" | tr -d '\r\n[:space:]')"
@@ -26,7 +26,7 @@ check_secret() {
         echo "caishen entrypoint error: missing or empty $label (set $file_var or $env_var)" >&2
         exit 1
     fi
-}
+)
 
 # Fail closed before starting caishen host or nginx if either secret is missing or empty.
 check_secret CAISHEN_PASSPHRASE_FILE CAISHEN_PASSPHRASE passphrase
@@ -39,17 +39,36 @@ fi
 
 HOST_PID=""
 NGINX_PID=""
+CLEANED_UP=0
+STOPPING=0
 
 cleanup() {
+    if [ "$CLEANED_UP" -eq 1 ]; then
+        return 0
+    fi
+    CLEANED_UP=1
     if [ -n "$NGINX_PID" ]; then
         kill -TERM "$NGINX_PID" 2>/dev/null || true
     fi
     if [ -n "$HOST_PID" ]; then
         kill -TERM "$HOST_PID" 2>/dev/null || true
+    fi
+    if [ -n "$NGINX_PID" ]; then
+        wait "$NGINX_PID" 2>/dev/null || true
+    fi
+    if [ -n "$HOST_PID" ]; then
         wait "$HOST_PID" 2>/dev/null || true
     fi
 }
-trap cleanup INT TERM
+
+on_signal() {
+    STOPPING=1
+    cleanup
+    exit 0
+}
+
+trap on_signal INT TERM
+trap cleanup EXIT
 
 # Launch caishen host on loopback only; secrets are passed only via file/env, never CLI args.
 /usr/local/bin/caishen host \
@@ -59,30 +78,57 @@ trap cleanup INT TERM
     --time-zone "${CAISHEN_TIME_ZONE:-UTC}" &
 HOST_PID="$!"
 
+# Immediately remove secret env vars from PID 1 BEFORE waiting or launching nginx so
+# neither PID 1 nor nginx retains CAISHEN_PASSPHRASE or CAISHEN_TOKEN.
+unset CAISHEN_PASSPHRASE CAISHEN_TOKEN CAISHEN_PASSPHRASE_FILE CAISHEN_TOKEN_FILE
+
 # Wait briefly for caishen host to finish migrations and bind 127.0.0.1:8080,
-# exiting immediately with its status if startup fails closed.
+# exiting nonzero immediately on startup error or readiness timeout.
+READY=0
 i=0
 while [ "$i" -lt 300 ]; do
     if ! kill -0 "$HOST_PID" 2>/dev/null; then
-        wait "$HOST_PID"
-        exit "$?"
+        STATUS=0
+        wait "$HOST_PID" || STATUS=$?
+        if [ "$STATUS" -eq 0 ]; then
+            STATUS=1
+        fi
+        exit "$STATUS"
     fi
     if (echo > /dev/tcp/127.0.0.1/8080) 2>/dev/null; then
+        READY=1
         break
     fi
     sleep 0.1
     i=$((i + 1))
 done
 
-if ! kill -0 "$HOST_PID" 2>/dev/null; then
-    wait "$HOST_PID"
-    exit "$?"
+if [ "$READY" -ne 1 ]; then
+    echo "caishen entrypoint error: caishen host did not become ready on 127.0.0.1:8080 within 30s" >&2
+    exit 1
 fi
 
-nginx -c /etc/caishen/nginx.conf -g "daemon off;" &
+if ! kill -0 "$HOST_PID" 2>/dev/null; then
+    STATUS=0
+    wait "$HOST_PID" || STATUS=$?
+    if [ "$STATUS" -eq 0 ]; then
+        STATUS=1
+    fi
+    exit "$STATUS"
+fi
+
+nginx -c /etc/caishen/nginx.conf -e /dev/stderr -g "daemon off;" &
 NGINX_PID="$!"
 
-wait "$NGINX_PID"
-STATUS="$?"
+# Supervise BOTH caishen host and nginx: if either exits or crashes, clean up the peer
+# and exit nonzero so container restart policies trigger.
+STATUS=0
+wait -n "$HOST_PID" "$NGINX_PID" || STATUS=$?
+if [ "$STOPPING" -eq 1 ]; then
+    exit 0
+fi
+if [ "$STATUS" -eq 0 ]; then
+    STATUS=1
+fi
 cleanup
 exit "$STATUS"
