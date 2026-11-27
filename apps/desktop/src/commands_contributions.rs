@@ -6,7 +6,7 @@ use caishen_core::{
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::commands::{map_book_error, DesktopService, IpcError};
+use crate::commands::{map_book_error, run_blocking, DesktopService, IpcError};
 
 fn parse_required_minor_str(value: &str) -> Result<i64, IpcError> {
     value
@@ -262,7 +262,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("get_contributions_overview", serde_json::json!({ "tax_year": &tax_year })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let overview = book
             .contributions_overview(tax_year)
@@ -277,7 +277,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("seed_starter_contribution_limits", serde_json::json!({ "tax_year": &tax_year })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let inserted_count = book
             .seed_starter_contribution_limits(tax_year)
@@ -292,7 +292,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("acknowledge_contribution_starter_notice", serde_json::json!({ "tax_year": &tax_year })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.acknowledge_contribution_starter_notice(tax_year)
             .map_err(map_book_error)
@@ -306,7 +306,7 @@ impl DesktopService {
             return res;
         }
         let limit_amount = parse_required_minor_str(&req.limit_amount_minor)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .upsert_contribution_limit(UpsertContributionLimit {
@@ -324,7 +324,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_contribution_limit", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_contribution_limit(id).map_err(map_book_error)
     }
@@ -338,7 +338,7 @@ impl DesktopService {
         }
         let contributed_on = parse_required_date(&req.contributed_on)?;
         let amount = parse_required_minor_str(&req.amount_minor)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .add_contribution_entry(NewContributionEntry {
@@ -362,7 +362,7 @@ impl DesktopService {
         }
         let contributed_on = parse_required_date(&req.contributed_on)?;
         let amount = parse_required_minor_str(&req.amount_minor)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_contribution_entry(UpdateContributionEntry {
@@ -383,72 +383,78 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_contribution_entry", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_contribution_entry(id).map_err(map_book_error)
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_contributions_overview(
+pub async fn get_contributions_overview(
     state: State<'_, DesktopService>,
     tax_year: i32,
 ) -> Result<ContributionsOverviewDto, IpcError> {
-    state.get_contributions_overview(tax_year)
+    run_blocking(state, move |svc| svc.get_contributions_overview(tax_year)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn seed_starter_contribution_limits(
+pub async fn seed_starter_contribution_limits(
     state: State<'_, DesktopService>,
     tax_year: i32,
 ) -> Result<SeedStarterLimitsDto, IpcError> {
-    state.seed_starter_contribution_limits(tax_year)
+    run_blocking(state, move |svc| {
+        svc.seed_starter_contribution_limits(tax_year)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn acknowledge_contribution_starter_notice(
+pub async fn acknowledge_contribution_starter_notice(
     state: State<'_, DesktopService>,
     tax_year: i32,
 ) -> Result<(), IpcError> {
-    state.acknowledge_contribution_starter_notice(tax_year)
+    run_blocking(state, move |svc| {
+        svc.acknowledge_contribution_starter_notice(tax_year)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn upsert_contribution_limit(
+pub async fn upsert_contribution_limit(
     state: State<'_, DesktopService>,
     req: UpsertContributionLimitReq,
 ) -> Result<ContributionLimitDto, IpcError> {
-    state.upsert_contribution_limit(req)
+    run_blocking(state, move |svc| svc.upsert_contribution_limit(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_contribution_limit(
+pub async fn delete_contribution_limit(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_contribution_limit(id)
+    run_blocking(state, move |svc| svc.delete_contribution_limit(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_contribution_entry(
+pub async fn add_contribution_entry(
     state: State<'_, DesktopService>,
     req: AddContributionEntryReq,
 ) -> Result<ContributionEntryDto, IpcError> {
-    state.add_contribution_entry(req)
+    run_blocking(state, move |svc| svc.add_contribution_entry(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_contribution_entry(
+pub async fn update_contribution_entry(
     state: State<'_, DesktopService>,
     req: UpdateContributionEntryReq,
 ) -> Result<ContributionEntryDto, IpcError> {
-    state.update_contribution_entry(req)
+    run_blocking(state, move |svc| svc.update_contribution_entry(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_contribution_entry(
+pub async fn delete_contribution_entry(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_contribution_entry(id)
+    run_blocking(state, move |svc| svc.delete_contribution_entry(id)).await
 }

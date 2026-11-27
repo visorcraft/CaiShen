@@ -5,7 +5,7 @@ use caishen_core::{
 use serde::{Deserialize, Deserializer, Serialize};
 use tauri::State;
 
-use crate::commands::{map_book_error, DesktopService, DesktopState, IpcError};
+use crate::commands::{map_book_error, run_blocking, DesktopService, DesktopState, IpcError};
 
 fn deserialize_double_option_i64<'de, D>(de: D) -> Result<Option<Option<i64>>, D::Error>
 where
@@ -142,13 +142,13 @@ pub struct AttachmentPayloadDto {
 
 impl DesktopService {
     pub fn attachment_blob_read_count(&self) -> Result<usize, IpcError> {
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         Ok(book.attachment_blob_read_count())
     }
 
     pub fn reset_attachment_blob_read_count(&self) -> Result<(), IpcError> {
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         book.reset_attachment_blob_read_count();
         Ok(())
@@ -161,7 +161,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_custom_column_defs", serde_json::json!({ "register": &register })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_custom_column_defs(register.as_deref())
@@ -176,7 +176,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("create_custom_column_def", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .create_custom_column_def(NewCustomColumnDef {
@@ -196,7 +196,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("update_custom_column_def", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_custom_column_def(UpdateCustomColumnDef {
@@ -213,7 +213,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_custom_column_def", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_custom_column_def(id).map_err(map_book_error)
     }
@@ -226,7 +226,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_custom_column_values", serde_json::json!({ "register": &register, "record_id": &record_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_custom_column_values(&register, record_id)
@@ -241,7 +241,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_custom_column_value", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let DesktopState {
             ref mut book,
             ref session,
@@ -271,7 +271,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_attachments_meta", serde_json::json!({ "record_table": &record_table, "record_id": &record_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_attachments_meta(record_table.as_deref(), record_id)
@@ -284,10 +284,10 @@ impl DesktopService {
             return res;
         }
         let bytes = decode_base64(&req.bytes_base64).map_err(map_book_error)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+        let guard = self.state().read().expect("desktop state lock poisoned");
+        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
-            .add_attachment(NewAttachment {
+            .add_attachment_shared(NewAttachment {
                 record_table: req.record_table,
                 record_id: req.record_id,
                 filename: req.filename,
@@ -306,7 +306,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("read_attachment_bytes", serde_json::json!({ "attachment_id": &attachment_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let payload = book
             .read_attachment_bytes(attachment_id)
@@ -321,90 +321,96 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_attachment", serde_json::json!({ "attachment_id": &attachment_id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_attachment(attachment_id).map_err(map_book_error)
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_custom_column_defs(
+pub async fn list_custom_column_defs(
     state: State<'_, DesktopService>,
     register: Option<String>,
 ) -> Result<Vec<CustomColumnDefDto>, IpcError> {
-    state.list_custom_column_defs(register)
+    run_blocking(state, move |svc| svc.list_custom_column_defs(register)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_custom_column_def(
+pub async fn create_custom_column_def(
     state: State<'_, DesktopService>,
     req: CreateCustomColumnDefReq,
 ) -> Result<CustomColumnDefDto, IpcError> {
-    state.create_custom_column_def(req)
+    run_blocking(state, move |svc| svc.create_custom_column_def(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_custom_column_def(
+pub async fn update_custom_column_def(
     state: State<'_, DesktopService>,
     req: UpdateCustomColumnDefReq,
 ) -> Result<CustomColumnDefDto, IpcError> {
-    state.update_custom_column_def(req)
+    run_blocking(state, move |svc| svc.update_custom_column_def(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_custom_column_def(
+pub async fn delete_custom_column_def(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_custom_column_def(id)
+    run_blocking(state, move |svc| svc.delete_custom_column_def(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_custom_column_values(
+pub async fn list_custom_column_values(
     state: State<'_, DesktopService>,
     register: String,
     record_id: Option<i64>,
 ) -> Result<Vec<CustomColumnValueDto>, IpcError> {
-    state.list_custom_column_values(register, record_id)
+    run_blocking(state, move |svc| {
+        svc.list_custom_column_values(register, record_id)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_custom_column_value(
+pub async fn set_custom_column_value(
     state: State<'_, DesktopService>,
     req: SetCustomColumnValueReq,
 ) -> Result<Option<CustomColumnValueDto>, IpcError> {
-    state.set_custom_column_value(req)
+    run_blocking(state, move |svc| svc.set_custom_column_value(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_attachments_meta(
+pub async fn list_attachments_meta(
     state: State<'_, DesktopService>,
     record_table: Option<String>,
     record_id: Option<i64>,
 ) -> Result<Vec<AttachmentMetaDto>, IpcError> {
-    state.list_attachments_meta(record_table, record_id)
+    run_blocking(state, move |svc| {
+        svc.list_attachments_meta(record_table, record_id)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_attachment(
+pub async fn add_attachment(
     state: State<'_, DesktopService>,
     req: AddAttachmentReq,
 ) -> Result<AttachmentMetaDto, IpcError> {
-    state.add_attachment(req)
+    run_blocking(state, move |svc| svc.add_attachment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn read_attachment_bytes(
+pub async fn read_attachment_bytes(
     state: State<'_, DesktopService>,
     attachment_id: i64,
 ) -> Result<AttachmentPayloadDto, IpcError> {
-    state.read_attachment_bytes(attachment_id)
+    run_blocking(state, move |svc| svc.read_attachment_bytes(attachment_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_attachment(
+pub async fn delete_attachment(
     state: State<'_, DesktopService>,
     attachment_id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_attachment(attachment_id)
+    run_blocking(state, move |svc| svc.delete_attachment(attachment_id)).await
 }

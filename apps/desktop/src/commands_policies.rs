@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, parse_optional_minor_str, DesktopService, IpcError,
-    SnapshotDto,
+    map_book_error, parse_optional_date, parse_optional_minor_str, run_blocking, DesktopService,
+    IpcError, SnapshotDto,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -631,7 +631,7 @@ impl DesktopService {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_policies(f.person_id, f.include_entities)
@@ -649,7 +649,7 @@ impl DesktopService {
                 Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
             ),
         };
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_policy(NewPolicy {
@@ -692,7 +692,7 @@ impl DesktopService {
         }
         let cash_value_bucket = Bucket::from_str_name(&req.cash_value_bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_policy(UpdatePolicy {
@@ -736,7 +736,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_policy", serde_json::json!({ "policy_id": &policy_id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_policy(policy_id).map_err(map_book_error)
     }
@@ -760,7 +760,7 @@ impl DesktopService {
                 vehicle_id: c.vehicle_id,
             });
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_policy_coverages(req.policy_id, inputs)
@@ -783,7 +783,7 @@ impl DesktopService {
                 percent_bps: b.percent_bps,
             })
             .collect();
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_policy_beneficiaries(req.policy_id, inputs)
@@ -801,7 +801,7 @@ impl DesktopService {
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let today = book.today().map_err(map_book_error)?;
         let row = book
@@ -830,7 +830,7 @@ impl DesktopService {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_vehicles(f.person_id, f.include_entities)
@@ -848,7 +848,7 @@ impl DesktopService {
                 Bucket::from_str_name(s).ok_or_else(|| IpcError::new("invalid_constraint"))?,
             ),
         };
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_vehicle(NewVehicle {
@@ -876,7 +876,7 @@ impl DesktopService {
         }
         let bucket = Bucket::from_str_name(&req.bucket)
             .ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_vehicle(UpdateVehicle {
@@ -905,7 +905,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_vehicle", serde_json::json!({ "vehicle_id": &vehicle_id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_vehicle(vehicle_id).map_err(map_book_error)
     }
@@ -919,7 +919,7 @@ impl DesktopService {
         }
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let rec = book
             .add_vehicle_odometer(VehicleOdometerInput {
@@ -941,7 +941,7 @@ impl DesktopService {
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let today = book.today().map_err(map_book_error)?;
         let row = book
@@ -978,7 +978,7 @@ impl DesktopService {
                 notes: w.notes,
             });
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_vehicle_warranties(req.vehicle_id, inputs)
@@ -988,107 +988,113 @@ impl DesktopService {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_policies(
+pub async fn list_policies(
     state: State<'_, DesktopService>,
     filter: Option<PolicyVehicleFilterDto>,
 ) -> Result<Vec<PolicyRowDto>, IpcError> {
-    state.list_policies(filter)
+    run_blocking(state, move |svc| svc.list_policies(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_policy(
+pub async fn create_policy(
     state: State<'_, DesktopService>,
     req: CreatePolicyReq,
 ) -> Result<PolicyRowDto, IpcError> {
-    state.create_policy(req)
+    run_blocking(state, move |svc| svc.create_policy(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_policy(
+pub async fn update_policy(
     state: State<'_, DesktopService>,
     req: UpdatePolicyReq,
 ) -> Result<PolicyRowDto, IpcError> {
-    state.update_policy(req)
+    run_blocking(state, move |svc| svc.update_policy(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_policy(state: State<'_, DesktopService>, policy_id: i64) -> Result<(), IpcError> {
-    state.delete_policy(policy_id)
+pub async fn delete_policy(
+    state: State<'_, DesktopService>,
+    policy_id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_policy(policy_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_policy_coverages(
+pub async fn set_policy_coverages(
     state: State<'_, DesktopService>,
     req: SetPolicyCoveragesReq,
 ) -> Result<Vec<PolicyCoverageDto>, IpcError> {
-    state.set_policy_coverages(req)
+    run_blocking(state, move |svc| svc.set_policy_coverages(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_policy_beneficiaries(
+pub async fn set_policy_beneficiaries(
     state: State<'_, DesktopService>,
     req: SetPolicyBeneficiariesReq,
 ) -> Result<Vec<PolicyBeneficiaryDto>, IpcError> {
-    state.set_policy_beneficiaries(req)
+    run_blocking(state, move |svc| svc.set_policy_beneficiaries(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn save_policy_cash_value(
+pub async fn save_policy_cash_value(
     state: State<'_, DesktopService>,
     req: SavePolicyCashValueReq,
 ) -> Result<SavePolicyCashValueResponseDto, IpcError> {
-    state.save_policy_cash_value(req)
+    run_blocking(state, move |svc| svc.save_policy_cash_value(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_vehicles(
+pub async fn list_vehicles(
     state: State<'_, DesktopService>,
     filter: Option<PolicyVehicleFilterDto>,
 ) -> Result<Vec<VehicleRowDto>, IpcError> {
-    state.list_vehicles(filter)
+    run_blocking(state, move |svc| svc.list_vehicles(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_vehicle(
+pub async fn create_vehicle(
     state: State<'_, DesktopService>,
     req: CreateVehicleReq,
 ) -> Result<VehicleRowDto, IpcError> {
-    state.create_vehicle(req)
+    run_blocking(state, move |svc| svc.create_vehicle(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_vehicle(
+pub async fn update_vehicle(
     state: State<'_, DesktopService>,
     req: UpdateVehicleReq,
 ) -> Result<VehicleRowDto, IpcError> {
-    state.update_vehicle(req)
+    run_blocking(state, move |svc| svc.update_vehicle(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_vehicle(state: State<'_, DesktopService>, vehicle_id: i64) -> Result<(), IpcError> {
-    state.delete_vehicle(vehicle_id)
+pub async fn delete_vehicle(
+    state: State<'_, DesktopService>,
+    vehicle_id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_vehicle(vehicle_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_vehicle_odometer(
+pub async fn add_vehicle_odometer(
     state: State<'_, DesktopService>,
     req: AddVehicleOdometerReq,
 ) -> Result<VehicleOdometerDto, IpcError> {
-    state.add_vehicle_odometer(req)
+    run_blocking(state, move |svc| svc.add_vehicle_odometer(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn save_vehicle_value(
+pub async fn save_vehicle_value(
     state: State<'_, DesktopService>,
     req: SaveVehicleValueReq,
 ) -> Result<SaveVehicleValueResponseDto, IpcError> {
-    state.save_vehicle_value(req)
+    run_blocking(state, move |svc| svc.save_vehicle_value(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_vehicle_warranties(
+pub async fn set_vehicle_warranties(
     state: State<'_, DesktopService>,
     req: SetVehicleWarrantiesReq,
 ) -> Result<Vec<VehicleWarrantyDto>, IpcError> {
-    state.set_vehicle_warranties(req)
+    run_blocking(state, move |svc| svc.set_vehicle_warranties(req)).await
 }

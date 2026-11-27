@@ -3,7 +3,7 @@ use caishen_core::{
     BudgetLineRow, BudgetView, ContributionAccountSummary, ContributionEntryRow,
     ContributionLimitRow, ContributionRoomRow, ContributionsOverview, CreditScoreRow,
     CustomColumnDefRow, CustomColumnValueRow, EmploymentRow, HousingFactRow, IdentityDocumentRow,
-    IncomeLineRow, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyBalanceEdit, LoyaltyProgramRow,
+    IncomeLineRow, LoyaltyActivityInput, LoyaltyActivityRow, LoyaltyProgramRow,
     LoyaltyTransferInput, NewBudgetLine, NewContributionEntry, NewCreditScore,
     NewCustomColumnDef, NewEmployment, NewIdentityDocument, NewIncomeLine, NewLoyaltyProgram,
     NewPinnedLink, NewService, NewTaxInstallment, NewTaxPayment, NewTaxYear, PayrollSplitInput,
@@ -1089,18 +1089,17 @@ pub(crate) fn dispatch_ext(
         }
         "save_loyalty_balance" => {
             let req = args.get("req").unwrap_or(&args);
-            let as_of = match parse_opt_date(req, "as_of")? {
-                Some(d) => d,
-                None => client.rpc("today", Value::Null).map_err(map_remote_error)?,
-            };
-            let input = LoyaltyBalanceEdit {
-                program_id: req_i64(req, "program_id")?,
-                expected_version: req_i64(req, "expected_version")?,
-                balance: parse_opt_minor(req, "balance")?,
-                as_of,
-            };
+            let as_of = parse_opt_date(req, "as_of")?;
             let row: LoyaltyProgramRow = client
-                .rpc("save_loyalty_balance", serde_json::to_value(input).unwrap())
+                .rpc(
+                    "save_loyalty_balance",
+                    json!({
+                        "program_id": req_i64(req, "program_id")?,
+                        "expected_version": req_i64(req, "expected_version")?,
+                        "balance": parse_opt_minor(req, "balance")?,
+                        "as_of": as_of,
+                    }),
+                )
                 .map_err(map_remote_error)?;
             Ok(loyalty_program_dto(row))
         }

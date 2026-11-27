@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, parse_optional_minor_str, DesktopService, IpcError,
+    map_book_error, parse_optional_date, parse_optional_minor_str, run_blocking, DesktopService,
+    IpcError,
 };
 
 fn parse_required_minor_str(value: &str) -> Result<i64, IpcError> {
@@ -896,7 +897,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("get_budget_view", serde_json::json!({ "year": &year, "month": &month })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let view = book.budget_view(year, month).map_err(map_book_error)?;
         Ok(BudgetViewDto::from(view))
@@ -910,7 +911,7 @@ impl DesktopService {
             return res;
         }
         let amount = parse_optional_minor_str(req.amount_minor.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let (saved, version) = book
             .set_stated_annual_after_tax_income(amount, req.expected_version)
@@ -928,7 +929,7 @@ impl DesktopService {
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let due_date = parse_optional_date(req.due_date.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_budget_line(NewBudgetLine {
@@ -966,7 +967,7 @@ impl DesktopService {
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let due_date = parse_optional_date(req.due_date.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_budget_line(UpdateBudgetLine {
@@ -1003,7 +1004,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_budget_line", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_budget_line(id).map_err(map_book_error)
     }
@@ -1015,7 +1016,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("copy_budget_line_from_source", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .copy_budget_line_from_source(req.id, req.expected_version)
@@ -1031,7 +1032,7 @@ impl DesktopService {
         let ended_on = parse_optional_date(req.ended_on.as_deref())?;
         let pay_amount = parse_required_minor_str(&req.pay_amount_minor)?;
         let annual_match_cap = parse_optional_minor_str(req.annual_match_cap_minor.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_employment(NewEmployment {
@@ -1068,7 +1069,7 @@ impl DesktopService {
         let ended_on = parse_optional_date(req.ended_on.as_deref())?;
         let pay_amount = parse_required_minor_str(&req.pay_amount_minor)?;
         let annual_match_cap = parse_optional_minor_str(req.annual_match_cap_minor.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_employment(UpdateEmployment {
@@ -1103,7 +1104,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_employment", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_employment(id).map_err(map_book_error)
     }
@@ -1123,7 +1124,7 @@ impl DesktopService {
                 amount_or_bps: parse_optional_minor_str(s.amount_or_bps.as_deref())?,
             });
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_payroll_splits(req.employment_id, splits)
@@ -1136,7 +1137,7 @@ impl DesktopService {
             return res;
         }
         let amount = parse_required_minor_str(&req.amount_minor)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_income_line(NewIncomeLine {
@@ -1157,7 +1158,7 @@ impl DesktopService {
             return res;
         }
         let amount = parse_required_minor_str(&req.amount_minor)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_income_line(UpdateIncomeLine {
@@ -1179,7 +1180,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_income_line", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_income_line(id).map_err(map_book_error)
     }
@@ -1188,7 +1189,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_services", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_services().map_err(map_book_error)?;
         Ok(rows.into_iter().map(ServiceDto::from).collect())
@@ -1201,7 +1202,7 @@ impl DesktopService {
         let started_on = parse_optional_date(req.started_on.as_deref())?;
         let rate_lock_ends_on = parse_optional_date(req.rate_lock_ends_on.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_service(NewService {
@@ -1236,7 +1237,7 @@ impl DesktopService {
         let started_on = parse_optional_date(req.started_on.as_deref())?;
         let rate_lock_ends_on = parse_optional_date(req.rate_lock_ends_on.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_service(UpdateService {
@@ -1271,139 +1272,139 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_service", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_service(id).map_err(map_book_error)
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_budget_view(
+pub async fn get_budget_view(
     state: State<'_, DesktopService>,
     year: i32,
     month: u8,
 ) -> Result<BudgetViewDto, IpcError> {
-    state.get_budget_view(year, month)
+    run_blocking(state, move |svc| svc.get_budget_view(year, month)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_stated_annual_after_tax_income(
+pub async fn set_stated_annual_after_tax_income(
     state: State<'_, DesktopService>,
     req: SetStatedAnnualIncomeReq,
 ) -> Result<StatedAnnualIncomeDto, IpcError> {
-    state.set_stated_annual_after_tax_income(req)
+    run_blocking(state, move |svc| svc.set_stated_annual_after_tax_income(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_budget_line(
+pub async fn create_budget_line(
     state: State<'_, DesktopService>,
     req: CreateBudgetLineReq,
 ) -> Result<BudgetLineDto, IpcError> {
-    state.create_budget_line(req)
+    run_blocking(state, move |svc| svc.create_budget_line(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_budget_line(
+pub async fn update_budget_line(
     state: State<'_, DesktopService>,
     req: UpdateBudgetLineReq,
 ) -> Result<BudgetLineDto, IpcError> {
-    state.update_budget_line(req)
+    run_blocking(state, move |svc| svc.update_budget_line(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_budget_line(
+pub async fn delete_budget_line(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_budget_line(id)
+    run_blocking(state, move |svc| svc.delete_budget_line(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn copy_budget_line_from_source(
+pub async fn copy_budget_line_from_source(
     state: State<'_, DesktopService>,
     req: CopyBudgetLineSourceReq,
 ) -> Result<BudgetLineDto, IpcError> {
-    state.copy_budget_line_from_source(req)
+    run_blocking(state, move |svc| svc.copy_budget_line_from_source(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_employment(
+pub async fn create_employment(
     state: State<'_, DesktopService>,
     req: CreateEmploymentReq,
 ) -> Result<EmploymentDto, IpcError> {
-    state.create_employment(req)
+    run_blocking(state, move |svc| svc.create_employment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_employment(
+pub async fn update_employment(
     state: State<'_, DesktopService>,
     req: UpdateEmploymentReq,
 ) -> Result<EmploymentDto, IpcError> {
-    state.update_employment(req)
+    run_blocking(state, move |svc| svc.update_employment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_employment(
+pub async fn delete_employment(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_employment(id)
+    run_blocking(state, move |svc| svc.delete_employment(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_payroll_splits(
+pub async fn set_payroll_splits(
     state: State<'_, DesktopService>,
     req: SetPayrollSplitsReq,
 ) -> Result<Vec<PayrollSplitDto>, IpcError> {
-    state.set_payroll_splits(req)
+    run_blocking(state, move |svc| svc.set_payroll_splits(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_income_line(
+pub async fn create_income_line(
     state: State<'_, DesktopService>,
     req: CreateIncomeLineReq,
 ) -> Result<IncomeLineDto, IpcError> {
-    state.create_income_line(req)
+    run_blocking(state, move |svc| svc.create_income_line(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_income_line(
+pub async fn update_income_line(
     state: State<'_, DesktopService>,
     req: UpdateIncomeLineReq,
 ) -> Result<IncomeLineDto, IpcError> {
-    state.update_income_line(req)
+    run_blocking(state, move |svc| svc.update_income_line(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_income_line(
+pub async fn delete_income_line(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_income_line(id)
+    run_blocking(state, move |svc| svc.delete_income_line(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_services(state: State<'_, DesktopService>) -> Result<Vec<ServiceDto>, IpcError> {
-    state.list_services()
+pub async fn list_services(state: State<'_, DesktopService>) -> Result<Vec<ServiceDto>, IpcError> {
+    run_blocking(state, |svc| svc.list_services()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_service(
+pub async fn create_service(
     state: State<'_, DesktopService>,
     req: CreateServiceReq,
 ) -> Result<ServiceDto, IpcError> {
-    state.create_service(req)
+    run_blocking(state, move |svc| svc.create_service(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_service(
+pub async fn update_service(
     state: State<'_, DesktopService>,
     req: UpdateServiceReq,
 ) -> Result<ServiceDto, IpcError> {
-    state.update_service(req)
+    run_blocking(state, move |svc| svc.update_service(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_service(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_service(id)
+pub async fn delete_service(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_service(id)).await
 }

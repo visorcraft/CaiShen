@@ -692,3 +692,325 @@ async fn remote_client_enforces_response_caps_server_undo_tax_defaults_and_money
     proxy_task.abort();
     host.shutdown().await;
 }
+
+
+/// Spawns a TLS proxy that counts every plaintext `POST /rpc ` request forwarded to the host
+/// so tests can assert exact RTT counts.
+async fn spawn_counting_tls_proxy(
+    cert: &GeneratedCert,
+    upstream_addr: std::net::SocketAddr,
+) -> (
+    std::net::SocketAddr,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let acceptor = make_tls_acceptor(cert);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let local_addr = listener.local_addr().unwrap();
+    let rpc_count = Arc::new(AtomicUsize::new(0));
+    let rpc_count_bg = Arc::clone(&rpc_count);
+
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                break;
+            };
+            let acceptor = acceptor.clone();
+            let counter = Arc::clone(&rpc_count_bg);
+            tokio::spawn(async move {
+                let Ok(tls_stream) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let Ok(upstream) = TcpStream::connect(upstream_addr).await else {
+                    return;
+                };
+                let (mut tls_r, mut tls_w) = tokio::io::split(tls_stream);
+                let (mut up_r, mut up_w) = tokio::io::split(upstream);
+                let c2u = async {
+                    let mut buf = [0u8; 8192];
+                    let mut tail = Vec::new();
+                    while let Ok(n) = tls_r.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        let mut window = Vec::with_capacity(tail.len() + n);
+                        window.extend_from_slice(&tail);
+                        window.extend_from_slice(&buf[..n]);
+                        let needle = b"POST /api/v1/rpc/";
+                        let hits = window
+                            .windows(needle.len())
+                            .filter(|w| *w == needle)
+                            .count();
+                        if hits > 0 {
+                            counter.fetch_add(hits, Ordering::SeqCst);
+                        }
+                        let keep = (needle.len() - 1).min(window.len());
+                        tail = window[window.len() - keep..].to_vec();
+                        if up_w.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = up_w.shutdown().await;
+                };
+                let u2c = async {
+                    let _ = tokio::io::copy(&mut up_r, &mut tls_w).await;
+                    let _ = tls_w.shutdown().await;
+                };
+                let _ = tokio::join!(c2u, u2c);
+            });
+        }
+    });
+
+    (local_addr, rpc_count, task)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_perf_currency_scale_cache_and_composite_1rtt_rpcs() {
+    use std::sync::atomic::Ordering;
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("remote-perf-1rtt");
+    let pass = "qa-verify-remote-1rtt-pass-1234";
+    let tok = "qa-verify-remote-1rtt-tok-5678";
+    let today = Date::from_ymd(2026, 5, 1);
+
+    let cfg = HostConfig {
+        book_dir,
+        backup_dir: None,
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let host = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host");
+    let cert = generate_localhost_cert();
+    let (proxy_addr, rpc_count, proxy_task) = spawn_counting_tls_proxy(&cert, host.addr()).await;
+    let https_url = format!("https://127.0.0.1:{}", proxy_addr.port());
+    let trusted = Certificate(cert.cert_pem.clone());
+
+    let client = Client::connect(&https_url, SecretString::new(tok), &trusted).expect("connect");
+    let session = caishen_core::Session::new();
+
+    // Seed person + checking + credit card.
+    let person = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "create_person",
+        serde_json::json!({
+            "req": { "legal_name": "Perf Owner", "preferred_name": "Perf", "kind": "adult" }
+        }),
+    )
+    .unwrap();
+    let acc = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "create_account",
+        serde_json::json!({
+            "req": { "name": "Perf Checking", "kind": "checking", "primary_owner_id": person["id"] }
+        }),
+    )
+    .unwrap();
+    let _card = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "create_account",
+        serde_json::json!({
+            "req": { "name": "Perf Card", "kind": "credit_card", "primary_owner_id": person["id"] }
+        }),
+    )
+    .unwrap();
+
+    // 1. Currency scale cache: 1st parse_money_input warms cache (1 RPC), 2nd does 0 RPCs,
+    //    and upsert_currency invalidates cache so updated scale takes effect!
+    rpc_count.store(0, Ordering::SeqCst);
+    let m1 = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "parse_money_input",
+        serde_json::json!({ "input": "12.34", "currency_code": "USD" }),
+    )
+    .unwrap();
+    assert_eq!(m1.as_str(), Some("1234"));
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 1, "first lookup warms scale cache");
+
+    rpc_count.store(0, Ordering::SeqCst);
+    let m2 = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "parse_money_input",
+        serde_json::json!({ "input": "56.78", "currency_code": "USD" }),
+    )
+    .unwrap();
+    assert_eq!(m2.as_str(), Some("5678"));
+    assert_eq!(
+        rpc_count.load(Ordering::SeqCst),
+        0,
+        "cached currency_scale must require 0 HTTPS RTTs"
+    );
+
+    caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "upsert_currency",
+        serde_json::json!({ "req": { "code": "XAU", "scale": 4 } }),
+    )
+    .unwrap();
+    // upsert_currency invalidated the cache, so 1st XAU lookup refreshes (1 RPC) and sees scale=4.
+    rpc_count.store(0, Ordering::SeqCst);
+    let xau4 = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "parse_money_input",
+        serde_json::json!({ "input": "1.2345", "currency_code": "XAU" }),
+    )
+    .unwrap();
+    assert_eq!(xau4.as_str(), Some("12345"));
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 1, "post-upsert lookup refreshes invalidated scale cache");
+
+    rpc_count.store(0, Ordering::SeqCst);
+    let xau4_cached = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "parse_money_input",
+        serde_json::json!({ "input": "2.5000", "currency_code": "XAU" }),
+    )
+    .unwrap();
+    assert_eq!(xau4_cached.as_str(), Some("25000"));
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 0, "subsequent XAU lookup hits cache with 0 RTTs");
+
+    // Another client adds JPY (scale 0) and BTC (scale 8) while `client`'s scale cache is warm:
+    // unknown currency code must miss the warm cache and refresh instead of mis-scaling as 2!
+    let client2 =
+        Client::connect(&https_url, SecretString::new(tok), &trusted).expect("connect client2");
+    caishen_remote::gateway::dispatch(
+        &client2,
+        &session,
+        "upsert_currency",
+        serde_json::json!({ "req": { "code": "JPY", "scale": 0 } }),
+    )
+    .unwrap();
+    caishen_remote::gateway::dispatch(
+        &client2,
+        &session,
+        "upsert_currency",
+        serde_json::json!({ "req": { "code": "BTC", "scale": 8 } }),
+    )
+    .unwrap();
+
+    rpc_count.store(0, Ordering::SeqCst);
+    let jpy = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "parse_money_input",
+        serde_json::json!({ "input": "1000", "currency_code": "JPY" }),
+    )
+    .unwrap();
+    assert_eq!(jpy.as_str(), Some("1000"), "JPY must use scale 0, not stale fallback 2");
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 1, "missing currency refreshes scale cache once");
+
+    rpc_count.store(0, Ordering::SeqCst);
+    let btc = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "parse_money_input",
+        serde_json::json!({ "input": "1.23456789", "currency_code": "BTC" }),
+    )
+    .unwrap();
+    assert_eq!(btc.as_str(), Some("123456789"), "BTC must use scale 8 from refreshed cache");
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 0, "BTC now hits refreshed cache with 0 RTTs");
+
+    // 2. Verify composite gateway commands each take EXACTLY 1 HTTPS RPC!
+    for (cmd, args) in [
+        ("list_accounts", serde_json::json!({})),
+        ("needs_review", serde_json::Value::Null),
+        ("list_investments", serde_json::json!({})),
+        ("list_retirement_and_education", serde_json::json!({})),
+        ("list_loans", serde_json::json!({})),
+        ("list_properties", serde_json::json!({})),
+        ("net_worth_overview", serde_json::json!({})),
+        ("list_cards", serde_json::json!({})),
+        ("list_cash_accounts", serde_json::json!({})),
+    ] {
+        rpc_count.store(0, Ordering::SeqCst);
+        let _ = caishen_remote::gateway::dispatch(&client, &session, cmd, args)
+            .unwrap_or_else(|e| panic!("{cmd} failed: {e:?}"));
+        assert_eq!(
+            rpc_count.load(Ordering::SeqCst),
+            1,
+            "{cmd} must complete in exactly 1 RPC RTT"
+        );
+    }
+
+    // save_balance + undo_last each take 1 RPC RTT!
+    rpc_count.store(0, Ordering::SeqCst);
+    let saved = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "save_balance",
+        serde_json::json!({
+            "req": {
+                "account_id": acc["id"],
+                "expected_version": acc["version"],
+                "idempotency_key": Uuid::new_v4().to_string(),
+                "edit": { "kind": "set", "amount_minor": "250000", "as_of": "2026-05-01" }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 1, "save_balance must take 1 RPC RTT");
+    assert_eq!(saved["outcome"].as_str(), Some("applied"));
+    assert_eq!(saved["snapshot"]["total_minor"].as_str(), Some("250000"));
+
+    rpc_count.store(0, Ordering::SeqCst);
+    let undone = caishen_remote::gateway::dispatch(
+        &client,
+        &session,
+        "undo_last",
+        serde_json::Value::Null,
+    )
+    .unwrap();
+    assert_eq!(rpc_count.load(Ordering::SeqCst), 1, "undo_last must take 1 RPC RTT");
+    assert_eq!(undone["status"].as_str(), Some("undone"));
+
+    // 3. Schema-mismatch client permits ALL read-only composite RPCs and refuses mutating composite RPCs!
+    let older = Client::connect_with_schema_version(
+        &https_url,
+        SecretString::new(tok),
+        &trusted,
+        SCHEMA_VERSION - 1,
+    )
+    .unwrap();
+    for (cmd, args) in [
+        ("list_accounts", serde_json::json!({})),
+        ("needs_review", serde_json::Value::Null),
+        ("list_investments", serde_json::json!({})),
+        ("list_retirement_and_education", serde_json::json!({})),
+        ("list_loans", serde_json::json!({})),
+        ("list_properties", serde_json::json!({})),
+        ("net_worth_overview", serde_json::json!({})),
+        ("list_cards", serde_json::json!({})),
+        ("list_cash_accounts", serde_json::json!({})),
+    ] {
+        caishen_remote::gateway::dispatch(&older, &session, cmd, args)
+            .unwrap_or_else(|e| panic!("read-only {cmd} failed under schema mismatch: {e:?}"));
+    }
+    let write_err = caishen_remote::gateway::dispatch(
+        &older,
+        &session,
+        "save_balance",
+        serde_json::json!({
+            "req": {
+                "account_id": acc["id"],
+                "expected_version": acc["version"],
+                "idempotency_key": Uuid::new_v4().to_string(),
+                "edit": { "kind": "confirm_unchanged" }
+            }
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(write_err.code, "schema_mismatch");
+
+    proxy_task.abort();
+    host.shutdown().await;
+}

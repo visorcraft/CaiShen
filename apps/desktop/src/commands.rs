@@ -1,13 +1,15 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use caishen_core::{
-    book_schema, format_minor_units, is_investment_kind, is_retirement_or_education_kind,
-    parse_minor_units, passphrase_accepted, AccountRow, AccountSubtypeRecord, BalanceEdit,
-    BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, Book, BookError, Bucket, CurrencyRecord,
-    Date, ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth,
+    book_schema, is_investment_kind, is_retirement_or_education_kind, parse_minor_units,
+    passphrase_accepted, AccountRow, AccountSubtypeRecord, BalanceEdit, BeneficiaryInput,
+    BeneficiaryRecord, BenefitsRecord, Book, BookError, Bucket, CurrencyRecord, Date,
+    ExpectedInflowDetail, ExpectedInflowStatus, Footer, InvestmentRow, LiveNetWorth,
     LoanDetailInput, LoanRow, MoneyError, NewAccount, NewBenefitsRecord, NewPerson, NewProperty,
     NewQuote, PassphraseReject, PersonRecord, PropertyFooter, PropertyRow, PropertyValueEdit,
     QuoteEntry, ReceivableDetail, RegisterFilter, RetirementEducationDetailInput,
@@ -1462,21 +1464,174 @@ impl DesktopClipboardBackend for ArboardClipboardBackend {
 pub type ClipboardFactory =
     Box<dyn Fn() -> Result<Box<dyn DesktopClipboardBackend>, String> + Send>;
 
-struct ClipboardSlot {
-    backend: Option<Box<dyn DesktopClipboardBackend>>,
+enum ClipboardCmd {
+    Copy {
+        secret: Zeroizing<String>,
+        clear_after: Duration,
+        session_gen: u64,
+        reply: mpsc::Sender<Option<CopySecretDto>>,
+    },
+    ClearNow {
+        min_session_gen: Option<u64>,
+        reply: mpsc::Sender<()>,
+    },
+    Shutdown {
+        reply: mpsc::Sender<()>,
+    },
+}
+
+struct ClipboardWorker {
+    tx: mpsc::Sender<ClipboardCmd>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+fn clear_pending_secret(
+    backend: &mut Option<Box<dyn DesktopClipboardBackend>>,
+    pending: &mut Option<(Zeroizing<String>, Instant)>,
+    has_pending: &AtomicBool,
+) {
+    has_pending.store(false, Ordering::Release);
+    if let Some((expected, _)) = pending.take() {
+        if let Some(cb) = backend.as_mut() {
+            if cb.get_text().ok().as_deref() == Some(expected.as_str()) {
+                let _ = cb.clear();
+            }
+        }
+        drop(expected);
+    }
+}
+
+fn clipboard_worker_loop(
     factory: ClipboardFactory,
-    generation: u64,
-    active_secret: Option<Zeroizing<String>>,
-    cancelled: bool,
+    rx: mpsc::Receiver<ClipboardCmd>,
+    has_pending: Arc<AtomicBool>,
+    min_session_gen: Arc<AtomicU64>,
+) {
+    let mut backend: Option<Box<dyn DesktopClipboardBackend>> = None;
+    let mut pending: Option<(Zeroizing<String>, Instant)> = None;
+
+    loop {
+        let cmd_res = match pending.as_ref() {
+            Some((_, deadline)) => {
+                let now = Instant::now();
+                if *deadline <= now {
+                    clear_pending_secret(&mut backend, &mut pending, &has_pending);
+                    continue;
+                }
+                match rx.recv_timeout(*deadline - now) {
+                    Ok(cmd) => Ok(cmd),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        clear_pending_secret(&mut backend, &mut pending, &has_pending);
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
+                }
+            }
+            None => rx.recv().map_err(|_| ()),
+        };
+
+        let Ok(cmd) = cmd_res else {
+            clear_pending_secret(&mut backend, &mut pending, &has_pending);
+            break;
+        };
+
+        match cmd {
+            ClipboardCmd::Copy {
+                secret,
+                clear_after,
+                session_gen,
+                reply,
+            } => {
+                // Reject any late in-flight copy from a session that has already been locked!
+                if session_gen < min_session_gen.load(Ordering::Acquire) {
+                    drop(secret);
+                    let _ = reply.send(None);
+                    continue;
+                }
+                let clear_after_seconds = clear_after.as_secs().max(1);
+                if backend.is_none() {
+                    match factory() {
+                        Ok(cb) => backend = Some(cb),
+                        Err(_) => {
+                            drop(secret);
+                            let _ = reply.send(Some(CopySecretDto {
+                                copied: false,
+                                auto_clear_supported: false,
+                                clear_after_seconds,
+                            }));
+                            continue;
+                        }
+                    }
+                }
+                let Some(cb) = backend.as_mut() else {
+                    drop(secret);
+                    let _ = reply.send(Some(CopySecretDto {
+                        copied: false,
+                        auto_clear_supported: false,
+                        clear_after_seconds,
+                    }));
+                    continue;
+                };
+                if cb.set_text(secret.as_str()).is_err() {
+                    drop(secret);
+                    let _ = reply.send(Some(CopySecretDto {
+                        copied: false,
+                        auto_clear_supported: false,
+                        clear_after_seconds,
+                    }));
+                    continue;
+                }
+
+                // Report auto-clear capability from the backend without blocking copy on an
+                // immediate X11/Wayland/WebKitGTK `set_text -> get_text` round-trip.
+                let auto_clear_supported = cb.supports_auto_clear();
+                if auto_clear_supported {
+                    pending = Some((secret, Instant::now() + clear_after));
+                    has_pending.store(true, Ordering::Release);
+                } else {
+                    // Do not retain plaintext in memory when auto-clear is unavailable.
+                    pending = None;
+                    has_pending.store(false, Ordering::Release);
+                    drop(secret);
+                }
+
+                let _ = reply.send(Some(CopySecretDto {
+                    copied: true,
+                    auto_clear_supported,
+                    clear_after_seconds,
+                }));
+            }
+            ClipboardCmd::ClearNow {
+                min_session_gen: maybe_gen,
+                reply,
+            } => {
+                if let Some(min_gen) = maybe_gen {
+                    min_session_gen.fetch_max(min_gen, Ordering::AcqRel);
+                }
+                clear_pending_secret(&mut backend, &mut pending, &has_pending);
+                let _ = reply.send(());
+            }
+            ClipboardCmd::Shutdown { reply } => {
+                clear_pending_secret(&mut backend, &mut pending, &has_pending);
+                drop(backend.take());
+                let _ = reply.send(());
+                break;
+            }
+        }
+    }
 }
 
 /// Persistent, lock-cancellable clipboard manager for revealed secrets (`SPEC.md` §17, M19/M22).
 ///
-/// Keeps the underlying `arboard::Clipboard` handle alive in application state, wraps any pending
-/// clear secret in `Zeroizing<String>`, and immediately cancels timers, wipes matching clipboard
-/// content, and zeroizes secret buffers when `lock_book()` runs.
+/// Owns the underlying `arboard::Clipboard` handle exclusively on a single dedicated background
+/// worker thread (never touched on the main UI thread, never spawning per-copy threads), wraps
+/// pending secrets in `Zeroizing<String>` with a reusable deadline timer, fences stale copies
+/// by `session_gen`, and immediately clears and zeroizes on `lock_book()` or `Drop`.
 pub struct ClipboardManager {
-    inner: Arc<(Mutex<ClipboardSlot>, Condvar)>,
+    factory: Mutex<Option<ClipboardFactory>>,
+    worker: Mutex<Option<ClipboardWorker>>,
+    has_pending: Arc<AtomicBool>,
+    min_session_gen: Arc<AtomicU64>,
     clear_after: Duration,
 }
 
@@ -1494,129 +1649,160 @@ impl ClipboardManager {
 
     pub fn with_factory(factory: ClipboardFactory, clear_after: Duration) -> Self {
         Self {
-            inner: Arc::new((
-                Mutex::new(ClipboardSlot {
-                    backend: None,
-                    factory,
-                    generation: 0,
-                    active_secret: None,
-                    cancelled: false,
-                }),
-                Condvar::new(),
-            )),
+            factory: Mutex::new(Some(factory)),
+            worker: Mutex::new(None),
+            has_pending: Arc::new(AtomicBool::new(false)),
+            min_session_gen: Arc::new(AtomicU64::new(0)),
             clear_after,
         }
     }
 
+    fn ensure_worker(&self) -> Option<mpsc::Sender<ClipboardCmd>> {
+        let mut guard = self.worker.lock().expect("clipboard worker lock poisoned");
+        if let Some(ref w) = *guard {
+            return Some(w.tx.clone());
+        }
+        let factory = self
+            .factory
+            .lock()
+            .expect("clipboard factory lock poisoned")
+            .take()?;
+        let (tx, rx) = mpsc::channel();
+        let has_pending = Arc::clone(&self.has_pending);
+        let min_session_gen = Arc::clone(&self.min_session_gen);
+        let join = std::thread::Builder::new()
+            .name("caishen-clipboard".to_string())
+            .spawn(move || clipboard_worker_loop(factory, rx, has_pending, min_session_gen))
+            .ok()?;
+        let tx_clone = tx.clone();
+        *guard = Some(ClipboardWorker {
+            tx,
+            join: Some(join),
+        });
+        Some(tx_clone)
+    }
+
+    /// Copies a secret for `session_gen`, returning `None` (and dropping/zeroizing `secret`
+    /// without touching the OS clipboard) if a lock has already advanced `min_session_gen` past
+    /// `session_gen`.
+    pub fn copy_secret_for_session(
+        &self,
+        secret: Zeroizing<String>,
+        session_gen: u64,
+    ) -> Option<CopySecretDto> {
+        let clear_after_seconds = self.clear_after.as_secs().max(1);
+        if session_gen < self.min_session_gen.load(Ordering::Acquire) {
+            drop(secret);
+            return None;
+        }
+        let Some(tx) = self.ensure_worker() else {
+            drop(secret);
+            return Some(CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds,
+            });
+        };
+        if session_gen < self.min_session_gen.load(Ordering::Acquire) {
+            drop(secret);
+            return None;
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx
+            .send(ClipboardCmd::Copy {
+                secret,
+                clear_after: self.clear_after,
+                session_gen,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return Some(CopySecretDto {
+                copied: false,
+                auto_clear_supported: false,
+                clear_after_seconds,
+            });
+        }
+        reply_rx.recv().unwrap_or(Some(CopySecretDto {
+            copied: false,
+            auto_clear_supported: false,
+            clear_after_seconds,
+        }))
+    }
+
     pub fn copy_secret(&self, secret: Zeroizing<String>) -> CopySecretDto {
         let clear_after_seconds = self.clear_after.as_secs().max(1);
-        let (lock, cvar) = &*self.inner;
-        let mut slot = lock.lock().expect("clipboard lock poisoned");
-
-        if slot.backend.is_none() {
-            match (slot.factory)() {
-                Ok(cb) => slot.backend = Some(cb),
-                Err(_) => {
-                    return CopySecretDto {
-                        copied: false,
-                        auto_clear_supported: false,
-                        clear_after_seconds,
-                    };
-                }
-            }
-        }
-
-        let Some(ref mut backend) = slot.backend else {
-            return CopySecretDto {
+        let current_min = self.min_session_gen.load(Ordering::Acquire);
+        self.copy_secret_for_session(secret, current_min)
+            .unwrap_or(CopySecretDto {
                 copied: false,
                 auto_clear_supported: false,
                 clear_after_seconds,
-            };
-        };
-
-        if backend.set_text(secret.as_str()).is_err() {
-            return CopySecretDto {
-                copied: false,
-                auto_clear_supported: false,
-                clear_after_seconds,
-            };
-        }
-
-        // Verify honestly whether the backend supports reading back + clearing the secret.
-        let auto_clear_supported = backend.supports_auto_clear()
-            && backend
-                .get_text()
-                .map(|cur| cur == secret.as_str())
-                .unwrap_or(false);
-
-        slot.generation = slot.generation.wrapping_add(1);
-        let my_gen = slot.generation;
-        slot.cancelled = false;
-
-        if auto_clear_supported {
-            slot.active_secret = Some(secret);
-            cvar.notify_all();
-
-            let inner_clone = Arc::clone(&self.inner);
-            let clear_after = self.clear_after;
-            std::thread::spawn(move || {
-                let (lock, cvar) = &*inner_clone;
-                let guard = lock.lock().expect("clipboard lock poisoned");
-                let (mut guard, _) = cvar
-                    .wait_timeout_while(guard, clear_after, |s| {
-                        s.generation == my_gen && !s.cancelled
-                    })
-                    .expect("clipboard condvar poisoned");
-                if guard.generation == my_gen {
-                    if let Some(expected) = guard.active_secret.take() {
-                        if let Some(ref mut cb) = guard.backend {
-                            if cb.get_text().ok().as_deref() == Some(expected.as_str()) {
-                                let _ = cb.clear();
-                            }
-                        }
-                        drop(expected);
-                    }
-                }
-            });
-        } else {
-            // Do not retain plaintext in memory if auto-clear is unavailable.
-            slot.active_secret = None;
-            cvar.notify_all();
-        }
-
-        CopySecretDto {
-            copied: true,
-            auto_clear_supported,
-            clear_after_seconds,
-        }
+            })
     }
 
     /// Immediately cancels any pending clear timer, clears the clipboard if it still contains
     /// the pending secret, and drops/zeroizes the secret buffer.
     pub fn clear_immediately(&self) {
-        let (lock, cvar) = &*self.inner;
-        let mut slot = lock.lock().expect("clipboard lock poisoned");
-        slot.generation = slot.generation.wrapping_add(1);
-        slot.cancelled = true;
-        if let Some(expected) = slot.active_secret.take() {
-            if let Some(ref mut cb) = slot.backend {
-                if cb.get_text().ok().as_deref() == Some(expected.as_str()) {
-                    let _ = cb.clear();
-                }
-            }
-            drop(expected);
+        self.clear_with_fence(None);
+    }
+
+    /// Advances the clipboard worker's `min_session_gen` fence to at least `min_session_gen`,
+    /// immediately clears any pending secret, and rejects any late in-flight copies from
+    /// earlier sessions (`session_gen < min_session_gen`).
+    pub fn clear_for_session_gen(&self, min_session_gen: u64) {
+        self.min_session_gen.fetch_max(min_session_gen, Ordering::AcqRel);
+        self.clear_with_fence(Some(min_session_gen));
+    }
+
+    fn clear_with_fence(&self, min_session_gen: Option<u64>) {
+        let tx = {
+            let guard = self
+                .worker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().map(|w| w.tx.clone())
+        };
+        let Some(tx) = tx else {
+            self.has_pending.store(false, Ordering::Release);
+            return;
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx
+            .send(ClipboardCmd::ClearNow {
+                min_session_gen,
+                reply: reply_tx,
+            })
+            .is_ok()
+        {
+            let _ = reply_rx.recv_timeout(Duration::from_secs(2));
         }
-        cvar.notify_all();
     }
 
     /// Returns `true` if a pending secret buffer is currently held for timed clear.
     pub fn has_pending_secret(&self) -> bool {
-        self.inner
-            .0
-            .lock()
-            .expect("clipboard lock poisoned")
-            .active_secret
-            .is_some()
+        self.has_pending.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for ClipboardManager {
+    fn drop(&mut self) {
+        let worker = {
+            let mut guard = self
+                .worker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.take()
+        };
+        if let Some(mut w) = worker {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if w.tx.send(ClipboardCmd::Shutdown { reply: reply_tx }).is_ok() {
+                let _ = reply_rx.recv_timeout(Duration::from_secs(2));
+            }
+            if let Some(join) = w.join.take() {
+                let _ = join.join();
+            }
+        }
     }
 }
 
@@ -1635,7 +1821,6 @@ pub(crate) struct DesktopState {
     pub(crate) session: Session,
     pub(crate) session_gen: u64,
     pub(crate) today_override: Option<Date>,
-    pub(crate) dispatched_agenda_keys: std::collections::HashSet<String>,
 }
 
 impl Default for DesktopState {
@@ -1649,7 +1834,6 @@ impl Default for DesktopState {
             session: Session::new(),
             session_gen: 0,
             today_override: None,
-            dispatched_agenda_keys: std::collections::HashSet::new(),
         }
     }
 }
@@ -1661,61 +1845,98 @@ fn map_remote_ipc_error(err: RemoteIpcError) -> IpcError {
     }
 }
 
-/// Stateful desktop service backing all Tauri 2 IPC commands and headless integration tests.
-pub struct DesktopService {
-    pub(crate) state: Mutex<DesktopState>,
+pub(crate) struct DesktopServiceInner {
+    pub(crate) state: RwLock<DesktopState>,
+    pub(crate) dispatched_agenda_keys: Mutex<(u64, HashSet<String>)>,
+    pub(crate) settings_lock: Mutex<()>,
     settings_path: PathBuf,
-    pub(crate) notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+    pub(crate) notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
     clipboard: ClipboardManager,
 }
 
-impl Drop for DesktopService {
+impl Drop for DesktopServiceInner {
     fn drop(&mut self) {
         self.clipboard.clear_immediately();
     }
+}
+
+/// Stateful desktop service backing all Tauri 2 IPC commands and headless integration tests.
+#[derive(Clone)]
+pub struct DesktopService {
+    pub(crate) inner: Arc<DesktopServiceInner>,
 }
 
 impl DesktopService {
     pub fn new(settings_path: PathBuf) -> Self {
         Self::new_with_notifier(
             settings_path,
-            std::sync::Arc::new(crate::commands_agenda::OsNotificationDispatcher),
+            Arc::new(crate::commands_agenda::OsNotificationDispatcher),
         )
     }
 
     pub fn new_with_notifier(
         settings_path: PathBuf,
-        notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+        notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
     ) -> Self {
         Self {
-            state: Mutex::new(DesktopState::default()),
-            settings_path,
-            notifier,
-            clipboard: ClipboardManager::new(),
+            inner: Arc::new(DesktopServiceInner {
+                state: RwLock::new(DesktopState::default()),
+                dispatched_agenda_keys: Mutex::new((0, HashSet::new())),
+                settings_lock: Mutex::new(()),
+                settings_path,
+                notifier,
+                clipboard: ClipboardManager::new(),
+            }),
         }
     }
 
     pub fn new_with_backends(
         settings_path: PathBuf,
-        notifier: std::sync::Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+        notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
         clipboard_factory: ClipboardFactory,
         clear_after: Duration,
     ) -> Self {
         Self {
-            state: Mutex::new(DesktopState::default()),
-            settings_path,
-            notifier,
-            clipboard: ClipboardManager::with_factory(clipboard_factory, clear_after),
+            inner: Arc::new(DesktopServiceInner {
+                state: RwLock::new(DesktopState::default()),
+                dispatched_agenda_keys: Mutex::new((0, HashSet::new())),
+                settings_lock: Mutex::new(()),
+                settings_path,
+                notifier,
+                clipboard: ClipboardManager::with_factory(clipboard_factory, clear_after),
+            }),
         }
     }
 
+    pub(crate) fn state(&self) -> &RwLock<DesktopState> {
+        &self.inner.state
+    }
+
+    pub(crate) fn dispatched_agenda_keys(&self) -> &Mutex<(u64, HashSet<String>)> {
+        &self.inner.dispatched_agenda_keys
+    }
+
+    pub(crate) fn clear_dispatched_agenda_keys(&self) {
+        let mut guard = self
+            .inner
+            .dispatched_agenda_keys
+            .lock()
+            .expect("desktop agenda keys lock poisoned");
+        guard.0 = guard.0.wrapping_add(1);
+        guard.1.clear();
+    }
+
+    pub(crate) fn notifier(&self) -> &Arc<dyn crate::commands_agenda::NotificationDispatcher> {
+        &self.inner.notifier
+    }
+
     pub fn has_pending_clipboard_secret(&self) -> bool {
-        self.clipboard.has_pending_secret()
+        self.inner.clipboard.has_pending_secret()
     }
 
     /// Overrides civil "today" for deterministic desktop integration tests.
     pub fn set_today_override(&self, today: Option<Date>) {
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         guard.today_override = today;
         if let Some(ref mut book) = guard.book {
             book.set_today_override(today);
@@ -1723,7 +1944,12 @@ impl DesktopService {
     }
 
     pub fn get_device_settings(&self) -> Result<DeviceSettings, IpcError> {
-        load_settings(&self.settings_path)
+        let _guard = self
+            .inner
+            .settings_lock
+            .lock()
+            .expect("desktop settings lock poisoned");
+        load_settings(&self.inner.settings_path)
             .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
     }
 
@@ -1731,7 +1957,12 @@ impl DesktopService {
         settings
             .validate()
             .map_err(|detail| IpcError::with_details("invalid_constraint", json!({ "detail": detail })))?;
-        save_settings_atomic(&self.settings_path, &settings)
+        let _guard = self
+            .inner
+            .settings_lock
+            .lock()
+            .expect("desktop settings lock poisoned");
+        save_settings_atomic(&self.inner.settings_path, &settings)
             .map_err(|detail| IpcError::with_details("internal", json!({ "detail": detail })))
     }
 
@@ -1770,21 +2001,23 @@ impl DesktopService {
         .map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        if let Some(mut old) = guard.book.take() {
-            old.lock();
-        }
-        guard.session_gen = guard.session_gen.wrapping_add(1);
-        guard.remote = None;
-        guard.host_url = None;
-        guard.disconnected = false;
-        book.set_today_override(guard.today_override);
-        guard.book = Some(book);
-        guard.book_path = Some(path);
-        guard.session = Session::new();
-        guard.dispatched_agenda_keys.clear();
-
-        build_status(&guard)
+        let status = {
+            let mut guard = self.state().write().expect("desktop state lock poisoned");
+            if let Some(mut old) = guard.book.take() {
+                old.lock();
+            }
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.remote = None;
+            guard.host_url = None;
+            guard.disconnected = false;
+            book.set_today_override(guard.today_override);
+            guard.book = Some(book);
+            guard.book_path = Some(path);
+            guard.session = Session::new();
+            build_status(&guard)
+        };
+        self.clear_dispatched_agenda_keys();
+        status
     }
 
     pub fn open_book(&self, req: OpenBookReq) -> Result<BookStatusDto, IpcError> {
@@ -1796,21 +2029,23 @@ impl DesktopService {
         let mut book = Book::open(&path, &req.passphrase).map_err(map_book_error)?;
         book.migrate().map_err(map_book_error)?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        if let Some(mut old) = guard.book.take() {
-            old.lock();
-        }
-        guard.session_gen = guard.session_gen.wrapping_add(1);
-        guard.remote = None;
-        guard.host_url = None;
-        guard.disconnected = false;
-        book.set_today_override(guard.today_override);
-        guard.book = Some(book);
-        guard.book_path = Some(path);
-        guard.session = Session::new();
-        guard.dispatched_agenda_keys.clear();
-
-        build_status(&guard)
+        let status = {
+            let mut guard = self.state().write().expect("desktop state lock poisoned");
+            if let Some(mut old) = guard.book.take() {
+                old.lock();
+            }
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.remote = None;
+            guard.host_url = None;
+            guard.disconnected = false;
+            book.set_today_override(guard.today_override);
+            guard.book = Some(book);
+            guard.book_path = Some(path);
+            guard.session = Session::new();
+            build_status(&guard)
+        };
+        self.clear_dispatched_agenda_keys();
+        status
     }
 
     /// Connects desktop hosted mode to a `caishen host` endpoint without opening any local
@@ -1825,45 +2060,48 @@ impl DesktopService {
         client_schema_version: i64,
     ) -> Result<BookStatusDto, IpcError> {
         let started_gen = self
-            .state
-            .lock()
+            .state()
+            .read()
             .expect("desktop state lock poisoned")
             .session_gen;
         let token = SecretString::new(req.token);
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
         let res = Client::connect_with_schema_version(&req.url, token, &cert, client_schema_version);
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        if guard.session_gen != started_gen {
-            return Err(IpcError::new("locked"));
-        }
-        if let Some(mut old) = guard.book.take() {
-            old.lock();
-        }
-        guard.session_gen = guard.session_gen.wrapping_add(1);
-        guard.book_path = None;
-        guard.session = Session::new();
-        guard.dispatched_agenda_keys.clear();
+        let out = {
+            let mut guard = self.state().write().expect("desktop state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(IpcError::new("locked"));
+            }
+            if let Some(mut old) = guard.book.take() {
+                old.lock();
+            }
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.book_path = None;
+            guard.session = Session::new();
 
-        match res {
-            Ok(client) => {
-                guard.host_url = Some(client.url().to_string());
-                guard.remote = Some(client);
-                guard.disconnected = false;
-                build_status(&guard)
+            match res {
+                Ok(client) => {
+                    guard.host_url = Some(client.url().to_string());
+                    guard.remote = Some(client);
+                    guard.disconnected = false;
+                    build_status(&guard)
+                }
+                Err(RemoteError::Disconnected) => {
+                    guard.remote = None;
+                    guard.host_url = Some(req.url.trim().to_string());
+                    guard.disconnected = true;
+                    Err(IpcError::new("disconnected"))
+                }
+                Err(err) => {
+                    guard.remote = None;
+                    guard.disconnected = false;
+                    Err(map_remote_ipc_error(map_remote_error(err)))
+                }
             }
-            Err(RemoteError::Disconnected) => {
-                guard.remote = None;
-                guard.host_url = Some(req.url.trim().to_string());
-                guard.disconnected = true;
-                Err(IpcError::new("disconnected"))
-            }
-            Err(err) => {
-                guard.remote = None;
-                guard.disconnected = false;
-                Err(map_remote_ipc_error(map_remote_error(err)))
-            }
-        }
+        };
+        self.clear_dispatched_agenda_keys();
+        out
     }
 
     pub fn unlock_from_keychain(&self) -> Result<BookStatusDto, IpcError> {
@@ -1882,7 +2120,7 @@ impl DesktopService {
     }
 
     pub(crate) fn snapshot_hosted_client(&self) -> Result<Option<(Client, u64)>, IpcError> {
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         if let Some(ref client) = guard.remote {
             return Ok(Some((client.clone(), guard.session_gen)));
         }
@@ -1894,19 +2132,26 @@ impl DesktopService {
 
     pub(crate) fn handle_hosted_error(&self, started_gen: u64, err: &RemoteIpcError) {
         if err.code == "disconnected" {
-            let mut guard = self.state.lock().expect("desktop state lock poisoned");
-            if guard.session_gen == started_gen {
-                guard.session_gen = guard.session_gen.wrapping_add(1);
-                guard.remote = None;
-                guard.disconnected = true;
-                guard.session = Session::new();
-                guard.dispatched_agenda_keys.clear();
+            let mut disconnected_gen = None;
+            {
+                let mut guard = self.state().write().expect("desktop state lock poisoned");
+                if guard.session_gen == started_gen {
+                    guard.session_gen = guard.session_gen.wrapping_add(1);
+                    disconnected_gen = Some(guard.session_gen);
+                    guard.remote = None;
+                    guard.disconnected = true;
+                    guard.session = Session::new();
+                }
+            }
+            if let Some(new_gen) = disconnected_gen {
+                self.inner.clipboard.clear_for_session_gen(new_gen);
+                self.clear_dispatched_agenda_keys();
             }
         }
     }
 
     /// Dispatches `command` via the active hosted [`Client`] if the desktop is in hosted mode,
-    /// NEVER holding `self.state` mutex across blocking HTTP I/O (`H2`).
+    /// NEVER holding `self.state` lock across blocking HTTP I/O (`H2`).
     /// Returns `None` when in embedded mode so callers proceed to their local `Book` branch.
     pub(crate) fn try_hosted<T: DeserializeOwned>(
         &self,
@@ -1921,7 +2166,7 @@ impl DesktopService {
 
         let res = gateway::dispatch(&client, &Session::new(), command, args);
 
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         if guard.session_gen != started_gen {
             return Some(Err(IpcError::new("locked")));
         }
@@ -1942,20 +2187,28 @@ impl DesktopService {
     }
 
     pub fn lock_book(&self) {
-        self.clipboard.clear_immediately();
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        guard.session_gen = guard.session_gen.wrapping_add(1);
-        if let Some(mut book) = guard.book.take() {
-            book.lock();
-        }
-        guard.remote = None;
-        guard.disconnected = false;
-        guard.session = Session::new();
-        guard.dispatched_agenda_keys.clear();
+        self.inner.clipboard.clear_immediately();
+        let locked_gen = {
+            let mut guard = self.state().write().expect("desktop state lock poisoned");
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            let locked_gen = guard.session_gen;
+            if let Some(mut book) = guard.book.take() {
+                book.lock();
+            }
+            guard.remote = None;
+            guard.disconnected = false;
+            guard.session = Session::new();
+            locked_gen
+        };
+        // Fence the clipboard worker after bumping `session_gen` so any late in-flight
+        // `copy_secret_to_clipboard` from an older session is dropped & zeroized without
+        // touching the OS clipboard or arming the 30s buffer.
+        self.inner.clipboard.clear_for_session_gen(locked_gen);
+        self.clear_dispatched_agenda_keys();
     }
 
     pub fn book_status(&self) -> Result<BookStatusDto, IpcError> {
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         build_status(&guard)
     }
 
@@ -1963,7 +2216,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_people", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let people = book.list_people().map_err(map_book_error)?;
         Ok(people.into_iter().map(PersonDto::from).collect())
@@ -1973,7 +2226,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("create_person", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let person = book
             .create_person(NewPerson {
@@ -1994,22 +2247,15 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_accounts", serde_json::json!({ "filter": &filter })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let core_filter = filter.unwrap_or_default().to_core()?;
-        let today = book.today().map_err(map_book_error)?;
-
-        let rows = book
-            .list_accounts(core_filter.clone())
-            .map_err(map_book_error)?
-            .into_iter()
-            .map(AccountRowDto::from)
-            .collect();
-        let footer = FooterDto::from(book.footer(core_filter).map_err(map_book_error)?);
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+        let (rows, footer, snapshot) = book
+            .accounts_view_snapshot(core_filter)
+            .map_err(map_book_error)?;
+        let rows = rows.into_iter().map(AccountRowDto::from).collect();
+        let footer = FooterDto::from(footer);
+        let snapshot = snapshot.map(SnapshotDto::from);
         let filterable_fields = RegisterFilter::field_names("account")
             .iter()
             .map(|s| (*s).to_string())
@@ -2027,7 +2273,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("create_account", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
 
         let bucket = match req.bucket.as_deref() {
@@ -2069,29 +2315,16 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("needs_review", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-
-        let rows = book
-            .needs_review(today)
-            .map_err(map_book_error)?
-            .into_iter()
-            .map(AccountRowDto::from)
-            .collect();
-        let footer = FooterDto::from(
-            book.footer(RegisterFilter::default())
-                .map_err(map_book_error)?,
-        );
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+        let (rows, footer, snapshot, today) = book
+            .needs_review_view_snapshot()
+            .map_err(map_book_error)?;
 
         Ok(NeedsReviewDto {
-            rows,
-            footer,
-            snapshot,
+            rows: rows.into_iter().map(AccountRowDto::from).collect(),
+            footer: FooterDto::from(footer),
+            snapshot: snapshot.map(SnapshotDto::from),
             today: today.to_string(),
         })
     }
@@ -2104,7 +2337,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("parse_money_input", serde_json::json!({ "input": &input, "currency_code": &currency_code })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let scale = if let Some(ref book) = guard.book {
             book.currency_scale(currency_code).map_err(map_book_error)?
         } else if currency_code == "USD" {
@@ -2117,8 +2350,6 @@ impl DesktopService {
             MoneyError::Overflow => IpcError::new("money_overflow"),
             MoneyError::BadRatio => IpcError::new("invalid_money"),
         })?;
-        // Sanity check that exact round-trip formatting matches integer representation.
-        let _ = format_minor_units(minor, scale);
         Ok(minor.to_string())
     }
 
@@ -2126,14 +2357,13 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("save_balance", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let DesktopState {
             ref mut book,
             ref session,
             ..
         } = *guard;
         let book = book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
 
         let idempotency_key = Uuid::parse_str(req.idempotency_key.trim())
             .map_err(|_| IpcError::new("invalid_constraint"))?;
@@ -2172,25 +2402,16 @@ impl DesktopService {
             }
         };
 
-        let row = AccountRowDto::from(
-            book.get_account_row(req.account_id, today)
-                .map_err(map_book_error)?,
-        );
-        let footer = FooterDto::from(
-            book.footer(RegisterFilter::default())
-                .map_err(map_book_error)?,
-        );
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+        let (row, footer, snapshot) = book
+            .account_row_footer_and_snapshot(req.account_id, RegisterFilter::default())
+            .map_err(map_book_error)?;
 
         Ok(SaveBalanceResponseDto {
             outcome: outcome_str,
             current_version,
-            row,
-            footer,
-            snapshot,
+            row: AccountRowDto::from(row),
+            footer: FooterDto::from(footer),
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2198,14 +2419,13 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("undo_last", serde_json::Value::Null) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let DesktopState {
             ref mut book,
             ref session,
             ..
         } = *guard;
         let book = book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
 
         match book.undo_last(session).map_err(map_book_error)? {
             UndoOutcome::Empty => Ok(UndoResponseDto {
@@ -2216,37 +2436,27 @@ impl DesktopService {
                 snapshot: None,
             }),
             UndoOutcome::VersionMismatch { current_row } => {
-                let footer = FooterDto::from(
-                    book.footer(RegisterFilter::default())
-                        .map_err(map_book_error)?,
-                );
-                let snapshot = book
-                    .snapshot_on(today)
-                    .map_err(map_book_error)?
-                    .map(SnapshotDto::from);
+                let (footer, snapshot) = book
+                    .footer_and_snapshot(RegisterFilter::default())
+                    .map_err(map_book_error)?;
                 Ok(UndoResponseDto {
                     status: "refused".to_string(),
                     reason: Some("version_mismatch".to_string()),
                     row: Some(AccountRowDto::from(current_row)),
-                    footer: Some(footer),
-                    snapshot,
+                    footer: Some(FooterDto::from(footer)),
+                    snapshot: snapshot.map(SnapshotDto::from),
                 })
             }
             UndoOutcome::Undone(restored) => {
-                let footer = FooterDto::from(
-                    book.footer(RegisterFilter::default())
-                        .map_err(map_book_error)?,
-                );
-                let snapshot = book
-                    .snapshot_on(today)
-                    .map_err(map_book_error)?
-                    .map(SnapshotDto::from);
+                let (footer, snapshot) = book
+                    .footer_and_snapshot(RegisterFilter::default())
+                    .map_err(map_book_error)?;
                 Ok(UndoResponseDto {
                     status: "undone".to_string(),
                     reason: None,
                     row: Some(AccountRowDto::from(restored)),
-                    footer: Some(footer),
-                    snapshot,
+                    footer: Some(FooterDto::from(footer)),
+                    snapshot: snapshot.map(SnapshotDto::from),
                 })
             }
         }
@@ -2256,7 +2466,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("search_book", serde_json::json!({ "query": &query })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let hits = book.search(query).map_err(map_book_error)?;
         Ok(hits.into_iter().map(SearchHitDto::from).collect())
@@ -2266,7 +2476,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("reveal_secret", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let value = book
             .reveal_secret(&req.entity, req.id, &req.field)
@@ -2278,7 +2488,44 @@ impl DesktopService {
         &self,
         req: RevealSecretReq,
     ) -> Result<CopySecretDto, IpcError> {
-        let revealed = self.reveal_secret(req)?;
+        let (revealed, started_gen) =
+            if let Some((client, started_gen)) = self.snapshot_hosted_client()? {
+                let res = gateway::dispatch(
+                    &client,
+                    &Session::new(),
+                    "reveal_secret",
+                    serde_json::json!({ "req": &req }),
+                );
+                {
+                    let guard = self.state().read().expect("desktop state lock poisoned");
+                    if guard.session_gen != started_gen {
+                        return Err(IpcError::new("locked"));
+                    }
+                }
+                let val = match res {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.handle_hosted_error(started_gen, &err);
+                        return Err(map_remote_ipc_error(err));
+                    }
+                };
+                let dto: RevealSecretDto = serde_json::from_value(val).map_err(|e| {
+                    IpcError::with_details(
+                        "internal",
+                        json!({ "detail": format!("hosted dto decode: {e}") }),
+                    )
+                })?;
+                (dto, started_gen)
+            } else {
+                let guard = self.state().read().expect("desktop state lock poisoned");
+                let started_gen = guard.session_gen;
+                let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+                let value = book
+                    .reveal_secret(&req.entity, req.id, &req.field)
+                    .map_err(map_book_error)?;
+                (RevealSecretDto { value }, started_gen)
+            };
+
         let Some(secret) = revealed.value else {
             return Ok(CopySecretDto {
                 copied: false,
@@ -2286,14 +2533,17 @@ impl DesktopService {
                 clear_after_seconds: CLIPBOARD_CLEAR_SECONDS,
             });
         };
-        Ok(self.clipboard.copy_secret(Zeroizing::new(secret)))
+        self.inner
+            .clipboard
+            .copy_secret_for_session(Zeroizing::new(secret), started_gen)
+            .ok_or_else(|| IpcError::new("locked"))
     }
 
     pub fn list_currencies(&self) -> Result<Vec<CurrencyDto>, IpcError> {
         if let Some(res) = self.try_hosted("list_currencies", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let list = book.list_currencies().map_err(map_book_error)?;
         Ok(list.into_iter().map(CurrencyDto::from).collect())
@@ -2303,7 +2553,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("upsert_currency", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let rec = book
             .upsert_currency(&req.code, req.scale)
@@ -2315,7 +2565,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_quotes", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let quotes = book.list_quotes().map_err(map_book_error)?;
         Ok(quotes.into_iter().map(QuoteDto::from).collect())
@@ -2338,7 +2588,7 @@ impl DesktopService {
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .add_quote(NewQuote {
@@ -2356,7 +2606,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_quote", serde_json::json!({ "quote_id": &quote_id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_quote(quote_id).map_err(map_book_error)
     }
@@ -2381,21 +2631,15 @@ impl DesktopService {
         };
         core_filter.kinds = Some(effective_kinds);
 
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let rows = book
-            .list_investments(core_filter.clone())
+        let (rows, footer, snapshot) = book
+            .investments_view_snapshot(core_filter)
             .map_err(map_book_error)?;
-        let footer = book.footer(core_filter).map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
         Ok(InvestmentsViewDto {
             rows: rows.into_iter().map(InvestmentRowDto::from).collect(),
             footer: FooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2406,7 +2650,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_receivable_detail", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let detail = book
             .set_receivable_detail(req.account_id, &req.counterparty_name)
@@ -2427,9 +2671,8 @@ impl DesktopService {
             None | Some("") => None,
             Some(s) => Some(Date::parse_iso(s).ok_or_else(|| IpcError::new("invalid_constraint"))?),
         };
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
         let detail = book
             .set_expected_inflow_detail(ExpectedInflowDetail {
                 account_id: req.account_id,
@@ -2443,15 +2686,13 @@ impl DesktopService {
             kinds: Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect()),
             ..Default::default()
         };
-        let footer = FooterDto::from(book.footer(inv_filter).map_err(map_book_error)?);
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+        let (footer, snapshot) = book
+            .footer_and_snapshot(inv_filter)
+            .map_err(map_book_error)?;
         Ok(ExpectedInflowUpdateDto {
             detail: ExpectedInflowDetailDto::from(detail),
-            footer,
-            snapshot,
+            footer: FooterDto::from(footer),
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2462,7 +2703,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_account_subtypes", serde_json::json!({ "account_kind": &account_kind })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_account_subtypes(account_kind.as_deref())
@@ -2477,7 +2718,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("add_account_subtype", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .add_account_subtype(&req.account_kind, &req.code, &req.label)
@@ -2508,24 +2749,18 @@ impl DesktopService {
         };
         core_filter.kinds = Some(effective_kinds);
 
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let rows = book
-            .list_retirement_and_education(core_filter.clone())
+        let (rows, footer, snapshot) = book
+            .retirement_and_education_view_snapshot(core_filter)
             .map_err(map_book_error)?;
-        let footer = book.footer(core_filter).map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
         Ok(RetirementEducationViewDto {
             rows: rows
                 .into_iter()
                 .map(RetirementEducationRowDto::from)
                 .collect(),
             footer: FooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2536,7 +2771,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_retirement_education_detail", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .set_retirement_education_detail(RetirementEducationDetailInput {
@@ -2558,7 +2793,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_account_beneficiaries", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let input = req
             .beneficiaries
@@ -2581,7 +2816,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_benefits_records", serde_json::json!({ "person_id": &person_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_benefits_records(person_id)
@@ -2596,7 +2831,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("create_benefits_record", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_benefits_record(NewBenefitsRecord {
@@ -2617,7 +2852,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("update_benefits_record", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_benefits_record(UpdateBenefitsRecord {
@@ -2637,7 +2872,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_benefits_record", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_benefits_record(id).map_err(map_book_error)
     }
@@ -2652,21 +2887,15 @@ impl DesktopService {
         };
         core_filter.kinds = Some(vec!["loan".to_string()]);
 
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let rows = book
-            .list_loans(core_filter.clone())
+        let (rows, footer, snapshot) = book
+            .loans_view_snapshot(core_filter)
             .map_err(map_book_error)?;
-        let footer = book.footer(core_filter).map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
         Ok(LoansViewDto {
             rows: rows.into_iter().map(LoanRowDto::from).collect(),
             footer: FooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2681,7 +2910,7 @@ impl DesktopService {
         let next_due_on = parse_optional_date(req.next_due_on.as_deref())?;
         let payoff_target_date = parse_optional_date(req.payoff_target_date.as_deref())?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .set_loan_detail(LoanDetailInput {
@@ -2709,20 +2938,15 @@ impl DesktopService {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let (rows, footer) = book
-            .list_properties(f.person_id, f.include_closed.unwrap_or(false), f.include_entities)
+        let (rows, footer, snapshot) = book
+            .properties_view_snapshot(f.person_id, f.include_closed.unwrap_or(false), f.include_entities)
             .map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
         Ok(PropertiesViewDto {
             rows: rows.into_iter().map(PropertyRowDto::from).collect(),
             footer: PropertyFooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2742,7 +2966,7 @@ impl DesktopService {
         let property_tax_amount =
             parse_optional_minor_str(req.property_tax_amount_minor.as_deref())?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_property(NewProperty {
@@ -2785,7 +3009,7 @@ impl DesktopService {
         let property_tax_amount =
             parse_optional_minor_str(req.property_tax_amount_minor.as_deref())?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .update_property(UpdateProperty {
@@ -2829,9 +3053,8 @@ impl DesktopService {
         let as_of =
             Date::parse_iso(&req.as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
 
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
         let row = book
             .save_property_value(PropertyValueEdit {
                 property_id: req.property_id,
@@ -2840,15 +3063,13 @@ impl DesktopService {
                 as_of,
             })
             .map_err(map_book_error)?;
-        let (_, footer) = book.list_properties(None, false, None).map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
+        let (_, footer, snapshot) = book
+            .properties_view_snapshot(None, false, None)
+            .map_err(map_book_error)?;
         Ok(SavePropertyValueResponseDto {
             row: PropertyRowDto::from(row),
             footer: PropertyFooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -2860,60 +3081,37 @@ impl DesktopService {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let settings = book.settings().map_err(map_book_error)?;
-        let include_entities = f.include_entities.unwrap_or(settings.include_entities);
-
-        let mut live = LiveNetWorthDto::from(
-            book.live_net_worth(f.person_id, include_entities)
-                .map_err(map_book_error)?,
-        );
-        let mut snapshots: Vec<SnapshotDto> = book
-            .list_snapshots()
-            .map_err(map_book_error)?
-            .into_iter()
-            .map(SnapshotDto::from)
-            .collect();
-
-        // Enrich gap rows with account/property names for readable UI display.
-        let mut acc_names = std::collections::HashMap::new();
-        for acc in book
-            .list_accounts(RegisterFilter {
-                include_closed: true,
-                include_entities: Some(true),
-                ..Default::default()
-            })
-            .map_err(map_book_error)?
-        {
-            acc_names.insert(acc.id, acc.name);
-        }
-        let mut prop_names = std::collections::HashMap::new();
-        let (props, _) = book
-            .list_properties(None, true, Some(true))
+        let (live_core, snapshots_core, default_include_entities, acc_names, prop_names) = book
+            .net_worth_overview_snapshot(f.person_id, f.include_entities)
             .map_err(map_book_error)?;
-        for prop in props {
-            prop_names.insert(prop.id, prop.nickname);
-        }
-        let label_gap = |gap: &mut SnapshotGapDto| {
-            gap.label = gap
-                .account_id
-                .and_then(|id| acc_names.get(&id).cloned())
-                .or_else(|| gap.property_id.and_then(|id| prop_names.get(&id).cloned()));
-        };
-        for gap in &mut live.gaps {
-            label_gap(gap);
-        }
-        for snap in &mut snapshots {
-            for gap in &mut snap.gaps {
+
+        let mut live = LiveNetWorthDto::from(live_core);
+        let mut snapshots: Vec<SnapshotDto> =
+            snapshots_core.into_iter().map(SnapshotDto::from).collect();
+
+        if !acc_names.is_empty() || !prop_names.is_empty() {
+            let label_gap = |gap: &mut SnapshotGapDto| {
+                gap.label = gap
+                    .account_id
+                    .and_then(|id| acc_names.get(&id).cloned())
+                    .or_else(|| gap.property_id.and_then(|id| prop_names.get(&id).cloned()));
+            };
+            for gap in &mut live.gaps {
                 label_gap(gap);
+            }
+            for snap in &mut snapshots {
+                for gap in &mut snap.gaps {
+                    label_gap(gap);
+                }
             }
         }
 
         Ok(NetWorthOverviewDto {
             live,
             snapshots,
-            default_include_entities: settings.include_entities,
+            default_include_entities,
         })
     }
 
@@ -2921,7 +3119,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("snapshot_now", serde_json::Value::Null) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let snap = book.snapshot_now().map_err(map_book_error)?;
         Ok(SnapshotDto::from(snap))
@@ -2931,7 +3129,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_snapshot", serde_json::json!({ "snapshot_id": &snapshot_id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_snapshot(snapshot_id).map_err(map_book_error)
     }
@@ -2941,7 +3139,7 @@ impl DesktopService {
             return res;
         }
         let date = Date::parse_iso(as_of).ok_or_else(|| IpcError::new("invalid_constraint"))?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let snap = book.revise_snapshot(date).map_err(map_book_error)?;
         Ok(SnapshotDto::from(snap))
@@ -2951,7 +3149,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_include_entities", serde_json::json!({ "include": &include })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.set_include_entities(include).map_err(map_book_error)?;
         Ok(include)
@@ -3041,385 +3239,416 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
     })
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub fn get_device_settings(state: State<'_, DesktopService>) -> Result<DeviceSettings, IpcError> {
-    state.get_device_settings()
+pub(crate) async fn run_blocking<T, F>(
+    state: State<'_, DesktopService>,
+    f: F,
+) -> Result<T, IpcError>
+where
+    T: Send + 'static,
+    F: FnOnce(DesktopService) -> Result<T, IpcError> + Send + 'static,
+{
+    let svc = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || f(svc))
+        .await
+        .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn save_device_settings(
+pub async fn get_device_settings(
+    state: State<'_, DesktopService>,
+) -> Result<DeviceSettings, IpcError> {
+    run_blocking(state, |svc| svc.get_device_settings()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_device_settings(
     state: State<'_, DesktopService>,
     settings: DeviceSettings,
 ) -> Result<(), IpcError> {
-    state.save_device_settings(settings)
+    run_blocking(state, move |svc| svc.save_device_settings(settings)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn validate_passphrase(
+pub async fn validate_passphrase(
     state: State<'_, DesktopService>,
     first: String,
     second: String,
-) -> PassphraseCheckDto {
-    state.validate_passphrase(&first, &second)
+) -> Result<PassphraseCheckDto, IpcError> {
+    Ok(state.validate_passphrase(&first, &second))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_book(
+pub async fn create_book(
     window: WebviewWindow,
     state: State<'_, DesktopService>,
     req: CreateBookReq,
 ) -> Result<BookStatusDto, IpcError> {
-    let status = state.create_book(req)?;
+    let status = run_blocking(state, move |svc| svc.create_book(req)).await?;
     let _ = window.set_content_protected(false);
     Ok(status)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn open_book(
+pub async fn open_book(
     window: WebviewWindow,
     state: State<'_, DesktopService>,
     req: OpenBookReq,
 ) -> Result<BookStatusDto, IpcError> {
-    let status = state.open_book(req)?;
+    let status = run_blocking(state, move |svc| svc.open_book(req)).await?;
     let _ = window.set_content_protected(false);
     Ok(status)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn connect_hosted(
+pub async fn connect_hosted(
     window: WebviewWindow,
     state: State<'_, DesktopService>,
     req: ConnectHostedReq,
 ) -> Result<BookStatusDto, IpcError> {
-    let status = state.connect_hosted(req)?;
+    let status = run_blocking(state, move |svc| svc.connect_hosted(req)).await?;
     let _ = window.set_content_protected(false);
     Ok(status)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn unlock_from_keychain(state: State<'_, DesktopService>) -> Result<BookStatusDto, IpcError> {
-    state.unlock_from_keychain()
+pub async fn unlock_from_keychain(
+    state: State<'_, DesktopService>,
+) -> Result<BookStatusDto, IpcError> {
+    run_blocking(state, |svc| svc.unlock_from_keychain()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn clear_mobile_keychain_token(state: State<'_, DesktopService>) -> Result<(), IpcError> {
-    state.clear_mobile_keychain_token()
+pub async fn clear_mobile_keychain_token(
+    state: State<'_, DesktopService>,
+) -> Result<(), IpcError> {
+    run_blocking(state, |svc| svc.clear_mobile_keychain_token()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn hosted_request_backup(
+pub async fn hosted_request_backup(
     state: State<'_, DesktopService>,
 ) -> Result<HostedBackupResultDto, IpcError> {
-    state.hosted_request_backup()
+    run_blocking(state, |svc| svc.hosted_request_backup()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn lock_book(window: WebviewWindow, state: State<'_, DesktopService>) {
-    state.lock_book();
+pub async fn lock_book(
+    window: WebviewWindow,
+    state: State<'_, DesktopService>,
+) -> Result<(), IpcError> {
     let _ = window.set_content_protected(true);
+    let svc = state.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || svc.lock_book()).await;
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn book_status(state: State<'_, DesktopService>) -> Result<BookStatusDto, IpcError> {
-    state.book_status()
+pub async fn book_status(state: State<'_, DesktopService>) -> Result<BookStatusDto, IpcError> {
+    run_blocking(state, |svc| svc.book_status()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_people(state: State<'_, DesktopService>) -> Result<Vec<PersonDto>, IpcError> {
-    state.list_people()
+pub async fn list_people(state: State<'_, DesktopService>) -> Result<Vec<PersonDto>, IpcError> {
+    run_blocking(state, |svc| svc.list_people()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_person(
+pub async fn create_person(
     state: State<'_, DesktopService>,
     req: CreatePersonReq,
 ) -> Result<PersonDto, IpcError> {
-    state.create_person(req)
+    run_blocking(state, move |svc| svc.create_person(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_accounts(
+pub async fn list_accounts(
     state: State<'_, DesktopService>,
     filter: Option<RegisterFilterDto>,
 ) -> Result<AccountsViewDto, IpcError> {
-    state.list_accounts(filter)
+    run_blocking(state, move |svc| svc.list_accounts(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_account(
+pub async fn create_account(
     state: State<'_, DesktopService>,
     req: CreateAccountReq,
 ) -> Result<AccountRowDto, IpcError> {
-    state.create_account(req)
+    run_blocking(state, move |svc| svc.create_account(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn needs_review(state: State<'_, DesktopService>) -> Result<NeedsReviewDto, IpcError> {
-    state.needs_review()
+pub async fn needs_review(state: State<'_, DesktopService>) -> Result<NeedsReviewDto, IpcError> {
+    run_blocking(state, |svc| svc.needs_review()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn parse_money_input(
+pub async fn parse_money_input(
     state: State<'_, DesktopService>,
     input: String,
     currency_code: String,
 ) -> Result<String, IpcError> {
-    state.parse_money_input(&input, &currency_code)
+    run_blocking(state, move |svc| svc.parse_money_input(&input, &currency_code)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn save_balance(
+pub async fn save_balance(
     state: State<'_, DesktopService>,
     req: SaveBalanceReq,
 ) -> Result<SaveBalanceResponseDto, IpcError> {
-    state.save_balance(req)
+    run_blocking(state, move |svc| svc.save_balance(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn undo_last(state: State<'_, DesktopService>) -> Result<UndoResponseDto, IpcError> {
-    state.undo_last()
+pub async fn undo_last(state: State<'_, DesktopService>) -> Result<UndoResponseDto, IpcError> {
+    run_blocking(state, |svc| svc.undo_last()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn search_book(
+pub async fn search_book(
     state: State<'_, DesktopService>,
     query: String,
 ) -> Result<Vec<SearchHitDto>, IpcError> {
-    state.search_book(&query)
+    run_blocking(state, move |svc| svc.search_book(&query)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn reveal_secret(
+pub async fn reveal_secret(
     state: State<'_, DesktopService>,
     req: RevealSecretReq,
 ) -> Result<RevealSecretDto, IpcError> {
-    state.reveal_secret(req)
+    run_blocking(state, move |svc| svc.reveal_secret(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn copy_secret_to_clipboard(
+pub async fn copy_secret_to_clipboard(
     state: State<'_, DesktopService>,
     req: RevealSecretReq,
 ) -> Result<CopySecretDto, IpcError> {
-    state.copy_secret_to_clipboard(req)
+    run_blocking(state, move |svc| svc.copy_secret_to_clipboard(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn open_login_url(app: AppHandle, url: String) -> Result<(), IpcError> {
+pub async fn open_login_url(app: AppHandle, url: String) -> Result<(), IpcError> {
     let validated = validate_external_url(&url)?;
-    app.opener()
-        .open_url(validated, None::<&str>)
-        .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(validated, None::<&str>)
+            .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))
+    })
+    .await
+    .map_err(|e| IpcError::with_details("internal", json!({ "detail": e.to_string() })))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_currencies(state: State<'_, DesktopService>) -> Result<Vec<CurrencyDto>, IpcError> {
-    state.list_currencies()
+pub async fn list_currencies(
+    state: State<'_, DesktopService>,
+) -> Result<Vec<CurrencyDto>, IpcError> {
+    run_blocking(state, |svc| svc.list_currencies()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn upsert_currency(
+pub async fn upsert_currency(
     state: State<'_, DesktopService>,
     req: UpsertCurrencyReq,
 ) -> Result<CurrencyDto, IpcError> {
-    state.upsert_currency(req)
+    run_blocking(state, move |svc| svc.upsert_currency(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_quotes(state: State<'_, DesktopService>) -> Result<Vec<QuoteDto>, IpcError> {
-    state.list_quotes()
+pub async fn list_quotes(state: State<'_, DesktopService>) -> Result<Vec<QuoteDto>, IpcError> {
+    run_blocking(state, |svc| svc.list_quotes()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_quote(
+pub async fn add_quote(
     state: State<'_, DesktopService>,
     req: AddQuoteReq,
 ) -> Result<QuoteDto, IpcError> {
-    state.add_quote(req)
+    run_blocking(state, move |svc| svc.add_quote(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_quote(state: State<'_, DesktopService>, quote_id: i64) -> Result<(), IpcError> {
-    state.delete_quote(quote_id)
+pub async fn delete_quote(state: State<'_, DesktopService>, quote_id: i64) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_quote(quote_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_investments(
+pub async fn list_investments(
     state: State<'_, DesktopService>,
     filter: Option<RegisterFilterDto>,
 ) -> Result<InvestmentsViewDto, IpcError> {
-    state.list_investments(filter)
+    run_blocking(state, move |svc| svc.list_investments(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_receivable_detail(
+pub async fn set_receivable_detail(
     state: State<'_, DesktopService>,
     req: SetReceivableDetailReq,
 ) -> Result<ReceivableDetailDto, IpcError> {
-    state.set_receivable_detail(req)
+    run_blocking(state, move |svc| svc.set_receivable_detail(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_expected_inflow_detail(
+pub async fn set_expected_inflow_detail(
     state: State<'_, DesktopService>,
     req: SetExpectedInflowDetailReq,
 ) -> Result<ExpectedInflowUpdateDto, IpcError> {
-    state.set_expected_inflow_detail(req)
+    run_blocking(state, move |svc| svc.set_expected_inflow_detail(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_account_subtypes(
+pub async fn list_account_subtypes(
     state: State<'_, DesktopService>,
     account_kind: Option<String>,
 ) -> Result<Vec<AccountSubtypeDto>, IpcError> {
-    state.list_account_subtypes(account_kind)
+    run_blocking(state, move |svc| svc.list_account_subtypes(account_kind)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_account_subtype(
+pub async fn add_account_subtype(
     state: State<'_, DesktopService>,
     req: AddAccountSubtypeReq,
 ) -> Result<AccountSubtypeDto, IpcError> {
-    state.add_account_subtype(req)
+    run_blocking(state, move |svc| svc.add_account_subtype(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_retirement_and_education(
+pub async fn list_retirement_and_education(
     state: State<'_, DesktopService>,
     filter: Option<RegisterFilterDto>,
 ) -> Result<RetirementEducationViewDto, IpcError> {
-    state.list_retirement_and_education(filter)
+    run_blocking(state, move |svc| svc.list_retirement_and_education(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_retirement_education_detail(
+pub async fn set_retirement_education_detail(
     state: State<'_, DesktopService>,
     req: SetRetirementEducationDetailReq,
 ) -> Result<RetirementEducationDetailDto, IpcError> {
-    state.set_retirement_education_detail(req)
+    run_blocking(state, move |svc| svc.set_retirement_education_detail(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_account_beneficiaries(
+pub async fn set_account_beneficiaries(
     state: State<'_, DesktopService>,
     req: SetAccountBeneficiariesReq,
 ) -> Result<Vec<BeneficiaryDto>, IpcError> {
-    state.set_account_beneficiaries(req)
+    run_blocking(state, move |svc| svc.set_account_beneficiaries(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_benefits_records(
+pub async fn list_benefits_records(
     state: State<'_, DesktopService>,
     person_id: Option<i64>,
 ) -> Result<Vec<BenefitsRecordDto>, IpcError> {
-    state.list_benefits_records(person_id)
+    run_blocking(state, move |svc| svc.list_benefits_records(person_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_benefits_record(
+pub async fn create_benefits_record(
     state: State<'_, DesktopService>,
     req: CreateBenefitsRecordReq,
 ) -> Result<BenefitsRecordDto, IpcError> {
-    state.create_benefits_record(req)
+    run_blocking(state, move |svc| svc.create_benefits_record(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_benefits_record(
+pub async fn update_benefits_record(
     state: State<'_, DesktopService>,
     req: UpdateBenefitsRecordReq,
 ) -> Result<BenefitsRecordDto, IpcError> {
-    state.update_benefits_record(req)
+    run_blocking(state, move |svc| svc.update_benefits_record(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_benefits_record(
+pub async fn delete_benefits_record(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_benefits_record(id)
+    run_blocking(state, move |svc| svc.delete_benefits_record(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_loans(
+pub async fn list_loans(
     state: State<'_, DesktopService>,
     filter: Option<RegisterFilterDto>,
 ) -> Result<LoansViewDto, IpcError> {
-    state.list_loans(filter)
+    run_blocking(state, move |svc| svc.list_loans(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_loan_detail(
+pub async fn set_loan_detail(
     state: State<'_, DesktopService>,
     req: SetLoanDetailReq,
 ) -> Result<LoanRowDto, IpcError> {
-    state.set_loan_detail(req)
+    run_blocking(state, move |svc| svc.set_loan_detail(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_properties(
+pub async fn list_properties(
     state: State<'_, DesktopService>,
     filter: Option<PropertyFilterDto>,
 ) -> Result<PropertiesViewDto, IpcError> {
-    state.list_properties(filter)
+    run_blocking(state, move |svc| svc.list_properties(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_property(
+pub async fn create_property(
     state: State<'_, DesktopService>,
     req: CreatePropertyReq,
 ) -> Result<PropertyRowDto, IpcError> {
-    state.create_property(req)
+    run_blocking(state, move |svc| svc.create_property(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_property(
+pub async fn update_property(
     state: State<'_, DesktopService>,
     req: UpdatePropertyReq,
 ) -> Result<PropertyRowDto, IpcError> {
-    state.update_property(req)
+    run_blocking(state, move |svc| svc.update_property(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn save_property_value(
+pub async fn save_property_value(
     state: State<'_, DesktopService>,
     req: SavePropertyValueReq,
 ) -> Result<SavePropertyValueResponseDto, IpcError> {
-    state.save_property_value(req)
+    run_blocking(state, move |svc| svc.save_property_value(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn net_worth_overview(
+pub async fn net_worth_overview(
     state: State<'_, DesktopService>,
     filter: Option<NetWorthFilterDto>,
 ) -> Result<NetWorthOverviewDto, IpcError> {
-    state.net_worth_overview(filter)
+    run_blocking(state, move |svc| svc.net_worth_overview(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn snapshot_now(state: State<'_, DesktopService>) -> Result<SnapshotDto, IpcError> {
-    state.snapshot_now()
+pub async fn snapshot_now(state: State<'_, DesktopService>) -> Result<SnapshotDto, IpcError> {
+    run_blocking(state, |svc| svc.snapshot_now()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_snapshot(
+pub async fn delete_snapshot(
     state: State<'_, DesktopService>,
     snapshot_id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_snapshot(snapshot_id)
+    run_blocking(state, move |svc| svc.delete_snapshot(snapshot_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn revise_snapshot(
+pub async fn revise_snapshot(
     state: State<'_, DesktopService>,
     as_of: String,
 ) -> Result<SnapshotDto, IpcError> {
-    state.revise_snapshot(&as_of)
+    run_blocking(state, move |svc| svc.revise_snapshot(&as_of)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_include_entities(
+pub async fn set_include_entities(
     state: State<'_, DesktopService>,
     include: bool,
 ) -> Result<bool, IpcError> {
-    state.set_include_entities(include)
+    run_blocking(state, move |svc| svc.set_include_entities(include)).await
 }

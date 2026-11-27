@@ -1,12 +1,12 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use caishen_core::{
-    AboutInfo, BookError, BookSettingsSummary, ConstraintKind, MoneyError, PassphraseReject,
-    SaveBalance, SaveOutcome, Uuid, MAX_UNDO_HISTORY, SCHEMA_VERSION,
+    AboutInfo, BookError, BookSettingsSummary, ConstraintKind, CurrencyRecord, MoneyError,
+    PassphraseReject, SaveBalance, SaveOutcome, Uuid, MAX_UNDO_HISTORY, SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -417,7 +417,9 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "book_status"
             | "list_people"
             | "list_accounts"
+            | "accounts_view"
             | "needs_review"
+            | "needs_review_view"
             | "footer"
             | "parse_money_input"
             | "search_book"
@@ -425,12 +427,17 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_currencies"
             | "list_quotes"
             | "list_investments"
+            | "investments_view"
             | "list_account_subtypes"
             | "list_retirement_and_education"
+            | "retirement_education_view"
             | "list_benefits_records"
             | "list_loans"
+            | "loans_view"
             | "list_properties"
+            | "properties_view"
             | "live_net_worth"
+            | "net_worth_overview"
             | "list_snapshots"
             | "snapshot_on"
             | "property_footer"
@@ -438,7 +445,9 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_policies"
             | "list_vehicles"
             | "list_cards"
+            | "cards_view"
             | "list_cash_accounts"
+            | "cash_accounts_view"
             | "get_budget_view"
             | "list_services"
             | "contributions_overview"
@@ -477,6 +486,7 @@ pub struct Client {
     schema_mismatch: Option<SchemaMismatchInfo>,
     cached_status: HostStatus,
     undo_tokens: Arc<Mutex<VecDeque<Uuid>>>,
+    currency_scales: Arc<RwLock<Option<HashMap<String, u32>>>>,
 }
 
 impl fmt::Debug for Client {
@@ -548,6 +558,7 @@ impl Client {
             schema_mismatch,
             cached_status: status,
             undo_tokens: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_UNDO_HISTORY))),
+            currency_scales: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -561,6 +572,52 @@ impl Client {
 
     pub fn cached_status(&self) -> &HostStatus {
         &self.cached_status
+    }
+
+    /// Populates the client-side `currency -> scale` cache from a fetched currency list.
+    pub fn cache_currency_scales(&self, currencies: &[CurrencyRecord]) {
+        let mut map = HashMap::with_capacity(currencies.len());
+        for c in currencies {
+            map.insert(c.code.to_ascii_uppercase(), c.scale);
+        }
+        let mut guard = self
+            .currency_scales
+            .write()
+            .expect("currency scale cache lock poisoned");
+        *guard = Some(map);
+    }
+
+    /// Invalidates the cached `currency -> scale` map (called after `upsert_currency`).
+    pub fn invalidate_currency_scales(&self) {
+        let mut guard = self
+            .currency_scales
+            .write()
+            .expect("currency scale cache lock poisoned");
+        *guard = None;
+    }
+
+    /// Resolves a currency's decimal scale from the client-side cache, fetching `list_currencies`
+    /// over HTTPS only on cache miss (eliminating a blocking RTT on every paste/commit while
+    /// still refreshing if another client or import adds a new currency).
+    pub fn currency_scale(&self, code: &str) -> Result<u32> {
+        let key = code.trim().to_ascii_uppercase();
+        if let Some(ref map) = *self
+            .currency_scales
+            .read()
+            .expect("currency scale cache lock poisoned")
+        {
+            if let Some(&scale) = map.get(&key) {
+                return Ok(scale);
+            }
+        }
+        let currencies: Vec<CurrencyRecord> = self.rpc("list_currencies", Value::Null)?;
+        let scale = currencies
+            .iter()
+            .find(|c| c.code.eq_ignore_ascii_case(&key))
+            .map(|c| c.scale)
+            .unwrap_or(2);
+        self.cache_currency_scales(&currencies);
+        Ok(scale)
     }
 
     /// Records a server-issued opaque undo token in this client session's bounded stack.
@@ -709,6 +766,9 @@ impl Client {
 
         if let Some(tok) = undo_token {
             self.record_undo_token(tok);
+        }
+        if matches!(method, "upsert_currency" | "commit_import") {
+            self.invalidate_currency_scales();
         }
 
         let parsed = if bytes.is_empty() {

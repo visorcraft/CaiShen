@@ -10,12 +10,12 @@ use caishen_core::{
     NewService, NewTaxInstallment, NewTaxPayment, NewTaxYear, NewVehicle, PayrollSplitInput,
     PolicyBeneficiaryInput, PolicyCashValueEdit, PolicyCoverageInput, PropertyValueEdit,
     RegisterFilter, RetirementEducationDetailInput, SaveBalance, Session,
-    SetCustomColumnValueChecked, UpdateAgendaSettings, UpdateBenefitsRecord, UpdateBudgetLine,
-    UpdateContributionEntry, UpdateCreditScore, UpdateCustomColumnDef, UpdateEmployment,
-    UpdateIdentityDocument, UpdateIncomeLine, UpdateLoyaltyProgram, UpdatePinnedLink,
-    UpdatePolicy, UpdateProperty, UpdateService, UpdateTaxInstallment, UpdateTaxPayment,
-    UpdateVehicle, UpsertContributionLimit, Uuid, VehicleOdometerInput, VehicleValueEdit,
-    VehicleWarrantyInput,
+    SetCustomColumnValueChecked, UndoOutcome, UpdateAgendaSettings, UpdateBenefitsRecord,
+    UpdateBudgetLine, UpdateContributionEntry, UpdateCreditScore, UpdateCustomColumnDef,
+    UpdateEmployment, UpdateIdentityDocument, UpdateIncomeLine, UpdateLoyaltyProgram,
+    UpdatePinnedLink, UpdatePolicy, UpdateProperty, UpdateService, UpdateTaxInstallment,
+    UpdateTaxPayment, UpdateVehicle, UpsertContributionLimit, Uuid, VehicleOdometerInput,
+    VehicleValueEdit, VehicleWarrantyInput, INVESTMENT_KINDS,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -92,7 +92,9 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "snapshot_on"
             | "list_people"
             | "list_accounts"
+            | "accounts_view"
             | "needs_review"
+            | "needs_review_view"
             | "footer"
             | "parse_money_input"
             | "search_book"
@@ -100,17 +102,24 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_currencies"
             | "list_quotes"
             | "list_investments"
+            | "investments_view"
             | "list_account_subtypes"
             | "list_retirement_and_education"
+            | "retirement_education_view"
             | "list_benefits_records"
             | "list_loans"
+            | "loans_view"
             | "list_properties"
+            | "properties_view"
             | "live_net_worth"
+            | "net_worth_overview"
             | "list_snapshots"
             | "list_policies"
             | "list_vehicles"
             | "list_cards"
+            | "cards_view"
             | "list_cash_accounts"
+            | "cash_accounts_view"
             | "get_budget_view"
             | "list_services"
             | "contributions_overview"
@@ -270,6 +279,25 @@ fn dispatch_rpc_inner(
             let outcome = undo_ledger.undo_token(req.undo_token, &mut book)?;
             to_json(outcome)
         }
+        "undo_edit_full" => {
+            let req: UndoEditParams = parse_params(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let outcome = undo_ledger.undo_token(req.undo_token, &mut book)?;
+            let (footer, snapshot) = match outcome {
+                UndoOutcome::Undone(_) | UndoOutcome::VersionMismatch { .. } => {
+                    let (footer, snapshot) = book
+                        .footer_and_snapshot(RegisterFilter::default())
+                        .map_err(RpcError::from_book)?;
+                    (Some(footer), snapshot)
+                }
+                UndoOutcome::Empty => (None, None),
+            };
+            to_json(json!({
+                "outcome": outcome,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
+        }
         "list_people" => {
             let book = book_lock.read().expect("book lock poisoned");
             to_json(book.list_people().map_err(RpcError::from_book)?)
@@ -285,6 +313,18 @@ fn dispatch_rpc_inner(
             let footer = book.footer(filter).map_err(RpcError::from_book)?;
             to_json(json!({ "rows": rows, "footer": footer }))
         }
+        "accounts_view" => {
+            let filter: RegisterFilter = if params.is_null() {
+                RegisterFilter::default()
+            } else {
+                parse_params(params)?
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .accounts_view_snapshot(filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+        }
         "needs_review" => {
             let book = book_lock.read().expect("book lock poisoned");
             let today = match opt_str(&params, "as_of").and_then(Date::parse_iso) {
@@ -294,6 +334,27 @@ fn dispatch_rpc_inner(
             let rows = book.needs_review(today).map_err(RpcError::from_book)?;
             let footer = book.footer(RegisterFilter::default()).map_err(RpcError::from_book)?;
             to_json(json!({ "rows": rows, "footer": footer }))
+        }
+        "needs_review_view" => {
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot, today) =
+                if let Some(d) = opt_str(&params, "as_of").and_then(Date::parse_iso) {
+                    let rows = book.needs_review(d).map_err(RpcError::from_book)?;
+                    let footer = book
+                        .footer(RegisterFilter::default())
+                        .map_err(RpcError::from_book)?;
+                    let snapshot = book.snapshot_on(d).map_err(RpcError::from_book)?;
+                    (rows, footer, snapshot, d)
+                } else {
+                    book.needs_review_view_snapshot()
+                        .map_err(RpcError::from_book)?
+                };
+            to_json(json!({
+                "rows": rows,
+                "footer": footer,
+                "snapshot": snapshot,
+                "today": today.to_string(),
+            }))
         }
         "footer" => {
             let filter: RegisterFilter = if params.is_null() {
@@ -347,6 +408,18 @@ fn dispatch_rpc_inner(
             let book = book_lock.read().expect("book lock poisoned");
             to_json(book.list_investments(filter).map_err(RpcError::from_book)?)
         }
+        "investments_view" => {
+            let filter: RegisterFilter = if params.is_null() {
+                RegisterFilter::default()
+            } else {
+                parse_params(params)?
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .investments_view_snapshot(filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+        }
         "list_account_subtypes" => {
             let kind = opt_str(&params, "account_kind");
             let book = book_lock.read().expect("book lock poisoned");
@@ -364,6 +437,18 @@ fn dispatch_rpc_inner(
                     .map_err(RpcError::from_book)?,
             )
         }
+        "retirement_education_view" => {
+            let filter: RegisterFilter = if params.is_null() {
+                RegisterFilter::default()
+            } else {
+                parse_params(params)?
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .retirement_and_education_view_snapshot(filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+        }
         "list_benefits_records" => {
             let person_id = opt_i64(&params, "person_id");
             let book = book_lock.read().expect("book lock poisoned");
@@ -378,6 +463,18 @@ fn dispatch_rpc_inner(
             let book = book_lock.read().expect("book lock poisoned");
             to_json(book.list_loans(filter).map_err(RpcError::from_book)?)
         }
+        "loans_view" => {
+            let filter: RegisterFilter = if params.is_null() {
+                RegisterFilter::default()
+            } else {
+                parse_params(params)?
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .loans_view_snapshot(filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+        }
         "list_properties" => {
             let person_id = opt_i64(&params, "person_id");
             let include_closed = opt_bool(&params, "include_closed").unwrap_or(false);
@@ -388,6 +485,16 @@ fn dispatch_rpc_inner(
                     .map_err(RpcError::from_book)?,
             )
         }
+        "properties_view" => {
+            let person_id = opt_i64(&params, "person_id");
+            let include_closed = opt_bool(&params, "include_closed").unwrap_or(false);
+            let include_entities = opt_bool(&params, "include_entities");
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .properties_view_snapshot(person_id, include_closed, include_entities)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+        }
         "live_net_worth" => {
             let person_id = opt_i64(&params, "person_id");
             let include_entities = opt_bool(&params, "include_entities").unwrap_or(true);
@@ -396,6 +503,21 @@ fn dispatch_rpc_inner(
                 book.live_net_worth(person_id, include_entities)
                     .map_err(RpcError::from_book)?,
             )
+        }
+        "net_worth_overview" => {
+            let person_id = opt_i64(&params, "person_id");
+            let include_entities_opt = opt_bool(&params, "include_entities");
+            let book = book_lock.read().expect("book lock poisoned");
+            let (live, snapshots, default_include_entities, account_labels, property_labels) = book
+                .net_worth_overview_snapshot(person_id, include_entities_opt)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "live": live,
+                "snapshots": snapshots,
+                "default_include_entities": default_include_entities,
+                "account_labels": account_labels,
+                "property_labels": property_labels,
+            }))
         }
         "list_snapshots" => {
             let book = book_lock.read().expect("book lock poisoned");
@@ -428,6 +550,18 @@ fn dispatch_rpc_inner(
             let book = book_lock.read().expect("book lock poisoned");
             to_json(book.list_cards(filter).map_err(RpcError::from_book)?)
         }
+        "cards_view" => {
+            let filter: RegisterFilter = if params.is_null() {
+                RegisterFilter::default()
+            } else {
+                parse_params(params)?
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .cards_view_snapshot(filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+        }
         "list_cash_accounts" => {
             let filter: RegisterFilter = if params.is_null() {
                 RegisterFilter::default()
@@ -436,6 +570,18 @@ fn dispatch_rpc_inner(
             };
             let book = book_lock.read().expect("book lock poisoned");
             to_json(book.list_cash_accounts(filter).map_err(RpcError::from_book)?)
+        }
+        "cash_accounts_view" => {
+            let filter: RegisterFilter = if params.is_null() {
+                RegisterFilter::default()
+            } else {
+                parse_params(params)?
+            };
+            let book = book_lock.read().expect("book lock poisoned");
+            let (rows, footer, snapshot) = book
+                .cash_accounts_view_snapshot(filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
         }
         "get_budget_view" => {
             let year = req_i32(&params, "year")?;
@@ -600,6 +746,23 @@ fn dispatch_rpc_inner(
             *undo_token_out = token;
             to_json(outcome)
         }
+        "save_balance_full" => {
+            let cmd: SaveBalance = parse_params(params)?;
+            let account_id = cmd.account_id;
+            let book = book_lock.read().expect("book lock poisoned");
+            let (outcome, token) = save_balance_and_record_undo(&book, undo_ledger, cmd)
+                .map_err(RpcError::from_book)?;
+            *undo_token_out = token;
+            let (row, footer, snapshot) = book
+                .account_row_footer_and_snapshot(account_id, RegisterFilter::default())
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "outcome": outcome,
+                "row": row,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
+        }
 
         // ---- Mutating register RPCs (write lock) ----
         "create_person" => {
@@ -642,6 +805,25 @@ fn dispatch_rpc_inner(
             let req: ExpectedInflowDetail = parse_params(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(book.set_expected_inflow_detail(req).map_err(RpcError::from_book)?)
+        }
+        "set_expected_inflow_detail_full" => {
+            let req: ExpectedInflowDetail = parse_params(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let detail = book
+                .set_expected_inflow_detail(req)
+                .map_err(RpcError::from_book)?;
+            let inv_filter = RegisterFilter {
+                kinds: Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect()),
+                ..Default::default()
+            };
+            let (footer, snapshot) = book
+                .footer_and_snapshot(inv_filter)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "detail": detail,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
         }
         "add_account_subtype" => {
             let kind = req_str(&params, "account_kind")?.to_string();
@@ -707,6 +889,21 @@ fn dispatch_rpc_inner(
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(book.save_property_value(req).map_err(RpcError::from_book)?)
         }
+        "save_property_value_full" => {
+            let req: PropertyValueEdit = parse_params(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .save_property_value(req)
+                .map_err(RpcError::from_book)?;
+            let (_, footer, snapshot) = book
+                .properties_view_snapshot(None, false, None)
+                .map_err(RpcError::from_book)?;
+            to_json(json!({
+                "row": row,
+                "footer": footer,
+                "snapshot": snapshot,
+            }))
+        }
         "snapshot_now" => {
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(book.snapshot_now().map_err(RpcError::from_book)?)
@@ -771,6 +968,19 @@ fn dispatch_rpc_inner(
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(book.save_policy_cash_value(req).map_err(RpcError::from_book)?)
         }
+        "save_policy_cash_value_full" => {
+            let req: PolicyCashValueEdit = parse_params(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let today = book.today().map_err(RpcError::from_book)?;
+            let row = book
+                .save_policy_cash_value(req)
+                .map_err(RpcError::from_book)?;
+            let snapshot = book.snapshot_on(today).map_err(RpcError::from_book)?;
+            to_json(json!({
+                "row": row,
+                "snapshot": snapshot,
+            }))
+        }
         "create_vehicle" => {
             let req: NewVehicle = parse_params(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
@@ -796,6 +1006,19 @@ fn dispatch_rpc_inner(
             let req: VehicleValueEdit = parse_params(params)?;
             let mut book = book_lock.write().expect("book lock poisoned");
             to_json(book.save_vehicle_value(req).map_err(RpcError::from_book)?)
+        }
+        "save_vehicle_value_full" => {
+            let req: VehicleValueEdit = parse_params(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let today = book.today().map_err(RpcError::from_book)?;
+            let row = book
+                .save_vehicle_value(req)
+                .map_err(RpcError::from_book)?;
+            let snapshot = book.snapshot_on(today).map_err(RpcError::from_book)?;
+            to_json(json!({
+                "row": row,
+                "snapshot": snapshot,
+            }))
         }
         "set_vehicle_warranties" => {
             let vehicle_id = req_i64(&params, "vehicle_id")?;
@@ -1063,8 +1286,15 @@ fn dispatch_rpc_inner(
             Ok(Value::Null)
         }
         "save_loyalty_balance" => {
-            let req: LoyaltyBalanceEdit = parse_params(params)?;
+            let mut params = params;
             let mut book = book_lock.write().expect("book lock poisoned");
+            if let Value::Object(ref mut map) = params {
+                if map.get("as_of").is_none_or(Value::is_null) {
+                    let today = book.today().map_err(RpcError::from_book)?;
+                    map.insert("as_of".to_string(), to_json(today)?);
+                }
+            }
+            let req: LoyaltyBalanceEdit = parse_params(params)?;
             to_json(book.save_loyalty_balance(req).map_err(RpcError::from_book)?)
         }
         "record_loyalty_activity" => {
@@ -1201,9 +1431,9 @@ fn dispatch_rpc_inner(
                 ));
             }
             let notes = opt_str(&params, "notes").map(ToOwned::to_owned);
-            let mut book = book_lock.write().expect("book lock poisoned");
+            let book = book_lock.read().expect("book lock poisoned");
             to_json(
-                book.add_attachment(NewAttachment {
+                book.add_attachment_shared(NewAttachment {
                     record_table,
                     record_id,
                     filename,

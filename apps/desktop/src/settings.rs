@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,7 +102,10 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
     Ok(parsed)
 }
 
-/// Atomically writes `settings` to `path` via sibling temp file + `sync_all` + rename.
+/// Atomically writes `settings` to `path` via sibling temp file + `chmod 0600` + rename.
+///
+/// Omits `File::sync_all()` so UI layout/theme saves never stall on disk fsync while remaining
+/// atomic across renames.
 pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<(), String> {
     settings.validate()?;
     let parent = path
@@ -113,10 +119,12 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!(
-        ".settings.{}.{}.tmp",
+        ".settings.{}.{}.{}.tmp",
         std::process::id(),
-        stamp
+        stamp,
+        seq
     );
     let tmp_path = parent.join(tmp_name);
 
@@ -125,8 +133,6 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
             File::create(&tmp_path).map_err(|e| format!("create temp settings file: {e}"))?;
         file.write_all(&payload)
             .map_err(|e| format!("write temp settings file: {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("sync temp settings file: {e}"))?;
     }
 
     #[cfg(unix)]

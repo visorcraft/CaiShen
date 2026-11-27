@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use caishen_core::{
     about_info, parse_minor_units, AccountRow, AccountSubtypeRecord, BalanceEdit,
     BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, BookError, Bucket, CardAuthorizedUserRecord,
@@ -323,7 +325,38 @@ pub(crate) fn footer_dto(f: Footer) -> Value {
     })
 }
 
-pub(crate) fn snapshot_dto(s: SnapshotDetail) -> Value {
+fn gap_dto(
+    g: caishen_core::SnapshotGapRow,
+    acc_labels: Option<&HashMap<i64, String>>,
+    prop_labels: Option<&HashMap<i64, String>>,
+) -> Value {
+    let label = g
+        .account_id
+        .and_then(|id| acc_labels.and_then(|m| m.get(&id).cloned()))
+        .or_else(|| {
+            g.property_id
+                .and_then(|id| prop_labels.and_then(|m| m.get(&id).cloned()))
+        });
+    match label {
+        Some(lbl) => json!({
+            "account_id": g.account_id,
+            "property_id": g.property_id,
+            "reason": g.reason,
+            "label": lbl,
+        }),
+        None => json!({
+            "account_id": g.account_id,
+            "property_id": g.property_id,
+            "reason": g.reason,
+        }),
+    }
+}
+
+pub(crate) fn snapshot_dto_with_labels(
+    s: SnapshotDetail,
+    acc_labels: Option<&HashMap<i64, String>>,
+    prop_labels: Option<&HashMap<i64, String>>,
+) -> Value {
     let origin = match s.origin {
         SnapshotOrigin::Computed => "computed",
         SnapshotOrigin::Imported => "imported",
@@ -336,13 +369,7 @@ pub(crate) fn snapshot_dto(s: SnapshotDetail) -> Value {
     let gaps: Vec<Value> = s
         .gaps
         .into_iter()
-        .map(|g| {
-            json!({
-                "account_id": g.account_id,
-                "property_id": g.property_id,
-                "reason": g.reason,
-            })
-        })
+        .map(|g| gap_dto(g, acc_labels, prop_labels))
         .collect();
     json!({
         "id": s.id,
@@ -357,7 +384,15 @@ pub(crate) fn snapshot_dto(s: SnapshotDetail) -> Value {
     })
 }
 
-fn live_net_worth_dto(l: LiveNetWorth) -> Value {
+pub(crate) fn snapshot_dto(s: SnapshotDetail) -> Value {
+    snapshot_dto_with_labels(s, None, None)
+}
+
+fn live_net_worth_dto_with_labels(
+    l: LiveNetWorth,
+    acc_labels: Option<&HashMap<i64, String>>,
+    prop_labels: Option<&HashMap<i64, String>>,
+) -> Value {
     let buckets: Vec<Value> = l
         .buckets
         .into_iter()
@@ -366,13 +401,7 @@ fn live_net_worth_dto(l: LiveNetWorth) -> Value {
     let gaps: Vec<Value> = l
         .gaps
         .into_iter()
-        .map(|g| {
-            json!({
-                "account_id": g.account_id,
-                "property_id": g.property_id,
-                "reason": g.reason,
-            })
-        })
+        .map(|g| gap_dto(g, acc_labels, prop_labels))
         .collect();
     json!({
         "as_of": l.as_of.to_string(),
@@ -697,14 +726,6 @@ fn cash_row_dto(c: CashAccountRow) -> Value {
     })
 }
 
-pub(crate) fn fetch_today_snapshot(client: &Client) -> Result<(Date, Option<SnapshotDetail>), RemoteIpcError> {
-    let today: Date = client.rpc("today", Value::Null).map_err(map_remote_error)?;
-    let snap: Option<SnapshotDetail> = client
-        .rpc("snapshot_on", json!({ "as_of": today.to_string() }))
-        .map_err(map_remote_error)?;
-    Ok((today, snap))
-}
-
 /// Fetches the derived [`caishen_core::AgendaView`] from the remote host for client-side
 /// OS notification mirroring (desktop and mobile shells).
 pub fn fetch_agenda_view(
@@ -717,9 +738,112 @@ pub fn fetch_agenda_view(
 }
 
 #[derive(Deserialize)]
-struct AccountsListRpc {
+struct AccountsViewRpc {
     rows: Vec<AccountRow>,
     footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct NeedsReviewViewRpc {
+    rows: Vec<AccountRow>,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+    today: String,
+}
+
+#[derive(Deserialize)]
+struct SaveBalanceFullRpc {
+    outcome: SaveOutcome,
+    row: AccountRow,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct UndoEditFullRpc {
+    outcome: UndoOutcome,
+    footer: Option<Footer>,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct InvestmentsViewRpc {
+    rows: Vec<InvestmentRow>,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct ExpectedInflowFullRpc {
+    detail: ExpectedInflowDetail,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct RetirementEducationViewRpc {
+    rows: Vec<RetirementEducationRow>,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct LoansViewRpc {
+    rows: Vec<LoanRow>,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct PropertiesViewRpc {
+    rows: Vec<PropertyRow>,
+    footer: PropertyFooter,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct SavePropertyValueFullRpc {
+    row: PropertyRow,
+    footer: PropertyFooter,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct NetWorthOverviewRpc {
+    live: LiveNetWorth,
+    snapshots: Vec<SnapshotDetail>,
+    default_include_entities: bool,
+    #[serde(default)]
+    account_labels: HashMap<i64, String>,
+    #[serde(default)]
+    property_labels: HashMap<i64, String>,
+}
+
+#[derive(Deserialize)]
+struct SavePolicyCashValueFullRpc {
+    row: PolicyRow,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct SaveVehicleValueFullRpc {
+    row: VehicleRow,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct CardsViewRpc {
+    rows: Vec<CardRow>,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
+}
+
+#[derive(Deserialize)]
+struct CashAccountsViewRpc {
+    rows: Vec<CashAccountRow>,
+    footer: Footer,
+    snapshot: Option<SnapshotDetail>,
 }
 
 /// Dispatches any UI IPC register/book command over an authenticated [`Client`], returning the
@@ -757,10 +881,9 @@ pub fn dispatch(
         }
         "list_accounts" => {
             let filter = parse_filter_dto(args.get("filter").unwrap_or(&Value::Null))?;
-            let resp: AccountsListRpc = client
-                .rpc("list_accounts", serde_json::to_value(&filter).unwrap())
+            let resp: AccountsViewRpc = client
+                .rpc("accounts_view", serde_json::to_value(&filter).unwrap())
                 .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             let filterable_fields: Vec<String> = RegisterFilter::field_names("account")
                 .iter()
                 .map(|s| (*s).to_string())
@@ -768,7 +891,7 @@ pub fn dispatch(
             Ok(json!({
                 "rows": resp.rows.into_iter().map(account_row_dto).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
-                "snapshot": snap.map(snapshot_dto),
+                "snapshot": resp.snapshot.map(snapshot_dto),
                 "filterable_fields": filterable_fields,
             }))
         }
@@ -799,29 +922,21 @@ pub fn dispatch(
             Ok(account_row_dto(acc))
         }
         "needs_review" => {
-            let (today, snap) = fetch_today_snapshot(client)?;
-            let resp: AccountsListRpc = client
-                .rpc("needs_review", json!({ "as_of": today.to_string() }))
+            let resp: NeedsReviewViewRpc = client
+                .rpc("needs_review_view", Value::Null)
                 .map_err(map_remote_error)?;
             Ok(json!({
                 "rows": resp.rows.into_iter().map(account_row_dto).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
-                "snapshot": snap.map(snapshot_dto),
-                "today": today.to_string(),
+                "snapshot": resp.snapshot.map(snapshot_dto),
+                "today": resp.today,
             }))
         }
         "parse_money_input" => {
             let input = req_str(&args, "input")?;
             let code = opt_str(&args, "currency_code").unwrap_or_else(|| "USD".to_string());
-            let currencies: Vec<CurrencyRecord> = client
-                .rpc("list_currencies", Value::Null)
-                .map_err(map_remote_error)?;
-            let scale = currencies
-                .iter()
-                .find(|c| c.code.eq_ignore_ascii_case(&code))
-                .map(|c| c.scale)
-                .unwrap_or(2);
-            if scale > 18 {
+            let scale = client.currency_scale(&code).map_err(map_remote_error)?;
+            if scale > caishen_core::MAX_CURRENCY_SCALE {
                 return Err(RemoteIpcError::new("invalid_constraint"));
             }
             let cleaned = input
@@ -861,34 +976,13 @@ pub fn dispatch(
                 idempotency_key,
                 edit,
             };
-            // Server records the edit in its bounded undo ledger and issues an opaque `undo_token`
-            // response header stored automatically on `client`.
-            let (outcome, _) = client
-                .save_balance_with_undo(cmd)
+            // Composite 1-RTT RPC: saves balance, records server undo token header, and returns
+            // the updated single row + footer + today's snapshot in one round-trip.
+            let (resp, _): (SaveBalanceFullRpc, _) = client
+                .rpc_with_undo("save_balance_full", serde_json::to_value(cmd).unwrap())
                 .map_err(map_remote_error)?;
 
-            let after_list: AccountsListRpc = client
-                .rpc(
-                    "list_accounts",
-                    serde_json::to_value(RegisterFilter {
-                        include_closed: true,
-                        include_entities: Some(true),
-                        ..Default::default()
-                    })
-                    .unwrap(),
-                )
-                .map_err(map_remote_error)?;
-            let row = after_list
-                .rows
-                .into_iter()
-                .find(|r| r.id == account_id)
-                .ok_or_else(|| RemoteIpcError::new("not_found"))?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(RegisterFilter::default()).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
-
-            let (outcome_str, current_version) = match outcome {
+            let (outcome_str, current_version) = match resp.outcome {
                 SaveOutcome::Applied(_) => ("applied", None),
                 SaveOutcome::Confirmed => ("confirmed", None),
                 SaveOutcome::Replay(_) => ("replay", None),
@@ -897,9 +991,9 @@ pub fn dispatch(
             Ok(json!({
                 "outcome": outcome_str,
                 "current_version": current_version,
-                "row": account_row_dto(row),
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "row": account_row_dto(resp.row),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "undo_last" => {
@@ -909,8 +1003,8 @@ pub fn dispatch(
                     "reason": "empty",
                 }));
             };
-            let outcome: UndoOutcome =
-                match client.rpc("undo_edit", json!({ "undo_token": undo_token })) {
+            let resp: UndoEditFullRpc =
+                match client.rpc("undo_edit_full", json!({ "undo_token": undo_token })) {
                     Ok(o) => o,
                     Err(RemoteError::Transport(ref msg)) if msg.contains("invalid_undo_token") => {
                         client.remove_undo_token(undo_token);
@@ -919,24 +1013,20 @@ pub fn dispatch(
                     Err(err) => return Err(map_remote_error(err)),
                 };
             client.remove_undo_token(undo_token);
-            match outcome {
-                UndoOutcome::Undone(row) => {
-                    let footer: Footer = client
-                        .rpc("footer", serde_json::to_value(RegisterFilter::default()).unwrap())
-                        .map_err(map_remote_error)?;
-                    let (_, snap) = fetch_today_snapshot(client)?;
-                    Ok(json!({
-                        "status": "undone",
-                        "row": account_row_dto(row),
-                        "footer": footer_dto(footer),
-                        "snapshot": snap.map(snapshot_dto),
-                    }))
-                }
+            match resp.outcome {
+                UndoOutcome::Undone(row) => Ok(json!({
+                    "status": "undone",
+                    "row": account_row_dto(row),
+                    "footer": resp.footer.map(footer_dto),
+                    "snapshot": resp.snapshot.map(snapshot_dto),
+                })),
                 UndoOutcome::Empty => Ok(json!({ "status": "refused", "reason": "empty" })),
                 UndoOutcome::VersionMismatch { current_row } => Ok(json!({
                     "status": "refused",
                     "reason": "version_mismatch",
                     "row": account_row_dto(current_row),
+                    "footer": resp.footer.map(footer_dto),
+                    "snapshot": resp.snapshot.map(snapshot_dto),
                 })),
             }
         }
@@ -965,6 +1055,7 @@ pub fn dispatch(
             let list: Vec<CurrencyRecord> = client
                 .rpc("list_currencies", Value::Null)
                 .map_err(map_remote_error)?;
+            client.cache_currency_scales(&list);
             Ok(serde_json::to_value(list).unwrap())
         }
         "upsert_currency" => {
@@ -1013,17 +1104,13 @@ pub fn dispatch(
             if filter.kinds.is_none() {
                 filter.kinds = Some(INVESTMENT_KINDS.iter().map(|s| (*s).to_string()).collect());
             }
-            let rows: Vec<InvestmentRow> = client
-                .rpc("list_investments", serde_json::to_value(&filter).unwrap())
+            let resp: InvestmentsViewRpc = client
+                .rpc("investments_view", serde_json::to_value(&filter).unwrap())
                 .map_err(map_remote_error)?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(&filter).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "rows": rows.into_iter().map(investment_row_dto).collect::<Vec<_>>(),
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "rows": resp.rows.into_iter().map(investment_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "set_receivable_detail" => {
@@ -1053,30 +1140,26 @@ pub fn dispatch(
                 status,
                 received_on: parse_opt_date(req, "received_on")?,
             };
-            let detail: ExpectedInflowDetail = client
+            let resp: ExpectedInflowFullRpc = client
                 .rpc(
-                    "set_expected_inflow_detail",
+                    "set_expected_inflow_detail_full",
                     serde_json::to_value(input).unwrap(),
                 )
                 .map_err(map_remote_error)?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(RegisterFilter::default()).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
-            let status_s = match detail.status {
+            let status_s = match resp.detail.status {
                 ExpectedInflowStatus::Open => "open",
                 ExpectedInflowStatus::Received => "received",
             };
             Ok(json!({
                 "detail": {
-                    "account_id": detail.account_id,
-                    "reason": detail.reason,
-                    "tax_year": detail.tax_year,
+                    "account_id": resp.detail.account_id,
+                    "reason": resp.detail.reason,
+                    "tax_year": resp.detail.tax_year,
                     "status": status_s,
-                    "received_on": opt_date_str(detail.received_on),
+                    "received_on": opt_date_str(resp.detail.received_on),
                 },
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "list_account_subtypes" => {
@@ -1112,20 +1195,16 @@ pub fn dispatch(
                         .collect(),
                 );
             }
-            let rows: Vec<RetirementEducationRow> = client
+            let resp: RetirementEducationViewRpc = client
                 .rpc(
-                    "list_retirement_and_education",
+                    "retirement_education_view",
                     serde_json::to_value(&filter).unwrap(),
                 )
                 .map_err(map_remote_error)?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(&filter).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "rows": rows.into_iter().map(ret_ed_row_dto).collect::<Vec<_>>(),
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "rows": resp.rows.into_iter().map(ret_ed_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "set_retirement_education_detail" => {
@@ -1212,17 +1291,13 @@ pub fn dispatch(
             if filter.kinds.is_none() {
                 filter.kinds = Some(vec!["loan".to_string()]);
             }
-            let rows: Vec<LoanRow> = client
-                .rpc("list_loans", serde_json::to_value(&filter).unwrap())
+            let resp: LoansViewRpc = client
+                .rpc("loans_view", serde_json::to_value(&filter).unwrap())
                 .map_err(map_remote_error)?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(&filter).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "rows": rows.into_iter().map(loan_row_dto).collect::<Vec<_>>(),
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "rows": resp.rows.into_iter().map(loan_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "set_loan_detail" => {
@@ -1252,14 +1327,13 @@ pub fn dispatch(
                 "include_closed": opt_bool(f, "include_closed").unwrap_or(false),
                 "include_entities": opt_bool(f, "include_entities"),
             });
-            let (rows, footer): (Vec<PropertyRow>, PropertyFooter) = client
-                .rpc("list_properties", rpc_params)
+            let resp: PropertiesViewRpc = client
+                .rpc("properties_view", rpc_params)
                 .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "rows": rows.into_iter().map(property_row_dto).collect::<Vec<_>>(),
-                "footer": property_footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "rows": resp.rows.into_iter().map(property_row_dto).collect::<Vec<_>>(),
+                "footer": property_footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "create_property" => {
@@ -1334,39 +1408,39 @@ pub fn dispatch(
                 amount: parse_opt_minor(req, "amount_minor")?,
                 as_of: parse_req_date(req, "as_of")?,
             };
-            let row: PropertyRow = client
-                .rpc("save_property_value", serde_json::to_value(input).unwrap())
+            let resp: SavePropertyValueFullRpc = client
+                .rpc(
+                    "save_property_value_full",
+                    serde_json::to_value(input).unwrap(),
+                )
                 .map_err(map_remote_error)?;
-            let (_, footer): (Vec<PropertyRow>, PropertyFooter) = client
-                .rpc("list_properties", json!({}))
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "row": property_row_dto(row),
-                "footer": property_footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "row": property_row_dto(resp.row),
+                "footer": property_footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "net_worth_overview" => {
             let f = args.get("filter").unwrap_or(&Value::Null);
-            let settings = client.status().map_err(map_remote_error)?.book_status;
-            let include_entities = opt_bool(f, "include_entities").unwrap_or(settings.include_entities);
-            let live: LiveNetWorth = client
+            let resp: NetWorthOverviewRpc = client
                 .rpc(
-                    "live_net_worth",
+                    "net_worth_overview",
                     json!({
                         "person_id": opt_i64(f, "person_id"),
-                        "include_entities": include_entities,
+                        "include_entities": opt_bool(f, "include_entities"),
                     }),
                 )
                 .map_err(map_remote_error)?;
-            let snapshots: Vec<SnapshotDetail> = client
-                .rpc("list_snapshots", Value::Null)
-                .map_err(map_remote_error)?;
+            let acc_labels = (!resp.account_labels.is_empty()).then_some(&resp.account_labels);
+            let prop_labels = (!resp.property_labels.is_empty()).then_some(&resp.property_labels);
             Ok(json!({
-                "live": live_net_worth_dto(live),
-                "snapshots": snapshots.into_iter().map(snapshot_dto).collect::<Vec<_>>(),
-                "default_include_entities": settings.include_entities,
+                "live": live_net_worth_dto_with_labels(resp.live, acc_labels, prop_labels),
+                "snapshots": resp
+                    .snapshots
+                    .into_iter()
+                    .map(|s| snapshot_dto_with_labels(s, acc_labels, prop_labels))
+                    .collect::<Vec<_>>(),
+                "default_include_entities": resp.default_include_entities,
             }))
         }
         "snapshot_now" => {
@@ -1556,11 +1630,16 @@ pub fn dispatch(
                 amount: parse_opt_minor(req, "amount_minor")?,
                 as_of: parse_req_date(req, "as_of")?,
             };
-            let row: PolicyRow = client
-                .rpc("save_policy_cash_value", serde_json::to_value(input).unwrap())
+            let resp: SavePolicyCashValueFullRpc = client
+                .rpc(
+                    "save_policy_cash_value_full",
+                    serde_json::to_value(input).unwrap(),
+                )
                 .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
-            Ok(json!({ "row": policy_row_dto(row), "snapshot": snap.map(snapshot_dto) }))
+            Ok(json!({
+                "row": policy_row_dto(resp.row),
+                "snapshot": resp.snapshot.map(snapshot_dto),
+            }))
         }
         "list_vehicles" => {
             let f = args.get("filter").unwrap_or(&Value::Null);
@@ -1651,11 +1730,16 @@ pub fn dispatch(
                 amount: parse_opt_minor(req, "amount_minor")?,
                 as_of: parse_req_date(req, "as_of")?,
             };
-            let row: VehicleRow = client
-                .rpc("save_vehicle_value", serde_json::to_value(input).unwrap())
+            let resp: SaveVehicleValueFullRpc = client
+                .rpc(
+                    "save_vehicle_value_full",
+                    serde_json::to_value(input).unwrap(),
+                )
                 .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
-            Ok(json!({ "row": vehicle_row_dto(row), "snapshot": snap.map(snapshot_dto) }))
+            Ok(json!({
+                "row": vehicle_row_dto(resp.row),
+                "snapshot": resp.snapshot.map(snapshot_dto),
+            }))
         }
         "set_vehicle_warranties" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1689,17 +1773,13 @@ pub fn dispatch(
             if filter.kinds.is_none() {
                 filter.kinds = Some(vec!["credit_card".into(), "debit_card".into()]);
             }
-            let rows: Vec<CardRow> = client
-                .rpc("list_cards", serde_json::to_value(&filter).unwrap())
+            let resp: CardsViewRpc = client
+                .rpc("cards_view", serde_json::to_value(&filter).unwrap())
                 .map_err(map_remote_error)?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(&filter).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "rows": rows.into_iter().map(card_row_dto).collect::<Vec<_>>(),
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "rows": resp.rows.into_iter().map(card_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "set_card_extras" => {
@@ -1814,17 +1894,13 @@ pub fn dispatch(
                     "gift_card".into(),
                 ]);
             }
-            let rows: Vec<CashAccountRow> = client
-                .rpc("list_cash_accounts", serde_json::to_value(&filter).unwrap())
+            let resp: CashAccountsViewRpc = client
+                .rpc("cash_accounts_view", serde_json::to_value(&filter).unwrap())
                 .map_err(map_remote_error)?;
-            let footer: Footer = client
-                .rpc("footer", serde_json::to_value(&filter).unwrap())
-                .map_err(map_remote_error)?;
-            let (_, snap) = fetch_today_snapshot(client)?;
             Ok(json!({
-                "rows": rows.into_iter().map(cash_row_dto).collect::<Vec<_>>(),
-                "footer": footer_dto(footer),
-                "snapshot": snap.map(snapshot_dto),
+                "rows": resp.rows.into_iter().map(cash_row_dto).collect::<Vec<_>>(),
+                "footer": footer_dto(resp.footer),
+                "snapshot": resp.snapshot.map(snapshot_dto),
             }))
         }
         "set_cash_account_extras" => {

@@ -99,7 +99,6 @@ struct MobileState {
     host_url: Option<String>,
     disconnected: bool,
     session_gen: u64,
-    dispatched_agenda_keys: HashSet<String>,
 }
 
 fn format_mobile_notification_text(
@@ -164,16 +163,23 @@ fn format_mobile_notification_text(
     (title, body)
 }
 
-/// Mobile Tauri 2 service backing all hosted phone IPC commands.
-///
-/// Never embeds `mongreldb-core`/`mongreldb-query`, never opens or creates a local book,
-/// never stores a second writable copy, and never holds its state mutex across blocking network I/O.
-pub struct MobileService {
+struct MobileServiceInner {
     state: Mutex<MobileState>,
+    dispatched_agenda_keys: Mutex<(u64, HashSet<String>)>,
+    settings_lock: Mutex<()>,
     settings_path: PathBuf,
     keychain: Arc<dyn KeychainBackend>,
     clipboard: Arc<dyn MobileClipboardBackend>,
     notifier: Arc<dyn MobileNotificationDispatcher>,
+}
+
+/// Mobile Tauri 2 service backing all hosted phone IPC commands.
+///
+/// Never embeds `mongreldb-core`/`mongreldb-query`, never opens or creates a local book,
+/// never stores a second writable copy, and never holds its state mutex across blocking network I/O.
+#[derive(Clone)]
+pub struct MobileService {
+    inner: Arc<MobileServiceInner>,
 }
 
 impl MobileService {
@@ -193,16 +199,35 @@ impl MobileService {
         notifier: Arc<dyn MobileNotificationDispatcher>,
     ) -> Self {
         Self {
-            state: Mutex::new(MobileState::default()),
-            settings_path,
-            keychain,
-            clipboard,
-            notifier,
+            inner: Arc::new(MobileServiceInner {
+                state: Mutex::new(MobileState::default()),
+                dispatched_agenda_keys: Mutex::new((0, HashSet::new())),
+                settings_lock: Mutex::new(()),
+                settings_path,
+                keychain,
+                clipboard,
+                notifier,
+            }),
         }
     }
 
+    fn clear_dispatched_agenda_keys(&self) {
+        let mut guard = self
+            .inner
+            .dispatched_agenda_keys
+            .lock()
+            .expect("mobile agenda keys lock poisoned");
+        guard.0 = guard.0.wrapping_add(1);
+        guard.1.clear();
+    }
+
     pub fn get_device_settings(&self) -> Result<DeviceSettings, RemoteIpcError> {
-        load_settings(&self.settings_path)
+        let _guard = self
+            .inner
+            .settings_lock
+            .lock()
+            .expect("mobile settings lock poisoned");
+        load_settings(&self.inner.settings_path)
             .map_err(|detail| RemoteIpcError::with_details("internal", json!({ "detail": detail })))
     }
 
@@ -210,17 +235,22 @@ impl MobileService {
         settings.validate().map_err(|detail| {
             RemoteIpcError::with_details("invalid_constraint", json!({ "detail": detail }))
         })?;
-        save_settings_atomic(&self.settings_path, &settings)
+        let _guard = self
+            .inner
+            .settings_lock
+            .lock()
+            .expect("mobile settings lock poisoned");
+        save_settings_atomic(&self.inner.settings_path, &settings)
             .map_err(|detail| RemoteIpcError::with_details("internal", json!({ "detail": detail })))
     }
 
     pub fn book_status(&self) -> Result<BookStatusDto, RemoteIpcError> {
-        let guard = self.state.lock().expect("mobile state lock poisoned");
+        let guard = self.inner.state.lock().expect("mobile state lock poisoned");
         Ok(self.build_status(&guard))
     }
 
     fn build_status(&self, guard: &MobileState) -> BookStatusDto {
-        let keychain_has_token = self.keychain.has_entry();
+        let keychain_has_token = self.inner.keychain.has_entry();
         let Some(ref client) = guard.remote else {
             return BookStatusDto {
                 unlocked: false,
@@ -258,7 +288,7 @@ impl MobileService {
     }
 
     fn snapshot_client(&self) -> Result<(Client, u64), RemoteIpcError> {
-        let guard = self.state.lock().expect("mobile state lock poisoned");
+        let guard = self.inner.state.lock().expect("mobile state lock poisoned");
         let Some(ref client) = guard.remote else {
             if guard.disconnected {
                 return Err(RemoteIpcError::new("disconnected"));
@@ -272,6 +302,7 @@ impl MobileService {
     /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
     pub fn connect_hosted(&self, req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
         let started_gen = self
+            .inner
             .state
             .lock()
             .expect("mobile state lock poisoned")
@@ -280,41 +311,48 @@ impl MobileService {
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
         let res = Client::connect(&req.url, token.clone(), &cert);
 
-        let mut guard = self.state.lock().expect("mobile state lock poisoned");
-        if guard.session_gen != started_gen {
-            return Err(RemoteIpcError::new("locked"));
-        }
-        match res {
-            Ok(client) => {
-                if req.save_to_keychain.unwrap_or(true) {
-                    let entry = KeychainEntry {
-                        url: client.url().to_string(),
-                        token,
-                        trusted_cert_pem: req.trusted_cert_pem,
-                    };
-                    self.keychain.store(&entry).map_err(map_keychain_error)?;
+        let mut should_clear_agenda = false;
+        let out = {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(RemoteIpcError::new("locked"));
+            }
+            match res {
+                Ok(client) => {
+                    if req.save_to_keychain.unwrap_or(true) {
+                        let entry = KeychainEntry {
+                            url: client.url().to_string(),
+                            token,
+                            trusted_cert_pem: req.trusted_cert_pem,
+                        };
+                        self.inner.keychain.store(&entry).map_err(map_keychain_error)?;
+                    }
+                    guard.session_gen = guard.session_gen.wrapping_add(1);
+                    guard.host_url = Some(client.url().to_string());
+                    guard.remote = Some(client);
+                    guard.disconnected = false;
+                    should_clear_agenda = true;
+                    Ok(self.build_status(&guard))
                 }
-                guard.session_gen = guard.session_gen.wrapping_add(1);
-                guard.host_url = Some(client.url().to_string());
-                guard.remote = Some(client);
-                guard.disconnected = false;
-                guard.dispatched_agenda_keys.clear();
-                Ok(self.build_status(&guard))
+                Err(RemoteError::Disconnected) => {
+                    guard.session_gen = guard.session_gen.wrapping_add(1);
+                    guard.remote = None;
+                    guard.host_url = Some(req.url.trim().to_string());
+                    guard.disconnected = true;
+                    should_clear_agenda = true;
+                    Err(RemoteIpcError::new("disconnected"))
+                }
+                Err(err) => {
+                    guard.remote = None;
+                    guard.disconnected = false;
+                    Err(map_remote_error(err))
+                }
             }
-            Err(RemoteError::Disconnected) => {
-                guard.session_gen = guard.session_gen.wrapping_add(1);
-                guard.remote = None;
-                guard.host_url = Some(req.url.trim().to_string());
-                guard.disconnected = true;
-                guard.dispatched_agenda_keys.clear();
-                Err(RemoteIpcError::new("disconnected"))
-            }
-            Err(err) => {
-                guard.remote = None;
-                guard.disconnected = false;
-                Err(map_remote_error(err))
-            }
+        };
+        if should_clear_agenda {
+            self.clear_dispatched_agenda_keys();
         }
+        out
     }
 
     /// Unlocks a saved mobile connection from the OS user-presence-gated keychain.
@@ -324,11 +362,12 @@ impl MobileService {
     /// `kSecAccessControlUserPresence`). A silent resume is NEVER an unlock (`SPEC.md` §5).
     pub fn unlock_from_keychain(&self) -> Result<BookStatusDto, RemoteIpcError> {
         let started_gen = self
+            .inner
             .state
             .lock()
             .expect("mobile state lock poisoned")
             .session_gen;
-        let entry = match self.keychain.load() {
+        let entry = match self.inner.keychain.load() {
             Ok(Some(e)) => e,
             Ok(None) => return Err(RemoteIpcError::new("unauthorized")),
             Err(err) => return Err(map_keychain_error(err)),
@@ -337,44 +376,53 @@ impl MobileService {
         let cert = Certificate::from_pem(&entry.trusted_cert_pem);
         let res = Client::connect(&entry.url, entry.token, &cert);
 
-        let mut guard = self.state.lock().expect("mobile state lock poisoned");
-        if guard.session_gen != started_gen {
-            return Err(RemoteIpcError::new("locked"));
+        let mut should_clear_agenda = false;
+        let out = {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(RemoteIpcError::new("locked"));
+            }
+            match res {
+                Ok(client) => {
+                    guard.session_gen = guard.session_gen.wrapping_add(1);
+                    guard.host_url = Some(client.url().to_string());
+                    guard.remote = Some(client);
+                    guard.disconnected = false;
+                    should_clear_agenda = true;
+                    Ok(self.build_status(&guard))
+                }
+                Err(RemoteError::Disconnected) => {
+                    guard.session_gen = guard.session_gen.wrapping_add(1);
+                    guard.remote = None;
+                    guard.host_url = Some(entry.url);
+                    guard.disconnected = true;
+                    should_clear_agenda = true;
+                    Err(RemoteIpcError::new("disconnected"))
+                }
+                Err(err) => {
+                    guard.remote = None;
+                    guard.disconnected = false;
+                    Err(map_remote_error(err))
+                }
+            }
+        };
+        if should_clear_agenda {
+            self.clear_dispatched_agenda_keys();
         }
-        match res {
-            Ok(client) => {
-                guard.session_gen = guard.session_gen.wrapping_add(1);
-                guard.host_url = Some(client.url().to_string());
-                guard.remote = Some(client);
-                guard.disconnected = false;
-                guard.dispatched_agenda_keys.clear();
-                Ok(self.build_status(&guard))
-            }
-            Err(RemoteError::Disconnected) => {
-                guard.session_gen = guard.session_gen.wrapping_add(1);
-                guard.remote = None;
-                guard.host_url = Some(entry.url);
-                guard.disconnected = true;
-                guard.dispatched_agenda_keys.clear();
-                Err(RemoteIpcError::new("disconnected"))
-            }
-            Err(err) => {
-                guard.remote = None;
-                guard.disconnected = false;
-                Err(map_remote_error(err))
-            }
-        }
+        out
     }
 
     /// Wipes any saved keychain token and drops the active client session.
     pub fn clear_mobile_keychain_token(&self) -> Result<(), RemoteIpcError> {
-        let mut guard = self.state.lock().expect("mobile state lock poisoned");
-        guard.session_gen = guard.session_gen.wrapping_add(1);
-        guard.remote = None;
-        guard.host_url = None;
-        guard.disconnected = false;
-        guard.dispatched_agenda_keys.clear();
-        self.keychain.clear().map_err(map_keychain_error)
+        {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.remote = None;
+            guard.host_url = None;
+            guard.disconnected = false;
+        }
+        self.clear_dispatched_agenda_keys();
+        self.inner.keychain.clear().map_err(map_keychain_error)
     }
 
     /// Locks the phone session immediately without blocking behind in-flight network RPCs.
@@ -382,11 +430,13 @@ impl MobileService {
     /// Drops the in-memory `Client` + zeroized token, invalidates any in-flight RPCs via
     /// `session_gen`, and clears agenda notification deduplication state.
     pub fn lock_book(&self) {
-        let mut guard = self.state.lock().expect("mobile state lock poisoned");
-        guard.session_gen = guard.session_gen.wrapping_add(1);
-        guard.remote = None;
-        guard.disconnected = false;
-        guard.dispatched_agenda_keys.clear();
+        {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.remote = None;
+            guard.disconnected = false;
+        }
+        self.clear_dispatched_agenda_keys();
     }
 
     /// Requests a server-side encrypted backup on `caishen host` (takes no path).
@@ -399,9 +449,49 @@ impl MobileService {
 
     /// Reveals and copies a secret to the mobile platform clipboard, reporting `copied` and
     /// `auto_clear_supported` honestly without ever faking `copied: true`.
+    ///
+    /// Captures `started_gen` before the reveal RPC and re-checks `session_gen == started_gen`
+    /// right before writing to the OS clipboard so a concurrent `lock_book()` never lets an
+    /// in-flight copy write plaintext after lock.
     pub fn copy_secret_to_clipboard(&self, req: Value) -> Result<Value, RemoteIpcError> {
-        let val = self.dispatch_hosted("reveal_secret", json!({ "req": req }))?;
+        let (client, started_gen) = self.snapshot_client()?;
+        let val = match gateway::dispatch(
+            &client,
+            &Session::new(),
+            "reveal_secret",
+            json!({ "req": req }),
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                if err.code == "disconnected" {
+                    let mut cleared = false;
+                    {
+                        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+                        if guard.session_gen == started_gen {
+                            guard.session_gen = guard.session_gen.wrapping_add(1);
+                            guard.remote = None;
+                            guard.disconnected = true;
+                            cleared = true;
+                        }
+                    }
+                    if cleared {
+                        self.clear_dispatched_agenda_keys();
+                    }
+                }
+                return Err(err);
+            }
+        };
         let Some(secret_str) = val.get("value").and_then(Value::as_str) else {
+            let still_same = self
+                .inner
+                .state
+                .lock()
+                .expect("mobile state lock poisoned")
+                .session_gen
+                == started_gen;
+            if !still_same {
+                return Err(RemoteIpcError::new("locked"));
+            }
             return Ok(json!({
                 "copied": false,
                 "auto_clear_supported": false,
@@ -409,7 +499,13 @@ impl MobileService {
             }));
         };
         let secret = Zeroizing::new(secret_str.to_string());
-        let outcome = self.clipboard.copy_secret(&secret);
+        {
+            let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(RemoteIpcError::new("locked"));
+            }
+        }
+        let outcome = self.inner.clipboard.copy_secret(&secret);
         Ok(json!({
             "copied": outcome.copied,
             "auto_clear_supported": outcome.auto_clear_supported,
@@ -429,21 +525,30 @@ impl MobileService {
             Ok(v) => v,
             Err(err) => {
                 if err.code == "disconnected" {
-                    let mut guard = self.state.lock().expect("mobile state lock poisoned");
-                    if guard.session_gen == started_gen {
-                        guard.session_gen = guard.session_gen.wrapping_add(1);
-                        guard.remote = None;
-                        guard.disconnected = true;
-                        guard.dispatched_agenda_keys.clear();
+                    let mut cleared = false;
+                    {
+                        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+                        if guard.session_gen == started_gen {
+                            guard.session_gen = guard.session_gen.wrapping_add(1);
+                            guard.remote = None;
+                            guard.disconnected = true;
+                            cleared = true;
+                        }
+                    }
+                    if cleared {
+                        self.clear_dispatched_agenda_keys();
                     }
                 }
                 return Err(err);
             }
         };
 
-        let mut guard = self.state.lock().expect("mobile state lock poisoned");
-        if guard.session_gen != started_gen {
-            return Err(RemoteIpcError::new("locked"));
+        // Check session generation and release `state` lock BEFORE calling `notifier.send(...)`.
+        {
+            let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(RemoteIpcError::new("locked"));
+            }
         }
 
         let evaluated_count = view.items.len();
@@ -458,13 +563,62 @@ impl MobileService {
 
         let mut dispatched_keys = Vec::new();
         for item in &view.items {
-            if guard.dispatched_agenda_keys.contains(&item.item_key) {
-                continue;
+            let still_same_session = self
+                .inner
+                .state
+                .lock()
+                .expect("mobile state lock poisoned")
+                .session_gen
+                == started_gen;
+            if !still_same_session {
+                break;
             }
+            let claimed_epoch = {
+                let mut keys = self
+                    .inner
+                    .dispatched_agenda_keys
+                    .lock()
+                    .expect("mobile agenda keys lock poisoned");
+                if !keys.1.insert(item.item_key.clone()) {
+                    continue;
+                }
+                keys.0
+            };
             let (title, body) = format_mobile_notification_text(item, labels.as_ref());
-            if self.notifier.send(&item.item_key, &title, &body).is_ok() {
-                guard.dispatched_agenda_keys.insert(item.item_key.clone());
-                dispatched_keys.push(item.item_key.clone());
+            // ZERO locks held during OS notification dispatch.
+            match self.inner.notifier.send(&item.item_key, &title, &body) {
+                Ok(()) => {
+                    let still_same_session = self
+                        .inner
+                        .state
+                        .lock()
+                        .expect("mobile state lock poisoned")
+                        .session_gen
+                        == started_gen;
+                    if still_same_session {
+                        dispatched_keys.push(item.item_key.clone());
+                    } else {
+                        let mut keys = self
+                            .inner
+                            .dispatched_agenda_keys
+                            .lock()
+                            .expect("mobile agenda keys lock poisoned");
+                        if keys.0 == claimed_epoch {
+                            keys.1.remove(&item.item_key);
+                        }
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let mut keys = self
+                        .inner
+                        .dispatched_agenda_keys
+                        .lock()
+                        .expect("mobile agenda keys lock poisoned");
+                    if keys.0 == claimed_epoch {
+                        keys.1.remove(&item.item_key);
+                    }
+                }
             }
         }
 
@@ -485,31 +639,39 @@ impl MobileService {
         let (client, started_gen) = self.snapshot_client()?;
         let res = gateway::dispatch(&client, &Session::new(), command, args);
 
-        let mut guard = self.state.lock().expect("mobile state lock poisoned");
-        if guard.session_gen != started_gen {
-            return Err(RemoteIpcError::new("locked"));
-        }
-        match res {
-            Ok(val) => {
-                if command == "update_agenda_settings" {
-                    guard.dispatched_agenda_keys.clear();
-                }
-                Ok(val)
+        let mut should_clear_agenda = false;
+        let out = {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(RemoteIpcError::new("locked"));
             }
-            Err(err) => {
-                if err.code == "disconnected" {
-                    guard.session_gen = guard.session_gen.wrapping_add(1);
-                    guard.remote = None;
-                    guard.disconnected = true;
-                    guard.dispatched_agenda_keys.clear();
+            match res {
+                Ok(val) => {
+                    if command == "update_agenda_settings" {
+                        should_clear_agenda = true;
+                    }
+                    Ok(val)
                 }
-                Err(err)
+                Err(err) => {
+                    if err.code == "disconnected" {
+                        guard.session_gen = guard.session_gen.wrapping_add(1);
+                        guard.remote = None;
+                        guard.disconnected = true;
+                        should_clear_agenda = true;
+                    }
+                    Err(err)
+                }
             }
+        };
+        if should_clear_agenda {
+            self.clear_dispatched_agenda_keys();
         }
+        out
     }
 
     pub fn has_active_client(&self) -> bool {
-        self.state
+        self.inner
+            .state
             .lock()
             .expect("mobile state lock poisoned")
             .remote
@@ -549,23 +711,39 @@ fn validate_external_url(url: &str) -> Result<String, RemoteIpcError> {
     Ok(trimmed.to_string())
 }
 
-// ---- Tauri 2 Mobile Commands ----
+// ---- Tauri 2 Mobile Commands (all async + off main UI thread) ----
 
-#[tauri::command(rename_all = "snake_case")]
-fn get_device_settings(state: State<'_, MobileService>) -> Result<DeviceSettings, RemoteIpcError> {
-    state.get_device_settings()
+async fn run_blocking<T, F>(
+    state: State<'_, MobileService>,
+    f: F,
+) -> Result<T, RemoteIpcError>
+where
+    T: Send + 'static,
+    F: FnOnce(MobileService) -> Result<T, RemoteIpcError> + Send + 'static,
+{
+    let svc = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || f(svc))
+        .await
+        .map_err(|e| RemoteIpcError::with_details("internal", json!({ "detail": e.to_string() })))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn save_device_settings(
+async fn get_device_settings(
+    state: State<'_, MobileService>,
+) -> Result<DeviceSettings, RemoteIpcError> {
+    run_blocking(state, |svc| svc.get_device_settings()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn save_device_settings(
     state: State<'_, MobileService>,
     settings: DeviceSettings,
 ) -> Result<(), RemoteIpcError> {
-    state.save_device_settings(settings)
+    run_blocking(state, move |svc| svc.save_device_settings(settings)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn validate_passphrase(first: String, second: String) -> Value {
+async fn validate_passphrase(first: String, second: String) -> Value {
     match passphrase_accepted(&first, &second) {
         Ok(()) => json!({ "ok": true }),
         Err(PassphraseReject::Empty) => json!({ "ok": false, "error": "empty" }),
@@ -575,90 +753,99 @@ fn validate_passphrase(first: String, second: String) -> Value {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn create_book() -> Result<BookStatusDto, RemoteIpcError> {
+async fn create_book() -> Result<BookStatusDto, RemoteIpcError> {
     Err(RemoteIpcError::new("hosted_mode_unsupported"))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn open_book() -> Result<BookStatusDto, RemoteIpcError> {
+async fn open_book() -> Result<BookStatusDto, RemoteIpcError> {
     Err(RemoteIpcError::new("hosted_mode_unsupported"))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn backup_book() -> Result<Value, RemoteIpcError> {
+async fn backup_book() -> Result<Value, RemoteIpcError> {
     Err(RemoteIpcError::new("hosted_mode_unsupported"))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn connect_hosted(
+async fn connect_hosted(
     window: WebviewWindow,
     state: State<'_, MobileService>,
     req: ConnectHostedReq,
 ) -> Result<BookStatusDto, RemoteIpcError> {
     // Keep screen privacy (`FLAG_SECURE` / content protection) enforced even while unlocked on mobile.
     enforce_screen_privacy(&window);
-    state.connect_hosted(req)
+    run_blocking(state, move |svc| svc.connect_hosted(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn unlock_from_keychain(
+async fn unlock_from_keychain(
     window: WebviewWindow,
     state: State<'_, MobileService>,
 ) -> Result<BookStatusDto, RemoteIpcError> {
     enforce_screen_privacy(&window);
-    state.unlock_from_keychain()
+    run_blocking(state, |svc| svc.unlock_from_keychain()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn clear_mobile_keychain_token(
+async fn clear_mobile_keychain_token(
     window: WebviewWindow,
     state: State<'_, MobileService>,
 ) -> Result<(), RemoteIpcError> {
     enforce_screen_privacy(&window);
-    state.clear_mobile_keychain_token()
+    run_blocking(state, |svc| svc.clear_mobile_keychain_token()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn lock_book(window: WebviewWindow, state: State<'_, MobileService>) {
-    state.lock_book();
+async fn lock_book(
+    window: WebviewWindow,
+    state: State<'_, MobileService>,
+) -> Result<(), RemoteIpcError> {
     enforce_screen_privacy(&window);
+    let svc = state.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || svc.lock_book()).await;
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn book_status(state: State<'_, MobileService>) -> Result<BookStatusDto, RemoteIpcError> {
-    state.book_status()
+async fn book_status(state: State<'_, MobileService>) -> Result<BookStatusDto, RemoteIpcError> {
+    run_blocking(state, |svc| svc.book_status()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn hosted_request_backup(
+async fn hosted_request_backup(
     state: State<'_, MobileService>,
 ) -> Result<HostedBackupResultDto, RemoteIpcError> {
-    state.hosted_request_backup()
+    run_blocking(state, |svc| svc.hosted_request_backup()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn open_login_url(app: AppHandle, url: String) -> Result<(), RemoteIpcError> {
+async fn open_login_url(app: AppHandle, url: String) -> Result<(), RemoteIpcError> {
     let validated = validate_external_url(&url)?;
-    app.opener()
-        .open_url(validated, None::<&str>)
-        .map_err(|detail| {
-            RemoteIpcError::with_details("internal", json!({ "detail": detail.to_string() }))
-        })
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(validated, None::<&str>)
+            .map_err(|detail| {
+                RemoteIpcError::with_details("internal", json!({ "detail": detail.to_string() }))
+            })
+    })
+    .await
+    .map_err(|e| RemoteIpcError::with_details("internal", json!({ "detail": e.to_string() })))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn copy_secret_to_clipboard(
+async fn copy_secret_to_clipboard(
     state: State<'_, MobileService>,
     req: Value,
 ) -> Result<Value, RemoteIpcError> {
-    state.copy_secret_to_clipboard(req)
+    run_blocking(state, move |svc| svc.copy_secret_to_clipboard(req)).await
 }
 
 macro_rules! hosted_cmd_no_args {
     ($fn_name:ident) => {
         #[tauri::command(rename_all = "snake_case")]
-        fn $fn_name(state: State<'_, MobileService>) -> Result<Value, RemoteIpcError> {
-            state.dispatch_hosted(stringify!($fn_name), Value::Null)
+        async fn $fn_name(state: State<'_, MobileService>) -> Result<Value, RemoteIpcError> {
+            run_blocking(state, |svc| svc.dispatch_hosted(stringify!($fn_name), Value::Null)).await
         }
     };
 }
@@ -666,11 +853,14 @@ macro_rules! hosted_cmd_no_args {
 macro_rules! hosted_cmd_req {
     ($fn_name:ident) => {
         #[tauri::command(rename_all = "snake_case")]
-        fn $fn_name(
+        async fn $fn_name(
             state: State<'_, MobileService>,
             req: Value,
         ) -> Result<Value, RemoteIpcError> {
-            state.dispatch_hosted(stringify!($fn_name), json!({ "req": req }))
+            run_blocking(state, move |svc| {
+                svc.dispatch_hosted(stringify!($fn_name), json!({ "req": req }))
+            })
+            .await
         }
     };
 }
@@ -678,14 +868,17 @@ macro_rules! hosted_cmd_req {
 macro_rules! hosted_cmd_filter {
     ($fn_name:ident) => {
         #[tauri::command(rename_all = "snake_case")]
-        fn $fn_name(
+        async fn $fn_name(
             state: State<'_, MobileService>,
             filter: Option<Value>,
         ) -> Result<Value, RemoteIpcError> {
-            state.dispatch_hosted(
-                stringify!($fn_name),
-                json!({ "filter": filter.unwrap_or(Value::Null) }),
-            )
+            run_blocking(state, move |svc| {
+                svc.dispatch_hosted(
+                    stringify!($fn_name),
+                    json!({ "filter": filter.unwrap_or(Value::Null) }),
+                )
+            })
+            .await
         }
     };
 }
@@ -693,11 +886,14 @@ macro_rules! hosted_cmd_filter {
 macro_rules! hosted_cmd_id {
     ($fn_name:ident, $arg:ident) => {
         #[tauri::command(rename_all = "snake_case")]
-        fn $fn_name(
+        async fn $fn_name(
             state: State<'_, MobileService>,
             $arg: i64,
         ) -> Result<Value, RemoteIpcError> {
-            state.dispatch_hosted(stringify!($fn_name), json!({ stringify!($arg): $arg }))
+            run_blocking(state, move |svc| {
+                svc.dispatch_hosted(stringify!($fn_name), json!({ stringify!($arg): $arg }))
+            })
+            .await
         }
     };
 }
@@ -705,11 +901,14 @@ macro_rules! hosted_cmd_id {
 macro_rules! hosted_cmd_opt_id {
     ($fn_name:ident, $arg:ident) => {
         #[tauri::command(rename_all = "snake_case")]
-        fn $fn_name(
+        async fn $fn_name(
             state: State<'_, MobileService>,
             $arg: Option<i64>,
         ) -> Result<Value, RemoteIpcError> {
-            state.dispatch_hosted(stringify!($fn_name), json!({ stringify!($arg): $arg }))
+            run_blocking(state, move |svc| {
+                svc.dispatch_hosted(stringify!($fn_name), json!({ stringify!($arg): $arg }))
+            })
+            .await
         }
     };
 }
@@ -837,109 +1036,145 @@ hosted_cmd_no_args!(list_exportable_registers);
 hosted_cmd_req!(export_register_csv);
 
 #[tauri::command(rename_all = "snake_case")]
-fn parse_money_input(
+async fn parse_money_input(
     state: State<'_, MobileService>,
     input: String,
     currency_code: String,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted(
-        "parse_money_input",
-        json!({ "input": input, "currency_code": currency_code }),
-    )
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted(
+            "parse_money_input",
+            json!({ "input": input, "currency_code": currency_code }),
+        )
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn search_book(state: State<'_, MobileService>, query: String) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted("search_book", json!({ "query": query }))
+async fn search_book(
+    state: State<'_, MobileService>,
+    query: String,
+) -> Result<Value, RemoteIpcError> {
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted("search_book", json!({ "query": query }))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn list_account_subtypes(
+async fn list_account_subtypes(
     state: State<'_, MobileService>,
     account_kind: Option<String>,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted(
-        "list_account_subtypes",
-        json!({ "account_kind": account_kind }),
-    )
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted(
+            "list_account_subtypes",
+            json!({ "account_kind": account_kind }),
+        )
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn revise_snapshot(
+async fn revise_snapshot(
     state: State<'_, MobileService>,
     as_of: String,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted("revise_snapshot", json!({ "as_of": as_of }))
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted("revise_snapshot", json!({ "as_of": as_of }))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn set_include_entities(
+async fn set_include_entities(
     state: State<'_, MobileService>,
     include: bool,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted("set_include_entities", json!({ "include": include }))
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted("set_include_entities", json!({ "include": include }))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn get_budget_view(
+async fn get_budget_view(
     state: State<'_, MobileService>,
     year: i32,
     month: u8,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted("get_budget_view", json!({ "year": year, "month": month }))
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted("get_budget_view", json!({ "year": year, "month": month }))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn get_agenda(
+async fn get_agenda(
     state: State<'_, MobileService>,
     as_of: Option<String>,
     person_id: Option<i64>,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted(
-        "get_agenda",
-        json!({ "as_of": as_of, "person_id": person_id }),
-    )
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted(
+            "get_agenda",
+            json!({ "as_of": as_of, "person_id": person_id }),
+        )
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn sync_agenda_notifications(
+async fn sync_agenda_notifications(
     state: State<'_, MobileService>,
     as_of: Option<String>,
     labels: Option<HashMap<String, String>>,
 ) -> Result<Value, RemoteIpcError> {
-    state.sync_agenda_notifications(as_of, labels)
+    run_blocking(state, move |svc| {
+        svc.sync_agenda_notifications(as_of, labels)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn list_custom_column_defs(
+async fn list_custom_column_defs(
     state: State<'_, MobileService>,
     register: Option<String>,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted("list_custom_column_defs", json!({ "register": register }))
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted("list_custom_column_defs", json!({ "register": register }))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn list_custom_column_values(
+async fn list_custom_column_values(
     state: State<'_, MobileService>,
     register: String,
     record_id: Option<i64>,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted(
-        "list_custom_column_values",
-        json!({ "register": register, "record_id": record_id }),
-    )
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted(
+            "list_custom_column_values",
+            json!({ "register": register, "record_id": record_id }),
+        )
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn list_attachments_meta(
+async fn list_attachments_meta(
     state: State<'_, MobileService>,
     record_table: Option<String>,
     record_id: Option<i64>,
 ) -> Result<Value, RemoteIpcError> {
-    state.dispatch_hosted(
-        "list_attachments_meta",
-        json!({ "record_table": record_table, "record_id": record_id }),
-    )
+    run_blocking(state, move |svc| {
+        svc.dispatch_hosted(
+            "list_attachments_meta",
+            json!({ "record_table": record_table, "record_id": record_id }),
+        )
+    })
+    .await
 }
 
 /// Constructs the configured Tauri 2 mobile application builder.
@@ -1163,9 +1398,24 @@ mod tests {
         assert!(req_dbg.contains("[REDACTED]"));
 
         // Local book/backup operations are strictly unsupported on mobile.
-        assert_eq!(create_book().unwrap_err().code, "hosted_mode_unsupported");
-        assert_eq!(open_book().unwrap_err().code, "hosted_mode_unsupported");
-        assert_eq!(backup_book().unwrap_err().code, "hosted_mode_unsupported");
+        assert_eq!(
+            tauri::async_runtime::block_on(create_book())
+                .unwrap_err()
+                .code,
+            "hosted_mode_unsupported"
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(open_book())
+                .unwrap_err()
+                .code,
+            "hosted_mode_unsupported"
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(backup_book())
+                .unwrap_err()
+                .code,
+            "hosted_mode_unsupported"
+        );
 
         // Plain http:// URL rejected before touching keychain or network.
         let err = svc

@@ -6,7 +6,9 @@ use caishen_remote::gateway;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::commands::{map_book_error, parse_optional_date, DesktopService, IpcError};
+use crate::commands::{
+    map_book_error, parse_optional_date, run_blocking, DesktopService, IpcError,
+};
 
 /// OS notification dispatch abstraction for mirroring derived agenda items (`SPEC.md` section 18).
 ///
@@ -284,7 +286,7 @@ impl DesktopService {
             return res;
         }
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let today = match parsed_as_of {
             Some(d) => d,
@@ -302,7 +304,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("get_agenda_settings", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let settings = book.agenda_settings().map_err(map_book_error)?;
         Ok(AgendaSettingsDto::from(settings))
@@ -317,15 +319,14 @@ impl DesktopService {
             serde_json::json!({ "req": &req }),
         ) {
             if res.is_ok() {
-                let mut guard = self.state.lock().expect("desktop state lock poisoned");
-                guard.dispatched_agenda_keys.clear();
+                self.clear_dispatched_agenda_keys();
             }
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
-        let saved = book
-            .update_agenda_settings(UpdateAgendaSettings {
+        let saved = {
+            let mut guard = self.state().write().expect("desktop state lock poisoned");
+            let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
+            book.update_agenda_settings(UpdateAgendaSettings {
                 expected_version: req.expected_version,
                 document_expiry_days: req.document_expiry_days,
                 policy_renewal_days: req.policy_renewal_days,
@@ -339,15 +340,17 @@ impl DesktopService {
                 manual_premium_days: req.manual_premium_days,
                 notifications_enabled: req.notifications_enabled,
             })
-            .map_err(map_book_error)?;
-        guard.dispatched_agenda_keys.clear();
+            .map_err(map_book_error)?
+        };
+        self.clear_dispatched_agenda_keys();
         Ok(AgendaSettingsDto::from(saved))
     }
 
     /// Mirrors current derived agenda items to OS notifications when `notifications_enabled` is on.
     ///
     /// Works identically in both embedded and hosted modes, deduplicates by `item_key` for the
-    /// current unlock session, and NEVER notifies on staleness.
+    /// current unlock session, releases `DesktopService.state` BEFORE calling OS D-Bus
+    /// notifications, and NEVER notifies on staleness.
     pub fn sync_agenda_notifications(
         &self,
         as_of: Option<String>,
@@ -360,8 +363,8 @@ impl DesktopService {
         as_of: Option<String>,
         labels: Option<HashMap<String, String>>,
     ) -> Result<NotificationSyncDto, IpcError> {
-        // Hosted mode: snapshot client outside mutex, fetch `AgendaView` from host, then run
-        // local OS notification dispatch + per-session deduplication identically to embedded mode.
+        // Hosted mode: snapshot client outside lock, fetch `AgendaView` from host, verify
+        // session_gen under short read lock, then release ALL locks before calling `notifier.send`.
         if let Some((client, started_gen)) = self.snapshot_hosted_client()? {
             let view = match gateway::fetch_agenda_view(&client, as_of.as_deref()) {
                 Ok(v) => v,
@@ -373,28 +376,35 @@ impl DesktopService {
                     });
                 }
             };
-            let mut guard = self.state.lock().expect("desktop state lock poisoned");
-            if guard.session_gen != started_gen {
-                return Err(IpcError::new("locked"));
+            {
+                let guard = self.state().read().expect("desktop state lock poisoned");
+                if guard.session_gen != started_gen {
+                    return Err(IpcError::new("locked"));
+                }
             }
-            return Ok(self.dispatch_agenda_view(&view, &mut guard.dispatched_agenda_keys, labels.as_ref()));
+            return Ok(self.dispatch_agenda_view(&view, started_gen, labels.as_ref()));
         }
 
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
-        let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = match parsed_as_of {
-            Some(d) => d,
-            None => book.today().map_err(map_book_error)?,
+        // Read agenda view under shared read lock, then DROP state lock BEFORE D-Bus dispatch!
+        let (view, started_gen) = {
+            let guard = self.state().read().expect("desktop state lock poisoned");
+            let started_gen = guard.session_gen;
+            let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
+            let today = match parsed_as_of {
+                Some(d) => d,
+                None => book.today().map_err(map_book_error)?,
+            };
+            let view = book.agenda_view(today).map_err(map_book_error)?;
+            (view, started_gen)
         };
-        let view = book.agenda_view(today).map_err(map_book_error)?;
-        Ok(self.dispatch_agenda_view(&view, &mut guard.dispatched_agenda_keys, labels.as_ref()))
+        Ok(self.dispatch_agenda_view(&view, started_gen, labels.as_ref()))
     }
 
     fn dispatch_agenda_view(
         &self,
         view: &AgendaView,
-        dispatched_agenda_keys: &mut std::collections::HashSet<String>,
+        started_gen: u64,
         labels: Option<&HashMap<String, String>>,
     ) -> NotificationSyncDto {
         let evaluated_count = view.items.len();
@@ -409,14 +419,57 @@ impl DesktopService {
 
         let mut dispatched_keys = Vec::new();
         for item in &view.items {
-            if dispatched_agenda_keys.contains(&item.item_key) {
-                continue;
+            let still_same_session = self
+                .state()
+                .read()
+                .expect("desktop state lock poisoned")
+                .session_gen
+                == started_gen;
+            if !still_same_session {
+                break;
             }
+            let claimed_epoch = {
+                let mut keys = self
+                    .dispatched_agenda_keys()
+                    .lock()
+                    .expect("desktop agenda keys lock poisoned");
+                if !keys.1.insert(item.item_key.clone()) {
+                    continue;
+                }
+                keys.0
+            };
             let (title, body) = format_notification_text(item, labels);
-            // Best-effort OS delivery; headless servers without a notification daemon still keep app responsive.
-            if self.notifier.send(&item.item_key, &title, &body).is_ok() {
-                dispatched_agenda_keys.insert(item.item_key.clone());
-                dispatched_keys.push(item.item_key.clone());
+            // Best-effort OS delivery with ZERO locks held so D-Bus never stalls reads/writes/lock.
+            match self.notifier().send(&item.item_key, &title, &body) {
+                Ok(()) => {
+                    let still_same_session = self
+                        .state()
+                        .read()
+                        .expect("desktop state lock poisoned")
+                        .session_gen
+                        == started_gen;
+                    if still_same_session {
+                        dispatched_keys.push(item.item_key.clone());
+                    } else {
+                        let mut keys = self
+                            .dispatched_agenda_keys()
+                            .lock()
+                            .expect("desktop agenda keys lock poisoned");
+                        if keys.0 == claimed_epoch {
+                            keys.1.remove(&item.item_key);
+                        }
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let mut keys = self
+                        .dispatched_agenda_keys()
+                        .lock()
+                        .expect("desktop agenda keys lock poisoned");
+                    if keys.0 == claimed_epoch {
+                        keys.1.remove(&item.item_key);
+                    }
+                }
             }
         }
 
@@ -430,34 +483,37 @@ impl DesktopService {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_agenda(
+pub async fn get_agenda(
     state: State<'_, DesktopService>,
     as_of: Option<String>,
     person_id: Option<i64>,
 ) -> Result<AgendaViewDto, IpcError> {
-    state.get_agenda(as_of, person_id)
+    run_blocking(state, move |svc| svc.get_agenda(as_of, person_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_agenda_settings(
+pub async fn get_agenda_settings(
     state: State<'_, DesktopService>,
 ) -> Result<AgendaSettingsDto, IpcError> {
-    state.get_agenda_settings()
+    run_blocking(state, |svc| svc.get_agenda_settings()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_agenda_settings(
+pub async fn update_agenda_settings(
     state: State<'_, DesktopService>,
     req: UpdateAgendaSettingsReq,
 ) -> Result<AgendaSettingsDto, IpcError> {
-    state.update_agenda_settings(req)
+    run_blocking(state, move |svc| svc.update_agenda_settings(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn sync_agenda_notifications(
+pub async fn sync_agenda_notifications(
     state: State<'_, DesktopService>,
     as_of: Option<String>,
     labels: Option<HashMap<String, String>>,
 ) -> Result<NotificationSyncDto, IpcError> {
-    state.sync_agenda_notifications_with_labels(as_of, labels)
+    run_blocking(state, move |svc| {
+        svc.sync_agenda_notifications_with_labels(as_of, labels)
+    })
+    .await
 }

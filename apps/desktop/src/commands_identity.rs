@@ -5,7 +5,9 @@ use caishen_core::{
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::commands::{map_book_error, parse_optional_date, DesktopService, IpcError};
+use crate::commands::{
+    map_book_error, parse_optional_date, run_blocking, DesktopService, IpcError,
+};
 
 fn parse_required_date(value: &str) -> Result<Date, IpcError> {
     Date::parse_iso(value.trim()).ok_or_else(|| IpcError::new("invalid_constraint"))
@@ -208,7 +210,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_identity_documents", serde_json::json!({ "person_id": &person_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_identity_documents(person_id)
@@ -225,7 +227,7 @@ impl DesktopService {
         }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .create_identity_document(NewIdentityDocument {
@@ -255,7 +257,7 @@ impl DesktopService {
         }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_identity_document(UpdateIdentityDocument {
@@ -283,7 +285,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_identity_document", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_identity_document(id).map_err(map_book_error)
     }
@@ -295,7 +297,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_credit_scores", serde_json::json!({ "person_id": &person_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_credit_scores(person_id).map_err(map_book_error)?;
         Ok(rows.into_iter().map(CreditScoreDto::from).collect())
@@ -308,7 +310,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_latest_credit_scores", serde_json::json!({ "person_id": &person_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_latest_credit_scores(person_id)
@@ -321,7 +323,7 @@ impl DesktopService {
             return res;
         }
         let recorded_on = parse_required_date(&req.recorded_on)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .add_credit_score(NewCreditScore {
@@ -343,7 +345,7 @@ impl DesktopService {
             return res;
         }
         let recorded_on = parse_required_date(&req.recorded_on)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_credit_score(UpdateCreditScore {
@@ -363,77 +365,80 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_credit_score", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_credit_score(id).map_err(map_book_error)
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_identity_documents(
+pub async fn list_identity_documents(
     state: State<'_, DesktopService>,
     person_id: Option<i64>,
 ) -> Result<Vec<IdentityDocumentDto>, IpcError> {
-    state.list_identity_documents(person_id)
+    run_blocking(state, move |svc| svc.list_identity_documents(person_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_identity_document(
+pub async fn create_identity_document(
     state: State<'_, DesktopService>,
     req: CreateIdentityDocumentReq,
 ) -> Result<IdentityDocumentDto, IpcError> {
-    state.create_identity_document(req)
+    run_blocking(state, move |svc| svc.create_identity_document(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_identity_document(
+pub async fn update_identity_document(
     state: State<'_, DesktopService>,
     req: UpdateIdentityDocumentReq,
 ) -> Result<IdentityDocumentDto, IpcError> {
-    state.update_identity_document(req)
+    run_blocking(state, move |svc| svc.update_identity_document(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_identity_document(
+pub async fn delete_identity_document(
     state: State<'_, DesktopService>,
     id: i64,
 ) -> Result<(), IpcError> {
-    state.delete_identity_document(id)
+    run_blocking(state, move |svc| svc.delete_identity_document(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_credit_scores(
+pub async fn list_credit_scores(
     state: State<'_, DesktopService>,
     person_id: Option<i64>,
 ) -> Result<Vec<CreditScoreDto>, IpcError> {
-    state.list_credit_scores(person_id)
+    run_blocking(state, move |svc| svc.list_credit_scores(person_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_latest_credit_scores(
+pub async fn list_latest_credit_scores(
     state: State<'_, DesktopService>,
     person_id: Option<i64>,
 ) -> Result<Vec<CreditScoreDto>, IpcError> {
-    state.list_latest_credit_scores(person_id)
+    run_blocking(state, move |svc| svc.list_latest_credit_scores(person_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_credit_score(
+pub async fn add_credit_score(
     state: State<'_, DesktopService>,
     req: AddCreditScoreReq,
 ) -> Result<CreditScoreDto, IpcError> {
-    state.add_credit_score(req)
+    run_blocking(state, move |svc| svc.add_credit_score(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_credit_score(
+pub async fn update_credit_score(
     state: State<'_, DesktopService>,
     req: UpdateCreditScoreReq,
 ) -> Result<CreditScoreDto, IpcError> {
-    state.update_credit_score(req)
+    run_blocking(state, move |svc| svc.update_credit_score(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_credit_score(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_credit_score(id)
+pub async fn delete_credit_score(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_credit_score(id)).await
 }

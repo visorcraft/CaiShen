@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, parse_optional_minor_str, DesktopService, IpcError,
+    map_book_error, parse_optional_date, parse_optional_minor_str, run_blocking, DesktopService,
+    IpcError,
 };
 
 fn parse_required_i64_str(value: &str) -> Result<i64, IpcError> {
@@ -240,7 +241,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_loyalty_programs", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_loyalty_programs().map_err(map_book_error)?;
         Ok(rows.into_iter().map(LoyaltyProgramDto::from).collect())
@@ -256,7 +257,7 @@ impl DesktopService {
         let next_expiration_on = parse_optional_date(req.next_expiration_on.as_deref())?;
         let next_expiration_amount =
             parse_optional_minor_str(req.next_expiration_amount.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .create_loyalty_program(NewLoyaltyProgram {
@@ -287,7 +288,7 @@ impl DesktopService {
         let next_expiration_on = parse_optional_date(req.next_expiration_on.as_deref())?;
         let next_expiration_amount =
             parse_optional_minor_str(req.next_expiration_amount.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_loyalty_program(UpdateLoyaltyProgram {
@@ -314,7 +315,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_loyalty_program", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_loyalty_program(id).map_err(map_book_error)
     }
@@ -328,7 +329,7 @@ impl DesktopService {
         }
         let balance = parse_optional_minor_str(req.balance.as_deref())?;
         let as_of_opt = parse_optional_date(req.as_of.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let as_of = match as_of_opt {
             Some(d) => d,
@@ -354,7 +355,7 @@ impl DesktopService {
         }
         let activity_on = parse_required_date(&req.activity_on)?;
         let delta_points = parse_required_i64_str(&req.delta_points)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .record_loyalty_activity(LoyaltyActivityInput {
@@ -379,7 +380,7 @@ impl DesktopService {
         let activity_on = parse_required_date(&req.activity_on)?;
         let from_points = parse_required_i64_str(&req.from_points)?;
         let to_points = parse_required_i64_str(&req.to_points)?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let (from_program, to_program) = book
             .transfer_loyalty_points(LoyaltyTransferInput {
@@ -406,7 +407,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_loyalty_activities", serde_json::json!({ "program_id": &program_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book
             .list_loyalty_activities(program_id)
@@ -416,61 +417,64 @@ impl DesktopService {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_loyalty_programs(
+pub async fn list_loyalty_programs(
     state: State<'_, DesktopService>,
 ) -> Result<Vec<LoyaltyProgramDto>, IpcError> {
-    state.list_loyalty_programs()
+    run_blocking(state, |svc| svc.list_loyalty_programs()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_loyalty_program(
+pub async fn create_loyalty_program(
     state: State<'_, DesktopService>,
     req: CreateLoyaltyProgramReq,
 ) -> Result<LoyaltyProgramDto, IpcError> {
-    state.create_loyalty_program(req)
+    run_blocking(state, move |svc| svc.create_loyalty_program(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_loyalty_program(
+pub async fn update_loyalty_program(
     state: State<'_, DesktopService>,
     req: UpdateLoyaltyProgramReq,
 ) -> Result<LoyaltyProgramDto, IpcError> {
-    state.update_loyalty_program(req)
+    run_blocking(state, move |svc| svc.update_loyalty_program(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_loyalty_program(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_loyalty_program(id)
+pub async fn delete_loyalty_program(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_loyalty_program(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn save_loyalty_balance(
+pub async fn save_loyalty_balance(
     state: State<'_, DesktopService>,
     req: SaveLoyaltyBalanceReq,
 ) -> Result<LoyaltyProgramDto, IpcError> {
-    state.save_loyalty_balance(req)
+    run_blocking(state, move |svc| svc.save_loyalty_balance(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn record_loyalty_activity(
+pub async fn record_loyalty_activity(
     state: State<'_, DesktopService>,
     req: RecordLoyaltyActivityReq,
 ) -> Result<LoyaltyProgramDto, IpcError> {
-    state.record_loyalty_activity(req)
+    run_blocking(state, move |svc| svc.record_loyalty_activity(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn transfer_loyalty_points(
+pub async fn transfer_loyalty_points(
     state: State<'_, DesktopService>,
     req: TransferLoyaltyPointsReq,
 ) -> Result<LoyaltyTransferResultDto, IpcError> {
-    state.transfer_loyalty_points(req)
+    run_blocking(state, move |svc| svc.transfer_loyalty_points(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_loyalty_activities(
+pub async fn list_loyalty_activities(
     state: State<'_, DesktopService>,
     program_id: Option<i64>,
 ) -> Result<Vec<LoyaltyActivityDto>, IpcError> {
-    state.list_loyalty_activities(program_id)
+    run_blocking(state, move |svc| svc.list_loyalty_activities(program_id)).await
 }

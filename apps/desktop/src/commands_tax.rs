@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::{
-    map_book_error, parse_optional_minor_str, DesktopService, IpcError,
+    map_book_error, parse_optional_minor_str, run_blocking, DesktopService, IpcError,
 };
 
 fn parse_required_minor_str(value: &str) -> Result<i64, IpcError> {
@@ -355,7 +355,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_tax_years", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_tax_years().map_err(map_book_error)?;
         Ok(rows.into_iter().map(TaxYearDto::from).collect())
@@ -365,7 +365,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("get_tax_year", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let row = book.get_tax_year(id).map_err(map_book_error)?;
         Ok(TaxYearDto::from(row))
@@ -375,7 +375,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("create_tax_year", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let created = book
             .create_tax_year(NewTaxYear {
@@ -393,7 +393,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_tax_year", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_tax_year(id).map_err(map_book_error)
     }
@@ -407,7 +407,7 @@ impl DesktopService {
         }
         let due_date = parse_required_date(&req.due_date)?;
         let amount_due = parse_optional_minor_str(req.amount_due_minor.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .add_tax_installment(NewTaxInstallment {
@@ -430,7 +430,7 @@ impl DesktopService {
         }
         let due_date = parse_required_date(&req.due_date)?;
         let amount_due = parse_optional_minor_str(req.amount_due_minor.as_deref())?;
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_tax_installment(UpdateTaxInstallment {
@@ -449,7 +449,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_tax_installment", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_tax_installment(id).map_err(map_book_error)
     }
@@ -462,7 +462,7 @@ impl DesktopService {
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let processor_fee =
             parse_optional_minor_str(req.processor_fee_minor.as_deref())?.unwrap_or(0);
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .add_tax_payment(NewTaxPayment {
@@ -490,7 +490,7 @@ impl DesktopService {
         let amount = parse_required_minor_str(&req.amount_minor)?;
         let processor_fee =
             parse_optional_minor_str(req.processor_fee_minor.as_deref())?.unwrap_or(0);
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_tax_payment(UpdateTaxPayment {
@@ -517,7 +517,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_tax_payment", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_tax_payment(id).map_err(map_book_error)
     }
@@ -529,7 +529,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_pinned_links", serde_json::json!({ "tax_year_id": &tax_year_id })) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let rows = book.list_pinned_links(tax_year_id).map_err(map_book_error)?;
         Ok(rows.into_iter().map(PinnedLinkDto::from).collect())
@@ -539,7 +539,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("create_pinned_link", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .create_pinned_link(NewPinnedLink {
@@ -557,7 +557,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("update_pinned_link", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .update_pinned_link(UpdatePinnedLink {
@@ -577,102 +577,119 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("delete_pinned_link", serde_json::json!({ "id": &id })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         book.delete_pinned_link(id).map_err(map_book_error)
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_tax_years(state: State<'_, DesktopService>) -> Result<Vec<TaxYearDto>, IpcError> {
-    state.list_tax_years()
+pub async fn list_tax_years(
+    state: State<'_, DesktopService>,
+) -> Result<Vec<TaxYearDto>, IpcError> {
+    run_blocking(state, |svc| svc.list_tax_years()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_tax_year(state: State<'_, DesktopService>, id: i64) -> Result<TaxYearDto, IpcError> {
-    state.get_tax_year(id)
+pub async fn get_tax_year(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<TaxYearDto, IpcError> {
+    run_blocking(state, move |svc| svc.get_tax_year(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_tax_year(
+pub async fn create_tax_year(
     state: State<'_, DesktopService>,
     req: CreateTaxYearReq,
 ) -> Result<TaxYearDto, IpcError> {
-    state.create_tax_year(req)
+    run_blocking(state, move |svc| svc.create_tax_year(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_tax_year(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_tax_year(id)
+pub async fn delete_tax_year(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_tax_year(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_tax_installment(
+pub async fn add_tax_installment(
     state: State<'_, DesktopService>,
     req: AddTaxInstallmentReq,
 ) -> Result<TaxInstallmentDto, IpcError> {
-    state.add_tax_installment(req)
+    run_blocking(state, move |svc| svc.add_tax_installment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_tax_installment(
+pub async fn update_tax_installment(
     state: State<'_, DesktopService>,
     req: UpdateTaxInstallmentReq,
 ) -> Result<TaxInstallmentDto, IpcError> {
-    state.update_tax_installment(req)
+    run_blocking(state, move |svc| svc.update_tax_installment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_tax_installment(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_tax_installment(id)
+pub async fn delete_tax_installment(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_tax_installment(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn add_tax_payment(
+pub async fn add_tax_payment(
     state: State<'_, DesktopService>,
     req: AddTaxPaymentReq,
 ) -> Result<TaxPaymentDto, IpcError> {
-    state.add_tax_payment(req)
+    run_blocking(state, move |svc| svc.add_tax_payment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_tax_payment(
+pub async fn update_tax_payment(
     state: State<'_, DesktopService>,
     req: UpdateTaxPaymentReq,
 ) -> Result<TaxPaymentDto, IpcError> {
-    state.update_tax_payment(req)
+    run_blocking(state, move |svc| svc.update_tax_payment(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_tax_payment(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_tax_payment(id)
+pub async fn delete_tax_payment(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_tax_payment(id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_pinned_links(
+pub async fn list_pinned_links(
     state: State<'_, DesktopService>,
     tax_year_id: Option<i64>,
 ) -> Result<Vec<PinnedLinkDto>, IpcError> {
-    state.list_pinned_links(tax_year_id)
+    run_blocking(state, move |svc| svc.list_pinned_links(tax_year_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn create_pinned_link(
+pub async fn create_pinned_link(
     state: State<'_, DesktopService>,
     req: CreatePinnedLinkReq,
 ) -> Result<PinnedLinkDto, IpcError> {
-    state.create_pinned_link(req)
+    run_blocking(state, move |svc| svc.create_pinned_link(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn update_pinned_link(
+pub async fn update_pinned_link(
     state: State<'_, DesktopService>,
     req: UpdatePinnedLinkReq,
 ) -> Result<PinnedLinkDto, IpcError> {
-    state.update_pinned_link(req)
+    run_blocking(state, move |svc| svc.update_pinned_link(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_pinned_link(state: State<'_, DesktopService>, id: i64) -> Result<(), IpcError> {
-    state.delete_pinned_link(id)
+pub async fn delete_pinned_link(
+    state: State<'_, DesktopService>,
+    id: i64,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.delete_pinned_link(id)).await
 }

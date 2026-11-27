@@ -843,3 +843,535 @@ async fn desktop_and_hosted_footer_card_total_and_checked_custom_column_undo() {
     proxy_task.abort();
     host.shutdown().await;
 }
+
+
+struct PerfClipboardState {
+    text: Option<String>,
+    set_threads: Vec<std::thread::ThreadId>,
+    get_calls: usize,
+    clear_calls: usize,
+    dropped: bool,
+}
+
+struct PerfClipboardBackend {
+    shared: Arc<std::sync::Mutex<PerfClipboardState>>,
+}
+
+impl caishen_desktop::commands::DesktopClipboardBackend for PerfClipboardBackend {
+    fn set_text(&mut self, text: &str) -> Result<(), String> {
+        let mut s = self.shared.lock().unwrap();
+        s.set_threads.push(std::thread::current().id());
+        s.text = Some(text.to_string());
+        Ok(())
+    }
+
+    fn get_text(&mut self) -> Result<String, String> {
+        let mut s = self.shared.lock().unwrap();
+        s.get_calls += 1;
+        s.text.clone().ok_or_else(|| "empty".to_string())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        let mut s = self.shared.lock().unwrap();
+        s.text = None;
+        s.clear_calls += 1;
+        Ok(())
+    }
+
+    fn supports_auto_clear(&self) -> bool {
+        true
+    }
+}
+
+impl Drop for PerfClipboardBackend {
+    fn drop(&mut self) {
+        self.shared.lock().unwrap().dropped = true;
+    }
+}
+
+struct BlockingNotificationDispatcher {
+    entered_tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    release_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    finished: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl caishen_desktop::commands_agenda::NotificationDispatcher for BlockingNotificationDispatcher {
+    fn send(&self, _key: &str, _title: &str, _body: &str) -> Result<(), String> {
+        if let Some(tx) = self.entered_tx.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        if let Some(rx) = self.release_rx.lock().unwrap().take() {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(10));
+        }
+        self.finished.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[test]
+fn desktop_perf_clipboard_single_worker_nonblocking_notifications_rwlock_and_settings() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    use caishen_desktop::commands::{CreateBookReq, RevealSecretReq};
+    use caishen_desktop::commands_identity::CreateIdentityDocumentReq;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("perf-desktop-book");
+    let settings_path = tmp.path().join("settings.json");
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let notif_finished = Arc::new(AtomicBool::new(false));
+    let notifier = Arc::new(BlockingNotificationDispatcher {
+        entered_tx: std::sync::Mutex::new(Some(entered_tx)),
+        release_rx: std::sync::Mutex::new(Some(release_rx)),
+        finished: Arc::clone(&notif_finished),
+    });
+    let cb_state = Arc::new(std::sync::Mutex::new(PerfClipboardState {
+        text: None,
+        set_threads: Vec::new(),
+        get_calls: 0,
+        clear_calls: 0,
+        dropped: false,
+    }));
+    let cb_factory_state = Arc::clone(&cb_state);
+
+    let svc = DesktopService::new_with_backends(
+        settings_path,
+        notifier,
+        Box::new(move || {
+            Ok(Box::new(PerfClipboardBackend {
+                shared: Arc::clone(&cb_factory_state),
+            }))
+        }),
+        Duration::from_millis(120),
+    );
+    svc.set_today_override(Some(Date::from_ymd(2026, 5, 1)));
+
+    svc.create_book(CreateBookReq {
+        path: book_dir.to_string_lossy().to_string(),
+        passphrase: "perf-test-passphrase-1234".into(),
+        confirmed: "perf-test-passphrase-1234".into(),
+        acknowledged_loss: true,
+        time_zone: "UTC".into(),
+    })
+    .unwrap();
+
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "Perf Alice".into(),
+            preferred_name: "Alice".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let acc1 = svc
+        .create_account(CreateAccountReq {
+            name: "Secret One".into(),
+            kind: "checking".into(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".into(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: Some("secret-one-1111".into()),
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+    let acc2 = svc
+        .create_account(CreateAccountReq {
+            name: "Secret Two".into(),
+            kind: "checking".into(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".into(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: Some("secret-two-2222".into()),
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    // 1. Single dedicated clipboard worker thread + ZERO synchronous get_text() during copy!
+    let caller_tid = std::thread::current().id();
+    let r1 = svc
+        .copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".into(),
+            id: acc1.id,
+            field: "secret_note".into(),
+        })
+        .unwrap();
+    assert!(r1.copied && r1.auto_clear_supported);
+    let r2 = svc
+        .copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".into(),
+            id: acc2.id,
+            field: "secret_note".into(),
+        })
+        .unwrap();
+    assert!(r2.copied && r2.auto_clear_supported);
+    {
+        let st = cb_state.lock().unwrap();
+        assert_eq!(st.set_threads.len(), 2);
+        assert_ne!(
+            st.set_threads[0], caller_tid,
+            "clipboard backend must run on background worker thread"
+        );
+        assert_eq!(
+            st.set_threads[0], st.set_threads[1],
+            "multiple copies must reuse the single dedicated clipboard worker thread"
+        );
+        assert_eq!(
+            st.get_calls, 0,
+            "copy must NOT perform a synchronous set_text -> get_text round-trip"
+        );
+        assert_eq!(st.text.as_deref(), Some("secret-two-2222"));
+    }
+
+    // Deadline timer on the worker clears secret automatically after 120ms.
+    let wait_start = Instant::now();
+    while svc.has_pending_clipboard_secret() && wait_start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(!svc.has_pending_clipboard_secret());
+    {
+        let st = cb_state.lock().unwrap();
+        assert_eq!(st.text, None);
+        assert_eq!(st.clear_calls, 1);
+    }
+
+    // 2. Concurrent RwLock reads and concurrent save_device_settings succeed cleanly.
+    let mut handles = Vec::new();
+    for i in 0..4 {
+        let svc_c = svc.clone();
+        handles.push(std::thread::spawn(move || {
+            let people = svc_c.list_people().unwrap();
+            assert_eq!(people.len(), 1);
+            let accts = svc_c.list_accounts(None).unwrap();
+            assert_eq!(accts.rows.len(), 2);
+            let mut s = svc_c.get_device_settings().unwrap();
+            s.density = if i % 2 == 0 {
+                "normal".into()
+            } else {
+                "compact".into()
+            };
+            svc_c.save_device_settings(s).unwrap();
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    let final_settings = svc.get_device_settings().unwrap();
+    assert!(
+        final_settings.density == "normal" || final_settings.density == "compact"
+    );
+
+    // 3. sync_agenda_notifications releases DesktopService.state BEFORE calling notifier.send(...)!
+    svc.create_identity_document(CreateIdentityDocumentReq {
+        person_id: person.id,
+        doc_type: "passport".into(),
+        issuing_region: Some("US".into()),
+        document_number: Some("PERF-PASS-999".into()),
+        last4: Some("0999".into()),
+        license_class: None,
+        endorsements: None,
+        restrictions: None,
+        issued_on: Some("2020-01-01".into()),
+        expires_on: Some("2026-05-10".into()),
+        name_on_document: Some("Perf Alice".into()),
+        notes: None,
+    })
+    .unwrap();
+
+    let svc_notif = svc.clone();
+    let notif_thread = std::thread::spawn(move || svc_notif.sync_agenda_notifications(None));
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("notifier.send entered");
+
+    let t0 = Instant::now();
+    assert_eq!(svc.list_people().unwrap().len(), 1);
+    assert_eq!(svc.list_accounts(None).unwrap().rows.len(), 2);
+    assert!(svc.book_status().unwrap().unlocked);
+    svc.lock_book();
+    let elapsed = t0.elapsed();
+    assert!(
+        !notif_finished.load(Ordering::SeqCst),
+        "reads and lock_book must complete while notifier.send is still blocked (elapsed={elapsed:?})"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "reads and lock_book stalled for {:?} while notifier.send was blocked!",
+        elapsed
+    );
+
+    release_tx.send(()).unwrap();
+    let sync_res = notif_thread.join().unwrap().unwrap();
+    assert_eq!(sync_res.dispatched_count, 0);
+
+    // Dropping DesktopService shuts down clipboard worker and drops backend cleanly.
+    drop(svc);
+    assert!(cb_state.lock().unwrap().dropped);
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn desktop_copy_secret_fenced_against_concurrent_lock_book() {
+    use std::time::Duration;
+    use caishen_desktop::commands::{ClipboardManager, RevealSecretReq};
+    use caishen_desktop::commands_agenda::RecordingNotificationDispatcher;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use zeroize::Zeroizing;
+
+    // 1. Direct ClipboardManager worker-level fence test:
+    //    a late `copy_secret_for_session` from an older session_gen MUST be rejected without
+    //    calling `set_text()` or arming `has_pending_secret()`, while a newer session succeeds.
+    let worker_cb_state = Arc::new(std::sync::Mutex::new(PerfClipboardState {
+        text: None,
+        set_threads: Vec::new(),
+        get_calls: 0,
+        clear_calls: 0,
+        dropped: false,
+    }));
+    let worker_cb_factory = Arc::clone(&worker_cb_state);
+    let mgr = ClipboardManager::with_factory(
+        Box::new(move || {
+            Ok(Box::new(PerfClipboardBackend {
+                shared: Arc::clone(&worker_cb_factory),
+            }))
+        }),
+        Duration::from_secs(30),
+    );
+    let ok1 = mgr
+        .copy_secret_for_session(Zeroizing::new("gen-1-secret".into()), 1)
+        .expect("gen 1 copy succeeds");
+    assert!(ok1.copied);
+    assert!(mgr.has_pending_secret());
+    mgr.clear_for_session_gen(2);
+    assert!(!mgr.has_pending_secret());
+    assert_eq!(worker_cb_state.lock().unwrap().text, None);
+
+    // Late copy from gen 1 arrives AFTER lock bumped session_gen to 2 -> MUST be rejected!
+    let stale = mgr.copy_secret_for_session(Zeroizing::new("late-gen-1-secret".into()), 1);
+    assert!(
+        stale.is_none(),
+        "stale copy from pre-lock session must be rejected by clipboard worker"
+    );
+    assert!(!mgr.has_pending_secret());
+    {
+        let st = worker_cb_state.lock().unwrap();
+        assert_eq!(st.text, None, "stale copy must never write to OS clipboard");
+        assert_eq!(st.set_threads.len(), 1, "set_text must not be invoked for stale copy");
+    }
+
+    // Subsequent unlocked session (gen 3) copies cleanly.
+    let ok3 = mgr
+        .copy_secret_for_session(Zeroizing::new("gen-3-secret".into()), 3)
+        .expect("gen 3 copy succeeds");
+    assert!(ok3.copied);
+    assert_eq!(
+        worker_cb_state.lock().unwrap().text.as_deref(),
+        Some("gen-3-secret")
+    );
+    drop(mgr);
+
+    // 2. End-to-end hosted DesktopService race: pause `reveal_secret` response in proxy,
+    //    call `lock_book()`, then release response -> copy MUST fail with "locked" and NEVER
+    //    write plaintext to the clipboard or arm the 30s timer!
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("copy-lock-race-book");
+    let cfg_dir = tmp.path().join("copy-lock-race-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let pass = "copy-lock-race-pass-1234";
+    let tok = "copy-lock-race-tok-5678";
+    let today = Date::from_ymd(2026, 5, 1);
+
+    let host = run_host_for_test(
+        HostConfig {
+            book_dir,
+            backup_dir: None,
+            bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+            time_zone: "UTC".to_string(),
+            fail_migrate_for_test: false,
+        },
+        pass,
+        tok,
+        Some(today),
+    )
+    .await
+    .expect("start host");
+
+    let cert = generate_localhost_cert();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let tls_cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(cert.cert_der.clone())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_der.clone())),
+        )
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(tls_cfg));
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    let upstream_addr = host.addr();
+
+    let (reveal_hit_tx, reveal_hit_rx) = std::sync::mpsc::channel::<()>();
+    let (reveal_go_tx, reveal_go_rx) = tokio::sync::oneshot::channel::<()>();
+    let reveal_hit_tx = Arc::new(std::sync::Mutex::new(Some(reveal_hit_tx)));
+    let reveal_go_rx = Arc::new(tokio::sync::Mutex::new(Some(reveal_go_rx)));
+
+    let proxy_task = tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                break;
+            };
+            let acceptor = acceptor.clone();
+            let hit_tx = Arc::clone(&reveal_hit_tx);
+            let go_rx = Arc::clone(&reveal_go_rx);
+            tokio::spawn(async move {
+                let Ok(tls_stream) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let Ok(upstream) = TcpStream::connect(upstream_addr).await else {
+                    return;
+                };
+                let (mut tls_r, mut tls_w) = tokio::io::split(tls_stream);
+                let (mut up_r, mut up_w) = tokio::io::split(upstream);
+                let c2u = async {
+                    let mut buf = [0u8; 8192];
+                    while let Ok(n) = tls_r.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        if buf[..n]
+                            .windows(b"/reveal_secret".len())
+                            .any(|w| w == b"/reveal_secret")
+                        {
+                            if let Some(tx) = hit_tx.lock().unwrap().take() {
+                                let _ = tx.send(());
+                            }
+                            if let Some(rx) = go_rx.lock().await.take() {
+                                let _ = rx.await;
+                            }
+                        }
+                        if up_w.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = up_w.shutdown().await;
+                };
+                let u2c = async {
+                    let _ = tokio::io::copy(&mut up_r, &mut tls_w).await;
+                    let _ = tls_w.shutdown().await;
+                };
+                let _ = tokio::join!(c2u, u2c);
+            });
+        }
+    });
+
+    let cb_state = Arc::new(std::sync::Mutex::new(PerfClipboardState {
+        text: None,
+        set_threads: Vec::new(),
+        get_calls: 0,
+        clear_calls: 0,
+        dropped: false,
+    }));
+    let cb_factory = Arc::clone(&cb_state);
+    let svc = DesktopService::new_with_backends(
+        cfg_dir.join("settings.json"),
+        Arc::new(RecordingNotificationDispatcher::new()),
+        Box::new(move || {
+            Ok(Box::new(PerfClipboardBackend {
+                shared: Arc::clone(&cb_factory),
+            }))
+        }),
+        Duration::from_secs(30),
+    );
+
+    let https_url = format!("https://127.0.0.1:{}", proxy_addr.port());
+    svc.connect_hosted(ConnectHostedReq {
+        url: https_url,
+        token: tok.to_string(),
+        trusted_cert_pem: cert.cert_pem.clone(),
+        save_to_keychain: Some(false),
+    })
+    .unwrap();
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "Race Owner".into(),
+            preferred_name: "Race".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let acc = svc
+        .create_account(CreateAccountReq {
+            name: "Race Account".into(),
+            kind: "checking".into(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".into(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: Some("never-after-lock-9999".into()),
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    let svc_bg = svc.clone();
+    let acc_id = acc.id;
+    let copy_thread = std::thread::spawn(move || {
+        svc_bg.copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".into(),
+            id: acc_id,
+            field: "secret_note".into(),
+        })
+    });
+
+    reveal_hit_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("reveal_secret reached proxy");
+
+    // Lock while reveal_secret is in flight!
+    svc.lock_book();
+    reveal_go_tx.send(()).unwrap();
+
+    let err = copy_thread.join().unwrap().unwrap_err();
+    assert_eq!(err.code, "locked");
+    assert!(!svc.has_pending_clipboard_secret());
+    {
+        let st = cb_state.lock().unwrap();
+        assert_eq!(st.text, None, "clipboard must remain empty after lock");
+        assert!(st.set_threads.is_empty(), "set_text must never be called after lock");
+    }
+
+    proxy_task.abort();
+    host.shutdown().await;
+}

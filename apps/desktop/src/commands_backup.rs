@@ -5,7 +5,7 @@ use caishen_core::{about_info, AboutInfo};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::commands::{map_book_error, DesktopService, IpcError};
+use crate::commands::{map_book_error, run_blocking, DesktopService, IpcError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AboutInfoDto {
@@ -81,18 +81,15 @@ impl DesktopService {
     }
 
     pub fn backup_book(&self, dest_path: String) -> Result<BackupResultDto, IpcError> {
-        {
-            let guard = self.state.lock().expect("desktop state lock poisoned");
-            if guard.remote.is_some() || guard.disconnected {
-                return Err(IpcError::new("hosted_mode_unsupported"));
-            }
-        }
         let trimmed = dest_path.trim();
+        let guard = self.state().read().expect("desktop state lock poisoned");
+        if guard.remote.is_some() || guard.disconnected {
+            return Err(IpcError::new("hosted_mode_unsupported"));
+        }
         if trimmed.is_empty() {
             return Err(IpcError::new("invalid_constraint"));
         }
         let dest = PathBuf::from(trimmed);
-        let guard = self.state.lock().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let report = book.backup_to_shared(&dest).map_err(map_book_error)?;
         Ok(BackupResultDto {
@@ -106,7 +103,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("list_exportable_registers", serde_json::Value::Null) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let registers = book.exportable_registers().map_err(map_book_error)?;
         let book_name = book_display_name(guard.book_path.as_ref());
@@ -126,7 +123,7 @@ impl DesktopService {
         ) {
             return res;
         }
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
         let book_name = book_display_name(guard.book_path.as_ref());
 
@@ -176,29 +173,29 @@ impl DesktopService {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn get_about_info(state: State<'_, DesktopService>) -> AboutInfoDto {
-    state.get_about_info()
+pub async fn get_about_info(state: State<'_, DesktopService>) -> Result<AboutInfoDto, IpcError> {
+    Ok(state.get_about_info())
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn backup_book(
+pub async fn backup_book(
     state: State<'_, DesktopService>,
     dest_path: String,
 ) -> Result<BackupResultDto, IpcError> {
-    state.backup_book(dest_path)
+    run_blocking(state, move |svc| svc.backup_book(dest_path)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_exportable_registers(
+pub async fn list_exportable_registers(
     state: State<'_, DesktopService>,
 ) -> Result<ExportableRegistersDto, IpcError> {
-    state.list_exportable_registers()
+    run_blocking(state, |svc| svc.list_exportable_registers()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn export_register_csv(
+pub async fn export_register_csv(
     state: State<'_, DesktopService>,
     req: ExportRegisterCsvReq,
 ) -> Result<ExportRegisterCsvDto, IpcError> {
-    state.export_register_csv(req)
+    run_blocking(state, move |svc| svc.export_register_csv(req)).await
 }

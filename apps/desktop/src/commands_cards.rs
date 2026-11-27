@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::{
-    map_book_error, parse_optional_date, parse_optional_minor_str, AccountRowDto, DesktopService,
-    FooterDto, IpcError, RegisterFilterDto, SnapshotDto,
+    map_book_error, parse_optional_date, parse_optional_minor_str, run_blocking, AccountRowDto,
+    DesktopService, FooterDto, IpcError, RegisterFilterDto, SnapshotDto,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,21 +417,15 @@ impl DesktopService {
         };
         core_filter.kinds = Some(effective_kinds);
 
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let rows = book
-            .list_cards(core_filter.clone())
+        let (rows, footer, snapshot) = book
+            .cards_view_snapshot(core_filter)
             .map_err(map_book_error)?;
-        let footer = book.footer(core_filter).map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
         Ok(CardsViewDto {
             rows: rows.into_iter().map(CardRowDto::from).collect(),
             footer: FooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -439,7 +433,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_card_extras", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .set_card_extras(CardExtrasInput {
@@ -496,7 +490,7 @@ impl DesktopService {
                 prior_name: item.prior_name,
             });
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_card_prior_products(req.account_id, items)
@@ -511,7 +505,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_card_authorized_users", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_card_authorized_users(req.account_id, req.person_ids)
@@ -535,7 +529,7 @@ impl DesktopService {
                 ends_on: parse_optional_date(r.ends_on.as_deref())?,
             });
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let saved = book
             .set_card_reward_rules(req.account_id, rules)
@@ -560,21 +554,15 @@ impl DesktopService {
         };
         core_filter.kinds = Some(effective_kinds);
 
-        let guard = self.state.lock().expect("desktop state lock poisoned");
+        let guard = self.state().read().expect("desktop state lock poisoned");
         let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
-        let today = book.today().map_err(map_book_error)?;
-        let rows = book
-            .list_cash_accounts(core_filter.clone())
+        let (rows, footer, snapshot) = book
+            .cash_accounts_view_snapshot(core_filter)
             .map_err(map_book_error)?;
-        let footer = book.footer(core_filter).map_err(map_book_error)?;
-        let snapshot = book
-            .snapshot_on(today)
-            .map_err(map_book_error)?
-            .map(SnapshotDto::from);
         Ok(CashAccountsViewDto {
             rows: rows.into_iter().map(CashAccountRowDto::from).collect(),
             footer: FooterDto::from(footer),
-            snapshot,
+            snapshot: snapshot.map(SnapshotDto::from),
         })
     }
 
@@ -585,7 +573,7 @@ impl DesktopService {
         if let Some(res) = self.try_hosted("set_cash_account_extras", serde_json::json!({ "req": &req })) {
             return res;
         }
-        let mut guard = self.state.lock().expect("desktop state lock poisoned");
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
         let book = guard.book.as_mut().ok_or_else(|| IpcError::new("locked"))?;
         let updated = book
             .set_cash_account_extras(CashExtrasInput {
@@ -614,57 +602,57 @@ impl DesktopService {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_cards(
+pub async fn list_cards(
     state: State<'_, DesktopService>,
     filter: Option<RegisterFilterDto>,
 ) -> Result<CardsViewDto, IpcError> {
-    state.list_cards(filter)
+    run_blocking(state, move |svc| svc.list_cards(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_card_extras(
+pub async fn set_card_extras(
     state: State<'_, DesktopService>,
     req: SetCardExtrasReq,
 ) -> Result<CardRowDto, IpcError> {
-    state.set_card_extras(req)
+    run_blocking(state, move |svc| svc.set_card_extras(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_card_prior_products(
+pub async fn set_card_prior_products(
     state: State<'_, DesktopService>,
     req: SetCardPriorProductsReq,
 ) -> Result<Vec<CardPriorProductDto>, IpcError> {
-    state.set_card_prior_products(req)
+    run_blocking(state, move |svc| svc.set_card_prior_products(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_card_authorized_users(
+pub async fn set_card_authorized_users(
     state: State<'_, DesktopService>,
     req: SetCardAuthorizedUsersReq,
 ) -> Result<Vec<CardAuthorizedUserDto>, IpcError> {
-    state.set_card_authorized_users(req)
+    run_blocking(state, move |svc| svc.set_card_authorized_users(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_card_reward_rules(
+pub async fn set_card_reward_rules(
     state: State<'_, DesktopService>,
     req: SetCardRewardRulesReq,
 ) -> Result<Vec<CardRewardRuleDto>, IpcError> {
-    state.set_card_reward_rules(req)
+    run_blocking(state, move |svc| svc.set_card_reward_rules(req)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn list_cash_accounts(
+pub async fn list_cash_accounts(
     state: State<'_, DesktopService>,
     filter: Option<RegisterFilterDto>,
 ) -> Result<CashAccountsViewDto, IpcError> {
-    state.list_cash_accounts(filter)
+    run_blocking(state, move |svc| svc.list_cash_accounts(filter)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_cash_account_extras(
+pub async fn set_cash_account_extras(
     state: State<'_, DesktopService>,
     req: SetCashAccountExtrasReq,
 ) -> Result<CashAccountRowDto, IpcError> {
-    state.set_cash_account_extras(req)
+    run_blocking(state, move |svc| svc.set_cash_account_extras(req)).await
 }

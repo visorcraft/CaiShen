@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -106,15 +109,19 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_path = parent.join(format!(".settings.{}.{}.tmp", std::process::id(), stamp));
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(
+        ".settings.{}.{}.{}.tmp",
+        std::process::id(),
+        stamp,
+        seq
+    ));
 
     {
         let mut file =
             File::create(&tmp_path).map_err(|e| format!("create temp settings file: {e}"))?;
         file.write_all(&payload)
             .map_err(|e| format!("write temp settings file: {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("sync temp settings file: {e}"))?;
     }
 
     #[cfg(unix)]
