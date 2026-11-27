@@ -4,7 +4,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// Minimum passphrase length in Unicode characters.
-pub const MIN_PASSPHRASE_CHARS: usize = 12;
+pub const MIN_PASSPHRASE_CHARS: usize = 8;
 
 /// Reason a new book passphrase was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +34,7 @@ impl Error for PassphraseReject {}
 
 /// Validates a pair of passphrase entries when creating a book.
 ///
-/// Rejects an empty passphrase before checking minimum length (12 characters),
+/// Rejects an empty passphrase before checking minimum length (8 characters),
 /// and checks length before checking confirmation mismatch.
 pub fn passphrase_accepted(first: &str, second: &str) -> Result<(), PassphraseReject> {
     if first.is_empty() {

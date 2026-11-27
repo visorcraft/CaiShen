@@ -46,11 +46,12 @@ fn desktop_balance_check_loop_end_to_end() {
     // 1. Passphrase validation gate and loss acknowledgement check.
     assert_eq!(svc.validate_passphrase("", "").error.as_deref(), Some("empty"));
     assert_eq!(
-        svc.validate_passphrase("short-pass", "short-pass")
+        svc.validate_passphrase("too-sht", "too-sht")
             .error
             .as_deref(),
         Some("too_short")
     );
+    assert!(svc.validate_passphrase("pass1234", "pass1234").ok);
     assert_eq!(
         svc.validate_passphrase("correct-horse", "other-horse-1")
             .error

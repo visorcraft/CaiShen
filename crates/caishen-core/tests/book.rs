@@ -68,8 +68,8 @@ fn create_validates_passphrase_and_acknowledgement_before_touching_disk() {
         Book::create(
             &short_path,
             &schema,
-            "short-pass",
-            "short-pass",
+            "too-sht",
+            "too-sht",
             true,
             "America/Chicago"
         )
@@ -77,6 +77,20 @@ fn create_validates_passphrase_and_acknowledgement_before_touching_disk() {
         Some(BookError::Passphrase(PassphraseReject::TooShort))
     );
     assert!(!short_path.exists());
+
+    // Exactly 8 characters is accepted.
+    let min_len_path = dir.path().join("qa-verify-min-len");
+    let min_book = Book::create(
+        &min_len_path,
+        &schema,
+        "pass1234",
+        "pass1234",
+        true,
+        "America/Chicago",
+    )
+    .unwrap();
+    min_book.close().unwrap();
+    assert_dir_excludes_bytes(&min_len_path, b"pass1234");
 
     let mismatch_path = dir.path().join("qa-verify-mismatch");
     assert_eq!(

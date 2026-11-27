@@ -2081,7 +2081,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const first = String(args?.first ?? "");
           const second = String(args?.second ?? "");
           if (first.length === 0) return { ok: false, error: "empty" } as T;
-          if (Array.from(first).length < 12) return { ok: false, error: "too_short" } as T;
+          if (Array.from(first).length < 8) return { ok: false, error: "too_short" } as T;
           if (first !== second) return { ok: false, error: "mismatch" } as T;
           return { ok: true, error: null } as T;
         }
@@ -2091,8 +2091,11 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (!req.acknowledged_loss) {
             throw new IpcClientError("loss_not_acknowledged");
           }
-          if (req.passphrase.length < 12 || req.passphrase !== req.confirmed) {
+          if (Array.from(req.passphrase).length < 8) {
             throw new IpcClientError("too_short");
+          }
+          if (req.passphrase !== req.confirmed) {
+            throw new IpcClientError("mismatch");
           }
           unlocked = true;
           bookPath = req.path;

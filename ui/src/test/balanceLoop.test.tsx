@@ -5,7 +5,7 @@ import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("Create-book validation gate, needs-review loop, secrets, and lock curtain", () => {
-  it("keeps Create button disabled until passphrase >= 12 chars matches and loss box is checked, and never shows a keychain checkbox", async () => {
+  it("keeps Create button disabled until passphrase >= 8 chars matches and loss box is checked, and never shows a keychain checkbox", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({ unlocked: false });
 
@@ -25,20 +25,21 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
-    await user.type(screen.getByLabelText("Passphrase"), "short");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "short");
+    await user.type(screen.getByLabelText("Passphrase"), "too-sht");
+    await user.type(screen.getByLabelText("Confirm passphrase"), "too-sht");
     expect(createBtn).toBeDisabled();
+    expect(screen.getByText("Passphrase must be at least 8 characters.")).toBeInTheDocument();
 
-    // Fix length >= 12, mismatch first
+    // Fix length == 8, mismatch first
     await user.clear(screen.getByLabelText("Passphrase"));
     await user.clear(screen.getByLabelText("Confirm passphrase"));
-    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase-1234");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "qa-verify-different-9999");
+    await user.type(screen.getByLabelText("Passphrase"), "pass1234");
+    await user.type(screen.getByLabelText("Confirm passphrase"), "pass5678");
     expect(createBtn).toBeDisabled();
 
-    // Match passphrase, still unchecked loss box -> still disabled
+    // Match 8-char passphrase, still unchecked loss box -> still disabled
     await user.clear(screen.getByLabelText("Confirm passphrase"));
-    await user.type(screen.getByLabelText("Confirm passphrase"), "qa-verify-passphrase-1234");
+    await user.type(screen.getByLabelText("Confirm passphrase"), "pass1234");
     await waitFor(() => {
       expect(createBtn).toBeDisabled();
     });

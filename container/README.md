@@ -15,7 +15,7 @@ Runs `caishen host` inside a container with a TLS reverse proxy listening on `0.
 mkdir -p container/secrets container/certs container/backups
 chmod 700 container/secrets container/certs
 
-# Passphrase (minimum 12 characters; there is no recovery if lost)
+# Passphrase (minimum 8 characters; there is no recovery if lost)
 printf '%s\n' 'replace-with-strong-passphrase' > container/secrets/passphrase
 # Bearer connection token shared with household devices (not the book passphrase)
 openssl rand -hex 32 > container/secrets/token

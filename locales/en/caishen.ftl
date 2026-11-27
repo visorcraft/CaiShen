@@ -44,7 +44,7 @@ auth-browse-folder = Browse...
 auth-browse-folder-aria = Choose book folder
 auth-passphrase = Passphrase
 auth-passphrase-confirm = Confirm passphrase
-auth-passphrase-hint = At least 12 characters. Never written to the book.
+auth-passphrase-hint = At least 8 characters. Never written to the book.
 auth-time-zone = Book time zone
 auth-loss-warning = A lost passphrase is a lost book. There is no plaintext mode and no recovery path.
 auth-loss-acknowledge = I understand that a lost passphrase is a lost book and cannot be recovered.
@@ -305,7 +305,7 @@ bucket-liability = Liability
 
 ## Structured IPC Errors
 error-empty = Passphrase cannot be empty.
-error-too-short = Passphrase must be at least 12 characters.
+error-too-short = Passphrase must be at least 8 characters.
 error-mismatch = Passphrase entries do not match.
 error-loss-not-acknowledged = You must acknowledge that a lost passphrase is a lost book.
 error-wrong-passphrase = Passphrase rejected or the book could not be decrypted.

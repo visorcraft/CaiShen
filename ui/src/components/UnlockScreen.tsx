@@ -52,7 +52,7 @@ function localPassphraseCheck(first: string, second: string): PassphraseValidati
   if (first.length === 0) {
     return { ok: false, error: "empty" };
   }
-  if (Array.from(first).length < 12) {
+  if (Array.from(first).length < 8) {
     return { ok: false, error: "too_short" };
   }
   if (first !== second) {

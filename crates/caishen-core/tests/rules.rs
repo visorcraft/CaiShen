@@ -63,9 +63,11 @@ fn weekly_share_is_amount_times_52_over_12_rounded_once() {
 fn passphrase_rules() {
     assert_eq!(passphrase_accepted("", ""), Err(PassphraseReject::Empty));
     assert_eq!(
-        passphrase_accepted("short-pass", "short-pass"),
+        passphrase_accepted("too-sht", "too-sht"),
         Err(PassphraseReject::TooShort)
     );
+    assert!(passphrase_accepted("pass1234", "pass5678").is_err());
+    assert!(passphrase_accepted("pass1234", "pass1234").is_ok());
     assert!(passphrase_accepted("correct-horse", "other-horse").is_err());
     assert!(passphrase_accepted("correct-horse", "correct-horse").is_ok());
 }
@@ -304,31 +306,33 @@ fn passphrase_precedence_and_character_length() {
     );
     // Length checked before mismatch.
     assert_eq!(
-        passphrase_accepted("short-pass", "different"),
+        passphrase_accepted("too-sht", "different"),
         Err(PassphraseReject::TooShort)
     );
     assert_eq!(
-        passphrase_accepted("12345678901", "12345678901"),
+        passphrase_accepted("1234567", "1234567"),
         Err(PassphraseReject::TooShort)
     );
-    // Exactly 12 characters accepted when matching; mismatch otherwise.
-    assert_eq!(passphrase_accepted("123456789012", "123456789012"), Ok(()));
+    // Exactly 8 characters accepted when matching; mismatch otherwise.
+    assert_eq!(passphrase_accepted("12345678", "12345678"), Ok(()));
     assert_eq!(
-        passphrase_accepted("123456789012", ""),
+        passphrase_accepted("12345678", ""),
         Err(PassphraseReject::Mismatch)
     );
     assert_eq!(
-        passphrase_accepted("123456789012", "123456789013"),
+        passphrase_accepted("12345678", "12345679"),
         Err(PassphraseReject::Mismatch)
     );
     // Multi-byte Unicode counts characters, not UTF-8 byte length.
     let six_thai = "ไฉ่ซิง"; // 6 Unicode chars, 18 UTF-8 bytes
+    assert_eq!(six_thai.chars().count(), 6);
     assert_eq!(
         passphrase_accepted(six_thai, six_thai),
         Err(PassphraseReject::TooShort)
     );
-    let twelve_thai = "ไฉ่ซิงไฉ่ซิง"; // 12 Unicode chars
-    assert_eq!(passphrase_accepted(twelve_thai, twelve_thai), Ok(()));
+    let eight_thai = "ไฉ่ซิงเอ"; // 8 Unicode chars
+    assert_eq!(eight_thai.chars().count(), 8);
+    assert_eq!(passphrase_accepted(eight_thai, eight_thai), Ok(()));
 }
 
 #[test]
