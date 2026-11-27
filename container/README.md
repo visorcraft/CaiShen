@@ -48,6 +48,54 @@ curl --cacert container/certs/server.crt \
 
 Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with no HTTP fallback.
 
+## Model Context Protocol (MCP) for AI assistants
+
+`caishen host` exposes a full Model Context Protocol (MCP) Streamable HTTP endpoint at `/mcp` over TLS on port `8443` (`POST /mcp`, `GET /mcp`, `DELETE /mcp`), protected by the exact same constant-time Bearer token middleware as `/api/v1/*`. Clients never send the book passphrase.
+
+### Remote HTTPS MCP (LAN, Tailscale, WireGuard, or internet reverse proxy)
+
+Verify `/mcp` over TLS with your Bearer token:
+
+```bash
+curl --cacert container/certs/server.crt \
+  -X POST https://127.0.0.1:8443/mcp \
+  -H "Authorization: Bearer $(cat container/secrets/token)" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
+```
+
+Remote MCP client configuration (Streamable HTTP over HTTPS):
+
+```json
+{
+  "mcpServers": {
+    "caishen": {
+      "url": "https://your-caishen-host:8443/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_CAISHEN_BEARER_TOKEN"
+      }
+    }
+  }
+}
+```
+
+### Local stdio MCP (`caishen mcp`)
+
+For local AI assistants / MCP clients that launch a stdio subprocess, use `caishen mcp` with secret files or environment variables (never pass `--passphrase` or `--token` in command-line arguments):
+
+- Local encrypted book directly:
+  ```bash
+  CAISHEN_PASSPHRASE_FILE=/path/to/passphrase caishen mcp --book /path/to/book
+  ```
+- Remote TLS bridge over stdio (with optional pinned cert `CAISHEN_CERT_FILE` for self-signed certificates):
+  ```bash
+  CAISHEN_TOKEN_FILE=/path/to/token CAISHEN_CERT_FILE=container/certs/server.crt \
+    caishen mcp --url https://your-caishen-host:8443
+  ```
+
+The nginx proxy forwards `/mcp` with `proxy_buffering off`, `proxy_http_version 1.1`, and `proxy_read_timeout 300s` for Streamable HTTP / SSE while logging zero request bodies, response bodies, or `Authorization` headers.
+
 ## Security guarantees
 
 - **Fail-closed startup and healthchecks**: If either the passphrase or bearer token is missing, empty, non-regular (for example, an accidental bind-mount directory), or larger than 64 KiB, both the container entrypoint and `caishen host` exit nonzero before opening or creating any book directory. Container healthchecks verify both `caishen host` (`GET /api/v1/health` HTTP 200 on loopback) and a live `nginx` proxy PID.

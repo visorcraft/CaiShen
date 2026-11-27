@@ -556,6 +556,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_people"
             | "list_accounts"
             | "accounts_view"
+            | "get_account"
             | "needs_review"
             | "needs_review_view"
             | "footer"
@@ -592,6 +593,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "get_tax_year"
             | "list_pinned_links"
             | "list_loyalty_programs"
+            | "get_loyalty_program"
             | "list_loyalty_activities"
             | "list_identity_documents"
             | "list_credit_scores"
@@ -604,6 +606,8 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "read_attachment_bytes"
             | "exportable_registers"
             | "export_csv"
+            | "list_import_reports"
+            | "preview_import"
     )
 }
 
@@ -883,6 +887,18 @@ impl Client {
         Ok(())
     }
 
+    /// Asks the host to run maintenance compaction on the open encrypted book.
+    pub fn request_compact(&self) -> Result<Value> {
+        self.require_matching_schema()?;
+        let (bytes, _) = self.post_authenticated_raw(
+            "api/v1/commands/compact",
+            None,
+            MAX_STATUS_RESPONSE_BYTES,
+        )?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| RemoteError::Transport(format!("invalid compact response: {e}")))
+    }
+
     fn rpc_raw_with_undo<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -1133,12 +1149,20 @@ mod tests {
             "read_attachment_bytes",
             "exportable_registers",
             "export_csv",
+            "get_account",
+            "get_loyalty_program",
+            "list_import_reports",
+            "preview_import",
             // Representative mutating and unknown methods:
             "create_person",
             "create_account",
             "save_balance",
             "undo_edit",
             "undo_edit_full",
+            "update_account_notes",
+            "move_secret_note_to_notes",
+            "delete_secret_note",
+            "commit_import",
             "upsert_currency",
             "add_attachment",
             "delete_attachment",

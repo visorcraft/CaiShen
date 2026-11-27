@@ -45,9 +45,11 @@ pub use agenda::{
     UpdateAgendaSettings,
 };
 pub use backup::{
-    about_info, escape_csv_field, AboutInfo, BackupGate, BackupGuard, BackupReport,
+    about_info, escape_csv_field, license_text, AboutInfo, BackupGate, BackupGuard, BackupReport,
     CompactionGuard, WriteGuard, ABOUT_LICENSE, ABOUT_ORIGIN, ABOUT_PRODUCT_NAME,
-    ABOUT_PRONUNCIATION, ABOUT_TECHNICAL_ID,
+    ABOUT_PRONUNCIATION, ABOUT_TECHNICAL_ID, LICENSE_TEXT, MCP_PROMPT_COUNT,
+    MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH, MCP_RESOURCE_COUNT, MCP_SUPPORTED_PROTOCOL_VERSIONS,
+    MCP_TOOL_COUNT,
 };
 #[cfg(feature = "engine")]
 pub use book::{

@@ -19,6 +19,32 @@ pub const ABOUT_ORIGIN: &str = "The name is the Chinese god of wealth. In Thai, 
 /// Open-source license identifier (`SPEC.md` section 5, `PLAN.md` Task 1).
 pub const ABOUT_LICENSE: &str = "GPL-3.0-only";
 
+/// Full verbatim GPL-3.0-only license text embedded from the repository root `LICENSE`.
+pub const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
+
+/// Returns the full verbatim GPL-3.0-only license text.
+pub fn license_text() -> &'static str {
+    LICENSE_TEXT
+}
+
+/// Latest Model Context Protocol (MCP) revision advertised by CaiShen.
+pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+
+/// All MCP protocol revisions accepted during `initialize`.
+pub const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
+
+/// Streamable HTTP path mounted on `caishen host` behind TLS and Bearer authentication.
+pub const MCP_REMOTE_PATH: &str = "/mcp";
+
+/// Total number of MCP tools exposed by `caishen-mcp` (verified by `caishen-mcp` tests).
+pub const MCP_TOOL_COUNT: usize = 169;
+
+/// Total number of MCP resources exposed by `caishen-mcp` (verified by `caishen-mcp` tests).
+pub const MCP_RESOURCE_COUNT: usize = 12;
+
+/// Total number of MCP prompts exposed by `caishen-mcp` (verified by `caishen-mcp` tests).
+pub const MCP_PROMPT_COUNT: usize = 5;
+
 /// Engine-free About metadata shared by desktop and mobile shells (`SPEC.md` section 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AboutInfo {

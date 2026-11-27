@@ -13,8 +13,12 @@ path = "src/main.rs"
 
 [dependencies]
 caishen-core = { path = "../../crates/caishen-core", features = ["engine"] }
+caishen-mcp = { path = "../../crates/caishen-mcp" }
+caishen-remote = { path = "../../crates/caishen-remote" }
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+futures-core = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = "1"
@@ -23,4 +27,3 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

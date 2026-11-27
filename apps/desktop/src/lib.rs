@@ -186,6 +186,8 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_custom::read_attachment_bytes,
             commands_custom::delete_attachment,
             commands_backup::get_about_info,
+            commands_backup::get_license_text,
+            commands_backup::get_mcp_info,
             commands_backup::backup_book,
             commands_backup::list_exportable_registers,
             commands_backup::export_register_csv,

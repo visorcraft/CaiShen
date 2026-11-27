@@ -19,6 +19,7 @@ pub const ENV_BOOK_DIR: &str = "CAISHEN_BOOK_DIR";
 pub const ENV_BACKUP_DIR: &str = "CAISHEN_BACKUP_DIR";
 pub const ENV_BIND: &str = "CAISHEN_BIND";
 pub const ENV_TIME_ZONE: &str = "CAISHEN_TIME_ZONE";
+pub const ENV_CERT_FILE: &str = "CAISHEN_CERT_FILE";
 pub const ENV_TEST_FAIL_MIGRATE: &str = "CAISHEN_TEST_FAIL_MIGRATE";
 
 /// Parsed non-secret configuration for `caishen host`.
@@ -31,6 +32,29 @@ pub struct HostConfig {
     pub bind_addr: SocketAddr,
     pub time_zone: String,
     pub fail_migrate_for_test: bool,
+}
+
+/// Parsed non-secret configuration for `caishen mcp --book <PATH>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpLocalConfig {
+    pub book_dir: PathBuf,
+    pub backup_dir: Option<PathBuf>,
+    pub time_zone: String,
+}
+
+/// Parsed non-secret configuration for `caishen mcp --url <HTTPS_URL>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRemoteConfig {
+    pub url: String,
+    pub cert_file: Option<PathBuf>,
+}
+
+/// Parsed top-level CLI subcommand (`caishen host` or `caishen mcp`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliCommand {
+    Host(HostConfig),
+    McpLocal(McpLocalConfig),
+    McpRemote(McpRemoteConfig),
 }
 
 /// Source for loading host secrets (real process environment or isolated test inputs).
@@ -183,6 +207,32 @@ fn read_secret_from_env(
     validate_nonempty_secret(env_val, label)
 }
 
+fn clear_all_secret_env_vars() {
+    // SAFETY: Called synchronously in `main()` before creating any multi-threaded runtime.
+    unsafe {
+        std::env::remove_var(ENV_PASSPHRASE);
+        std::env::remove_var(ENV_TOKEN);
+        std::env::remove_var(ENV_PASSPHRASE_FILE);
+        std::env::remove_var(ENV_TOKEN_FILE);
+    }
+}
+
+/// Reads the book passphrase for `caishen mcp --book` from `CAISHEN_PASSPHRASE_FILE` or
+/// `CAISHEN_PASSPHRASE` and clears all secret env vars before returning.
+pub fn load_passphrase_and_clear_env() -> Result<Zeroizing<String>, String> {
+    let pass = read_secret_from_env(ENV_PASSPHRASE_FILE, ENV_PASSPHRASE, "passphrase");
+    clear_all_secret_env_vars();
+    pass
+}
+
+/// Reads the remote bearer token for `caishen mcp --url` from `CAISHEN_TOKEN_FILE` or
+/// `CAISHEN_TOKEN` and clears all secret env vars before returning.
+pub fn load_token_and_clear_env() -> Result<Zeroizing<String>, String> {
+    let tok = read_secret_from_env(ENV_TOKEN_FILE, ENV_TOKEN, "token");
+    clear_all_secret_env_vars();
+    tok
+}
+
 /// Validates that `bind_addr` is strictly IPv4 loopback (`127.0.0.1`).
 pub fn validate_loopback_bind(addr: SocketAddr) -> Result<SocketAddr, String> {
     if addr.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
@@ -303,6 +353,123 @@ where
         time_zone,
         fail_migrate_for_test,
     })
+}
+
+/// Parses CLI arguments for either `caishen host` or `caishen mcp`.
+///
+/// Strictly rejects `--passphrase` and `--token` CLI flags on every subcommand.
+pub fn parse_cli_command<I, S>(args: I) -> Result<CliCommand, String>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    let items: Vec<String> = args.into_iter().map(Into::into).collect();
+    let Some(subcmd) = items.get(1).map(String::as_str) else {
+        return Err(
+            "usage: caishen <host|mcp> ...\n  caishen host --book-dir <PATH> [--backup-dir <PATH>] [--bind 127.0.0.1:PORT] [--time-zone TZ]\n  caishen mcp --book <PATH> [--backup-dir <PATH>] [--time-zone TZ]\n  caishen mcp --url <https://...> [--cert-file <PATH>]"
+                .to_string(),
+        );
+    };
+    match subcmd {
+        "host" => parse_cli_args(items).map(CliCommand::Host),
+        "mcp" => parse_mcp_args(&items),
+        other => Err(format!(
+            "unknown subcommand '{other}'; expected 'host' or 'mcp'"
+        )),
+    }
+}
+
+fn parse_mcp_args(items: &[String]) -> Result<CliCommand, String> {
+    let mut book_dir: Option<PathBuf> = None;
+    let mut backup_dir: Option<PathBuf> = std::env::var(ENV_BACKUP_DIR)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let mut time_zone: String = std::env::var(ENV_TIME_ZONE)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "UTC".to_string());
+    let mut url: Option<String> = None;
+    let mut cert_file: Option<PathBuf> = std::env::var(ENV_CERT_FILE)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+
+    let mut idx = 2usize;
+    while idx < items.len() {
+        let arg = &items[idx];
+        let (flag_name, inline_val) = match arg.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (arg.as_str(), None),
+        };
+        if matches!(flag_name, "--passphrase" | "--token") {
+            return Err(format!(
+                "secret CLI flag '{flag_name}' is forbidden; use CAISHEN_PASSPHRASE_FILE/CAISHEN_TOKEN_FILE or env vars"
+            ));
+        }
+        match flag_name {
+            "--book" | "--book-dir" => {
+                let val = take_flag_value(items, &mut idx, flag_name, inline_val)?;
+                book_dir = Some(PathBuf::from(val));
+            }
+            "--backup-dir" => {
+                let val = take_flag_value(items, &mut idx, "--backup-dir", inline_val)?;
+                backup_dir = Some(PathBuf::from(val));
+            }
+            "--time-zone" => {
+                let val = take_flag_value(items, &mut idx, "--time-zone", inline_val)?;
+                time_zone = val.to_string();
+            }
+            "--url" => {
+                let val = take_flag_value(items, &mut idx, "--url", inline_val)?;
+                url = Some(val.trim().to_string());
+            }
+            "--cert-file" => {
+                let val = take_flag_value(items, &mut idx, "--cert-file", inline_val)?;
+                cert_file = Some(PathBuf::from(val));
+            }
+            _ => {
+                return Err(format!("unknown argument for 'caishen mcp': {arg}"));
+            }
+        }
+        idx += 1;
+    }
+
+    if book_dir.is_some() && url.is_some() {
+        return Err("specify either --book <PATH> OR --url <HTTPS_URL>, not both".to_string());
+    }
+
+    if let Some(remote_url) = url {
+        if !remote_url.starts_with("https://") {
+            return Err("caishen mcp --url requires an https:// endpoint".to_string());
+        }
+        return Ok(CliCommand::McpRemote(McpRemoteConfig {
+            url: remote_url,
+            cert_file,
+        }));
+    }
+
+    let resolved_book_dir = book_dir.or_else(|| {
+        std::env::var(ENV_BOOK_DIR)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+    });
+    let Some(book_dir) = resolved_book_dir else {
+        return Err(
+            "usage: caishen mcp --book <PATH> [--backup-dir <PATH>] [--time-zone TZ] | caishen mcp --url <https://...> [--cert-file <PATH>]"
+                .to_string(),
+        );
+    };
+    let time_zone = time_zone.trim().to_string();
+    if time_zone.is_empty() || time_zone.chars().any(char::is_control) {
+        return Err("invalid time zone value".to_string());
+    }
+    Ok(CliCommand::McpLocal(McpLocalConfig {
+        book_dir,
+        backup_dir,
+        time_zone,
+    }))
 }
 
 fn dir_has_existing_book(path: &Path) -> bool {
@@ -447,5 +614,45 @@ mod tests {
             parse_cli_args(["caishen", "host", "--token=do-not-echo-token"]).unwrap_err();
         assert!(tok_err.contains("--token"));
         assert!(!tok_err.contains("do-not-echo-token"));
+
+        let local_cmd = parse_cli_command([
+            "caishen",
+            "mcp",
+            "--book=/tmp/caishen-mcp-book",
+            "--backup-dir=/tmp/caishen-mcp-backups",
+            "--time-zone=UTC",
+        ])
+        .unwrap();
+        assert!(matches!(
+            local_cmd,
+            CliCommand::McpLocal(ref c)
+                if c.book_dir == Path::new("/tmp/caishen-mcp-book")
+                    && c.backup_dir.as_deref() == Some(Path::new("/tmp/caishen-mcp-backups"))
+        ));
+
+        let remote_cmd = parse_cli_command([
+            "caishen",
+            "mcp",
+            "--url=https://ledger.example.invalid:8443",
+            "--cert-file=/tmp/server.crt",
+        ])
+        .unwrap();
+        assert!(matches!(
+            remote_cmd,
+            CliCommand::McpRemote(ref c)
+                if c.url == "https://ledger.example.invalid:8443"
+                    && c.cert_file.as_deref() == Some(Path::new("/tmp/server.crt"))
+        ));
+
+        assert!(parse_cli_command(["caishen", "mcp", "--url=http://127.0.0.1:8080"]).is_err());
+        assert!(parse_cli_command([
+            "caishen",
+            "mcp",
+            "--book=/tmp/b",
+            "--url=https://ledger.example.invalid:8443",
+        ])
+        .is_err());
+        assert!(parse_cli_command(["caishen", "mcp", "--passphrase=bad"]).is_err());
+        assert!(parse_cli_command(["caishen", "mcp", "--token=bad"]).is_err());
     }
 }

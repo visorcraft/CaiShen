@@ -27,6 +27,9 @@ use crate::config::{
     open_or_create_and_migrate, validate_loopback_bind, HostConfig, LoadedSecrets, ENV_PASSPHRASE,
     ENV_PASSPHRASE_FILE, ENV_TOKEN, ENV_TOKEN_FILE,
 };
+use crate::mcp::{
+    handle_mcp_delete, handle_mcp_get, handle_mcp_post, HostMcpBackend, McpSessionRegistry,
+};
 use crate::rpc::{dispatch_rpc, is_mutating_rpc, RpcError};
 
 pub const HEADER_SCHEMA_VERSION: &str = "x-caishen-schema-version";
@@ -170,8 +173,9 @@ pub struct HostState {
     book: Arc<RwLock<Book>>,
     token: Zeroizing<Vec<u8>>,
     backup_dir: Option<PathBuf>,
-    backup_seq: AtomicU64,
+    backup_seq: Arc<AtomicU64>,
     undo_ledger: Arc<UndoLedger>,
+    mcp_sessions: Arc<McpSessionRegistry>,
 }
 
 impl HostState {
@@ -195,6 +199,10 @@ impl HostState {
 
     pub fn undo_ledger(&self) -> &Arc<UndoLedger> {
         &self.undo_ledger
+    }
+
+    pub fn mcp_sessions(&self) -> &Arc<McpSessionRegistry> {
+        &self.mcp_sessions
     }
 }
 
@@ -627,6 +635,13 @@ pub fn build_router(state: Arc<HostState>) -> Router {
             "/api/v1/status",
             get(handle_status).layer(DefaultBodyLimit::max(MAX_EMPTY_COMMAND_REQUEST_BYTES)),
         )
+        .route(
+            caishen_core::MCP_REMOTE_PATH,
+            post(handle_mcp_post)
+                .get(handle_mcp_get)
+                .delete(handle_mcp_delete)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_REQUEST_BYTES)),
+        )
         .merge(commands_router)
         .merge(rpc_router)
         .layer(middleware::from_fn_with_state(
@@ -684,6 +699,7 @@ struct BoundHostServer {
     local_addr: SocketAddr,
     book: Arc<RwLock<Book>>,
     undo_ledger: Arc<UndoLedger>,
+    mcp_sessions: Arc<McpSessionRegistry>,
     router: Router,
 }
 
@@ -695,12 +711,22 @@ async fn bind_host_server(
     let bind_addr = validate_loopback_bind(cfg.bind_addr)?;
     let book = Arc::new(RwLock::new(book));
     let undo_ledger = Arc::new(UndoLedger::new());
+    let backup_seq = Arc::new(AtomicU64::new(1));
+    let mcp_backend = Arc::new(HostMcpBackend::new(
+        Arc::clone(&book),
+        Arc::clone(&undo_ledger),
+        cfg.backup_dir.clone(),
+        Arc::clone(&backup_seq),
+        false,
+    ));
+    let mcp_sessions = Arc::new(McpSessionRegistry::new(mcp_backend));
     let state = Arc::new(HostState {
         book: Arc::clone(&book),
         token,
         backup_dir: cfg.backup_dir.clone(),
-        backup_seq: AtomicU64::new(1),
+        backup_seq,
         undo_ledger: Arc::clone(&undo_ledger),
+        mcp_sessions: Arc::clone(&mcp_sessions),
     });
 
     let listener = TcpListener::bind(bind_addr)
@@ -713,6 +739,7 @@ async fn bind_host_server(
         local_addr,
         book,
         undo_ledger,
+        mcp_sessions,
         router,
     })
 }
@@ -733,10 +760,12 @@ pub async fn run_host_for_test(
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let listener = bound.listener;
     let router = bound.router;
+    let mcp_sessions = bound.mcp_sessions;
     let join = tokio::spawn(async move {
         let _ = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
                 let _ = shutdown_rx.await;
+                mcp_sessions.close_all();
             })
             .await;
     });
@@ -762,8 +791,12 @@ pub async fn serve_book(
         bound.local_addr
     );
 
+    let mcp_sessions = bound.mcp_sessions;
     axum::serve(bound.listener, bound.router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            mcp_sessions.close_all();
+        })
         .await
         .map_err(|e| format!("server error: {e}"))?;
 

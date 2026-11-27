@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use caishen_core::{about_info, AboutInfo};
+use caishen_core::{
+    about_info, license_text, AboutInfo, MCP_PROMPT_COUNT, MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
+    MCP_RESOURCE_COUNT, MCP_TOOL_COUNT,
+};
 use caishen_remote::settings::{write_file_atomic_0600, AtomicWriteError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -69,6 +72,20 @@ pub struct ExportRegisterCsvDto {
     pub saved_path: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpInfoDto {
+    pub protocol_version: String,
+    pub tool_count: usize,
+    pub resource_count: usize,
+    pub prompt_count: usize,
+    pub remote_mcp_path: String,
+    pub stdio_command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosted_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_mcp_url: Option<String>,
+}
+
 fn book_display_name(book_path: Option<&PathBuf>) -> String {
     book_path
         .and_then(|p| p.file_name())
@@ -90,6 +107,39 @@ fn write_csv_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
 impl DesktopService {
     pub fn get_about_info(&self) -> AboutInfoDto {
         AboutInfoDto::from(about_info())
+    }
+
+    pub fn get_license_text(&self) -> String {
+        license_text().to_string()
+    }
+
+    pub fn get_mcp_info(&self) -> McpInfoDto {
+        let guard = self.state().read().expect("desktop state lock poisoned");
+        let hosted_url = guard
+            .remote
+            .as_ref()
+            .map(|c| c.url().to_string())
+            .or_else(|| guard.host_url.clone());
+        let remote_mcp_url = hosted_url
+            .as_deref()
+            .map(|u| format!("{}{}", u.trim_end_matches('/'), MCP_REMOTE_PATH));
+        let stdio_command = if let Some(ref path) = guard.book_path {
+            format!("caishen mcp --book {}", path.display())
+        } else if let Some(ref url) = hosted_url {
+            format!("caishen mcp --url {url}")
+        } else {
+            "caishen mcp --book <path-to-book>".to_string()
+        };
+        McpInfoDto {
+            protocol_version: MCP_PROTOCOL_VERSION.to_string(),
+            tool_count: MCP_TOOL_COUNT,
+            resource_count: MCP_RESOURCE_COUNT,
+            prompt_count: MCP_PROMPT_COUNT,
+            remote_mcp_path: MCP_REMOTE_PATH.to_string(),
+            stdio_command,
+            hosted_url,
+            remote_mcp_url,
+        }
     }
 
     pub fn backup_book(&self, dest_path: String) -> Result<BackupResultDto, IpcError> {
@@ -191,6 +241,16 @@ pub async fn get_about_info(state: State<'_, DesktopService>) -> Result<AboutInf
     Ok(state.get_about_info())
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_license_text(state: State<'_, DesktopService>) -> Result<String, IpcError> {
+    Ok(state.get_license_text())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_mcp_info(state: State<'_, DesktopService>) -> Result<McpInfoDto, IpcError> {
+    Ok(state.get_mcp_info())
+}
+
 desktop_commands! {
     backup_book(dest_path: String) -> BackupResultDto;
     list_exportable_registers() -> ExportableRegistersDto;
@@ -228,5 +288,25 @@ mod tests {
             write_csv_atomic_0600(tmp.path(), b"dir").unwrap_err().code,
             "invalid_constraint"
         );
+    }
+
+    #[test]
+    fn mcp_info_and_license_text_work_while_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DesktopService::new(tmp.path().join("settings.json"));
+
+        let license = svc.get_license_text();
+        assert!(license.contains("GNU GENERAL PUBLIC LICENSE"));
+        assert!(license.contains("Version 3, 29 June 2007"));
+
+        let info = svc.get_mcp_info();
+        assert_eq!(info.protocol_version, MCP_PROTOCOL_VERSION);
+        assert_eq!(info.tool_count, MCP_TOOL_COUNT);
+        assert_eq!(info.resource_count, MCP_RESOURCE_COUNT);
+        assert_eq!(info.prompt_count, MCP_PROMPT_COUNT);
+        assert_eq!(info.remote_mcp_path, "/mcp");
+        assert!(info.stdio_command.starts_with("caishen mcp --book "));
+        assert!(info.hosted_url.is_none());
+        assert!(info.remote_mcp_url.is_none());
     }
 }

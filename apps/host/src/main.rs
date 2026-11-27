@@ -1,53 +1,85 @@
 use std::process::ExitCode;
 
-use caishen_host::{open_or_create_and_migrate, parse_cli_args, serve_book, LoadedSecrets};
+use caishen_host::{
+    load_passphrase_and_clear_env, load_token_and_clear_env, open_or_create_and_migrate,
+    parse_cli_command, run_mcp_local_stdio, run_mcp_remote_stdio, serve_book, CliCommand,
+    LoadedSecrets,
+};
 
 fn main() -> ExitCode {
-    // Step 1: Parse non-secret CLI arguments (rejects --passphrase, --token, non-loopback bind).
-    let cfg = match parse_cli_args(std::env::args()) {
-        Ok(cfg) => cfg,
+    let command = match parse_cli_command(std::env::args()) {
+        Ok(cmd) => cmd,
         Err(msg) => {
-            eprintln!("caishen host error: {msg}");
+            eprintln!("caishen error: {msg}");
             return ExitCode::FAILURE;
         }
     };
 
-    // Step 2: Synchronously load BOTH secrets from files or env vars and clear env vars BEFORE
-    // spawning Tokio threads or touching the book directory.
-    let secrets = match LoadedSecrets::load_and_clear_env() {
-        Ok(s) => s,
-        Err(msg) => {
-            eprintln!("caishen host error: {msg}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let (passphrase, token) = secrets.into_parts();
+    match command {
+        CliCommand::Host(cfg) => {
+            // Synchronously load BOTH secrets from files or env vars and clear env vars BEFORE
+            // spawning Tokio threads or touching the book directory.
+            let secrets = match LoadedSecrets::load_and_clear_env() {
+                Ok(s) => s,
+                Err(msg) => {
+                    eprintln!("caishen host error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (passphrase, token) = secrets.into_parts();
 
-    // Step 3: Open or create encrypted book (never Database::create), drop/zeroize passphrase,
-    // and apply pending Kit migrations BEFORE binding the listener.
-    let book = match open_or_create_and_migrate(&cfg, passphrase) {
-        Ok(b) => b,
-        Err(msg) => {
-            eprintln!("caishen host error: {msg}");
-            return ExitCode::FAILURE;
-        }
-    };
+            // Open or create encrypted book, drop/zeroize passphrase, and apply Kit migrations
+            // BEFORE binding the listener.
+            let book = match open_or_create_and_migrate(&cfg, passphrase) {
+                Ok(b) => b,
+                Err(msg) => {
+                    eprintln!("caishen host error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            };
 
-    // Step 4: Start multi-threaded Tokio runtime and bind strictly to 127.0.0.1.
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(r) => r,
-        Err(err) => {
-            eprintln!("caishen host runtime error: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(r) => r,
+                Err(err) => {
+                    eprintln!("caishen host runtime error: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
 
-    if let Err(msg) = rt.block_on(serve_book(cfg, book, token)) {
-        eprintln!("caishen host error: {msg}");
-        return ExitCode::FAILURE;
+            if let Err(msg) = rt.block_on(serve_book(cfg, book, token)) {
+                eprintln!("caishen host error: {msg}");
+                return ExitCode::FAILURE;
+            }
+        }
+        CliCommand::McpLocal(cfg) => {
+            let passphrase = match load_passphrase_and_clear_env() {
+                Ok(p) => p,
+                Err(msg) => {
+                    eprintln!("caishen mcp error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(msg) = run_mcp_local_stdio(cfg, passphrase) {
+                eprintln!("caishen mcp error: {msg}");
+                return ExitCode::FAILURE;
+            }
+        }
+        CliCommand::McpRemote(cfg) => {
+            let token = match load_token_and_clear_env() {
+                Ok(t) => t,
+                Err(msg) => {
+                    eprintln!("caishen mcp error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(msg) = run_mcp_remote_stdio(cfg, token) {
+                eprintln!("caishen mcp error: {msg}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
 
     ExitCode::SUCCESS

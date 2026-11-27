@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use caishen_core::{
     about_info, parse_minor_units, BeneficiaryInput, Book, BookError, CardAuthorizedUserRecord,
     CardExtrasInput, CardPriorProductInput, CardRewardRuleInput, CashExtrasInput, Date,
-    ExpectedInflowDetail, LoanDetailInput, LoyaltyActivityInput, LoyaltyBalanceEdit,
+    ExpectedInflowDetail, ImportPlan, LoanDetailInput, LoyaltyActivityInput, LoyaltyBalanceEdit,
     LoyaltyTransferInput, MoneyError, NewAccount, NewAttachment, NewBenefitsRecord, NewBudgetLine,
     NewContributionEntry, NewCreditScore, NewCustomColumnDef, NewEmployment, NewIdentityDocument,
     NewIncomeLine, NewLoyaltyProgram, NewPerson, NewPinnedLink, NewPolicy, NewProperty, NewQuote,
@@ -159,6 +159,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "list_people"
             | "list_accounts"
             | "accounts_view"
+            | "get_account"
             | "needs_review"
             | "needs_review_view"
             | "footer"
@@ -193,6 +194,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "get_tax_year"
             | "list_pinned_links"
             | "list_loyalty_programs"
+            | "get_loyalty_program"
             | "list_loyalty_activities"
             | "list_identity_documents"
             | "list_credit_scores"
@@ -205,6 +207,8 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "read_attachment_bytes"
             | "exportable_registers"
             | "export_csv"
+            | "list_import_reports"
+            | "preview_import"
     )
 }
 
@@ -572,6 +576,17 @@ fn dispatch_rpc_inner(
             to_json(json!({ "rows": rows, "footer": footer }))
         }
         "accounts_view" => read_filter_view(book_lock, params, Book::accounts_view_snapshot),
+        "get_account" => {
+            let account_id = req_i64(params, "account_id")?;
+            let as_of_opt = opt_date(params, "as_of")?;
+            with_read(book_lock, |book| {
+                let as_of = match as_of_opt {
+                    Some(d) => d,
+                    None => book.today()?,
+                };
+                book.get_account_row(account_id, as_of)
+            })
+        }
         "needs_review" => {
             let as_of_opt = opt_date(params, "as_of")?;
             let book = book_lock.read().expect("book lock poisoned");
@@ -741,6 +756,10 @@ fn dispatch_rpc_inner(
             with_read(book_lock, |book| book.list_pinned_links(tax_year_id))
         }
         "list_loyalty_programs" => with_read(book_lock, |book| book.list_loyalty_programs()),
+        "get_loyalty_program" => {
+            let id = req_i64(params, "id")?;
+            with_read(book_lock, |book| book.get_loyalty_program(id))
+        }
         "list_loyalty_activities" => {
             let program_id = opt_i64(params, "program_id");
             with_read(book_lock, |book| book.list_loyalty_activities(program_id))
@@ -1330,6 +1349,108 @@ fn dispatch_rpc_inner(
         }
         "delete_attachment" => {
             delete_by_id(book_lock, params, "attachment_id", Book::delete_attachment)
+        }
+        "update_account_notes" => {
+            let account_id = req_i64(params, "account_id")?;
+            let notes = opt_str(params, "notes");
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let session = Session::new();
+            book.update_account_notes(account_id, notes, Some(&session))
+                .map_err(RpcError::from_book)?;
+            if let Some(edit) = session.peek_last() {
+                *undo_token_out = Some(undo_ledger.record(edit));
+            }
+            let today = book.today().map_err(RpcError::from_book)?;
+            let row = book
+                .get_account_row(account_id, today)
+                .map_err(RpcError::from_book)?;
+            to_json(row)
+        }
+        "move_secret_note_to_notes" => {
+            let account_id = req_i64(params, "account_id")?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let session = Session::new();
+            book.move_secret_note_to_notes(account_id, Some(&session))
+                .map_err(RpcError::from_book)?;
+            if let Some(edit) = session.peek_last() {
+                *undo_token_out = Some(undo_ledger.record(edit));
+            }
+            let today = book.today().map_err(RpcError::from_book)?;
+            let row = book
+                .get_account_row(account_id, today)
+                .map_err(RpcError::from_book)?;
+            to_json(row)
+        }
+        "delete_secret_note" => {
+            let account_id = req_i64(params, "account_id")?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let session = Session::new();
+            book.delete_secret_note(account_id, Some(&session))
+                .map_err(RpcError::from_book)?;
+            if let Some(edit) = session.peek_last() {
+                *undo_token_out = Some(undo_ledger.record(edit));
+            }
+            let today = book.today().map_err(RpcError::from_book)?;
+            let row = book
+                .get_account_row(account_id, today)
+                .map_err(RpcError::from_book)?;
+            to_json(row)
+        }
+        "list_import_reports" => with_read(book_lock, |book| book.list_import_reports()),
+        "preview_import" => {
+            let ext = req_str(params, "extension")?.trim().to_ascii_lowercase();
+            if !matches!(ext.as_str(), "xlsx" | "ods") {
+                return Err(RpcError::bad_request(
+                    "import_parse",
+                    "extension must be 'xlsx' or 'ods'",
+                ));
+            }
+            let bytes_b64 = req_str(params, "bytes_base64")?;
+            ensure_base64_within_limit(bytes_b64, MAX_ATTACHMENT_DECODED_BYTES)?;
+            let bytes = caishen_core::decode_base64(bytes_b64).map_err(RpcError::from_book)?;
+            if bytes.len() > MAX_ATTACHMENT_DECODED_BYTES {
+                return Err(RpcError::bad_request(
+                    "attachment_too_large",
+                    format!(
+                        "decoded workbook exceeds maximum of {MAX_ATTACHMENT_DECODED_BYTES} bytes"
+                    ),
+                ));
+            }
+            let tmp_path =
+                std::env::temp_dir().join(format!("caishen-import-{}.{ext}", Uuid::new_v4()));
+            struct RemoveGuard(std::path::PathBuf);
+            impl Drop for RemoveGuard {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_file(&self.0);
+                }
+            }
+            {
+                use std::io::Write;
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                let mut f = opts.open(&tmp_path).map_err(|e| RpcError {
+                    status: 500,
+                    code: "internal".to_string(),
+                    detail: Some(e.to_string()),
+                })?;
+                f.write_all(&bytes).map_err(|e| RpcError {
+                    status: 500,
+                    code: "internal".to_string(),
+                    detail: Some(e.to_string()),
+                })?;
+            }
+            let _cleanup = RemoveGuard(tmp_path.clone());
+            let book = book_lock.read().expect("book lock poisoned");
+            let plan = book.preview_import(&tmp_path).map_err(RpcError::from_book)?;
+            to_json(plan.redacted())
+        }
+        "commit_import" => {
+            write_parsed::<ImportPlan, _, _>(book_lock, params, Book::commit_import)
         }
         unknown => Err(RpcError {
             status: 404,

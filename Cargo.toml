@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/caishen-core",
+    "crates/caishen-mcp",
     "crates/caishen-remote",
     "apps/desktop",
     "apps/host",

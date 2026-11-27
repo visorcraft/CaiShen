@@ -21,6 +21,7 @@ services:
     tmpfs:
       - /run/caishen:rw,noexec,nosuid,nodev,size=16m
       - /var/lib/nginx:rw,noexec,nosuid,nodev,size=16m
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
     volumes:
       - caishen_book:/data/book
       - ${CAISHEN_HOST_BACKUP_DIR:-./backups}:/data/backups

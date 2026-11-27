@@ -1174,3 +1174,387 @@ async fn host_hardening_regression_suite_undo_tokens_headers_auth_limits_scale_s
         sym_handle.shutdown().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_delete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("mcp-http-book");
+    let backup_dir = tmp.path().join("mcp-http-backups");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let pass = "mcp-http-passphrase-1234";
+    let tok = "mcp-http-bearer-token-5678";
+    let today = Date::from_ymd(2026, 7, 1);
+
+    let cfg = HostConfig {
+        book_dir,
+        backup_dir: Some(backup_dir),
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let handle = run_host_for_test(cfg, pass, tok, Some(today))
+        .await
+        .expect("start host for MCP HTTP test");
+    let base = format!("http://{}", handle.addr());
+    let mcp_url = format!("{base}/mcp");
+    let client = reqwest::Client::new();
+
+    // 1. Unauthenticated POST/GET/DELETE /mcp MUST fail with 401!
+    let unauth_post = client
+        .post(&mcp_url)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26" }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_post.status().as_u16(), 401);
+
+    let unauth_get = client.get(&mcp_url).send().await.unwrap();
+    assert_eq!(unauth_get.status().as_u16(), 401);
+
+    let unauth_del = client.delete(&mcp_url).send().await.unwrap();
+    assert_eq!(unauth_del.status().as_u16(), 401);
+
+    // 2. Authenticated initialize returns 200 OK + Mcp-Session-Id + security headers.
+    let init_resp = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26" }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init_resp.status().as_u16(), 200);
+    assert_eq!(
+        init_resp
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let session_id = init_resp
+        .headers()
+        .get(caishen_host::HEADER_MCP_SESSION_ID)
+        .and_then(|v| v.to_str().ok())
+        .expect("Mcp-Session-Id header")
+        .to_string();
+    let init_body: serde_json::Value = init_resp.json().await.unwrap();
+    assert_eq!(
+        init_body["result"]["protocolVersion"].as_str(),
+        Some("2025-03-26")
+    );
+    assert_eq!(
+        init_body["result"]["serverInfo"]["name"].as_str(),
+        Some("caishen")
+    );
+
+    // 3. Notification returns 202 Accepted.
+    let notif_resp = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notif_resp.status().as_u16(), 202);
+
+    // 4. tools/list returns all CaiShen tools.
+    let list_resp = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list_resp.status().as_u16(), 200);
+    let list_body: serde_json::Value = list_resp.json().await.unwrap();
+    assert_eq!(
+        list_body["result"]["tools"].as_array().unwrap().len(),
+        caishen_core::MCP_TOOL_COUNT
+    );
+
+    // 5. Create person, create account, set balance, query balance over HTTP /mcp.
+    let person_resp: serde_json::Value = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "create_person",
+                "arguments": {
+                    "legal_name": "Bob Tanaka",
+                    "preferred_name": "Bob",
+                    "kind": "adult"
+                }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let person_id = person_resp["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("create_person failed: {person_resp}"));
+
+    let acct_resp: serde_json::Value = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "create_account",
+                "arguments": {
+                    "name": "Household Savings",
+                    "kind": "savings",
+                    "primary_owner_id": person_id,
+                    "additional_owner_ids": [],
+                    "currency": "USD"
+                }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let account_id = acct_resp["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("create_account failed: {acct_resp}"));
+
+    let save_resp: serde_json::Value = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "set_account_balance",
+                "arguments": {
+                    "account_id": account_id,
+                    "amount_input": "$2,500.75"
+                }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(save_resp["result"]["isError"].as_bool(), Some(false));
+    assert_eq!(
+        save_resp["result"]["structuredContent"]["row"]["balance_minor"].as_i64(),
+        Some(250_075)
+    );
+
+    // Query with Accept: text/event-stream returns SSE-framed JSON-RPC response!
+    let sse_resp = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .header("Accept", "text/event-stream")
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "get_account_balance",
+                "arguments": { "name": "savings" }
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status().as_u16(), 200);
+    assert!(sse_resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("text/event-stream")));
+    let sse_text = sse_resp.text().await.unwrap();
+    let data_line = sse_text
+        .lines()
+        .find_map(|l| l.strip_prefix("data: "))
+        .expect("SSE data line");
+    let bal_json: serde_json::Value = serde_json::from_str(data_line).unwrap();
+    assert_eq!(
+        bal_json["result"]["structuredContent"]["accounts"][0]["balance_minor"].as_i64(),
+        Some(250_075)
+    );
+
+    // Hosted MCP MUST reject local filesystem paths in preview_import!
+    let local_path_err: serde_json::Value = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "preview_import",
+                "arguments": { "path": "/etc/passwd" }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(local_path_err["result"]["isError"].as_bool(), Some(true));
+    assert_eq!(
+        local_path_err["result"]["structuredContent"]["error"]["code"].as_str(),
+        Some("local_path_forbidden")
+    );
+
+    // 6. DELETE /mcp terminates the session; subsequent calls with that session ID return 404.
+    let del_resp = client
+        .delete(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_resp.status().as_u16(), 204);
+
+    let after_del = client
+        .post(&mcp_url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header(caishen_host::HEADER_MCP_SESSION_ID, &session_id)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "ping",
+            "params": {}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after_del.status().as_u16(), 404);
+
+    handle.shutdown().await;
+}
+
+#[test]
+fn caishen_mcp_local_stdio_subcommand_serves_jsonrpc_and_rejects_cli_secrets() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let book_dir = tmp.path().join("mcp-stdio-book");
+    let pass_file = tmp.path().join("pass.txt");
+    fs::write(&pass_file, "mcp-stdio-passphrase-1234\n").unwrap();
+
+    // Forbidden secret flags rejected nonzero before creating catalog.
+    for flag in ["--passphrase", "--token"] {
+        let status = Command::new(caishen_bin())
+            .args([
+                "mcp",
+                "--book",
+                book_dir.to_str().unwrap(),
+                flag,
+                "secret-in-argv",
+            ])
+            .status()
+            .unwrap();
+        assert!(!status.success(), "{flag} must be rejected on caishen mcp");
+    }
+    assert!(has_no_catalog(&book_dir));
+
+    // Spawn `caishen mcp --book <dir>` with CAISHEN_PASSPHRASE_FILE and drive stdio JSON-RPC.
+    let mut child = Command::new(caishen_bin())
+        .args(["mcp", "--book", book_dir.to_str().unwrap()])
+        .env_remove("CAISHEN_PASSPHRASE")
+        .env_remove("CAISHEN_TOKEN")
+        .env_remove("CAISHEN_TOKEN_FILE")
+        .env("CAISHEN_PASSPHRASE_FILE", &pass_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn caishen mcp --book");
+
+    {
+        let stdin = child.stdin.as_mut().expect("child stdin");
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": "2025-03-26" }
+            })
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            })
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "get_book_status", "arguments": {} }
+            })
+        )
+        .unwrap();
+    }
+
+    let output = child.wait_with_output().expect("wait caishen mcp");
+    assert!(
+        output.status.success(),
+        "caishen mcp exited nonzero; stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "expected 2 stdout JSON-RPC lines:\n{stdout}");
+
+    let r1: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(r1["result"]["serverInfo"]["name"].as_str(), Some("caishen"));
+    let r2: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(r2["result"]["isError"].as_bool(), Some(false));
+    assert_eq!(
+        r2["result"]["structuredContent"]["about_info"]["product_name"].as_str(),
+        Some("CaiShen")
+    );
+}

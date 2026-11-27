@@ -7,7 +7,10 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use caishen_core::{about_info, passphrase_accepted, PassphraseReject, Session};
+use caishen_core::{
+    about_info, license_text, passphrase_accepted, PassphraseReject, Session, MCP_PROMPT_COUNT,
+    MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH, MCP_RESOURCE_COUNT, MCP_TOOL_COUNT,
+};
 use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
 use caishen_remote::{
     validate_external_url as validate_external_url_shared, Certificate, Client, RemoteError,
@@ -75,6 +78,20 @@ impl fmt::Debug for ConnectHostedReq {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostedBackupResultDto {
     pub backup_completed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpInfoDto {
+    pub protocol_version: String,
+    pub tool_count: usize,
+    pub resource_count: usize,
+    pub prompt_count: usize,
+    pub remote_mcp_path: String,
+    pub stdio_command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosted_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_mcp_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +209,36 @@ impl MobileService {
     pub fn book_status(&self) -> Result<BookStatusDto, RemoteIpcError> {
         let guard = self.inner.state.lock().expect("mobile state lock poisoned");
         Ok(self.build_status(&guard))
+    }
+
+    pub fn get_license_text(&self) -> String {
+        license_text().to_string()
+    }
+
+    pub fn get_mcp_info(&self) -> McpInfoDto {
+        let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        let hosted_url = guard
+            .remote
+            .as_ref()
+            .map(|c| c.url().to_string())
+            .or_else(|| guard.host_url.clone());
+        let remote_mcp_url = hosted_url
+            .as_deref()
+            .map(|u| format!("{}{}", u.trim_end_matches('/'), MCP_REMOTE_PATH));
+        let stdio_command = match hosted_url {
+            Some(ref url) => format!("caishen mcp --url {url}"),
+            None => "caishen mcp --book <path-to-book>".to_string(),
+        };
+        McpInfoDto {
+            protocol_version: MCP_PROTOCOL_VERSION.to_string(),
+            tool_count: MCP_TOOL_COUNT,
+            resource_count: MCP_RESOURCE_COUNT,
+            prompt_count: MCP_PROMPT_COUNT,
+            remote_mcp_path: MCP_REMOTE_PATH.to_string(),
+            stdio_command,
+            hosted_url,
+            remote_mcp_url,
+        }
     }
 
     fn build_status(&self, guard: &MobileState) -> BookStatusDto {
@@ -667,6 +714,16 @@ async fn book_status(state: State<'_, MobileService>) -> Result<BookStatusDto, R
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn get_license_text(state: State<'_, MobileService>) -> Result<String, RemoteIpcError> {
+    Ok(state.get_license_text())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn get_mcp_info(state: State<'_, MobileService>) -> Result<McpInfoDto, RemoteIpcError> {
+    Ok(state.get_mcp_info())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn hosted_request_backup(
     state: State<'_, MobileService>,
 ) -> Result<HostedBackupResultDto, RemoteIpcError> {
@@ -1103,6 +1160,8 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             read_attachment_bytes,
             delete_attachment,
             get_about_info,
+            get_license_text,
+            get_mcp_info,
             backup_book,
             list_exportable_registers,
             export_register_csv,
@@ -1368,6 +1427,17 @@ mod tests {
         let about = svc.dispatch_hosted("get_about_info", Value::Null).unwrap();
         assert_eq!(about["product_name"].as_str(), Some("CaiShen"));
         assert_eq!(about["license"].as_str(), Some("GPL-3.0-only"));
+
+        let license = svc.get_license_text();
+        assert!(license.contains("GNU GENERAL PUBLIC LICENSE"));
+        assert!(license.contains("Version 3, 29 June 2007"));
+
+        let mcp_info = svc.get_mcp_info();
+        assert_eq!(mcp_info.protocol_version, MCP_PROTOCOL_VERSION);
+        assert_eq!(mcp_info.tool_count, MCP_TOOL_COUNT);
+        assert_eq!(mcp_info.resource_count, MCP_RESOURCE_COUNT);
+        assert_eq!(mcp_info.prompt_count, MCP_PROMPT_COUNT);
+        assert_eq!(mcp_info.remote_mcp_path, "/mcp");
 
         let err = svc
             .copy_secret_to_clipboard(json!({ "entity": "account", "id": 1, "field": "secret_note" }))

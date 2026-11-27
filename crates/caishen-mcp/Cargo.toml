@@ -1,0 +1,21 @@
+[package]
+name = "caishen-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Model Context Protocol (MCP) server for CaiShen over local stdio and remote HTTPS."
+
+[dependencies]
+caishen-core = { path = "../caishen-core", default-features = false }
+caishen-remote = { path = "../caishen-remote" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
+
+[dev-dependencies]
+caishen-core = { path = "../caishen-core", features = ["engine"] }
+caishen-host = { path = "../../apps/host" }
+tempfile = "3"
