@@ -965,6 +965,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                                   revealTestId={`reveal-id-doc-${doc.id}`}
                                   revealBusy={secretActions.isRevealBusy(secretReq)}
                                   copyBusy={secretActions.isCopyBusy(secretReq)}
+                                  copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
                                   onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
                                   onCopy={() => void secretActions.copySecret(secretReq)}
                                 />
@@ -1116,6 +1117,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       revealTestId={`reveal-id-doc-${doc.id}`}
                       revealBusy={secretActions.isRevealBusy(secretReq)}
                       copyBusy={secretActions.isCopyBusy(secretReq)}
+                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
                       onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
                       onCopy={() => void secretActions.copySecret(secretReq)}
                     />

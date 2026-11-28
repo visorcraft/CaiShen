@@ -22,6 +22,9 @@ export interface UseSecretActionsOptions {
 
 export interface SecretActionsController {
   revealed: Readonly<Record<string, string | null>>;
+  copiedKey: string | null;
+  clipboardSecondsLeft: number | null;
+  copiedSecondsLeftFor: (target: SecretFieldReq | string) => number | null;
   isRevealed: (req: SecretFieldReq) => boolean;
   getValue: (req: SecretFieldReq) => string | null | undefined;
   isRevealBusy: (req: SecretFieldReq) => boolean;
@@ -39,6 +42,8 @@ interface SecretActionState {
   revealed: Record<string, string | null>;
   busyReveal: Record<string, boolean>;
   busyCopy: Record<string, boolean>;
+  copiedKey: string | null;
+  clipboardSecondsLeft: number | null;
 }
 
 const EMPTY_SECRETS: Readonly<Record<string, string | null>> = {};
@@ -54,6 +59,8 @@ function makeEmptyState(
     revealed: {},
     busyReveal: {},
     busyCopy: {},
+    copiedKey: null,
+    clipboardSecondsLeft: null,
   };
 }
 
@@ -78,6 +85,7 @@ export function useSecretActions({
   const keyGenRef = useRef<Record<string, number>>({});
   const revealBusyRef = useRef<Set<string>>(new Set());
   const copyBusyRef = useRef<Set<string>>(new Set());
+  const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const latestScopeRef = useRef<{ lockEpoch: number; contextKey: string | number | null }>({
     lockEpoch,
     contextKey,
@@ -98,8 +106,17 @@ export function useSecretActions({
   const effectiveRevealed = scopeMatches ? state.revealed : EMPTY_SECRETS;
   const effectiveBusyReveal = scopeMatches ? state.busyReveal : EMPTY_BUSY;
   const effectiveBusyCopy = scopeMatches ? state.busyCopy : EMPTY_BUSY;
+  const effectiveCopiedKey = scopeMatches ? state.copiedKey : null;
+  const effectiveClipboardSecondsLeft = scopeMatches ? state.clipboardSecondsLeft : null;
 
   const revealedRef = useRef<Readonly<Record<string, string | null>>>(effectiveRevealed);
+
+  const stopCountdownTimer = useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     onLockedErrorRef.current = onLockedError;
@@ -118,18 +135,20 @@ export function useSecretActions({
       keyGenRef.current = {};
       revealBusyRef.current.clear();
       copyBusyRef.current.clear();
+      stopCountdownTimer();
       revealedRef.current = EMPTY_SECRETS;
       setState(makeEmptyState(lockEpoch, contextKey));
     }
-  }, [lockEpoch, contextKey]);
+  }, [lockEpoch, contextKey, stopCountdownTimer]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       contextGenRef.current += 1;
+      stopCountdownTimer();
     };
-  }, []);
+  }, [stopCountdownTimer]);
 
   const reportRevealError = useCallback((text: string) => {
     if (onErrorRef.current) {
@@ -186,10 +205,83 @@ export function useSecretActions({
     keyGenRef.current = {};
     revealBusyRef.current.clear();
     copyBusyRef.current.clear();
+    stopCountdownTimer();
     revealedRef.current = EMPTY_SECRETS;
     const { lockEpoch: curEpoch, contextKey: curContext } = latestScopeRef.current;
     setState(makeEmptyState(curEpoch, curContext));
-  }, []);
+  }, [stopCountdownTimer]);
+
+  const startCountdown = useCallback(
+    (
+      key: string,
+      seconds: number,
+      targetEpoch: number,
+      targetContext: string | number | null,
+      ctxGen: number,
+    ) => {
+      stopCountdownTimer();
+      const initialSeconds = Number.isFinite(seconds) ? Math.floor(seconds) : 0;
+      if (initialSeconds <= 0) {
+        setState((prev) => {
+          if (
+            prev.lockEpoch !== targetEpoch ||
+            prev.contextKey !== targetContext ||
+            (prev.copiedKey === null && prev.clipboardSecondsLeft === null)
+          ) {
+            return prev;
+          }
+          return { ...prev, copiedKey: null, clipboardSecondsLeft: null };
+        });
+        return;
+      }
+
+      setState((prev) => {
+        if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
+          return prev;
+        }
+        return {
+          ...prev,
+          copiedKey: key,
+          clipboardSecondsLeft: initialSeconds,
+        };
+      });
+
+      let remaining = initialSeconds;
+      countdownTimerRef.current = setInterval(() => {
+        if (!isScopeStillActive(targetEpoch, targetContext, ctxGen)) {
+          stopCountdownTimer();
+          return;
+        }
+        remaining -= 1;
+        if (remaining <= 0) {
+          stopCountdownTimer();
+          setState((prev) => {
+            if (
+              prev.lockEpoch !== targetEpoch ||
+              prev.contextKey !== targetContext ||
+              prev.copiedKey !== key
+            ) {
+              return prev;
+            }
+            return { ...prev, copiedKey: null, clipboardSecondsLeft: null };
+          });
+          return;
+        }
+        const nextSeconds = remaining;
+        setState((prev) => {
+          if (
+            prev.lockEpoch !== targetEpoch ||
+            prev.contextKey !== targetContext ||
+            prev.copiedKey !== key
+          ) {
+            return prev;
+          }
+          return { ...prev, clipboardSecondsLeft: nextSeconds };
+        });
+      }, 1000);
+    },
+    [isScopeStillActive, stopCountdownTimer],
+  );
 
   const toggleReveal = useCallback(
     async (req: SecretFieldReq) => {
@@ -325,6 +417,7 @@ export function useSecretActions({
         if (!res.copied) {
           onNoticeRef.current({ kind: "error", text: tRef.current("secret-copy-failed") });
         } else if (res.auto_clear_supported) {
+          startCountdown(key, res.clear_after_seconds, targetEpoch, targetContext, ctxGen);
           onNoticeRef.current({
             kind: "success",
             text: tRef.current("secret-copied-auto-clear", {
@@ -332,6 +425,7 @@ export function useSecretActions({
             }),
           });
         } else {
+          startCountdown(key, 0, targetEpoch, targetContext, ctxGen);
           onNoticeRef.current({
             kind: "warning",
             text: tRef.current("secret-copied-manual-clear", {
@@ -373,7 +467,22 @@ export function useSecretActions({
         }
       }
     },
-    [client, isScopeStillActive],
+    [client, isScopeStillActive, startCountdown],
+  );
+
+  const copiedSecondsLeftFor = useCallback(
+    (target: SecretFieldReq | string): number | null => {
+      const key = typeof target === "string" ? target : secretKeyOf(target);
+      if (
+        effectiveCopiedKey !== key ||
+        effectiveClipboardSecondsLeft === null ||
+        effectiveClipboardSecondsLeft <= 0
+      ) {
+        return null;
+      }
+      return effectiveClipboardSecondsLeft;
+    },
+    [effectiveCopiedKey, effectiveClipboardSecondsLeft],
   );
 
   const isRevealed = useCallback(
@@ -398,6 +507,9 @@ export function useSecretActions({
 
   return {
     revealed: effectiveRevealed,
+    copiedKey: effectiveCopiedKey,
+    clipboardSecondsLeft: effectiveClipboardSecondsLeft,
+    copiedSecondsLeftFor,
     isRevealed,
     getValue,
     isRevealBusy,

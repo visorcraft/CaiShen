@@ -300,6 +300,7 @@ export interface MessageVariableMap {
   "secret-copy": undefined;
   "secret-copied-auto-clear": { seconds: number };
   "secret-copied-manual-clear": { seconds: number };
+  "secret-clipboard-clears-in": { seconds: number };
   "secret-copy-failed": undefined;
 
   "search-placeholder": undefined;

@@ -916,6 +916,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                       valueTestId={`policy-secret-${p.id}`}
                       revealBusy={secretActions.isRevealBusy(policySecretReq)}
                       copyBusy={secretActions.isCopyBusy(policySecretReq)}
+                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(policySecretReq)}
                       onToggleReveal={() => void secretActions.toggleReveal(policySecretReq)}
                       onCopy={() => void secretActions.copySecret(policySecretReq)}
                     />

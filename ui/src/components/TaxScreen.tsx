@@ -1285,6 +1285,7 @@ export const TaxScreen = memo(function TaxScreen({
                             revealTestId={`reveal-tax-conf-${p.id}`}
                             revealBusy={secretActions.isRevealBusy(confReq)}
                             copyBusy={secretActions.isCopyBusy(confReq)}
+                            copiedSecondsLeft={secretActions.copiedSecondsLeftFor(confReq)}
                             onToggleReveal={() => void secretActions.toggleReveal(confReq)}
                             onCopy={() => void secretActions.copySecret(confReq)}
                           />
@@ -1298,6 +1299,7 @@ export const TaxScreen = memo(function TaxScreen({
                             revealTestId={`reveal-tax-eft-${p.id}`}
                             revealBusy={secretActions.isRevealBusy(eftReq)}
                             copyBusy={secretActions.isCopyBusy(eftReq)}
+                            copiedSecondsLeft={secretActions.copiedSecondsLeftFor(eftReq)}
                             onToggleReveal={() => void secretActions.toggleReveal(eftReq)}
                             onCopy={() => void secretActions.copySecret(eftReq)}
                           />

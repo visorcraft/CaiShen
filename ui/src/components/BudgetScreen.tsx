@@ -2380,6 +2380,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                       revealTestId={`reveal-svc-secret-${linkedSvc.id}`}
                       revealBusy={secretActions.isRevealBusy(linkedSvcSecretReq)}
                       copyBusy={secretActions.isCopyBusy(linkedSvcSecretReq)}
+                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(linkedSvcSecretReq)}
                       onToggleReveal={() => void secretActions.toggleReveal(linkedSvcSecretReq)}
                       onCopy={() => void secretActions.copySecret(linkedSvcSecretReq)}
                     />
@@ -2520,6 +2521,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                       revealTestId={`reveal-svc-secret-${svc.id}`}
                       revealBusy={secretActions.isRevealBusy(secretReq)}
                       copyBusy={secretActions.isCopyBusy(secretReq)}
+                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
                       onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
                       onCopy={() => void secretActions.copySecret(secretReq)}
                     />

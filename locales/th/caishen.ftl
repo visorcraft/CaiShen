@@ -321,6 +321,7 @@ secret-hide = ซ่อน
 secret-copy = คัดลอก
 secret-copied-auto-clear = คัดลอกข้อมูลลับแล้ว ระบบจะล้างคลิปบอร์ดอัตโนมัติใน { $seconds } วินาที
 secret-copied-manual-clear = คัดลอกข้อมูลลับแล้ว ระบบนี้ไม่สามารถล้างคลิปบอร์ดอัตโนมัติหลังจาก { $seconds } วินาทีได้ - กรุณาล้างด้วยตนเอง
+secret-clipboard-clears-in = ล้างใน { $seconds } วินาที
 secret-copy-failed = ไม่สามารถคัดลอกข้อมูลลับไปยังคลิปบอร์ดได้
 
 ## Search Bar
