@@ -2997,3 +2997,14 @@ edu-degree-progress-of-target = จาก { $target } หน่วยกิต
 edu-degree-progress-total-tracked = ติดตามทั้งหมด { $total } หน่วยกิต
 edu-courses-filter-term-aria = กรองรายวิชาตามภาคการศึกษา
 edu-courses-filter-all-terms = ทุกภาคการศึกษา
+
+# Education funding breakdown proportional bar
+edu-funding-kind-other = อื่น ๆ
+edu-funding-breakdown-aria = สัดส่วนแหล่งเงินทุนการศึกษา
+edu-funding-breakdown-title = สัดส่วนแหล่งเงินทุน
+edu-funding-breakdown-entries = { $count } รายการ
+edu-funding-breakdown-other-currency = { $count } รายการในสกุลเงินอื่น
+edu-funding-breakdown-masked-note = ซ่อนจำนวนเงินและสัดส่วนเงินทุนขณะปิดบังยอดเงิน
+edu-funding-breakdown-filter-hint = กรองแหล่งเงินทุนตาม { $source }
+edu-funding-breakdown-clear-filter = ล้างตัวกรอง
+edu-funding-breakdown-filter-empty = ไม่มีรายการเงินทุนที่ตรงกับตัวกรองแหล่งเงินทุนนี้

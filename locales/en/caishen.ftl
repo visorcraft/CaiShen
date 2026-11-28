@@ -3035,3 +3035,14 @@ edu-degree-progress-of-target = of { $target } credits
 edu-degree-progress-total-tracked = { $total } credits tracked
 edu-courses-filter-term-aria = Filter courses by term
 edu-courses-filter-all-terms = All terms
+
+# Education funding breakdown proportional bar
+edu-funding-kind-other = Other
+edu-funding-breakdown-aria = Education funding breakdown
+edu-funding-breakdown-title = Funding breakdown
+edu-funding-breakdown-entries = { $count } entries
+edu-funding-breakdown-other-currency = { $count } in other currencies
+edu-funding-breakdown-masked-note = Funding amounts and shares hidden while amounts are masked
+edu-funding-breakdown-filter-hint = Filter funding by { $source }
+edu-funding-breakdown-clear-filter = Clear filter
+edu-funding-breakdown-filter-empty = No funding entries match this source filter.

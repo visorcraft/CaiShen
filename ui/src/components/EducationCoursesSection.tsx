@@ -26,6 +26,10 @@ import {
   filterEducationCourses,
   type CourseStatusFilter,
 } from "./EducationCoursesFilterBar";
+import {
+  filterEducationFundingBySource,
+  type EducationFundingSourceFilter,
+} from "./EducationFundingBreakdownBar";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
@@ -84,6 +88,8 @@ export interface EducationCoursesSectionProps {
   onCourseTermFilterChange?: (next: string | null) => void;
   courseSearchQuery?: string;
   onCourseSearchQueryChange?: (next: string) => void;
+  fundingKindFilter?: EducationFundingSourceFilter;
+  onFundingKindFilterChange?: (next: EducationFundingSourceFilter) => void;
   hideCourseFilterBar?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -107,6 +113,8 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   onCourseTermFilterChange,
   courseSearchQuery: controlledCourseSearchQuery,
   onCourseSearchQueryChange,
+  fundingKindFilter: controlledFundingKindFilter,
+  onFundingKindFilterChange,
   hideCourseFilterBar = false,
   onDataUpdated,
   onLockedError,
@@ -281,13 +289,15 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     setEffectiveCourseSearchQuery("");
   };
 
-  const filteredFunding = useMemo(
-    () =>
-      overview.funding.filter(
-        (f) => selectedPersonId === null || f.person_id === selectedPersonId,
-      ),
-    [overview.funding, selectedPersonId],
-  );
+  const effectiveFundingKindFilter: EducationFundingSourceFilter =
+    controlledFundingKindFilter ?? "all";
+
+  const filteredFunding = useMemo(() => {
+    const byPerson = overview.funding.filter(
+      (f) => selectedPersonId === null || f.person_id === selectedPersonId,
+    );
+    return filterEducationFundingBySource(byPerson, effectiveFundingKindFilter);
+  }, [overview.funding, selectedPersonId, effectiveFundingKindFilter]);
 
   const summary = useMemo(() => {
     if (selectedPersonId !== null) {
@@ -1261,6 +1271,16 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         <div className="edu-section-header">
           <h3>{t("edu-funding-title")}</h3>
           <span className="tag-badge mono-num">{filteredFunding.length}</span>
+          {effectiveFundingKindFilter !== "all" && onFundingKindFilterChange && (
+            <button
+              type="button"
+              className="btn-sm btn-subtle"
+              data-testid="edu-funding-section-clear-filter"
+              onClick={() => onFundingKindFilterChange("all")}
+            >
+              {t("edu-funding-breakdown-clear-filter")}
+            </button>
+          )}
         </div>
 
         {activePeople.length > 0 && (
@@ -1408,7 +1428,14 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         )}
 
         {filteredFunding.length === 0 ? (
-          <EmptyState compact={true} message={t("edu-funding-empty")} />
+          <EmptyState
+            compact={true}
+            message={
+              effectiveFundingKindFilter !== "all"
+                ? t("edu-funding-breakdown-filter-empty")
+                : t("edu-funding-empty")
+            }
+          />
         ) : (
           <div className="edu-item-list">
             {filteredFunding.map((f) => {

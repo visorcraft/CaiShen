@@ -20,6 +20,10 @@ import {
   type CourseStatusFilter,
 } from "./EducationCoursesFilterBar";
 import { EducationCoursesSection } from "./EducationCoursesSection";
+import {
+  EducationFundingBreakdownBar,
+  type EducationFundingSourceFilter,
+} from "./EducationFundingBreakdownBar";
 import { EducationDegreeProgressBar } from "./EducationProgressAndFilters";
 import { EducationStudentKpiStrip } from "./EducationStudentKpiStrip";
 import { EmptyState } from "./EmptyState";
@@ -161,16 +165,27 @@ export const EducationScreen = memo(function EducationScreen({
   const [courseStatusFilter, setCourseStatusFilter] = useState<CourseStatusFilter>("all");
   const [courseTermFilter, setCourseTermFilter] = useState<string | null>(null);
   const [courseSearchQuery, setCourseSearchQuery] = useState("");
+  const [fundingKindFilter, setFundingKindFilter] =
+    useState<EducationFundingSourceFilter>("all");
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    if (fundingKindFilter !== "all") {
+      setFundingKindFilter("all");
+    }
+  }
 
   useEffect(() => {
     setSelectedPersonId(null);
     setCourseStatusFilter("all");
     setCourseTermFilter(null);
     setCourseSearchQuery("");
+    setFundingKindFilter("all");
     setBanner(null);
   }, [lockEpoch]);
 
@@ -431,6 +446,16 @@ export const EducationScreen = memo(function EducationScreen({
         maskAmounts={maskAmounts}
       />
 
+      <EducationFundingBreakdownBar
+        items={kpiFunding}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
+        lockEpoch={lockEpoch}
+        activeKind={fundingKindFilter}
+        onSelectKind={setFundingKindFilter}
+      />
+
       {tab === "school" ? (
         <div className="nw-scroll">
           <EducationDegreeProgressBar courses={kpiCourses} />
@@ -486,6 +511,8 @@ export const EducationScreen = memo(function EducationScreen({
             onCourseTermFilterChange={setCourseTermFilter}
             courseSearchQuery={courseSearchQuery}
             onCourseSearchQueryChange={setCourseSearchQuery}
+            fundingKindFilter={fundingKindFilter}
+            onFundingKindFilterChange={setFundingKindFilter}
             hideCourseFilterBar={viewMode === "spreadsheet"}
             onDataUpdated={onDataUpdated}
             onLockedError={onLockedError}

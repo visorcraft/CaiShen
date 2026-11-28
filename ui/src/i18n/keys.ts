@@ -2809,6 +2809,15 @@ export interface MessageVariableMap {
   "edu-degree-progress-total-tracked": { total: string };
   "edu-courses-filter-term-aria": undefined;
   "edu-courses-filter-all-terms": undefined;
+  "edu-funding-kind-other": undefined;
+  "edu-funding-breakdown-aria": undefined;
+  "edu-funding-breakdown-title": undefined;
+  "edu-funding-breakdown-entries": { count: number };
+  "edu-funding-breakdown-other-currency": { count: number };
+  "edu-funding-breakdown-masked-note": undefined;
+  "edu-funding-breakdown-filter-hint": { source: string };
+  "edu-funding-breakdown-clear-filter": undefined;
+  "edu-funding-breakdown-filter-empty": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
