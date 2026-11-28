@@ -2273,3 +2273,16 @@ loan-payoff-compact = { $pct }% paid
 loan-payoff-aria = Loan payoff progress
 loan-payoff-aria-named = { $name } payoff progress
 loan-payoff-masked = Payoff progress hidden
+
+## Budget Monthly Cashflow KPI Strip
+budget-kpi-aria = Monthly cashflow summary
+budget-kpi-income = Monthly income
+budget-kpi-outflow = Monthly bills & outflow
+budget-kpi-net-cashflow = Net monthly cashflow
+budget-kpi-surplus = Net surplus
+budget-kpi-deficit = Net deficit
+budget-kpi-savings-rate = Savings rate
+budget-kpi-rate-strong = Strong
+budget-kpi-rate-modest = Modest
+budget-kpi-rate-deficit = Deficit
+budget-kpi-no-income = No income

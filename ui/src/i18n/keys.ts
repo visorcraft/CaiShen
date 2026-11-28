@@ -2163,6 +2163,17 @@ export interface MessageVariableMap {
   "loan-payoff-aria": undefined;
   "loan-payoff-aria-named": { name: string };
   "loan-payoff-masked": undefined;
+  "budget-kpi-aria": undefined;
+  "budget-kpi-income": undefined;
+  "budget-kpi-outflow": undefined;
+  "budget-kpi-net-cashflow": undefined;
+  "budget-kpi-surplus": undefined;
+  "budget-kpi-deficit": undefined;
+  "budget-kpi-savings-rate": undefined;
+  "budget-kpi-rate-strong": undefined;
+  "budget-kpi-rate-modest": undefined;
+  "budget-kpi-rate-deficit": undefined;
+  "budget-kpi-no-income": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

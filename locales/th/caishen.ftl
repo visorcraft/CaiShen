@@ -2261,3 +2261,16 @@ loan-payoff-compact = ชำระแล้ว { $pct }%
 loan-payoff-aria = ความคืบหน้าการปิดยอดสินเชื่อ
 loan-payoff-aria-named = ความคืบหน้าการปิดยอด { $name }
 loan-payoff-masked = ซ่อนความคืบหน้าการปิดยอด
+
+## แถบตัวชี้วัดกระแสเงินสดรายเดือนของงบประมาณ
+budget-kpi-aria = สรุปกระแสเงินสดรายเดือน
+budget-kpi-income = รายได้รายเดือน
+budget-kpi-outflow = บิลและรายจ่ายรายเดือน
+budget-kpi-net-cashflow = กระแสเงินสดสุทธิรายเดือน
+budget-kpi-surplus = เงินเหลือสุทธิ
+budget-kpi-deficit = ขาดดุลสุทธิ
+budget-kpi-savings-rate = อัตราการออม
+budget-kpi-rate-strong = ดีมาก
+budget-kpi-rate-modest = ปานกลาง
+budget-kpi-rate-deficit = ขาดดุล
+budget-kpi-no-income = ไม่มีรายได้

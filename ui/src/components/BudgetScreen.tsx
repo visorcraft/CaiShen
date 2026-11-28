@@ -23,6 +23,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import { BudgetCashflowKpiStrip } from "./BudgetCashflowKpiStrip";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -1073,6 +1074,13 @@ export const BudgetScreen = memo(function BudgetScreen({
       />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="budget-banner" />
+
+      <BudgetCashflowKpiStrip
+        summary={view}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
+      />
 
       {/* Headline figures + Annualized view alongside Stated annual after-tax income */}
       <div className="nw-chart-card" data-testid="budget-headlines">
