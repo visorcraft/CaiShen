@@ -2941,3 +2941,12 @@ loan-maturity-in-days = Matures in { $days }d
 loan-maturity-in-months = Matures in { $months }m
 loan-maturity-in-years = Matures in { $years }y
 loan-maturity-in-years-months = Matures in { $years }y { $months }m
+
+# Collapsible inline form cards (Assets & property)
+lp-form-hide = Hide form
+lp-prop-add-toggle = + Add property
+lp-veh-add-toggle = + Add vehicle
+lp-loan-add-title = Add loan
+lp-loan-add-toggle = + Add loan
+lp-loan-name = Loan name
+lp-loan-created = Added loan { $name }.

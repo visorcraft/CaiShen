@@ -2906,3 +2906,12 @@ loan-maturity-in-days = ครบกำหนดใน { $days } วัน
 loan-maturity-in-months = ครบกำหนดใน { $months } เดือน
 loan-maturity-in-years = ครบกำหนดใน { $years } ปี
 loan-maturity-in-years-months = ครบกำหนดใน { $years } ปี { $months } เดือน
+
+# การ์ดแบบฟอร์มแบบพับเก็บได้ (สินทรัพย์และอสังหาริมทรัพย์)
+lp-form-hide = ซ่อนแบบฟอร์ม
+lp-prop-add-toggle = + เพิ่มอสังหาริมทรัพย์
+lp-veh-add-toggle = + เพิ่มยานพาหนะ
+lp-loan-add-title = เพิ่มสินเชื่อ
+lp-loan-add-toggle = + เพิ่มสินเชื่อ
+lp-loan-name = ชื่อสินเชื่อ
+lp-loan-created = เพิ่มสินเชื่อ { $name } แล้ว

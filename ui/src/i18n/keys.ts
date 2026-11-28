@@ -2732,6 +2732,13 @@ export interface MessageVariableMap {
   "loan-maturity-in-months": { months: number };
   "loan-maturity-in-years": { years: number };
   "loan-maturity-in-years-months": { years: number; months: number };
+  "lp-form-hide": undefined;
+  "lp-prop-add-toggle": undefined;
+  "lp-veh-add-toggle": undefined;
+  "lp-loan-add-title": undefined;
+  "lp-loan-add-toggle": undefined;
+  "lp-loan-name": undefined;
+  "lp-loan-created": { name: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

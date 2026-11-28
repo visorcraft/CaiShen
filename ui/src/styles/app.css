@@ -15220,3 +15220,96 @@ input[type="checkbox"] {
     print-color-adjust: exact;
   }
 }
+
+/* ---- Collapsible Form Card ---- */
+.investments-layout--form-collapsed {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, auto);
+}
+
+.collapsible-form-card {
+  background: var(--surface-0);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-card);
+  padding: var(--space-m);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.collapsible-form-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.collapsible-form-card__title {
+  font-size: var(--text-body-emphasis);
+  color: var(--text-primary);
+}
+
+.collapsible-form-card__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  white-space: nowrap;
+}
+
+.collapsible-form-card__toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.collapsible-form-card__chevron {
+  flex-shrink: 0;
+  transition: transform var(--duration-snap) var(--easing-standard);
+}
+
+.collapsible-form-card__chevron--open {
+  transform: rotate(90deg);
+}
+
+.collapsible-form-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  border-top: 1px solid var(--separator);
+  padding-top: var(--space-m);
+}
+
+:root[data-motion="reduced"] .collapsible-form-card__chevron {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collapsible-form-card__chevron {
+    transition: none;
+  }
+}
+
+:root[data-contrast="high"] .collapsible-form-card {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .collapsible-form-card__body {
+  border-top-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .collapsible-form-card {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .collapsible-form-card__body {
+    border-top-color: CanvasText;
+  }
+}
+
+@media (max-width: 900px) {
+  .investments-layout--form-collapsed {
+    grid-template-columns: 1fr;
+  }
+}

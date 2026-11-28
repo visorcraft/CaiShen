@@ -34,6 +34,7 @@ import type {
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { AssetsPropertyKpiStrip } from "./AssetsPropertyKpiStrip";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import {
   computeAssetsPersonCounts,
   computeLoanPersonCounts,
@@ -566,6 +567,90 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   const [propNotes, setPropNotes] = useState("");
   const [propFormBusy, setPropFormBusy] = useState(false);
 
+  // Add loan form state
+  const [loanName, setLoanName] = useState("");
+  const [loanSubtype, setLoanSubtype] = useState("");
+  const [loanOwnerId, setLoanOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
+  const [loanCurrency, setLoanCurrency] = useState(reportingCurrency);
+  const [loanDueDay, setLoanDueDay] = useState("");
+  const [loanBusiness, setLoanBusiness] = useState(false);
+  const [loanBusinessTouched, setLoanBusinessTouched] = useState(false);
+  const [loanNotes, setLoanNotes] = useState("");
+  const [loanFormBusy, setLoanFormBusy] = useState(false);
+
+  // Collapsible form card expansion overrides (fenced by lockEpoch; defaults to expanded only when empty)
+  const [propFormOverride, setPropFormOverride] = useState<{
+    epoch: number;
+    open: boolean;
+  } | null>(null);
+  const [vehFormOverride, setVehFormOverride] = useState<{
+    epoch: number;
+    open: boolean;
+  } | null>(null);
+  const [loanFormOverride, setLoanFormOverride] = useState<{
+    epoch: number;
+    open: boolean;
+  } | null>(null);
+  const prevLockEpochRef = useRef(lockEpoch);
+
+  useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setEditingPropId(null);
+    setEditingVehicleId(null);
+    setPropFormOverride(null);
+    setVehFormOverride(null);
+    setLoanFormOverride(null);
+  }, [lockEpoch]);
+
+  const propFormExpanded =
+    editingPropId !== null
+      ? true
+      : propFormOverride !== null && propFormOverride.epoch === lockEpoch
+        ? propFormOverride.open
+        : propertiesView.rows.length === 0;
+
+  const vehFormExpanded =
+    editingVehicleId !== null
+      ? true
+      : vehFormOverride !== null && vehFormOverride.epoch === lockEpoch
+        ? vehFormOverride.open
+        : vehicles.length === 0;
+
+  const loanFormExpanded =
+    loanFormOverride !== null && loanFormOverride.epoch === lockEpoch
+      ? loanFormOverride.open
+      : loansView.rows.length === 0;
+
+  const handlePropFormExpandedChange = useCallback(
+    (next: boolean) => {
+      if (!next && editingPropId !== null) {
+        setEditingPropId(null);
+      }
+      setPropFormOverride({ epoch: lockEpoch, open: next });
+    },
+    [editingPropId, lockEpoch],
+  );
+
+  const handleVehFormExpandedChange = useCallback(
+    (next: boolean) => {
+      if (!next && editingVehicleId !== null) {
+        setEditingVehicleId(null);
+      }
+      setVehFormOverride({ epoch: lockEpoch, open: next });
+    },
+    [editingVehicleId, lockEpoch],
+  );
+
+  const handleLoanFormExpandedChange = useCallback(
+    (next: boolean) => {
+      setLoanFormOverride({ epoch: lockEpoch, open: next });
+    },
+    [lockEpoch],
+  );
+
   useEffect(() => {
     if (activePeople.length > 0) {
       if (!activePeople.some((p) => p.id === primaryOwnerId)) {
@@ -574,8 +659,18 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
       if (!activePeople.some((p) => p.id === vehOwnerId)) {
         setVehOwnerId(activePeople[0]!.id);
       }
+      if (!activePeople.some((p) => p.id === loanOwnerId)) {
+        setLoanOwnerId(activePeople[0]!.id);
+      }
     }
-  }, [activePeople, primaryOwnerId, vehOwnerId]);
+  }, [activePeople, primaryOwnerId, vehOwnerId, loanOwnerId]);
+
+  useEffect(() => {
+    if (!loanBusinessTouched) {
+      const owner = activePeople.find((p) => p.id === loanOwnerId);
+      setLoanBusiness(owner?.kind === "entity");
+    }
+  }, [loanBusinessTouched, loanOwnerId, activePeople]);
 
   useEffect(() => {
     if (editingVehicleId === null && !vehBusinessTouched) {
@@ -841,6 +936,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     setBusiness(prop.business);
     setBusinessTouched(true);
     setPropNotes(prop.notes ?? "");
+    setPropFormOverride({ epoch: lockEpoch, open: true });
   };
 
   const handleSubmitProperty = async (e: FormEvent) => {
@@ -891,6 +987,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
         setBanner({ kind: "success", text: t("lp-prop-created", { name: created.nickname }) });
       }
       resetPropertyForm();
+      setPropFormOverride({ epoch: lockEpoch, open: false });
       await onDataUpdated();
     } catch (err) {
       handleError(err);
@@ -936,6 +1033,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     setVehBusiness(v.business);
     setVehBusinessTouched(true);
     setVehNotes(v.notes ?? "");
+    setVehFormOverride({ epoch: lockEpoch, open: true });
   };
 
   const handleSubmitVehicle = async (e: FormEvent) => {
@@ -977,11 +1075,65 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
         setBanner({ kind: "success", text: t("iv-vehicle-created", { name: created.nickname }) });
       }
       resetVehicleForm();
+      setVehFormOverride({ epoch: lockEpoch, open: false });
       await onDataUpdated();
     } catch (err) {
       handleError(err);
     } finally {
       setVehFormBusy(false);
+    }
+  };
+
+  const resetLoanForm = () => {
+    setLoanName("");
+    setLoanSubtype("");
+    setLoanCurrency(reportingCurrency);
+    setLoanDueDay("");
+    setLoanBusinessTouched(false);
+    setLoanBusiness(false);
+    setLoanNotes("");
+  };
+
+  const handleSubmitLoan = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!loanName.trim() || !loanOwnerId) {
+      return;
+    }
+    const parsedDueDay = parseOptionalInt(loanDueDay, 1, 31);
+    if (parsedDueDay === "INVALID") {
+      setBanner({ kind: "error", text: formatError("invalid_constraint") });
+      return;
+    }
+    setLoanFormBusy(true);
+    setBanner(null);
+    try {
+      const created = await client.createAccount({
+        name: loanName.trim(),
+        kind: "loan",
+        subtype: loanSubtype || null,
+        primary_owner_id: loanOwnerId,
+        additional_owner_ids: [],
+        currency: loanCurrency.trim().toUpperCase() || reportingCurrency,
+        bucket: "liability",
+        credit_limit_minor: null,
+        annual_fee_minor: null,
+        due_day: parsedDueDay,
+        statement_close_day: null,
+        login_url: null,
+        login_username: null,
+        notes: loanNotes.trim() || null,
+        secret_note: null,
+        last4: null,
+        business: loanBusiness,
+      });
+      setBanner({ kind: "success", text: t("lp-loan-created", { name: created.name }) });
+      resetLoanForm();
+      setLoanFormOverride({ epoch: lockEpoch, open: false });
+      await onDataUpdated();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setLoanFormBusy(false);
     }
   };
 
@@ -1339,7 +1491,13 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
           )}
         </>
       ) : tab === "vehicles" ? (
-        <div className="investments-layout">
+        <div
+          className={
+            vehFormExpanded
+              ? "investments-layout"
+              : "investments-layout investments-layout--form-collapsed"
+          }
+        >
           {/* Vehicles list */}
           <section
             className="investments-list"
@@ -1690,10 +1848,18 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 
           {/* Right: Create/Edit Vehicle Form */}
           <aside className="quotes-panel" data-testid="vehicle-form-panel">
-            <section className="secret-box">
-              <strong>
-                {editingVehicleId !== null ? t("iv-vehicle-edit-title") : t("iv-vehicle-add-title")}
-              </strong>
+            <CollapsibleFormCard
+              title={
+                editingVehicleId !== null ? t("iv-vehicle-edit-title") : t("iv-vehicle-add-title")
+              }
+              toggleLabel={vehFormExpanded ? t("lp-form-hide") : t("lp-veh-add-toggle")}
+              expanded={vehFormExpanded}
+              onExpandedChange={handleVehFormExpandedChange}
+              testId="vehicle-form-card"
+              toggleTestId="toggle-add-vehicle-form"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
+            >
               {activePeople.length === 0 ? (
                 <div className="field-hint">{t("dialog-account-need-person")}</div>
               ) : (
@@ -1833,7 +1999,12 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       <button
                         type="button"
                         className="btn-sm btn-subtle"
-                        onClick={resetVehicleForm}
+                        onClick={() => {
+                          resetVehicleForm();
+                          if (vehicles.length > 0) {
+                            setVehFormOverride({ epoch: lockEpoch, open: false });
+                          }
+                        }}
                       >
                         {t("dialog-cancel")}
                       </button>
@@ -1841,7 +2012,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                   </div>
                 </form>
               )}
-            </section>
+            </CollapsibleFormCard>
           </aside>
         </div>
       ) : tab === "loans" ? (
@@ -1873,7 +2044,18 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             maskAmounts={maskAmounts}
           />
 
-          <section className="review-list-scroll" aria-label={t("lp-tab-loans")} data-testid="loans-list">
+          <div
+            className={
+              loanFormExpanded
+                ? "investments-layout"
+                : "investments-layout investments-layout--form-collapsed"
+            }
+          >
+            <section
+              className="investments-list"
+              aria-label={t("lp-tab-loans")}
+              data-testid="loans-list"
+            >
             {displayedLoans.length === 0 ? (
               showPersonEmptyState ? (
                 <EmptyState
@@ -2236,7 +2418,131 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 );
               })
             )}
-          </section>
+            </section>
+
+            {/* Right: Add Loan Form */}
+            <aside className="quotes-panel" data-testid="loan-form-panel">
+              <CollapsibleFormCard
+                title={t("lp-loan-add-title")}
+                toggleLabel={loanFormExpanded ? t("lp-form-hide") : t("lp-loan-add-toggle")}
+                expanded={loanFormExpanded}
+                onExpandedChange={handleLoanFormExpandedChange}
+                testId="loan-form-card"
+                toggleTestId="toggle-add-loan-form"
+                lockEpoch={lockEpoch}
+                autoFocusFirstInput={true}
+              >
+                {activePeople.length === 0 ? (
+                  <div className="field-hint">{t("dialog-account-need-person")}</div>
+                ) : (
+                  <form className="form-grid" onSubmit={(e) => void handleSubmitLoan(e)}>
+                    <label className="field">
+                      <span className="field-label">{t("lp-loan-name")}</span>
+                      <input
+                        type="text"
+                        required
+                        aria-label={t("lp-loan-name")}
+                        value={loanName}
+                        onChange={(e) => setLoanName(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="form-grid-2">
+                      <label className="field">
+                        <span className="field-label">{t("dialog-account-subtype")}</span>
+                        <select
+                          aria-label={t("dialog-account-subtype")}
+                          value={loanSubtype}
+                          onChange={(e) => setLoanSubtype(e.target.value)}
+                        >
+                          <option value="">{t("lp-loan-linked-none")}</option>
+                          <option value="mortgage">{t("lp-loan-subtype-mortgage")}</option>
+                          <option value="auto">{t("lp-loan-subtype-auto")}</option>
+                          <option value="student">{t("lp-loan-subtype-student")}</option>
+                          <option value="personal">{t("lp-loan-subtype-personal")}</option>
+                          <option value="other">{t("lp-loan-subtype-other")}</option>
+                        </select>
+                      </label>
+
+                      <label className="field">
+                        <span className="field-label">{t("dialog-account-primary-owner")}</span>
+                        <select
+                          aria-label={t("dialog-account-primary-owner")}
+                          value={loanOwnerId}
+                          onChange={(e) => setLoanOwnerId(Number(e.target.value))}
+                        >
+                          {activePeople.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.preferred_name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="form-grid-2">
+                      <label className="field">
+                        <span className="field-label">{t("dialog-account-currency")}</span>
+                        <input
+                          type="text"
+                          className="mono-num"
+                          maxLength={8}
+                          aria-label={t("dialog-account-currency")}
+                          value={loanCurrency}
+                          onChange={(e) => setLoanCurrency(e.target.value)}
+                        />
+                      </label>
+
+                      <label className="field">
+                        <span className="field-label">{t("loan-due-day-label")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          className="mono-num"
+                          aria-label={t("loan-due-day-label")}
+                          value={loanDueDay}
+                          onChange={(e) => setLoanDueDay(e.target.value)}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="checkbox-field checkbox-field--center">
+                      <input
+                        type="checkbox"
+                        checked={loanBusiness}
+                        onChange={(e) => {
+                          setLoanBusinessTouched(true);
+                          setLoanBusiness(e.target.checked);
+                        }}
+                      />
+                      <span>{t("dialog-account-business")}</span>
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("col-notes")}</span>
+                      <textarea
+                        rows={2}
+                        aria-label={t("col-notes")}
+                        value={loanNotes}
+                        onChange={(e) => setLoanNotes(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="btn-row">
+                      <button
+                        type="submit"
+                        className="btn-primary btn-sm"
+                        disabled={loanFormBusy || !loanName.trim()}
+                      >
+                        {t("dialog-save")}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </CollapsibleFormCard>
+            </aside>
+          </div>
 
           <FooterAndSnapshot
             footer={effectiveLoansFooter}
@@ -2262,7 +2568,13 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             </span>
           </div>
 
-          <div className="investments-layout">
+          <div
+            className={
+              propFormExpanded
+                ? "investments-layout"
+                : "investments-layout investments-layout--form-collapsed"
+            }
+          >
             {/* Property Cards */}
             <section
               className="investments-list"
@@ -2492,11 +2804,18 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 
             {/* Right: Create / Edit Property Form */}
             <aside className="quotes-panel" data-testid="property-form-panel">
-              <section className="secret-box">
-                <strong>
-                  {editingPropId !== null ? t("lp-prop-edit-title") : t("lp-prop-add-title")}
-                </strong>
-
+              <CollapsibleFormCard
+                title={
+                  editingPropId !== null ? t("lp-prop-edit-title") : t("lp-prop-add-title")
+                }
+                toggleLabel={propFormExpanded ? t("lp-form-hide") : t("lp-prop-add-toggle")}
+                expanded={propFormExpanded}
+                onExpandedChange={handlePropFormExpandedChange}
+                testId="property-form-card"
+                toggleTestId="toggle-add-property-form"
+                lockEpoch={lockEpoch}
+                autoFocusFirstInput={true}
+              >
                 {activePeople.length === 0 ? (
                   <div className="field-hint">{t("dialog-account-need-person")}</div>
                 ) : (
@@ -2779,7 +3098,12 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         <button
                           type="button"
                           className="btn-sm btn-subtle"
-                          onClick={resetPropertyForm}
+                          onClick={() => {
+                            resetPropertyForm();
+                            if (propertiesView.rows.length > 0) {
+                              setPropFormOverride({ epoch: lockEpoch, open: false });
+                            }
+                          }}
                         >
                           {t("dialog-cancel")}
                         </button>
@@ -2787,7 +3111,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                     </div>
                   </form>
                 )}
-              </section>
+              </CollapsibleFormCard>
             </aside>
           </div>
 
