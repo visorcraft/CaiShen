@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
 import type { PolicyRowDto, VehicleRowDto } from "@/ipc/types";
@@ -36,6 +36,8 @@ export interface InsuranceSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
+  emptyAction?: ReactNode;
   onEditPolicy?: (row: PolicyRowDto) => void;
   onDeletePolicy?: (id: number) => void | Promise<void>;
 }
@@ -47,6 +49,8 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
+  emptyAction,
   onEditPolicy,
   onDeletePolicy,
 }: InsuranceSpreadsheetProps) {
@@ -181,7 +185,10 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={11} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <span>{query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}</span>
+                  {!query.trim() && emptyAction ? (
+                    <div style={{ marginTop: "8px" }}>{emptyAction}</div>
+                  ) : null}
                 </td>
               </tr>
             ) : (

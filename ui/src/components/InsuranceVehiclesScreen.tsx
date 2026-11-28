@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { minorUnitsToEditableString } from "@/i18n/format";
+import { getCachedCollator, minorUnitsToEditableString } from "@/i18n/format";
+import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
@@ -13,6 +14,7 @@ import type {
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { InsuranceKpiStrip } from "./InsuranceKpiStrip";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeBucket } from "./StalenessBadge";
@@ -38,7 +40,31 @@ import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
 const SEEDED_POLICY_TYPES = ["home", "auto", "umbrella", "life", "renters", "other"] as const;
+const POLICY_TYPE_ORDER = [
+  "auto",
+  "home",
+  "life",
+  "health",
+  "umbrella",
+  "renters",
+  "disability",
+  "other",
+] as const;
+const POLICY_TYPE_LABEL_KEYS: Record<string, StaticMessageId> = {
+  auto: "ins-type-auto",
+  home: "ins-type-home",
+  life: "ins-type-life",
+  health: "ins-type-health",
+  umbrella: "ins-type-umbrella",
+  renters: "ins-type-renters",
+  disability: "ins-type-disability",
+  other: "ins-type-other",
+};
 const CADENCES = STANDARD_CADENCES;
+
+function normalizePolicyType(raw: string): string {
+  return raw.trim().toLowerCase();
+}
 
 interface CoverageDraft {
   name: string;
@@ -140,15 +166,94 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 }: InsuranceVehiclesScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
-  const displayedPolicies = useMemo(
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [selectedPolicyType, setSelectedPolicyType] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedPersonId(null);
+    setSelectedPolicyType(null);
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
+      setSelectedPersonId(null);
+    }
+  }, [activePeople, selectedPersonId]);
+
+  const statusFilteredPolicies = useMemo(
     () =>
       policies.filter((p) =>
         matchesStatusFilter(isPolicyInactive(p.term_end, today), policiesStatusFilter),
       ),
     [policies, policiesStatusFilter, today],
   );
+
+  const personFilteredPolicies = useMemo(
+    () =>
+      selectedPersonId === null
+        ? statusFilteredPolicies
+        : statusFilteredPolicies.filter((p) => p.owner_ids.includes(selectedPersonId)),
+    [selectedPersonId, statusFilteredPolicies],
+  );
+
+  const displayedPolicies = useMemo(
+    () =>
+      selectedPolicyType === null
+        ? personFilteredPolicies
+        : personFilteredPolicies.filter(
+            (p) => normalizePolicyType(p.policy_type) === selectedPolicyType,
+          ),
+    [personFilteredPolicies, selectedPolicyType],
+  );
+
+  const policyTypeOptions = useMemo(() => {
+    const typeSamples = new Map<string, string>();
+    for (const p of statusFilteredPolicies) {
+      const key = normalizePolicyType(p.policy_type);
+      if (!key) continue;
+      if (!typeSamples.has(key)) {
+        typeSamples.set(key, p.policy_type.trim());
+      }
+    }
+    if (selectedPolicyType && !typeSamples.has(selectedPolicyType)) {
+      typeSamples.set(selectedPolicyType, selectedPolicyType);
+    }
+
+    const counts = new Map<string, number>();
+    for (const p of personFilteredPolicies) {
+      const key = normalizePolicyType(p.policy_type);
+      if (!key) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+
+    return Array.from(typeSamples.entries())
+      .map(([key, rawSample]) => {
+        const labelKey = POLICY_TYPE_LABEL_KEYS[key];
+        const label = labelKey ? t(labelKey) : rawSample;
+        return {
+          key,
+          label,
+          count: counts.get(key) ?? 0,
+        };
+      })
+      .sort((a, b) => {
+        const ia = POLICY_TYPE_ORDER.indexOf(a.key as (typeof POLICY_TYPE_ORDER)[number]);
+        const ib = POLICY_TYPE_ORDER.indexOf(b.key as (typeof POLICY_TYPE_ORDER)[number]);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return collator.compare(a.label, b.label);
+      });
+  }, [collator, personFilteredPolicies, selectedPolicyType, statusFilteredPolicies, t]);
+
+  const hasActiveFilters = selectedPersonId !== null || selectedPolicyType !== null;
+  const clearFilters = () => {
+    setSelectedPersonId(null);
+    setSelectedPolicyType(null);
+  };
   const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
@@ -490,7 +595,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
       <InsuranceKpiStrip
-        policies={policies}
+        policies={displayedPolicies}
         today={today}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
@@ -512,6 +617,55 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
         </span>
       </div>
 
+      {policies.length > 0 && (
+        <div className="screen-filter-bar" data-testid="ins-filters-bar">
+          {activePeople.length > 0 && (
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={selectedPersonId}
+              allLabel={t("ins-person-filter-all")}
+              ariaLabel={t("ins-person-filter-aria")}
+              onSelectPerson={setSelectedPersonId}
+              toggleOffOnReselect
+              testId="ins-person-filter"
+            />
+          )}
+          {policyTypeOptions.length > 0 && (
+            <div
+              className="chip-group"
+              role="group"
+              aria-label={t("ins-type-filter-aria")}
+              data-testid="ins-type-filter"
+            >
+              <button
+                type="button"
+                className={selectedPolicyType === null ? "chip chip--active" : "chip"}
+                aria-pressed={selectedPolicyType === null}
+                data-testid="ins-type-pill-all"
+                onClick={() => setSelectedPolicyType(null)}
+              >
+                {t("ins-type-filter-all")} ({personFilteredPolicies.length})
+              </button>
+              {policyTypeOptions.map((opt) => {
+                const isSelected = selectedPolicyType === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className={isSelected ? "chip chip--active" : "chip"}
+                    aria-pressed={isSelected}
+                    data-testid={`ins-type-pill-${opt.key}`}
+                    onClick={() => setSelectedPolicyType(isSelected ? null : opt.key)}
+                  >
+                    {opt.label} ({opt.count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {viewMode === "spreadsheet" ? (
         <div className="nw-scroll" data-testid="insurance-spreadsheet-wrap">
           <InsuranceSpreadsheet
@@ -521,6 +675,21 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
+            emptyMessage={
+              policies.length > 0 && hasActiveFilters ? t("ins-filter-empty") : undefined
+            }
+            emptyAction={
+              policies.length > 0 && hasActiveFilters ? (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="ins-clear-filters-btn"
+                  onClick={clearFilters}
+                >
+                  {t("ins-clear-filters")}
+                </button>
+              ) : undefined
+            }
             onEditPolicy={(pol) => {
               startEditPolicy(pol);
               onChangeViewMode?.("boxes");
@@ -533,13 +702,27 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
           {/* Policies list */}
           <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
             {displayedPolicies.length === 0 ? (
-              <EmptyState
-                message={
-                  policiesStatusFilter === "closed"
-                    ? t("status-filter-empty-inactive-policies")
-                    : t("iv-policies-empty")
-                }
-              />
+              policies.length > 0 && hasActiveFilters ? (
+                <div className="sub-filter-empty" data-testid="ins-filtered-empty">
+                  <span>{t("ins-filter-empty")}</span>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="ins-clear-filters-btn"
+                    onClick={clearFilters}
+                  >
+                    {t("ins-clear-filters")}
+                  </button>
+                </div>
+              ) : (
+                <EmptyState
+                  message={
+                    policiesStatusFilter === "closed"
+                      ? t("status-filter-empty-inactive-policies")
+                      : t("iv-policies-empty")
+                  }
+                />
+              )
             ) : (
               displayedPolicies.map((p) => {
                 const isInactive = isPolicyInactive(p.term_end, today);

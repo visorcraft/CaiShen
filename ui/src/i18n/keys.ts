@@ -2275,6 +2275,20 @@ export interface MessageVariableMap {
   "ins-kpi-overdue-count": { count: number };
   "ins-manual-pay-badge": undefined;
   "ins-manual-pay-tooltip": undefined;
+  "ins-person-filter-aria": undefined;
+  "ins-person-filter-all": undefined;
+  "ins-type-filter-aria": undefined;
+  "ins-type-filter-all": undefined;
+  "ins-type-auto": undefined;
+  "ins-type-home": undefined;
+  "ins-type-life": undefined;
+  "ins-type-health": undefined;
+  "ins-type-umbrella": undefined;
+  "ins-type-renters": undefined;
+  "ins-type-disability": undefined;
+  "ins-type-other": undefined;
+  "ins-filter-empty": undefined;
+  "ins-clear-filters": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
