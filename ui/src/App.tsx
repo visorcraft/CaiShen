@@ -193,6 +193,20 @@ function AppInner({
     },
     [onRecordRecentBook, session.handleBookUnlocked],
   );
+  const handleRemoveRecentBook = useCallback(
+    (bookPath: string) => {
+      const currentRecent = settings.recent_books ?? [];
+      const nextRecent = currentRecent.filter((entry) => entry !== bookPath);
+      if (nextRecent.length === currentRecent.length) {
+        return;
+      }
+      onUpdateSettings({
+        ...settings,
+        recent_books: nextRecent,
+      });
+    },
+    [onUpdateSettings, settings],
+  );
   const isInteractiveUnlocked =
     session.bookStatus.unlocked && !session.lockCurtain && !session.bookStatus.disconnected;
 
@@ -706,6 +720,7 @@ function AppInner({
         keychainHasToken={Boolean(session.bookStatus.keychain_has_token)}
         settings={settings}
         onUpdateSettings={onUpdateSettings}
+        onRemoveRecentBook={handleRemoveRecentBook}
         onOpenSettings={openSettings}
         onOpenAbout={openAbout}
         onKeychainCleared={session.handleKeychainCleared}

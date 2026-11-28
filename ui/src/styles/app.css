@@ -973,6 +973,13 @@ input[type="checkbox"] {
 }
 
 /* ---- Password / Secret Input with Inline Reveal Toggle ---- */
+.password-input-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
 .password-input-wrap {
   display: flex;
   align-items: stretch;
@@ -1028,6 +1035,34 @@ input[type="checkbox"] {
 .password-toggle-btn:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent));
   outline-offset: -2px;
+}
+
+.caps-lock-hint {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--status-aging-border);
+  background: var(--status-aging-bg);
+  color: var(--status-aging-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.caps-lock-hint-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .auth-center {
@@ -5227,6 +5262,29 @@ input[type="checkbox"] {
   border-color: var(--separator-strong);
 }
 
+:root[data-contrast="high"] .caps-lock-hint {
+  border-width: 2px;
+  font-weight: 700;
+}
+
+:root[data-contrast="high"] .recent-book-item {
+  border-color: var(--text-secondary);
+}
+
+:root[data-contrast="high"] .recent-book-item--active {
+  border-width: 2px;
+  border-color: var(--focus-ring, var(--accent));
+}
+
+:root[data-contrast="high"] .recent-book-path {
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .recent-book-remove-btn {
+  border-color: var(--separator-strong);
+  color: var(--text-primary);
+}
+
 /* ---- In-App Toast Feedback Stack ---- */
 .toast-stack {
   position: fixed;
@@ -5482,7 +5540,8 @@ input[type="checkbox"] {
   .spreadsheet-wrap,
   .audit-log-wrap,
   .context-menu,
-  .command-palette {
+  .command-palette,
+  .caps-lock-hint {
     border: 1px solid CanvasText;
   }
 

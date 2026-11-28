@@ -106,6 +106,7 @@ export interface UnlockScreenProps {
   keychainHasToken?: boolean;
   settings: DeviceSettingsDto;
   onUpdateSettings: (next: DeviceSettingsDto) => void;
+  onRemoveRecentBook?: (bookPath: string) => void;
   onOpenSettings: () => void;
   onOpenAbout?: () => void;
   onKeychainCleared?: () => void;
@@ -122,6 +123,7 @@ export const UnlockScreen = memo(function UnlockScreen({
   keychainHasToken = false,
   settings,
   onUpdateSettings,
+  onRemoveRecentBook,
   onOpenSettings,
   onOpenAbout,
   onKeychainCleared,
@@ -174,6 +176,16 @@ export const UnlockScreen = memo(function UnlockScreen({
       setUnlockPath(defaultUnlockPath);
     }
   }, [defaultUnlockPath, unlockPath]);
+
+  // Auto-focus passphrase on Open-book mode when a book path is already prefilled
+  // on mount (e.g. waking from lock curtain or launching with recent_books loaded).
+  useEffect(() => {
+    if (!isMobile && defaultUnlockPath.length > 0) {
+      unlockPassphraseInputRef.current?.focus();
+    }
+    // Intentionally run once on mount so async hydration does not steal focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (isMobile) {
@@ -270,10 +282,14 @@ export const UnlockScreen = memo(function UnlockScreen({
 
   const handleRemoveRecentBook = (bookPath: string) => {
     const nextRecent = recentBooks.filter((entry) => entry !== bookPath);
-    onUpdateSettings({
-      ...settings,
-      recent_books: nextRecent,
-    });
+    if (onRemoveRecentBook) {
+      onRemoveRecentBook(bookPath);
+    } else {
+      onUpdateSettings({
+        ...settings,
+        recent_books: nextRecent,
+      });
+    }
     if (unlockPath.trim() === bookPath) {
       unlockPathDirtyRef.current = true;
       setUnlockPath(nextRecent[0] ?? "");
@@ -697,7 +713,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                             type="button"
                             className="recent-book-remove-btn"
                             aria-label={removeLabel}
-                            title={removeLabel}
+                            title={t("auth-recent-remove")}
                             data-testid={`recent-book-remove-${idx}`}
                             disabled={submitting}
                             onClick={() => handleRemoveRecentBook(bookPath)}

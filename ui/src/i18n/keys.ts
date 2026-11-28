@@ -48,11 +48,13 @@ export interface MessageVariableMap {
   "auth-book-create-path-hint": undefined;
   "auth-recent-books-title": undefined;
   "auth-recent-book-remove-aria": { name: string };
+  "auth-recent-remove": undefined;
   "auth-browse-folder": undefined;
   "auth-browse-folder-aria": undefined;
   "auth-passphrase": undefined;
   "auth-passphrase-confirm": undefined;
   "auth-passphrase-hint": undefined;
+  "auth-caps-lock-on": undefined;
   "auth-time-zone": undefined;
   "auth-loss-warning": undefined;
   "auth-loss-acknowledge": undefined;
