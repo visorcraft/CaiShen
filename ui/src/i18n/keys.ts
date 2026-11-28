@@ -2818,6 +2818,30 @@ export interface MessageVariableMap {
   "edu-funding-breakdown-filter-hint": { source: string };
   "edu-funding-breakdown-clear-filter": undefined;
   "edu-funding-breakdown-filter-empty": undefined;
+  "ben-kpi-aria": undefined;
+  "ben-kpi-total": undefined;
+  "ben-kpi-total-sub": { visible: number; total: number };
+  "ben-kpi-total-all": undefined;
+  "ben-kpi-people": undefined;
+  "ben-kpi-people-sub": { total: number };
+  "ben-kpi-portals": undefined;
+  "ben-kpi-portals-all": undefined;
+  "ben-kpi-portals-missing": { count: number };
+  "ben-kpi-login-ready": undefined;
+  "ben-kpi-login-ready-sub": { count: number };
+  "ben-search-placeholder": undefined;
+  "ben-search-clear": undefined;
+  "ben-filter-empty": undefined;
+  "ben-clear-filters": undefined;
+  "ben-copy-username-aria": { name: string };
+  "ben-copy-url-aria": { name: string };
+  "ben-copy-url-label": undefined;
+  "ben-copied-pill": undefined;
+  "ben-copied-username": { name: string };
+  "ben-copied-url": { name: string };
+  "ben-form-toggle-add": undefined;
+  "ben-form-toggle-hide": undefined;
+  "ben-form-edit-title": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

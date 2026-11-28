@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
 import {
   memo,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
@@ -11,11 +15,13 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type { BenefitsRecordDto, PersonDto, ViewMode } from "@/ipc/types";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { confirmDeleteAction } from "./formHelpers";
 import {
   SortableHeader,
@@ -29,6 +35,95 @@ import { useScreenActions } from "./useScreenActions";
 
 type BenefitSortCol = "program" | "person" | "username" | "notes";
 
+export interface BenefitsKpiMetrics {
+  totalBenefits: number;
+  coveredPeopleCount: number;
+  withPortalUrlCount: number;
+  missingPortalUrlCount: number;
+  withUsernameCount: number;
+  loginReadyCount: number;
+}
+
+/**
+ * Computes live summary KPI metrics over the given benefits records.
+ * Benefits records carry no monetary balance and never enter net worth.
+ */
+export function computeBenefitsKpiMetrics(
+  records: readonly BenefitsRecordDto[],
+): BenefitsKpiMetrics {
+  const peopleSet = new Set<number>();
+  let withPortalUrlCount = 0;
+  let withUsernameCount = 0;
+  let loginReadyCount = 0;
+
+  for (const record of records) {
+    peopleSet.add(record.person_id);
+    const hasUrl = Boolean(record.login_url && record.login_url.trim().length > 0);
+    const hasUsername = Boolean(record.login_username && record.login_username.trim().length > 0);
+    if (hasUrl) {
+      withPortalUrlCount += 1;
+    }
+    if (hasUsername) {
+      withUsernameCount += 1;
+    }
+    if (hasUrl && hasUsername) {
+      loginReadyCount += 1;
+    }
+  }
+
+  return {
+    totalBenefits: records.length,
+    coveredPeopleCount: peopleSet.size,
+    withPortalUrlCount,
+    missingPortalUrlCount: records.length - withPortalUrlCount,
+    withUsernameCount,
+    loginReadyCount,
+  };
+}
+
+/**
+ * Computes zero-IPC per-person benefit counts across the full benefits list.
+ */
+export function computeBenefitsCountsByPerson(
+  records: readonly BenefitsRecordDto[],
+): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const record of records) {
+    counts.set(record.person_id, (counts.get(record.person_id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Filters benefits records by optional person ID and case-insensitive search query
+ * across program name, person name, portal username, portal URL, and notes.
+ */
+export function filterBenefitsRecords(
+  records: readonly BenefitsRecordDto[],
+  personId: number | null,
+  query: string,
+): BenefitsRecordDto[] {
+  const q = query.trim().toLowerCase();
+  return records.filter((record) => {
+    if (personId !== null && record.person_id !== personId) {
+      return false;
+    }
+    if (!q) {
+      return true;
+    }
+    const haystack = [
+      record.program_name,
+      record.person_name,
+      record.login_username ?? "",
+      record.login_url ?? "",
+      record.notes ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
 export interface BenefitsScreenProps {
   client: CaiShenClient;
   benefits: BenefitsRecordDto[];
@@ -40,6 +135,8 @@ export interface BenefitsScreenProps {
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
+
+const COPIED_PILL_RESET_MS = 1800;
 
 export const BenefitsScreen = memo(function BenefitsScreen({
   client,
@@ -54,9 +151,10 @@ export const BenefitsScreen = memo(function BenefitsScreen({
 }: BenefitsScreenProps) {
   const { locale, t } = useI18n();
   const { openContextMenu } = useContextMenu();
+  const { pushToast } = useToast();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
-  const [sheetQuery, setSheetQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<BenefitSortCol>("program");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -75,10 +173,17 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   const [benefitLoginUser, setBenefitLoginUser] = useState("");
   const [benefitNotes, setBenefitNotes] = useState("");
   const [benefitBusy, setBenefitBusy] = useState(false);
+  const [userFormExpanded, setUserFormExpanded] = useState<boolean | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  // Synchronously reset transient UI/filter/form state when lockEpoch changes
+  // so no search text, filter selection, or partial input lingers across locks.
+  const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
+  if (lockEpoch !== seenLockEpoch) {
+    setSeenLockEpoch(lockEpoch);
     setFilterPersonId(null);
-    setSheetQuery("");
+    setSearchQuery("");
     setBanner(null);
     setEditingBenefitId(null);
     setEditingBenefitVersion(1);
@@ -86,6 +191,23 @@ export const BenefitsScreen = memo(function BenefitsScreen({
     setBenefitLoginUrl("");
     setBenefitLoginUser("");
     setBenefitNotes("");
+    setUserFormExpanded(null);
+    setCopiedKey(null);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -94,22 +216,78 @@ export const BenefitsScreen = memo(function BenefitsScreen({
     }
   }, [activePeople, benefitPersonId]);
 
-  const displayedBenefits = useMemo(
-    () =>
-      filterPersonId === null
-        ? benefits
-        : benefits.filter((b) => b.person_id === filterPersonId),
-    [benefits, filterPersonId],
+  const personCounts = useMemo(() => computeBenefitsCountsByPerson(benefits), [benefits]);
+
+  const filteredBenefits = useMemo(
+    () => filterBenefitsRecords(benefits, filterPersonId, searchQuery),
+    [benefits, filterPersonId, searchQuery],
   );
 
-  const resetBenefitForm = () => {
+  const kpiMetrics = useMemo(
+    () => computeBenefitsKpiMetrics(filteredBenefits),
+    [filteredBenefits],
+  );
+
+  const hasActiveFilters = filterPersonId !== null || searchQuery.trim().length > 0;
+
+  const clearAllFilters = useCallback(() => {
+    setFilterPersonId(null);
+    setSearchQuery("");
+  }, []);
+
+  const isFormExpanded =
+    editingBenefitId !== null
+      ? true
+      : userFormExpanded !== null
+        ? userFormExpanded
+        : benefits.length === 0;
+
+  const resetBenefitForm = useCallback(() => {
     setEditingBenefitId(null);
     setEditingBenefitVersion(1);
     setBenefitProgram("");
     setBenefitLoginUrl("");
     setBenefitLoginUser("");
     setBenefitNotes("");
-  };
+  }, []);
+
+  const handleFormExpandedChange = useCallback(
+    (next: boolean) => {
+      if (!next && editingBenefitId !== null) {
+        resetBenefitForm();
+      }
+      setUserFormExpanded(next);
+    },
+    [editingBenefitId, resetBenefitForm],
+  );
+
+  const handleCopyNonSecret = useCallback(
+    async (key: string, value: string, toastText: string) => {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return;
+      }
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(trimmed);
+        } else {
+          await copyPlainText(trimmed);
+        }
+        setCopiedKey(key);
+        if (copiedTimerRef.current !== null) {
+          clearTimeout(copiedTimerRef.current);
+        }
+        copiedTimerRef.current = setTimeout(() => {
+          setCopiedKey((curr) => (curr === key ? null : curr));
+          copiedTimerRef.current = null;
+        }, COPIED_PILL_RESET_MS);
+        pushToast({ kind: "info", text: toastText });
+      } catch {
+        // Ignore clipboard denial in restricted environments.
+      }
+    },
+    [pushToast],
+  );
 
   const handleSubmitBenefit = async (e: FormEvent) => {
     e.preventDefault();
@@ -138,6 +316,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
               notes: benefitNotes.trim() || null,
             });
       resetBenefitForm();
+      setUserFormExpanded(false);
       setBanner({ kind: "success", text: t("ret-benefits-saved", { name: saved.program_name }) });
       await onDataUpdated();
     } catch (err) {
@@ -155,6 +334,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
     setBenefitLoginUrl(b.login_url ?? "");
     setBenefitLoginUser(b.login_username ?? "");
     setBenefitNotes(b.notes ?? "");
+    setUserFormExpanded(true);
   }, []);
 
   const handleDeleteBenefit = useCallback(
@@ -174,7 +354,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
         handleError(err);
       }
     },
-    [client, confirmBeforeDelete, editingBenefitId, handleError, onDataUpdated, t],
+    [client, confirmBeforeDelete, editingBenefitId, handleError, onDataUpdated, resetBenefitForm, t],
   );
 
   const openBenefitContextMenu = useCallback(
@@ -214,16 +394,9 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   );
 
   const sheetBenefits = useMemo(() => {
-    const q = sheetQuery.trim().toLowerCase();
-    const filtered = displayedBenefits.filter((b) => {
-      if (!q) return true;
-      const hay = [b.program_name, b.person_name, b.login_username ?? "", b.notes ?? ""]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
+    const sorted = [...filteredBenefits];
     const dir = sortDir === "asc" ? 1 : -1;
-    filtered.sort((a, b) => {
+    sorted.sort((a, b) => {
       let cmp = 0;
       switch (sortCol) {
         case "program":
@@ -244,8 +417,8 @@ export const BenefitsScreen = memo(function BenefitsScreen({
       }
       return cmp * dir;
     });
-    return filtered;
-  }, [collator, displayedBenefits, sheetQuery, sortCol, sortDir]);
+    return sorted;
+  }, [collator, filteredBenefits, sortCol, sortDir]);
 
   const buildBenefitsTsv = useCallback(
     () => ({
@@ -265,6 +438,22 @@ export const BenefitsScreen = memo(function BenefitsScreen({
     [dash, sheetBenefits, t],
   );
 
+  const renderFilteredEmptyState = () => (
+    <EmptyState
+      message={t("ben-filter-empty")}
+      action={
+        <button
+          type="button"
+          className="btn-sm btn-subtle"
+          data-testid="benefits-clear-filters"
+          onClick={clearAllFilters}
+        >
+          {t("ben-clear-filters")}
+        </button>
+      }
+    />
+  );
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="benefits-screen">
       <ScreenHeader
@@ -280,7 +469,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
               />
             )}
             <span className="tag-badge" data-testid="benefits-row-count">
-              {t("register-row-count", { count: displayedBenefits.length })}
+              {t("register-row-count", { count: filteredBenefits.length })}
             </span>
           </div>
         }
@@ -288,18 +477,132 @@ export const BenefitsScreen = memo(function BenefitsScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="benefits-banner" />
 
-      {activePeople.length > 0 && (
-        <div className="screen-filter-bar">
+      <section
+        className="kpi-strip"
+        aria-label={t("ben-kpi-aria")}
+        data-testid="benefits-kpi-strip"
+      >
+        <div className="kpi-card" data-testid="benefits-kpi-total">
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">{t("ben-kpi-total")}</span>
+          </div>
+          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-total-value">
+            {kpiMetrics.totalBenefits}
+          </div>
+          <div className="kpi-card-sub">
+            {hasActiveFilters
+              ? t("ben-kpi-total-sub", {
+                  visible: filteredBenefits.length,
+                  total: benefits.length,
+                })
+              : t("ben-kpi-total-all")}
+          </div>
+        </div>
+
+        <div className="kpi-card kpi-card--info" data-testid="benefits-kpi-people">
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">{t("ben-kpi-people")}</span>
+          </div>
+          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-people-value">
+            {kpiMetrics.coveredPeopleCount}
+          </div>
+          <div className="kpi-card-sub">
+            {t("ben-kpi-people-sub", { total: activePeople.length })}
+          </div>
+        </div>
+
+        <div
+          className={
+            kpiMetrics.totalBenefits > 0 && kpiMetrics.missingPortalUrlCount === 0
+              ? "kpi-card kpi-card--fresh"
+              : "kpi-card"
+          }
+          data-testid="benefits-kpi-portals"
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">{t("ben-kpi-portals")}</span>
+          </div>
+          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-portals-value">
+            {kpiMetrics.withPortalUrlCount}
+          </div>
+          <div className="kpi-card-sub">
+            {kpiMetrics.totalBenefits > 0 && kpiMetrics.missingPortalUrlCount === 0
+              ? t("ben-kpi-portals-all")
+              : t("ben-kpi-portals-missing", { count: kpiMetrics.missingPortalUrlCount })}
+          </div>
+        </div>
+
+        <div
+          className={
+            kpiMetrics.totalBenefits > 0 && kpiMetrics.loginReadyCount === kpiMetrics.totalBenefits
+              ? "kpi-card kpi-card--fresh"
+              : "kpi-card"
+          }
+          data-testid="benefits-kpi-login-ready"
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">{t("ben-kpi-login-ready")}</span>
+          </div>
+          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-login-ready-value">
+            {kpiMetrics.loginReadyCount}
+          </div>
+          <div className="kpi-card-sub">
+            {t("ben-kpi-login-ready-sub", { count: kpiMetrics.withUsernameCount })}
+          </div>
+        </div>
+      </section>
+
+      <div className="screen-filter-bar" data-testid="benefits-filter-bar">
+        {activePeople.length > 0 && (
           <PersonFilterBar
             people={activePeople}
             selectedPersonId={filterPersonId}
             allLabel={t("ag-filter-person-all")}
             ariaLabel={t("ag-filter-person-all")}
             testId="benefits-person-filter"
+            toggleOffOnReselect={true}
+            totalCount={benefits.length}
+            countsByPersonId={personCounts}
             onSelectPerson={setFilterPersonId}
           />
+        )}
+
+        <div className="register-quick-search-wrap">
+          <input
+            type="search"
+            className={
+              searchQuery
+                ? "register-quick-search-input register-quick-search-input--has-clear"
+                : "register-quick-search-input"
+            }
+            value={searchQuery}
+            placeholder={t("ben-search-placeholder")}
+            aria-label={t("ben-search-placeholder")}
+            data-testid="benefits-search"
+            data-screen-filter-input="true"
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && searchQuery) {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearchQuery("");
+              }
+            }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="register-quick-search-clear"
+              aria-label={t("ben-search-clear")}
+              title={t("ben-search-clear")}
+              data-testid="benefits-search-clear"
+              onClick={() => setSearchQuery("")}
+            >
+              &times;
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
       <div className="investments-layout">
         <section
@@ -307,15 +610,17 @@ export const BenefitsScreen = memo(function BenefitsScreen({
           aria-label={t("ben-title")}
           data-testid="benefits-list"
         >
-          {displayedBenefits.length === 0 ? (
+          {benefits.length === 0 ? (
             <EmptyState message={t("ret-benefits-empty")} />
+          ) : filteredBenefits.length === 0 ? (
+            renderFilteredEmptyState()
           ) : viewMode === "spreadsheet" ? (
             <div className="spreadsheet-section" data-testid="benefits-spreadsheet">
               <SpreadsheetToolbar
-                query={sheetQuery}
-                onQueryChange={setSheetQuery}
+                query={searchQuery}
+                onQueryChange={setSearchQuery}
                 rowCount={sheetBenefits.length}
-                totalCount={displayedBenefits.length}
+                totalCount={benefits.length}
                 onCopyTsv={buildBenefitsTsv}
                 testId="benefits-sheet-toolbar"
               />
@@ -352,18 +657,18 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                         direction={sortDir}
                         onSort={toggleSort}
                       />
-                      <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                      <th scope="col" className="spreadsheet-th--actions">
+                        {t("sheet-col-actions")}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {sheetBenefits.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="spreadsheet-empty-cell">
-                          {t("sheet-empty")}
-                        </td>
-                      </tr>
-                    ) : (
-                      sheetBenefits.map((b) => (
+                    {sheetBenefits.map((b) => {
+                      const usernameKey = `sheet-user-${b.id}`;
+                      const urlKey = `sheet-url-${b.id}`;
+                      const trimmedUsername = b.login_username?.trim() ?? "";
+                      const trimmedUrl = b.login_url?.trim() ?? "";
+                      return (
                         <tr
                           key={b.id}
                           className="spreadsheet-row"
@@ -381,20 +686,62 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                           </td>
                           <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
                           <td className="spreadsheet-cell-nowrap mono-num">
-                            {b.login_username || <span className="spreadsheet-muted">{dash}</span>}
+                            {trimmedUsername ? (
+                              <button
+                                type="button"
+                                className={
+                                  copiedKey === usernameKey
+                                    ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
+                                    : "last4-copy-pill last4-copy-pill--compact mono-num"
+                                }
+                                aria-label={t("ben-copy-username-aria", { name: b.program_name })}
+                                title={t("ben-copy-username-aria", { name: b.program_name })}
+                                data-testid={`benefit-sheet-copy-username-${b.id}`}
+                                onClick={() =>
+                                  void handleCopyNonSecret(
+                                    usernameKey,
+                                    trimmedUsername,
+                                    t("ben-copied-username", { name: b.program_name }),
+                                  )
+                                }
+                              >
+                                {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
+                              </button>
+                            ) : (
+                              <span className="spreadsheet-muted">{dash}</span>
+                            )}
                           </td>
                           <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
                             {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                           </td>
                           <td className="spreadsheet-td--actions">
                             <div className="spreadsheet-action-group">
-                              {b.login_url && (
+                              {trimmedUrl && (
                                 <button
                                   type="button"
                                   className="spreadsheet-action-btn"
-                                  onClick={() => void handleOpenLogin(b.login_url!)}
+                                  onClick={() => void handleOpenLogin(trimmedUrl)}
                                 >
                                   {t("register-open-login")}
+                                </button>
+                              )}
+                              {trimmedUrl && (
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn"
+                                  aria-label={t("ben-copy-url-aria", { name: b.program_name })}
+                                  data-testid={`benefit-sheet-copy-url-${b.id}`}
+                                  onClick={() =>
+                                    void handleCopyNonSecret(
+                                      urlKey,
+                                      trimmedUrl,
+                                      t("ben-copied-url", { name: b.program_name }),
+                                    )
+                                  }
+                                >
+                                  {copiedKey === urlKey
+                                    ? t("ben-copied-pill")
+                                    : t("ben-copy-url-label")}
                                 </button>
                               )}
                               <button
@@ -414,66 +761,119 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                             </div>
                           </td>
                         </tr>
-                      ))
-                    )}
+                      );
+                    })}
                   </tbody>
                 </table>
               </SpreadsheetScrollFrame>
             </div>
           ) : (
-            displayedBenefits.map((b) => (
-              <article
-                key={b.id}
-                className="inv-card"
-                data-testid={`benefit-row-${b.id}`}
-                onContextMenu={(e) => openBenefitContextMenu(e, b)}
-              >
-                <div className="inv-card-header">
-                  <div className="review-card-title-row">
-                    <strong>{b.program_name}</strong>
-                    <span className="tag-badge">{b.person_name}</span>
-                    {b.login_username && (
-                      <span className="tag-badge mono-num">{b.login_username}</span>
-                    )}
-                  </div>
-                  <div className="btn-row">
-                    {b.login_url && (
+            filteredBenefits.map((b) => {
+              const usernameKey = `box-user-${b.id}`;
+              const urlKey = `box-url-${b.id}`;
+              const trimmedUsername = b.login_username?.trim() ?? "";
+              const trimmedUrl = b.login_url?.trim() ?? "";
+              return (
+                <article
+                  key={b.id}
+                  className="inv-card"
+                  data-testid={`benefit-row-${b.id}`}
+                  onContextMenu={(e) => openBenefitContextMenu(e, b)}
+                >
+                  <div className="inv-card-header">
+                    <div className="review-card-title-row">
+                      <strong>{b.program_name}</strong>
+                      <span className="tag-badge">{b.person_name}</span>
+                      {trimmedUsername && (
+                        <button
+                          type="button"
+                          className={
+                            copiedKey === usernameKey
+                              ? "last4-copy-pill last4-copy-pill--copied mono-num"
+                              : "last4-copy-pill mono-num"
+                          }
+                          aria-label={t("ben-copy-username-aria", { name: b.program_name })}
+                          title={t("ben-copy-username-aria", { name: b.program_name })}
+                          data-testid={`benefit-copy-username-${b.id}`}
+                          onClick={() =>
+                            void handleCopyNonSecret(
+                              usernameKey,
+                              trimmedUsername,
+                              t("ben-copied-username", { name: b.program_name }),
+                            )
+                          }
+                        >
+                          {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
+                        </button>
+                      )}
+                      {trimmedUrl && (
+                        <button
+                          type="button"
+                          className={
+                            copiedKey === urlKey
+                              ? "last4-copy-pill last4-copy-pill--copied"
+                              : "last4-copy-pill"
+                          }
+                          aria-label={t("ben-copy-url-aria", { name: b.program_name })}
+                          title={trimmedUrl}
+                          data-testid={`benefit-copy-url-${b.id}`}
+                          onClick={() =>
+                            void handleCopyNonSecret(
+                              urlKey,
+                              trimmedUrl,
+                              t("ben-copied-url", { name: b.program_name }),
+                            )
+                          }
+                        >
+                          {copiedKey === urlKey ? t("ben-copied-pill") : t("ben-copy-url-label")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="btn-row">
+                      {trimmedUrl && (
+                        <button
+                          type="button"
+                          className="btn-sm btn-subtle"
+                          onClick={() => void handleOpenLogin(trimmedUrl)}
+                        >
+                          {t("register-open-login")}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="btn-sm btn-subtle"
-                        onClick={() => void handleOpenLogin(b.login_url!)}
+                        className="btn-sm"
+                        onClick={() => startEditBenefit(b)}
                       >
-                        {t("register-open-login")}
+                        {t("ret-benefits-edit")}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-sm"
-                      onClick={() => startEditBenefit(b)}
-                    >
-                      {t("ret-benefits-edit")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-sm btn-danger"
-                      onClick={() => void handleDeleteBenefit(b.id)}
-                    >
-                      {t("ret-benefits-delete")}
-                    </button>
+                      <button
+                        type="button"
+                        className="btn-sm btn-danger"
+                        onClick={() => void handleDeleteBenefit(b.id)}
+                      >
+                        {t("ret-benefits-delete")}
+                      </button>
+                    </div>
                   </div>
-                </div>
-                {b.notes && <div className="field-hint">{b.notes}</div>}
-              </article>
-            ))
+                  {b.notes && <div className="field-hint">{b.notes}</div>}
+                </article>
+              );
+            })
           )}
         </section>
 
         <aside className="quotes-panel" data-testid="benefits-panel">
-          <section className="secret-box" aria-label={t("ret-benefits-title")}>
-            <div>
-              <strong>{t("ret-benefits-title")}</strong>
-              <div className="field-hint">{t("ret-benefits-subtitle")}</div>
-            </div>
+          <CollapsibleFormCard
+            title={editingBenefitId !== null ? t("ben-form-edit-title") : t("ret-benefits-title")}
+            toggleLabel={isFormExpanded ? t("ben-form-toggle-hide") : t("ben-form-toggle-add")}
+            expanded={isFormExpanded}
+            onExpandedChange={handleFormExpandedChange}
+            testId="benefits-form-card"
+            toggleTestId="benefits-form-toggle"
+            lockEpoch={lockEpoch}
+            autoFocusFirstInput={true}
+          >
+            <div className="field-hint">{t("ret-benefits-subtitle")}</div>
 
             {activePeople.length > 0 && (
               <form className="form-grid" onSubmit={(e) => void handleSubmitBenefit(e)}>
@@ -546,7 +946,12 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                     <button
                       type="button"
                       className="btn-sm btn-subtle"
-                      onClick={resetBenefitForm}
+                      onClick={() => {
+                        resetBenefitForm();
+                        if (benefits.length > 0) {
+                          setUserFormExpanded(false);
+                        }
+                      }}
                     >
                       {t("dialog-cancel")}
                     </button>
@@ -554,7 +959,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                 </div>
               </form>
             )}
-          </section>
+          </CollapsibleFormCard>
         </aside>
       </div>
     </section>
