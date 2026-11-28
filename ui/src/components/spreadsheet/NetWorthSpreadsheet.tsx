@@ -571,7 +571,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                 onSort={toggleSort}
                 numeric
               />
-              <th scope="col">{t("sheet-col-actions")}</th>
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>

@@ -956,7 +956,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                           onSort={toggleSort}
                           numeric
                         />
-                        {navigateToScreen && <th scope="col">{t("sheet-col-actions")}</th>}
+                        {navigateToScreen && <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>}
                       </tr>
                     </thead>
                     <tbody>

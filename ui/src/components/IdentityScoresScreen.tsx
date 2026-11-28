@@ -863,7 +863,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                         <SortableHeader column="expires" label={t("id-doc-expires-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
                         <th scope="col">{t("id-doc-number")}</th>
                         <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <th scope="col">{t("sheet-col-actions")}</th>
+                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1264,7 +1264,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                           <SortableHeader column="score" label={t("id-score-value")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} numeric />
                           <SortableHeader column="date" label={t("sheet-col-date")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
                           <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
-                          <th scope="col">{t("sheet-col-actions")}</th>
+                          <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                         </tr>
                       </thead>
                       <tbody>

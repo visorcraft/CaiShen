@@ -11118,14 +11118,77 @@ input[type="checkbox"] {
   }
 }
 
-/* ---- Clean Statement Printing ---- */
+/* ---- Clean Statement Printing (PDF & Paper Exports) ---- */
 @media print {
+  @page {
+    margin: 12mm;
+  }
+
+  /* High-contrast black-on-white paper palette overriding all 13 Grexa themes */
+  :root,
+  :root[data-theme],
+  :root[data-contrast],
+  :root[data-theme][data-contrast] {
+    color-scheme: light !important;
+    --surface-0: #ffffff !important;
+    --surface-sidebar: #ffffff !important;
+    --surface-1: #f7f7f7 !important;
+    --surface-2: #efefef !important;
+    --surface-card: #ffffff !important;
+    --surface-input: #ffffff !important;
+    --surface-disabled: #f4f4f4 !important;
+    --surface-row-hover: #ffffff !important;
+    --surface-row-active: #f4f4f4 !important;
+    --surface-cell-focus: #ffffff !important;
+    --surface-overlay: #ffffff !important;
+    --sticky-header-bg: #f4f4f4 !important;
+    --sticky-header-border: #cccccc !important;
+    --sticky-shadow-y: none !important;
+    --sticky-shadow-x: none !important;
+
+    --text-primary: #111111 !important;
+    --text-secondary: #222222 !important;
+    --text-muted: #444444 !important;
+    --text-disabled: #555555 !important;
+
+    --accent: #111111 !important;
+    --color-on-accent: #ffffff !important;
+    --separator: #cccccc !important;
+    --separator-strong: #999999 !important;
+    --shadow-near: none !important;
+    --shadow-far: none !important;
+
+    --status-fresh-text: #0f5132 !important;
+    --status-fresh-bg: #edf7f1 !important;
+    --status-fresh-border: #198754 !important;
+    --status-aging-text: #664d03 !important;
+    --status-aging-bg: #fff8e1 !important;
+    --status-aging-border: #b8860b !important;
+    --status-stale-text: #842029 !important;
+    --status-stale-bg: #fdecee !important;
+    --status-stale-border: #c92a2a !important;
+    --status-unknown-text: #333333 !important;
+    --status-unknown-bg: #f3f4f6 !important;
+    --status-unknown-border: #666666 !important;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Expand scrolling containers so all visible rows print without clipping */
   html,
   body,
   #root,
   .app-shell,
   .settings-shell,
   .main-pane,
+  .main-content,
   .settings-main,
   .content-area,
   .screen-shell,
@@ -11138,33 +11201,148 @@ input[type="checkbox"] {
   .grid-shell,
   .grid-scroll,
   .spreadsheet-wrap,
+  .spreadsheet-scroll-frame,
   .audit-log-wrap {
+    overflow: visible !important;
     height: auto !important;
     max-height: none !important;
-    overflow: visible !important;
+    width: 100% !important;
   }
 
   .app-shell,
   .settings-shell {
-    display: block;
+    display: block !important;
   }
 
+  /* Hide non-printable interactive chrome, navigation, filters, and action controls */
   .sidebar,
   .settings-sidebar,
   .topbar,
   .auth-topbar,
   .settings-topbar,
+  .mobile-bottom-nav,
+  .toast-stack,
+  .context-menu,
   .register-toolbar,
   .grid-keyboard-bar,
   .spreadsheet-toolbar,
+  .screen-filter-bar,
+  .person-filter-bar,
+  .status-filter-bar,
+  .nw-timeframe-bar,
+  .budget-bills-filter-bar,
+  .sub-filter-bar,
+  .ag-horizon-bar,
+  .audit-filter-bar,
   .view-mode-toggle,
+  .register-row-actions,
+  .spreadsheet-td--actions,
+  .spreadsheet-th--actions,
+  .inline-edit-sticky-footer,
+  .att-dropzone,
+  .skeleton-screen,
+  .btn-row,
   .wizard-footer,
   .modal-backdrop,
-  .drawer-backdrop,
-  .lock-curtain,
-  .context-menu,
-  .toast-stack,
-  .skeleton-screen {
+  .drawer-backdrop {
     display: none !important;
+  }
+
+  /* Security invariant: NEVER hide .lock-curtain on print so a locked ledger stays opaque */
+  .lock-curtain {
+    display: flex !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 9999 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  .lock-curtain-card {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: 2px solid #111111 !important;
+    box-shadow: none !important;
+  }
+
+  /* Privacy invariant: solidly redact masked balances on print so PDFs/paper never leak values */
+  .amount-masked,
+  .amount-masked:hover,
+  .amount-masked:focus,
+  .amount-masked:focus-visible,
+  .amount-masked:focus-within,
+  .amount-masked[data-mask-dots="true"],
+  .amount-masked[data-mask-dots="true"]:hover,
+  .amount-masked[data-mask-dots="true"]:focus,
+  .amount-masked[data-mask-dots="true"]:focus-visible {
+    color: transparent !important;
+    background: #222222 !important;
+    border-radius: 3px !important;
+    text-shadow: none !important;
+    filter: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Preserve subtle semantic pills and chart series colors on paper */
+  .status-badge,
+  .owner-badge,
+  .owner-bar,
+  .nw-chart-svg,
+  .nw-chart-legend-swatch,
+  .kpi-card {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Crisp ink-friendly cards and multi-page tables */
+  .card,
+  .kpi-card,
+  .backup-guided-card,
+  .spreadsheet-table,
+  .data-table {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border-color: #cccccc !important;
+    box-shadow: none !important;
+  }
+
+  .spreadsheet-table th,
+  .spreadsheet-table td,
+  .data-table th,
+  .data-table td {
+    border-color: #cccccc !important;
+    color: #111111 !important;
+    position: static !important;
+    box-shadow: none !important;
+  }
+
+  .spreadsheet-table thead th,
+  .data-table thead th {
+    background: #f4f4f4 !important;
+    color: #111111 !important;
+  }
+
+  .spreadsheet-scroll-frame[data-has-more-x="true"] {
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+
+  tr,
+  .kpi-card,
+  .card,
+  .backup-guided-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

@@ -981,7 +981,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                         <SortableHeader column="employer" label={t("ctr-room-employer-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
                         <SortableHeader column="rollover" label={t("ctr-room-rollover-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
                         <th scope="col">{t("sheet-col-status")}</th>
-                        <th scope="col">{t("sheet-col-actions")}</th>
+                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1554,7 +1554,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                         <SortableHeader column="kind" label={t("sheet-col-type")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />
                         <SortableHeader column="limit" label={t("ctr-limit-amount")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} numeric />
                         <SortableHeader column="note" label={t("sheet-col-notes")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />
-                        <th scope="col">{t("sheet-col-actions")}</th>
+                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1822,7 +1822,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                         <SortableHeader column="source" label={t("ctr-entry-source")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
                         <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} numeric />
                         <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
-                        <th scope="col">{t("sheet-col-actions")}</th>
+                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
                     <tbody>

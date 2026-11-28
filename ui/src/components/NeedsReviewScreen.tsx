@@ -1369,7 +1369,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                     <th scope="col" className="spreadsheet-th--num">
                       {t("sheet-col-new-balance")}
                     </th>
-                    <th scope="col">{t("sheet-col-actions")}</th>
+                    <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                   </tr>
                 </thead>
                 <tbody>

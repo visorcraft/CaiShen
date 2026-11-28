@@ -319,7 +319,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                         direction={sortDir}
                         onSort={toggleSort}
                       />
-                      <th scope="col">{t("sheet-col-actions")}</th>
+                      <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
