@@ -19,6 +19,11 @@ import type {
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
+import {
+  CreditScoreDeltaBadge,
+  IdentityExpiryBadge,
+  computeCreditScoreDeltas,
+} from "./IdentityScoreTelemetry";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -164,6 +169,10 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     filterPersonId === null
       ? creditScores
       : creditScores.filter((s) => s.person_id === filterPersonId);
+  const scoreDeltas = useMemo(
+    () => computeCreditScoreDeltas(creditScores),
+    [creditScores],
+  );
 
   const resetDocForm = () => {
     setEditingDocId(null);
@@ -774,7 +783,19 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                                 {doc.issued_on ? formatDate(doc.issued_on) : dash}
                               </td>
                               <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-expires-${doc.id}`}>
-                                {doc.expires_on ? formatDate(doc.expires_on) : dash}
+                                {doc.expires_on ? (
+                                  <span className="id-expiry-inline">
+                                    <span>{formatDate(doc.expires_on)}</span>
+                                    <IdentityExpiryBadge
+                                      expiresOn={doc.expires_on}
+                                      today={today}
+                                      compact
+                                      testId={`sheet-id-expiry-badge-${doc.id}`}
+                                    />
+                                  </span>
+                                ) : (
+                                  dash
+                                )}
                               </td>
                               <td className="spreadsheet-cell-nowrap">
                                 <SecretFieldControl
@@ -883,8 +904,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       {doc.expires_on && (
                         <div>
                           <div className="metric-label">{t("id-doc-expires-on")}</div>
-                          <div className="mono-num" data-testid={`id-doc-expires-${doc.id}`}>
-                            {formatDate(doc.expires_on)}
+                          <div className="id-expiry-inline mono-num" data-testid={`id-doc-expires-${doc.id}`}>
+                            <span>{formatDate(doc.expires_on)}</span>
+                            <IdentityExpiryBadge
+                              expiresOn={doc.expires_on}
+                              today={today}
+                              testId={`id-expiry-badge-${doc.id}`}
+                            />
                           </div>
                         </div>
                       )}
@@ -1030,7 +1056,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       <span className="metric-label">
                         {s.person_name} · {s.bureau}
                       </span>
-                      <span className="metric-value mono-num">{s.score}</span>
+                      <span className="metric-value mono-num score-value-inline">
+                        <span>{s.score}</span>
+                        <CreditScoreDeltaBadge
+                          delta={scoreDeltas.get(s.id) ?? null}
+                          testId={`latest-score-delta-badge-${s.id}`}
+                        />
+                      </span>
                       <span className="field-hint mono-num">{formatDate(s.recorded_on)}</span>
                     </div>
                   ))}
@@ -1090,7 +1122,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                                 </td>
                                 <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
                                 <td className="spreadsheet-td--num mono-num">
-                                  <strong>{s.score}</strong>
+                                  <span className="score-value-inline">
+                                    <strong>{s.score}</strong>
+                                    <CreditScoreDeltaBadge
+                                      delta={scoreDeltas.get(s.id) ?? null}
+                                      testId={`sheet-score-delta-badge-${s.id}`}
+                                    />
+                                  </span>
                                 </td>
                                 <td className="spreadsheet-cell-nowrap mono-num">
                                   {formatDate(s.recorded_on)}
@@ -1145,6 +1183,10 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                           <span className="mono-num text-strong">
                             {s.score}
                           </span>
+                          <CreditScoreDeltaBadge
+                            delta={scoreDeltas.get(s.id) ?? null}
+                            testId={`score-delta-badge-${s.id}`}
+                          />
                           <span className="field-hint mono-num">{formatDate(s.recorded_on)}</span>
                           {s.notes && <span className="field-hint">{s.notes}</span>}
                         </div>

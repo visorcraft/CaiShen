@@ -1209,6 +1209,17 @@ id-score-recorded-on = Recorded on (YYYY-MM-DD)
 id-score-created = Recorded credit score.
 id-score-updated = Updated credit score.
 id-score-deleted = Deleted credit score.
+id-expiry-expired-days = Expired { $days }d ago
+id-expiry-today = Expires today
+id-expiry-in-days = Expires in { $days }d
+id-expiry-valid-days = Valid · { $days }d
+score-delta-up = ▲ +{ $points }
+score-delta-down = ▼ -{ $points }
+score-delta-flat = = 0
+score-delta-flat-label = No change
+score-band-strong = Strong
+score-band-good = Good
+score-band-fair = Fair
 
 ## Reminders & OS Notifications
 ag-title = Reminders

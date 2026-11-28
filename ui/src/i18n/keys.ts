@@ -1157,6 +1157,17 @@ export interface MessageVariableMap {
   "id-score-created": undefined;
   "id-score-updated": undefined;
   "id-score-deleted": undefined;
+  "id-expiry-expired-days": { days: number };
+  "id-expiry-today": undefined;
+  "id-expiry-in-days": { days: number };
+  "id-expiry-valid-days": { days: number };
+  "score-delta-up": { points: number };
+  "score-delta-down": { points: number };
+  "score-delta-flat": undefined;
+  "score-delta-flat-label": undefined;
+  "score-band-strong": undefined;
+  "score-band-good": undefined;
+  "score-band-fair": undefined;
 
   "ag-title": undefined;
   "ag-subtitle": undefined;

@@ -1197,6 +1197,17 @@ id-score-recorded-on = วันที่บันทึก (YYYY-MM-DD)
 id-score-created = บันทึกเครดิตสกอร์แล้ว
 id-score-updated = อัปเดตเครดิตสกอร์แล้ว
 id-score-deleted = ลบเครดิตสกอร์แล้ว
+id-expiry-expired-days = หมดอายุแล้ว { $days } วัน
+id-expiry-today = หมดอายุวันนี้
+id-expiry-in-days = หมดอายุใน { $days } วัน
+id-expiry-valid-days = ใช้งานได้ · { $days } วัน
+score-delta-up = ▲ +{ $points }
+score-delta-down = ▼ -{ $points }
+score-delta-flat = = 0
+score-delta-flat-label = ไม่เปลี่ยนแปลง
+score-band-strong = ดีมาก
+score-band-good = ดี
+score-band-fair = พอใช้
 
 ## Reminders & OS Notifications
 ag-title = เตือนความจำ

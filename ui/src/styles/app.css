@@ -8621,6 +8621,38 @@ input[type="checkbox"] {
   }
 }
 
+.badge--info {
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+}
+
+.id-expiry-inline,
+.score-value-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.id-expiry-badge--compact {
+  padding: 1px 6px;
+  font-size: 10.5px;
+}
+
+.score-delta-pill {
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+:root[data-contrast="high"] .id-expiry-badge,
+:root[data-contrast="high"] .score-delta-pill {
+  border: 1px solid currentColor;
+  font-weight: 700;
+}
+
 /* ---- Clean Statement Printing ---- */
 @media print {
   html,
