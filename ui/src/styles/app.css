@@ -4644,6 +4644,41 @@ input[type="checkbox"] {
   gap: 2px;
 }
 
+.command-palette-group-header--with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  padding: 6px 10px 4px;
+}
+
+.command-palette-group-header--with-action .command-palette-group-label {
+  padding: 0;
+}
+
+.command-palette-recent-clear {
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.command-palette-recent-clear:hover {
+  color: var(--text-primary);
+  background: var(--surface-2);
+}
+
+.command-palette-recent-clear:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+  color: var(--text-primary);
+}
+
 .command-palette-group-label {
   padding: 6px 10px 4px;
   font-size: var(--text-caption);
@@ -9994,6 +10029,18 @@ input[type="checkbox"] {
   border-color: var(--color-on-accent);
 }
 
+:root[data-contrast="high"] .command-palette-recent-clear {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .command-palette-recent-clear:hover,
+:root[data-contrast="high"] .command-palette-recent-clear:focus-visible {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--focus-ring, var(--accent));
+}
+
 :root[data-contrast="high"] .toast-action-btn,
 :root[data-contrast="high"] .toast-dismiss-btn {
   border-width: 2px;
@@ -10361,6 +10408,18 @@ input[type="checkbox"] {
   .command-palette-item--active .command-palette-badge--muted {
     color: HighlightText;
     border-color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .command-palette-recent-clear {
+    border: 1px solid CanvasText;
+    color: CanvasText;
+  }
+
+  .command-palette-recent-clear:hover,
+  .command-palette-recent-clear:focus-visible {
+    background-color: Highlight;
+    color: HighlightText;
     forced-color-adjust: none;
   }
 

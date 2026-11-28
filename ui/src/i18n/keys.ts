@@ -2092,6 +2092,8 @@ export interface MessageVariableMap {
   "palette-title": undefined;
   "palette-placeholder": undefined;
   "palette-search-label": undefined;
+  "palette-group-recent": undefined;
+  "palette-recent-clear": undefined;
   "palette-group-navigation": undefined;
   "palette-group-accounts": undefined;
   "palette-group-actions": undefined;

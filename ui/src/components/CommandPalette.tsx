@@ -21,6 +21,7 @@ import { localizeKind } from "./StalenessBadge";
 import { useDialogA11y } from "./useDialogA11y";
 
 export const MAX_PALETTE_ACCOUNT_RESULTS = 8;
+export const MAX_PALETTE_RECENT = 5;
 
 function nextDensityMode(current: DensityMode): DensityMode {
   if (current === "compact") {
@@ -63,11 +64,13 @@ export interface CommandPaletteProps {
   onLockLedger: () => void;
 }
 
-type CommandGroup = "navigation" | "accounts" | "actions" | "settings";
+type CommandGroup = "recent" | "navigation" | "accounts" | "actions" | "settings";
 
 interface PaletteItem {
   id: string;
+  optionId?: string;
   testId?: string;
+  isRecent?: boolean;
   group: CommandGroup;
   label: string;
   subtitle?: string;
@@ -148,11 +151,20 @@ export const CommandPalette = memo(function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const openEpochRef = useRef<number>(lockEpoch);
+  const lastLockEpochRef = useRef<number>(lockEpoch);
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
+
+  useLayoutEffect(() => {
+    if (lastLockEpochRef.current !== lockEpoch) {
+      lastLockEpochRef.current = lockEpoch;
+      setRecentIds([]);
+    }
+  }, [lockEpoch]);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -424,6 +436,31 @@ export const CommandPalette = memo(function CommandPalette({
     viewMode,
   ]);
 
+  const buildAccountItem = useCallback(
+    (acct: AccountRowDto): PaletteItem => {
+      const localizedKind = localizeKind(acct.kind, t);
+      const subtitleParts: string[] = [localizedKind];
+      if (acct.last4 && acct.last4.trim().length > 0) {
+        subtitleParts.push(`\u2022\u2022\u2022\u2022${acct.last4.trim()}`);
+      }
+      if (acct.owner_names.length > 0) {
+        subtitleParts.push(acct.owner_names.join(", "));
+      }
+      return {
+        id: `account-${acct.id}`,
+        testId: `palette-item-account-${acct.id}`,
+        group: "accounts",
+        label: acct.name,
+        subtitle: subtitleParts.join(" \u00B7 "),
+        balanceText: formatMoney(acct.balance_minor, acct.currency, acct.currency_scale),
+        closed: Boolean(acct.closed_on),
+        searchText: acct.name,
+        run: () => onSelectAccount?.(acct),
+      };
+    },
+    [formatMoney, onSelectAccount, t],
+  );
+
   const filteredItems = useMemo<PaletteItem[]>(() => {
     const trimmedLower = query.trim().toLowerCase();
     const tokens = trimmedLower
@@ -445,11 +482,42 @@ export const CommandPalette = memo(function CommandPalette({
       }
     }
 
+    const recentItems: PaletteItem[] = [];
+    if (tokens.length === 0 && recentIds.length > 0) {
+      const allById = new Map<string, PaletteItem>();
+      for (const item of allItems) {
+        allById.set(item.id, item);
+      }
+      const accountsById = new Map<string, AccountRowDto>();
+      if (accounts && accounts.length > 0) {
+        for (const acct of accounts) {
+          accountsById.set(`account-${acct.id}`, acct);
+        }
+      }
+      for (const id of recentIds) {
+        let base: PaletteItem | undefined = allById.get(id);
+        if (!base) {
+          const acct = accountsById.get(id);
+          if (acct) {
+            base = buildAccountItem(acct);
+          }
+        }
+        if (base) {
+          recentItems.push({
+            ...base,
+            group: "recent",
+            optionId: `recent-${base.id}`,
+            testId: `palette-recent-${base.id}`,
+            isRecent: true,
+          });
+        }
+      }
+    }
+
     const accountItems: PaletteItem[] = [];
     if (tokens.length > 0 && accounts && accounts.length > 0) {
       const matched: Array<{
         acct: AccountRowDto;
-        localizedKind: string;
         isClosed: boolean;
         rank: number;
       }> = [];
@@ -485,7 +553,6 @@ export const CommandPalette = memo(function CommandPalette({
         }
         matched.push({
           acct,
-          localizedKind,
           isClosed: Boolean(acct.closed_on),
           rank,
         });
@@ -508,30 +575,12 @@ export const CommandPalette = memo(function CommandPalette({
       });
 
       for (const entry of matched.slice(0, MAX_PALETTE_ACCOUNT_RESULTS)) {
-        const { acct, localizedKind, isClosed } = entry;
-        const subtitleParts: string[] = [localizedKind];
-        if (acct.last4 && acct.last4.trim().length > 0) {
-          subtitleParts.push(`\u2022\u2022\u2022\u2022${acct.last4.trim()}`);
-        }
-        if (acct.owner_names.length > 0) {
-          subtitleParts.push(acct.owner_names.join(", "));
-        }
-        accountItems.push({
-          id: `account-${acct.id}`,
-          testId: `palette-item-account-${acct.id}`,
-          group: "accounts",
-          label: acct.name,
-          subtitle: subtitleParts.join(" \u00B7 "),
-          balanceText: formatMoney(acct.balance_minor, acct.currency, acct.currency_scale),
-          closed: isClosed,
-          searchText: acct.name,
-          run: () => onSelectAccount?.(acct),
-        });
+        accountItems.push(buildAccountItem(entry.acct));
       }
     }
 
-    return [...navItems, ...accountItems, ...actionItems, ...settingsItems];
-  }, [accounts, allItems, formatMoney, onSelectAccount, query, t]);
+    return [...recentItems, ...navItems, ...accountItems, ...actionItems, ...settingsItems];
+  }, [accounts, allItems, buildAccountItem, query, recentIds, t]);
 
   const safeActiveIndex =
     filteredItems.length === 0 ? -1 : Math.min(activeIndex, filteredItems.length - 1);
@@ -548,6 +597,11 @@ export const CommandPalette = memo(function CommandPalette({
 
   const executeItem = useCallback(
     (item: PaletteItem) => {
+      if (item.id !== "action-lock-ledger") {
+        setRecentIds((prev) =>
+          [item.id, ...prev.filter((id) => id !== item.id)].slice(0, MAX_PALETTE_RECENT),
+        );
+      }
       onClose();
       item.run();
     },
@@ -594,6 +648,7 @@ export const CommandPalette = memo(function CommandPalette({
       entries: Array<{ item: PaletteItem; flatIndex: number }>;
     }> = [];
     const groupTitles: Record<CommandGroup, string> = {
+      recent: t("palette-group-recent"),
       navigation: t("palette-group-navigation"),
       accounts: t("palette-group-accounts"),
       actions: t("palette-group-actions"),
@@ -605,7 +660,7 @@ export const CommandPalette = memo(function CommandPalette({
       list.push({ item, flatIndex });
       byGroup.set(item.group, list);
     });
-    for (const group of ["navigation", "accounts", "actions", "settings"] as const) {
+    for (const group of ["recent", "navigation", "accounts", "actions", "settings"] as const) {
       const entries = byGroup.get(group);
       if (entries && entries.length > 0) {
         groups.push({ group, title: groupTitles[group], entries });
@@ -618,10 +673,10 @@ export const CommandPalette = memo(function CommandPalette({
     return null;
   }
 
-  const activeDescendantId =
-    safeActiveIndex >= 0 && filteredItems[safeActiveIndex]
-      ? `command-palette-option-${filteredItems[safeActiveIndex]!.id}`
-      : undefined;
+  const activeItem = safeActiveIndex >= 0 ? filteredItems[safeActiveIndex] : undefined;
+  const activeDescendantId = activeItem
+    ? `command-palette-option-${activeItem.optionId ?? activeItem.id}`
+    : undefined;
 
   return (
     <div
@@ -681,15 +736,36 @@ export const CommandPalette = memo(function CommandPalette({
                 aria-label={section.title}
                 data-testid={`palette-group-${section.group}`}
               >
-                <div className="command-palette-group-label" aria-hidden="true">
-                  {section.title}
-                </div>
+                {section.group === "recent" ? (
+                  <div className="command-palette-group-header command-palette-group-header--with-action">
+                    <div className="command-palette-group-label" aria-hidden="true">
+                      {section.title}
+                    </div>
+                    <button
+                      type="button"
+                      className="command-palette-recent-clear"
+                      data-testid="palette-recent-clear"
+                      onClick={() => {
+                        setRecentIds([]);
+                        setActiveIndex(0);
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      {t("palette-recent-clear")}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="command-palette-group-label" aria-hidden="true">
+                    {section.title}
+                  </div>
+                )}
                 {section.entries.map(({ item, flatIndex }) => {
                   const isActive = flatIndex === safeActiveIndex;
+                  const optionKey = item.optionId ?? item.id;
                   return (
                     <button
-                      key={item.id}
-                      id={`command-palette-option-${item.id}`}
+                      key={optionKey}
+                      id={`command-palette-option-${optionKey}`}
                       ref={(el) => {
                         itemRefs.current[flatIndex] = el;
                       }}
@@ -698,6 +774,7 @@ export const CommandPalette = memo(function CommandPalette({
                       aria-selected={isActive}
                       tabIndex={-1}
                       data-testid={item.testId ?? `command-palette-item-${item.id}`}
+                      data-palette-recent={item.isRecent ? "true" : undefined}
                       className={`command-palette-item${
                         isActive ? " command-palette-item--active" : ""
                       }${item.danger ? " command-palette-item--danger" : ""}`}
