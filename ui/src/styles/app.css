@@ -11942,3 +11942,110 @@ input[type="checkbox"] {
     outline-offset: 2px;
   }
 }
+
+/* ============================================================================
+ * About Page Highlights & Essential Keyboard Shortcuts Summary
+ * ============================================================================ */
+
+.about-highlights-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.about-highlights-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+.about-highlights-list li::marker {
+  color: var(--accent);
+}
+
+.about-shortcuts-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.about-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-s);
+}
+
+.about-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  padding: 8px 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-card);
+}
+
+.about-shortcut-label {
+  font-size: var(--text-body);
+  color: var(--text-primary);
+}
+
+.about-shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-button);
+  box-shadow: inset 0 -1px 0 var(--separator);
+  white-space: nowrap;
+}
+
+.about-shortcuts-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+
+:root[data-contrast="high"] .about-highlights-card,
+:root[data-contrast="high"] .about-shortcuts-card {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .about-shortcut-row {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .about-shortcut-kbd {
+  border-width: 1.5px;
+  border-bottom-width: 2px;
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .about-highlights-card,
+  .about-shortcuts-card,
+  .about-shortcut-row,
+  .about-shortcut-kbd {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}

@@ -701,31 +701,41 @@ function AppInner({
     const isUnlockedSettings =
       session.bookStatus.unlocked && !session.bookStatus.disconnected;
     return (
-      <SettingsPage
-        client={client}
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-        unlocked={isUnlockedSettings}
-        initialBlade={settingsBlade}
-        onBack={closeSettings}
-        bookStatus={session.bookStatus}
-        bookMode={session.bookMode}
-        today={session.today}
-        reportingCurrency={session.reportingCurrency}
-        isReadOnlyMismatch={session.isReadOnlyMismatch}
-        lockEpoch={session.lockEpoch}
-        sessionGenRef={session.sessionGenRef}
-        exportableRegisters={session.exportableRegisters}
-        currencies={session.currencies}
-        agendaSettings={session.agendaView.settings}
-        onEnsureBackupDataLoaded={session.refreshBackupExport}
-        onEnsureAgendaLoaded={session.refreshAgenda}
-        onBookSettingsUpdated={session.applyBookSettingsSummary}
-        onAgendaSettingsUpdated={session.handleAgendaDataUpdated}
-        onLockBook={triggerManualLock}
-        onLaunchSetupWizard={handleLaunchWizardFromSettings}
-        onLockedError={session.handleLockedError}
-      />
+      <>
+        <SettingsPage
+          client={client}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          unlocked={isUnlockedSettings}
+          initialBlade={settingsBlade}
+          onBack={closeSettings}
+          bookStatus={session.bookStatus}
+          bookMode={session.bookMode}
+          today={session.today}
+          reportingCurrency={session.reportingCurrency}
+          isReadOnlyMismatch={session.isReadOnlyMismatch}
+          lockEpoch={session.lockEpoch}
+          sessionGenRef={session.sessionGenRef}
+          exportableRegisters={session.exportableRegisters}
+          currencies={session.currencies}
+          agendaSettings={session.agendaView.settings}
+          onEnsureBackupDataLoaded={session.refreshBackupExport}
+          onEnsureAgendaLoaded={session.refreshAgenda}
+          onBookSettingsUpdated={session.applyBookSettingsSummary}
+          onAgendaSettingsUpdated={session.handleAgendaDataUpdated}
+          onLockBook={triggerManualLock}
+          onLaunchSetupWizard={handleLaunchWizardFromSettings}
+          onLockedError={session.handleLockedError}
+          onOpenShortcuts={openShortcuts}
+        />
+        {shortcutsOpen && (
+          <ShortcutsModal
+            open={shortcutsOpen}
+            lockEpoch={session.lockEpoch}
+            onClose={closeShortcuts}
+          />
+        )}
+      </>
     );
   }
 

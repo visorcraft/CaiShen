@@ -11,6 +11,7 @@ import {
   RUNTIME_COMPONENTS,
 } from "@/data/licenses";
 import { useI18n } from "@/i18n/I18nProvider";
+import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AboutInfoDto, BookMode } from "@/ipc/types";
 import { TabBar } from "./TabBar";
@@ -171,7 +172,31 @@ export interface AboutPagesProps {
   unlocked: boolean;
   bookMode: BookMode;
   onLockedError?: () => void;
+  onOpenShortcuts?: () => void;
 }
+
+const ABOUT_HIGHLIGHT_KEYS: readonly StaticMessageId[] = [
+  "about-highlights-item-views",
+  "about-highlights-item-security",
+  "about-highlights-item-insights",
+  "about-highlights-item-themes",
+];
+
+interface AboutShortcutSummaryItem {
+  id: string;
+  shortcut: string;
+  labelKey: StaticMessageId;
+}
+
+const ABOUT_ESSENTIAL_SHORTCUTS: readonly AboutShortcutSummaryItem[] = [
+  { id: "palette", shortcut: "Ctrl+J", labelKey: "about-shortcuts-palette" },
+  { id: "help", shortcut: "?", labelKey: "about-shortcuts-help" },
+  { id: "mask", shortcut: "Ctrl+Shift+M", labelKey: "about-shortcuts-mask" },
+  { id: "sidebar", shortcut: "Ctrl+B", labelKey: "about-shortcuts-sidebar" },
+  { id: "quick-nav", shortcut: "Alt+1..9", labelKey: "about-shortcuts-quick-nav" },
+  { id: "undo", shortcut: "Ctrl+Z", labelKey: "about-shortcuts-undo" },
+  { id: "lock", shortcut: "Ctrl+Shift+L", labelKey: "about-shortcuts-lock" },
+];
 
 type LicenseTabIndex = 0 | 1 | 2 | 3;
 type EcosystemFilter = "all" | "Rust" | "npm";
@@ -184,6 +209,7 @@ export const AboutPages = memo(function AboutPages({
   unlocked,
   bookMode,
   onLockedError,
+  onOpenShortcuts,
 }: AboutPagesProps) {
   const { t } = useI18n();
   const [gplText, setGplText] = useState<string>(FALLBACK_GPL3_LICENSE_TEXT);
@@ -807,6 +833,51 @@ export const AboutPages = memo(function AboutPages({
               </div>
             </article>
           </div>
+        </section>
+
+        <section
+          className="settings-card about-highlights-card"
+          data-testid="about-highlights-card"
+        >
+          <div className="settings-card-head">
+            <h3>{t("about-highlights-title")}</h3>
+            <p className="field-hint">{t("about-highlights-subtitle")}</p>
+          </div>
+          <ul className="about-highlights-list">
+            {ABOUT_HIGHLIGHT_KEYS.map((key) => (
+              <li key={key}>{t(key)}</li>
+            ))}
+          </ul>
+        </section>
+
+        <section
+          className="settings-card about-shortcuts-card"
+          data-testid="about-shortcuts-summary"
+        >
+          <div className="settings-card-head">
+            <h3>{t("about-shortcuts-title")}</h3>
+            <p className="field-hint">{t("about-shortcuts-subtitle")}</p>
+          </div>
+          <div className="about-shortcuts-grid">
+            {ABOUT_ESSENTIAL_SHORTCUTS.map((item) => (
+              <div key={item.id} className="about-shortcut-row">
+                <span className="about-shortcut-label">{t(item.labelKey)}</span>
+                <kbd className="about-shortcut-kbd">{item.shortcut}</kbd>
+              </div>
+            ))}
+          </div>
+          {onOpenShortcuts && (
+            <div className="about-shortcuts-actions">
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="about-open-shortcuts-btn"
+                onClick={onOpenShortcuts}
+              >
+                {t("about-shortcuts-view-all")}
+              </button>
+            </div>
+          )}
         </section>
 
         <section className="settings-card about-origin-card" data-testid="about-origin-card">

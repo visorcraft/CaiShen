@@ -463,6 +463,7 @@ export interface SettingsPageProps {
   onLockBook?: () => void;
   onLaunchSetupWizard?: () => void;
   onLockedError?: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 const FALLBACK_MCP_INFO: McpInfoDto = {
@@ -550,6 +551,7 @@ export const SettingsPage = memo(function SettingsPage({
   onLockBook,
   onLaunchSetupWizard,
   onLockedError,
+  onOpenShortcuts,
 }: SettingsPageProps) {
   const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatMoney, formatError } =
     useI18n();
@@ -3424,6 +3426,7 @@ export const SettingsPage = memo(function SettingsPage({
             unlocked={unlocked}
             bookMode={bookMode}
             onLockedError={onLockedError}
+            onOpenShortcuts={onOpenShortcuts}
           />
         )}
       </main>
