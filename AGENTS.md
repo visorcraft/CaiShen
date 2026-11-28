@@ -333,27 +333,40 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
 - **Custom Context Menu & lock-purge safety**: `ContextMenuProvider`
   (`ui/src/components/ContextMenu.tsx`) intercepts `contextmenu` globally to
   suppress default WebView menus (`Back`/`Forward`/`Stop`/`Reload`), guards
-  password inputs from Copy/Cut/selection capture, supports anchor-positioned
-  `⋯` menus (`openMenuAtElement`), and MUST be dismissed synchronously
-  (`closeContextMenu()`) inside `purgeBookMemory()` and on lock, disconnect, or
-  navigation so an open menu never lingers above `LockCurtain`. Likewise, async
-  mutations in drawers (`RowDetailDrawer.tsx` Close/Reopen) MUST fence
-  post-`await` state updates against unmount, `lockEpoch`, and row changes
-  (`selectedRowIdRef` + `bookUnlockedRef`).
-- **Lock-purge & `z-index` invariant**: `.lock-curtain` (`z-index: 1000` screen
-  / `9999` print) strictly beats every non-curtain overlay (`.context-menu: 950`,
-  `.toast-stack: 900`, modals `200`, drawers `180`). Every mounted screen
-  declaring `lockEpoch` MUST receive `lockEpoch={lockEpoch}` from `App.tsx`, and
-  global shortcuts MUST stay disabled when locked.
-- **Context provider render isolation**: `ToastProvider` and
-  `ContextMenuProvider` use `useSyncExternalStore` + memoized overlays so toast
-  pops/dismissals and context menu toggles trigger zero re-renders in sibling
-  consumers.
-- **CSS token, print, contrast & tabular-num invariants**: keep zero undefined
-  `var(--...)` tokens (`qolMotionFocusAndTokens.test.ts`), preserve
-  `@media print` ink-friendly styling that keeps `.lock-curtain` visible and
-  redacts `.amount-masked`, and enforce `tabular-nums` alignment across
-  financial tables.
+  password inputs from Copy/Cut/selection capture via `isPasswordInput(el)`
+  (checking `type="password"`, `autocomplete="current-password"|"new-password"`,
+  AND `data-password-input="true"` so protection persists even when Show/Reveal
+  is toggled on), supports anchor-positioned `⋯` menus (`openMenuAtElement`),
+  and MUST be dismissed synchronously (`closeContextMenu()`) inside
+  `purgeBookMemory()` and on lock, disconnect, or navigation so an open menu
+  never lingers above `LockCurtain`. Likewise, async mutations in drawers
+  (`RowDetailDrawer.tsx` Close/Reopen) MUST fence post-`await` state updates
+  against unmount, `lockEpoch`, and row changes (`selectedRowIdRef` +
+  `bookUnlockedRef`).
+- **Lock-purge & 9-tier `z-index` invariant**: `.lock-curtain` (`z-index: 1000`
+  screen / `9999` print) strictly beats every non-curtain overlay in a 9-tier
+  stack: `.lock-curtain` (`1000` / `9999` print) > `.context-menu` (`950`) >
+  `.skip-links` (`940`) > `.toast-stack` (`900`) >
+  `.mobile-more-sheet-backdrop` (`220`) > modals (`200`) > drawers (`180`) >
+  `.mobile-bottom-nav` (`150`) > `.back-to-top-btn` (`120`). Every mounted
+  screen declaring `lockEpoch` MUST receive `lockEpoch={lockEpoch}` from
+  `App.tsx`, and global shortcuts MUST stay disabled when locked.
+- **Context provider render isolation**: `ToastProvider`,
+  `ContextMenuProvider`, and `LiveAnnouncer` all use `useSyncExternalStore` +
+  memoized overlays so toast pops/dismissals, context menu toggles, and ARIA
+  announcements trigger zero re-renders in sibling consumers.
+- **Acyclic Vite bundle chunking (`ui/vite.config.ts`)**: `manualChunks` splits
+  the frontend into an acyclic DAG with all chunks `< 500 kB` and zero circular
+  chunk warnings.
+- **Locale, CSS, print, contrast & tabular-num invariants**: enforced by
+  `qolMotionFocusAndTokens.test.ts`, `qolRound2AccessibilityAndPrintAudit.test.ts`,
+  `qolThemeRhythmAndContrastAudit.test.ts`, `qolRound2TabularNumsAudit.test.ts`,
+  and `qolRound2LocalizationAudit.test.ts`: keep zero undefined `var(--...)`
+  tokens, preserve `@media print` ink-friendly styling that keeps
+  `.lock-curtain` visible and redacts `.amount-masked`, never place any
+  `@media print` rule before the final master `@media print` block, enforce
+  `tabular-nums` alignment across financial tables, never prefix non-IPC Fluent
+  keys with `error-`, and maintain zero orphaned Fluent keys.
 
 ## Headless MCP, OAuth 2.1, and audit log architecture
 
