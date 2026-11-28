@@ -3054,3 +3054,16 @@ loy-expiry-none = ไม่มีวันหมดอายุ
 loy-expiry-expired = หมดอายุแล้ว ({ $days } วันที่แล้ว)
 loy-expiry-today = หมดอายุวันนี้
 loy-expiry-in-days = หมดอายุใน { $days } วัน
+
+# Loyalty quick points adjustment and collapsible form (Wave 17)
+loy-prog-form-toggle-add = เพิ่มโปรแกรม
+loy-prog-form-toggle-hide = ซ่อนฟอร์ม
+loy-quick-adjust-aria = ปรับยอดคะแนนด่วนสำหรับ { $name }
+loy-quick-adjust-preset-aria = ปรับยอด { $name } จำนวน { $delta } { $unit }
+loy-quick-adjust-input-aria = ระบุจำนวน { $unit } ที่ต้องการปรับสำหรับ { $name }
+loy-quick-adjust-placeholder = +2500 หรือ -500
+loy-quick-adjust-apply = ปรับยอด
+loy-quick-adjust-invalid = กรุณากรอกจำนวนเต็มที่ไม่ใช่ศูนย์ (เช่น +2500 หรือ -500)
+loy-quick-adjust-negative = ยอดคะแนนไม่สามารถติดลบได้
+loy-quick-adjust-saved = ปรับยอด { $name } จำนวน { $delta } แล้ว (คงเหลือ { $balance } { $unit })
+loy-quick-adjust-saved-masked = ปรับยอดคะแนนสำหรับ { $name } แล้ว

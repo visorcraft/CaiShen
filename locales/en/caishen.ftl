@@ -3092,3 +3092,16 @@ loy-expiry-none = No expiry
 loy-expiry-expired = Expired ({ $days }d ago)
 loy-expiry-today = Expires today
 loy-expiry-in-days = Expires in { $days }d
+
+# Loyalty quick points adjustment and collapsible form (Wave 17)
+loy-prog-form-toggle-add = Add program
+loy-prog-form-toggle-hide = Hide form
+loy-quick-adjust-aria = Quick points adjustment for { $name }
+loy-quick-adjust-preset-aria = Adjust { $name } by { $delta } { $unit }
+loy-quick-adjust-input-aria = Custom { $unit } adjustment for { $name }
+loy-quick-adjust-placeholder = +2500 or -500
+loy-quick-adjust-apply = Apply
+loy-quick-adjust-invalid = Enter a non-zero whole number (for example +2500 or -500).
+loy-quick-adjust-negative = Points balance cannot drop below zero.
+loy-quick-adjust-saved = Adjusted { $name } by { $delta } (now { $balance } { $unit }).
+loy-quick-adjust-saved-masked = Adjusted points balance for { $name }.

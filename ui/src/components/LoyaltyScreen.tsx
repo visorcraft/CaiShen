@@ -1,4 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatInteger } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -12,6 +21,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { EmptyState } from "./EmptyState";
 import { confirmDeleteAction, isZeroMinorBalance, parseStrictPointsInteger } from "./formHelpers";
 import {
@@ -28,9 +38,89 @@ import { StalenessBadge } from "./StalenessBadge";
 import { LoyaltyExpiryCountdownPill } from "./LoyaltyExpiryCountdownPill";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useToast } from "./ToastProvider";
 import { LoyaltySpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
+
+export const LOYALTY_POINTS_I64_MAX = 9223372036854775807n;
+
+export const LOYALTY_QUICK_ADJUST_PRESETS: readonly {
+  readonly delta: bigint;
+  readonly label: string;
+  readonly testIdSuffix: string;
+}[] = [
+  { delta: 1000n, label: "+1k", testIdSuffix: "plus-1000" },
+  { delta: 5000n, label: "+5k", testIdSuffix: "plus-5000" },
+  { delta: -1000n, label: "-1k", testIdSuffix: "minus-1000" },
+];
+
+/**
+ * Computes the adjusted loyalty points balance using exact BigInt arithmetic
+ * (zero JS floats).
+ *
+ * - Blank / null / undefined `currentPoints` defaults to `0n`.
+ * - Rejects non-integer, malformed, or zero `deltaPoints`.
+ * - Prevents negative resulting balances (`current + delta < 0n`).
+ * - Guards against signed 64-bit (`i64::MAX = 9223372036854775807n`) overflow.
+ */
+export function computeAdjustedPointsBalance(
+  currentPoints: string | bigint | null | undefined,
+  deltaPoints: string | bigint,
+): bigint | null {
+  let base: bigint;
+  if (currentPoints === null || currentPoints === undefined) {
+    base = 0n;
+  } else if (typeof currentPoints === "bigint") {
+    if (currentPoints < 0n || currentPoints > LOYALTY_POINTS_I64_MAX) {
+      return null;
+    }
+    base = currentPoints;
+  } else {
+    const parsedCurrent = parseStrictPointsInteger(currentPoints, { allowNegative: false });
+    if (parsedCurrent === "INVALID") {
+      return null;
+    }
+    base = parsedCurrent === null ? 0n : BigInt(parsedCurrent);
+    if (base < 0n || base > LOYALTY_POINTS_I64_MAX) {
+      return null;
+    }
+  }
+
+  let delta: bigint;
+  if (typeof deltaPoints === "bigint") {
+    if (
+      deltaPoints === 0n ||
+      deltaPoints > LOYALTY_POINTS_I64_MAX ||
+      deltaPoints < -LOYALTY_POINTS_I64_MAX - 1n
+    ) {
+      return null;
+    }
+    delta = deltaPoints;
+  } else {
+    const parsedDelta = parseStrictPointsInteger(deltaPoints, { allowNegative: true });
+    if (parsedDelta === null || parsedDelta === "INVALID") {
+      return null;
+    }
+    delta = BigInt(parsedDelta);
+    if (delta === 0n) {
+      return null;
+    }
+  }
+
+  if (delta > 0n) {
+    if (base > LOYALTY_POINTS_I64_MAX - delta) {
+      return null;
+    }
+    return base + delta;
+  }
+
+  const next = base + delta;
+  if (next < 0n) {
+    return null;
+  }
+  return next;
+}
 
 const PROGRAM_KINDS: readonly {
   readonly code: LoyaltyProgramKind;
@@ -114,23 +204,30 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   showZeroBalances = true,
   confirmBeforeDelete = true,
   today,
-  lockEpoch,
+  lockEpoch = 0,
   reportingCurrency = "USD",
   reportingScale = 2,
   onDataUpdated,
   onLockedError,
 }: LoyaltyScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
+  const { pushToast } = useToast();
   const { openContextMenu } = useContextMenu();
   const amountClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<LoyaltyCategory | null>(null);
 
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const mountedRef = useRef(true);
+
   useEffect(() => {
-    setSelectedPersonId(null);
-    setSelectedCategory(null);
-  }, [lockEpoch]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
@@ -214,10 +311,12 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   const [tab, setTab] = useState<"programs" | "transfer" | "activity">("programs");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
-  // Inline balance drafts per program
+  // Inline balance drafts & quick +/- adjustments per program
   const [balanceDrafts, setBalanceDrafts] = useState<Record<number, string>>(() =>
     buildLoyaltyBalanceDrafts(programs),
   );
+  const [quickAdjustDrafts, setQuickAdjustDrafts] = useState<Record<number, string>>({});
+  const [quickAdjustErrors, setQuickAdjustErrors] = useState<Record<number, string>>({});
   const [busyProgramId, setBusyProgramId] = useState<number | null>(null);
   const prevProgramsRef = useRef(programs);
 
@@ -237,6 +336,41 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   const [progLoginUser, setProgLoginUser] = useState("");
   const [progNotes, setProgNotes] = useState("");
   const [progBusy, setProgBusy] = useState(false);
+  const [userFormExpanded, setUserFormExpanded] = useState<boolean | null>(null);
+
+  // Synchronously reset transient filters, quick-adjust drafts, and form state on lockEpoch change.
+  const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
+  if (lockEpoch !== seenLockEpoch) {
+    setSeenLockEpoch(lockEpoch);
+    setSelectedPersonId(null);
+    setSelectedCategory(null);
+    setBanner(null);
+    setBusyProgramId(null);
+    setQuickAdjustDrafts({});
+    setQuickAdjustErrors({});
+    setEditingProgId(null);
+    setEditingProgVersion(1);
+    setProgName("");
+    setProgKind("card_program");
+    setProgUnit(t("loy-unit-default"));
+    setProgPrimaryOwnerId(activePeople[0]?.id ?? 0);
+    setProgAdditionalOwners([]);
+    setProgLinkedCardIds([]);
+    setProgExpPolicy("");
+    setProgNextExpOn("");
+    setProgNextExpAmt("");
+    setProgLoginUrl("");
+    setProgLoginUser("");
+    setProgNotes("");
+    setUserFormExpanded(null);
+  }
+
+  const isFormExpanded =
+    editingProgId !== null
+      ? true
+      : userFormExpanded !== null
+        ? userFormExpanded
+        : programs.length === 0;
 
   // Transfer form
   const [fromProgId, setFromProgId] = useState<number>(programs[0]?.id ?? 0);
@@ -314,7 +448,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     }
   };
 
-  const resetProgForm = () => {
+  const resetProgForm = useCallback(() => {
     setEditingProgId(null);
     setEditingProgVersion(1);
     setProgName("");
@@ -329,7 +463,17 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     setProgLoginUrl("");
     setProgLoginUser("");
     setProgNotes("");
-  };
+  }, [activePeople, t]);
+
+  const handleFormExpandedChange = useCallback(
+    (next: boolean) => {
+      if (!next && editingProgId !== null) {
+        resetProgForm();
+      }
+      setUserFormExpanded(next);
+    },
+    [editingProgId, resetProgForm],
+  );
 
   const startEditProg = (p: LoyaltyProgramDto) => {
     setEditingProgId(p.id);
@@ -346,6 +490,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     setProgLoginUrl(p.login_url ?? "");
     setProgLoginUser(p.login_username ?? "");
     setProgNotes(p.notes ?? "");
+    setUserFormExpanded(true);
   };
 
   const handleSubmitProg = async (e: FormEvent) => {
@@ -380,11 +525,17 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
           ...payload,
         });
         resetProgForm();
+        if (programs.length > 0) {
+          setUserFormExpanded(false);
+        }
         await onDataUpdated();
         setBanner({ kind: "success", text: t("loy-prog-updated", { name: updated.name }) });
       } else {
         const created = await client.createLoyaltyProgram(payload);
         resetProgForm();
+        if (programs.length === 0) {
+          setUserFormExpanded(true);
+        }
         await onDataUpdated();
         setBanner({ kind: "success", text: t("loy-prog-created", { name: created.name }) });
       }
@@ -437,6 +588,86 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     } finally {
       setBusyProgramId(null);
     }
+  };
+
+  const handleQuickAdjustPoints = async (prog: LoyaltyProgramDto, delta: bigint) => {
+    if (busyProgramId === prog.id) {
+      return;
+    }
+    const nextBalance = computeAdjustedPointsBalance(prog.balance, delta);
+    if (nextBalance === null) {
+      const msg = delta > 0n ? formatError("overflow") : t("loy-quick-adjust-negative");
+      setQuickAdjustErrors((prev) => ({ ...prev, [prog.id]: msg }));
+      return;
+    }
+
+    const epochAtStart = lockEpochRef.current;
+    setBusyProgramId(prog.id);
+    setQuickAdjustErrors((prev) => {
+      if (!(prog.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[prog.id];
+      return next;
+    });
+    setBanner(null);
+    try {
+      const updated = await client.saveLoyaltyBalance({
+        program_id: prog.id,
+        expected_version: prog.version,
+        balance: nextBalance.toString(),
+        as_of: today || null,
+      });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
+      const finalBalance = updated.balance ?? nextBalance.toString();
+      setBalanceDrafts((prev) => ({ ...prev, [prog.id]: finalBalance }));
+      setQuickAdjustDrafts((prev) => {
+        if (!(prog.id in prev) || prev[prog.id] === "") return prev;
+        return { ...prev, [prog.id]: "" };
+      });
+      await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
+      const formattedDelta =
+        delta > 0n
+          ? `+${formatPoints(delta.toString(), locale)}`
+          : formatPoints(delta.toString(), locale);
+      const feedbackText = maskAmounts
+        ? t("loy-quick-adjust-saved-masked", { name: prog.name })
+        : t("loy-quick-adjust-saved", {
+            name: prog.name,
+            delta: formattedDelta,
+            balance: formatPoints(finalBalance, locale),
+            unit: prog.unit,
+          });
+      pushToast({ kind: "success", text: feedbackText });
+      setBanner({ kind: "success", text: feedbackText });
+    } catch (err) {
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBusyProgramId((current) => (current === prog.id ? null : current));
+      }
+    }
+  };
+
+  const handleApplyCustomQuickAdjust = async (prog: LoyaltyProgramDto) => {
+    const raw = (quickAdjustDrafts[prog.id] ?? "").trim();
+    const parsed = parseStrictPointsInteger(raw, { allowNegative: true });
+    if (parsed === null || parsed === "INVALID") {
+      setQuickAdjustErrors((prev) => ({ ...prev, [prog.id]: t("loy-quick-adjust-invalid") }));
+      return;
+    }
+    const delta = BigInt(parsed);
+    if (delta === 0n) {
+      setQuickAdjustErrors((prev) => ({ ...prev, [prog.id]: t("loy-quick-adjust-invalid") }));
+      return;
+    }
+    await handleQuickAdjustPoints(prog, delta);
   };
 
   const handleTransfer = async (e: FormEvent) => {
@@ -622,15 +853,23 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
               </div>
             )}
 
-            <form
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSubmitProg(e)}
-              data-testid="loy-program-form"
+            <CollapsibleFormCard
+              title={editingProgId !== null ? t("loy-prog-edit-title") : t("loy-prog-add-title")}
+              toggleLabel={
+                isFormExpanded ? t("loy-prog-form-toggle-hide") : t("loy-prog-form-toggle-add")
+              }
+              expanded={isFormExpanded}
+              onExpandedChange={handleFormExpandedChange}
+              testId="loy-program-form-card"
+              toggleTestId="loy-program-form-toggle"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
             >
-              <strong>
-                {editingProgId !== null ? t("loy-prog-edit-title") : t("loy-prog-add-title")}
-              </strong>
-              <div className="inv-detail-editor inv-detail-editor--flush">
+              <form
+                onSubmit={(e) => void handleSubmitProg(e)}
+                data-testid="loy-program-form"
+              >
+                <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="loy-name">{t("loy-prog-name")}</label>
                   <input
@@ -775,12 +1014,21 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                   {t("dialog-save")}
                 </button>
                 {editingProgId !== null && (
-                  <button type="button" onClick={resetProgForm}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetProgForm();
+                      if (programs.length > 0) {
+                        setUserFormExpanded(false);
+                      }
+                    }}
+                  >
                     {t("dialog-cancel")}
                   </button>
                 )}
               </div>
-            </form>
+              </form>
+            </CollapsibleFormCard>
 
             {viewMode === "spreadsheet" ? (
               <div data-testid="loyalty-spreadsheet-wrap">
@@ -1001,6 +1249,98 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                       >
                         {t("loy-prog-balance-clear")}
                       </button>
+                    </div>
+
+                    <div
+                      className="loy-quick-adjust-row"
+                      role="group"
+                      aria-label={t("loy-quick-adjust-aria", { name: prog.name })}
+                      data-testid={`loy-quick-adjust-${prog.id}`}
+                    >
+                      <div className="loy-quick-adjust-presets">
+                        {LOYALTY_QUICK_ADJUST_PRESETS.map((preset) => {
+                          const canApply =
+                            computeAdjustedPointsBalance(prog.balance, preset.delta) !== null;
+                          const signedDeltaText =
+                            preset.delta > 0n
+                              ? `+${formatPoints(preset.delta.toString(), locale)}`
+                              : formatPoints(preset.delta.toString(), locale);
+                          return (
+                            <button
+                              key={preset.testIdSuffix}
+                              type="button"
+                              className="btn-sm mono-num"
+                              disabled={busy || !canApply}
+                              aria-label={t("loy-quick-adjust-preset-aria", {
+                                name: prog.name,
+                                delta: signedDeltaText,
+                                unit: prog.unit,
+                              })}
+                              data-testid={`loy-quick-adjust-preset-${prog.id}-${preset.testIdSuffix}`}
+                              onClick={() => void handleQuickAdjustPoints(prog, preset.delta)}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="loy-quick-adjust-custom">
+                        <input
+                          type="text"
+                          className="mono-num loy-quick-adjust-input"
+                          aria-label={t("loy-quick-adjust-input-aria", {
+                            name: prog.name,
+                            unit: prog.unit,
+                          })}
+                          placeholder={t("loy-quick-adjust-placeholder")}
+                          data-testid={`loy-quick-adjust-input-${prog.id}`}
+                          value={quickAdjustDrafts[prog.id] ?? ""}
+                          disabled={busy}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setQuickAdjustDrafts((prev) => ({ ...prev, [prog.id]: nextVal }));
+                            setQuickAdjustErrors((prev) => {
+                              if (!(prog.id in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[prog.id];
+                              return next;
+                            });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleApplyCustomQuickAdjust(prog);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setQuickAdjustDrafts((prev) => ({ ...prev, [prog.id]: "" }));
+                              setQuickAdjustErrors((prev) => {
+                                if (!(prog.id in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[prog.id];
+                                return next;
+                              });
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          disabled={busy || !(quickAdjustDrafts[prog.id] ?? "").trim()}
+                          data-testid={`loy-quick-adjust-apply-${prog.id}`}
+                          onClick={() => void handleApplyCustomQuickAdjust(prog)}
+                        >
+                          {t("loy-quick-adjust-apply")}
+                        </button>
+                      </div>
+                      {quickAdjustErrors[prog.id] && (
+                        <span
+                          className="loy-quick-adjust-error"
+                          role="alert"
+                          data-testid={`loy-quick-adjust-error-${prog.id}`}
+                        >
+                          {quickAdjustErrors[prog.id]}
+                        </span>
+                      )}
                     </div>
                   </article>
                 );

@@ -16033,7 +16033,48 @@ input[type="checkbox"] {
   }
 }
 
+/* ---- Loyalty Quick Points Adjustment (Wave 17) ---- */
+.loy-quick-adjust-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding-top: var(--space-xs);
+  border-top: 1px dashed var(--separator);
+}
+
+.loy-quick-adjust-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.loy-quick-adjust-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.loy-quick-adjust-input {
+  width: 124px;
+}
+
+.loy-quick-adjust-error {
+  font-size: var(--text-caption);
+  color: var(--status-stale-text);
+}
+
+:root[data-contrast="high"] .loy-quick-adjust-row {
+  border-top-color: var(--text-primary);
+}
+
 @media print {
+  .loy-quick-adjust-row {
+    display: none !important;
+  }
+
   .edu-funding-mix-bar {
     break-inside: avoid;
   }

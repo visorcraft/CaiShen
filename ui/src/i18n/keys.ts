@@ -2858,6 +2858,17 @@ export interface MessageVariableMap {
   "loy-expiry-expired": { days: number };
   "loy-expiry-today": undefined;
   "loy-expiry-in-days": { days: number };
+  "loy-prog-form-toggle-add": undefined;
+  "loy-prog-form-toggle-hide": undefined;
+  "loy-quick-adjust-aria": { name: string };
+  "loy-quick-adjust-preset-aria": { name: string; delta: string; unit: string };
+  "loy-quick-adjust-input-aria": { name: string; unit: string };
+  "loy-quick-adjust-placeholder": undefined;
+  "loy-quick-adjust-apply": undefined;
+  "loy-quick-adjust-invalid": undefined;
+  "loy-quick-adjust-negative": undefined;
+  "loy-quick-adjust-saved": { name: string; delta: string; balance: string; unit: string };
+  "loy-quick-adjust-saved-masked": { name: string };
 }
 
 export type MessageId = keyof MessageVariableMap;
