@@ -769,7 +769,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
                   <tr>
                     <th>{t("att-col-filename")}</th>
                     <th>{t("att-col-type")}</th>
-                    <th>{t("att-col-size")}</th>
+                    <th className="num">{t("att-col-size")}</th>
                     <th>{t("att-col-actions")}</th>
                   </tr>
                 </thead>
@@ -796,7 +796,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
                         </td>
                         <td className="mono">{att.mime_type}</td>
                         <td
-                          className="mono"
+                          className="num mono-num"
                           title={exactBytesTitle}
                           data-testid={`att-size-${att.id}`}
                         >

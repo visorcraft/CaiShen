@@ -2585,7 +2585,7 @@ export const SettingsPage = memo(function SettingsPage({
                                               style={{ width: `${barPct}%` }}
                                             />
                                           </div>
-                                          <span className="mono-num">
+                                          <span className="health-table-count mono-num">
                                             {rowCount.toLocaleString()}
                                           </span>
                                         </div>
@@ -3125,7 +3125,7 @@ export const SettingsPage = memo(function SettingsPage({
                   <thead>
                     <tr>
                       <th scope="col">{t("settings-mcp-table-col-profile")}</th>
-                      <th scope="col">{t("settings-mcp-table-col-tools")}</th>
+                      <th scope="col" className="mcp-toolset-col-tools">{t("settings-mcp-table-col-tools")}</th>
                       <th scope="col">{t("settings-mcp-table-col-summary")}</th>
                     </tr>
                   </thead>

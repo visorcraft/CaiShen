@@ -788,7 +788,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         </td>
                       );
                     })()}
-                    <td className="spreadsheet-td--num" title={gapSummary || undefined}>
+                    <td className="spreadsheet-td--num mono-num" title={gapSummary || undefined}>
                       {snap.gaps.length > 0 ? (
                         <span className="status-badge status-badge--unknown">
                           {t("snapshot-gaps", { count: snap.gaps.length })}

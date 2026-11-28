@@ -3329,6 +3329,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                     className={[
                       "grid-header-cell",
                       col.frozen ? "grid-header-cell--frozen" : "",
+                      col.numeric ? "grid-header-cell--numeric" : "",
                       isSorted ? "grid-header-cell--sorted" : "",
                     ]
                       .filter(Boolean)

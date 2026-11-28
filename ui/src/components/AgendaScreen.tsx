@@ -947,6 +947,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                           activeCol={sortCol}
                           direction={sortDir}
                           onSort={toggleSort}
+                          numeric
                         />
                         <SortableHeader
                           column="amount"
@@ -1075,7 +1076,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                               <td className="spreadsheet-cell-nowrap mono-num">
                                 {item.due_on ? formatDate(item.due_on) : dash}
                               </td>
-                              <td className="spreadsheet-cell-nowrap">
+                              <td className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap">
                                 {timingParts.join(" · ") || dash}
                               </td>
                               <td className="spreadsheet-td--num">
