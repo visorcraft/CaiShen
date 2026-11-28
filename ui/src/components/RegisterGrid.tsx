@@ -987,6 +987,7 @@ export interface RegisterGridProps {
   attachmentsMeta?: AttachmentMetaDto[];
   readOnly?: boolean;
   isMobile?: boolean;
+  lockEpoch?: number;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
   onRowRender?: (rowId: number) => void;
@@ -1029,6 +1030,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   attachmentsMeta = EMPTY_ATTACHMENTS_META,
   readOnly = false,
   isMobile = false,
+  lockEpoch = 0,
   onOpenCustomColumns,
   onOpenAttachments,
   onRowRender,
@@ -1069,9 +1071,16 @@ export const RegisterGrid = memo(function RegisterGrid({
     [onFilterChange, onStatusFilterChange],
   );
   const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
+  const [quickSearch, setQuickSearch] = useState<string>("");
+  const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
   const filterRef = useRef(filter);
   const filterDebounceTimerRef = useRef<number | null>(null);
   const lastPropFilterValueRef = useRef<string>(filter.filter_value ?? "");
+
+  // Clear local quick-search cleanly whenever the book lock epoch changes.
+  useEffect(() => {
+    setQuickSearch("");
+  }, [lockEpoch]);
 
   // Sync local filter input when filter_value is changed externally (e.g. Clear filters).
   useEffect(() => {
@@ -1253,6 +1262,8 @@ export const RegisterGrid = memo(function RegisterGrid({
   const hasActiveCustomFilter = Boolean(
     activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0,
   );
+  const trimmedQuickSearch = quickSearch.trim();
+  const hasActiveQuickSearch = trimmedQuickSearch.length > 0;
 
   const sortedRows = useMemo(() => {
     let rows = view.rows.filter(
@@ -1285,6 +1296,19 @@ export const RegisterGrid = memo(function RegisterGrid({
         return raw.toLowerCase().includes(needle);
       });
     }
+    if (trimmedQuickSearch.length > 0) {
+      const needle = trimmedQuickSearch.toLowerCase();
+      rows = rows.filter((row) => {
+        if (row.name.toLowerCase().includes(needle)) return true;
+        if (row.owner_names.some((owner) => owner.toLowerCase().includes(needle))) return true;
+        if (row.last4 && row.last4.toLowerCase().includes(needle)) return true;
+        if (row.notes && row.notes.toLowerCase().includes(needle)) return true;
+        if (row.kind.toLowerCase().includes(needle)) return true;
+        if (localizeKind(row.kind, t).toLowerCase().includes(needle)) return true;
+        if (row.currency.toLowerCase().includes(needle)) return true;
+        return false;
+      });
+    }
 
     if (activeCustomSortDef && customSort) {
       return rows.sort((a, b) =>
@@ -1305,6 +1329,7 @@ export const RegisterGrid = memo(function RegisterGrid({
     showZeroBalances,
     activeCustomFilterDef,
     customFilter,
+    trimmedQuickSearch,
     activeCustomSortDef,
     customSort,
     customValueMap,
@@ -1520,10 +1545,16 @@ export const RegisterGrid = memo(function RegisterGrid({
     [people, filter.person_id],
   );
 
+  const hasActiveColumnFilter = Boolean(
+    filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0,
+  );
+
   const isFiltered = Boolean(
-    filter.person_id != null ||
-      (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
+    hasActiveQuickSearch ||
+      filter.person_id != null ||
+      hasActiveColumnFilter ||
       hasActiveCustomFilter ||
+      registerTab !== "all" ||
       (filter.kinds && filter.kinds.length > 0) ||
       effectiveStatusFilter !== "open" ||
       filter.include_closed ||
@@ -1531,7 +1562,12 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
 
   const effectiveFooter = useMemo<FooterDto>(() => {
-    if (!hasActiveCustomFilter && effectiveStatusFilter !== "closed" && showZeroBalances) {
+    if (
+      !hasActiveQuickSearch &&
+      !hasActiveCustomFilter &&
+      effectiveStatusFilter !== "closed" &&
+      showZeroBalances
+    ) {
       return view.footer;
     }
     return computeFilteredFooter(
@@ -1542,6 +1578,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       today,
     );
   }, [
+    hasActiveQuickSearch,
     hasActiveCustomFilter,
     effectiveStatusFilter,
     showZeroBalances,
@@ -2595,6 +2632,144 @@ export const RegisterGrid = memo(function RegisterGrid({
     }, 180);
   };
 
+  const handleResetAllFilters = useCallback(() => {
+    if (filterDebounceTimerRef.current !== null) {
+      window.clearTimeout(filterDebounceTimerRef.current);
+      filterDebounceTimerRef.current = null;
+    }
+    setQuickSearch("");
+    setFilterValueInput("");
+    lastPropFilterValueRef.current = "";
+    setCustomFilter(null);
+    if (registerTab !== "all") {
+      onRegisterTabChange("all");
+    }
+    if (effectiveStatusFilter !== "open") {
+      setLocalStatusFilter("open");
+      onStatusFilterChange?.("open");
+    }
+    const needsFilterUpdate =
+      filter.person_id != null ||
+      filter.filter_field != null ||
+      (filter.filter_value != null && filter.filter_value !== "") ||
+      filter.include_closed ||
+      filter.include_entities === false ||
+      (filter.kinds && filter.kinds.length > 0);
+    if (needsFilterUpdate) {
+      onFilterChange({
+        ...filter,
+        person_id: null,
+        filter_field: null,
+        filter_value: null,
+        kinds: null,
+        include_closed: false,
+        include_entities: true,
+      });
+    }
+  }, [
+    effectiveStatusFilter,
+    filter,
+    onFilterChange,
+    onRegisterTabChange,
+    onStatusFilterChange,
+    registerTab,
+  ]);
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ id: string; label: string; onRemove: () => void }> = [];
+    if (hasActiveQuickSearch) {
+      chips.push({
+        id: "search",
+        label: t("register-filter-chip-search", { query: trimmedQuickSearch }),
+        onRemove: () => setQuickSearch(""),
+      });
+    }
+    if (filter.person_id != null) {
+      chips.push({
+        id: "owner",
+        label: t("register-filter-chip-owner", {
+          name: activePerson?.preferred_name ?? String(filter.person_id),
+        }),
+        onRemove: () => onFilterChange({ ...filter, person_id: null }),
+      });
+    }
+    if (registerTab !== "all") {
+      const tabDef = REGISTER_TABS.find((tab) => tab.id === registerTab);
+      const tabLabel = tabDef ? t(tabDef.labelKey) : registerTab;
+      chips.push({
+        id: "tab",
+        label: t("register-filter-chip-tab", { tab: tabLabel }),
+        onRemove: () => onRegisterTabChange("all"),
+      });
+    }
+    if (effectiveStatusFilter !== "open") {
+      const statusLabel =
+        effectiveStatusFilter === "closed"
+          ? t("status-filter-closed")
+          : t("status-filter-all");
+      chips.push({
+        id: "status",
+        label: t("register-filter-chip-status", { status: statusLabel }),
+        onRemove: () => handleStatusFilterChange("open"),
+      });
+    }
+    if (hasActiveColumnFilter && filter.filter_field && filter.filter_value) {
+      chips.push({
+        id: "column",
+        label: t("register-filter-chip-column", {
+          field: localizeFieldName(filter.filter_field, t, "register"),
+          value: filter.filter_value.trim(),
+        }),
+        onRemove: () => {
+          if (filterDebounceTimerRef.current !== null) {
+            window.clearTimeout(filterDebounceTimerRef.current);
+            filterDebounceTimerRef.current = null;
+          }
+          setFilterValueInput("");
+          lastPropFilterValueRef.current = "";
+          onFilterChange({
+            ...filter,
+            filter_field: null,
+            filter_value: null,
+          });
+        },
+      });
+    }
+    if (hasActiveCustomFilter && activeCustomFilterDef && customFilter) {
+      chips.push({
+        id: "custom-column",
+        label: t("register-filter-chip-column", {
+          field: activeCustomFilterDef.name,
+          value: customFilter.query.trim(),
+        }),
+        onRemove: () => setCustomFilter(null),
+      });
+    }
+    if (filter.include_entities === false) {
+      chips.push({
+        id: "entities",
+        label: t("register-filter-chip-entities-hidden"),
+        onRemove: () => onFilterChange({ ...filter, include_entities: true }),
+      });
+    }
+    return chips;
+  }, [
+    activeCustomFilterDef,
+    activePerson,
+    customFilter,
+    effectiveStatusFilter,
+    filter,
+    handleStatusFilterChange,
+    hasActiveColumnFilter,
+    hasActiveCustomFilter,
+    hasActiveQuickSearch,
+    onFilterChange,
+    onRegisterTabChange,
+    registerTab,
+    t,
+    trimmedQuickSearch,
+  ]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
       <div className="register-toolbar">
@@ -2659,8 +2834,45 @@ export const RegisterGrid = memo(function RegisterGrid({
           </div>
         </div>
 
-        {/* Person chip filters */}
+        {/* Person chip filters & instant quick-search */}
         <div className="register-toolbar-row">
+          <div className="register-quick-search-wrap">
+            <input
+              ref={quickSearchInputRef}
+              type="search"
+              className={`register-quick-search-input${quickSearch.length > 0 ? " register-quick-search-input--has-clear" : ""}`}
+              aria-label={t("register-quick-search-placeholder")}
+              placeholder={t("register-quick-search-placeholder")}
+              data-testid="register-quick-search"
+              value={quickSearch}
+              onChange={(e) => setQuickSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && quickSearch.length > 0) {
+                  e.preventDefault();
+                  setQuickSearch("");
+                }
+              }}
+            />
+            {quickSearch.length > 0 && (
+              <button
+                type="button"
+                className="register-quick-search-clear"
+                data-testid="register-quick-search-clear"
+                aria-label={t("register-filter-remove-chip", {
+                  label: t("register-filter-chip-search", {
+                    query: trimmedQuickSearch || quickSearch,
+                  }),
+                })}
+                onClick={() => {
+                  setQuickSearch("");
+                  quickSearchInputRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+
           <PersonFilterBar
             people={activePeople}
             selectedPersonId={filter.person_id ?? null}
@@ -2774,30 +2986,61 @@ export const RegisterGrid = memo(function RegisterGrid({
             <button
               type="button"
               className="btn-sm btn-subtle"
-              onClick={() => {
-                if (filterDebounceTimerRef.current !== null) {
-                  window.clearTimeout(filterDebounceTimerRef.current);
-                  filterDebounceTimerRef.current = null;
-                }
-                setFilterValueInput("");
-                lastPropFilterValueRef.current = "";
-                setCustomFilter(null);
-                setLocalStatusFilter("open");
-                onStatusFilterChange?.("open");
-                onFilterChange({
-                  ...filter,
-                  person_id: null,
-                  filter_field: null,
-                  filter_value: null,
-                  include_closed: false,
-                  include_entities: true,
-                });
-              }}
+              onClick={handleResetAllFilters}
             >
               {t("register-filter-clear")}
             </button>
           )}
         </div>
+
+        {activeFilterChips.length > 0 && (
+          <div
+            className="register-active-filters"
+            data-testid="register-active-filters"
+            role="region"
+            aria-label={t("register-active-filters-reset")}
+          >
+            <div className="register-active-filters-chips">
+              {activeFilterChips.map((chip) => (
+                <span
+                  key={chip.id}
+                  className="filter-chip-removable"
+                  data-testid={`register-filter-chip-${chip.id}`}
+                >
+                  <span className="filter-chip-removable-label">{chip.label}</span>
+                  <button
+                    type="button"
+                    className="filter-chip-removable-btn"
+                    data-testid={`register-filter-chip-remove-${chip.id}`}
+                    aria-label={t("register-filter-remove-chip", { label: chip.label })}
+                    onClick={chip.onRemove}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="register-active-filters-meta">
+              <span
+                className="register-active-filters-count"
+                data-testid="register-active-filters-count"
+              >
+                {t("sheet-rows-filtered-count", {
+                  shown: sortedRows.length,
+                  total: view.rows.length,
+                })}
+              </span>
+              <button
+                type="button"
+                className="btn-sm btn-subtle"
+                data-testid="register-reset-filters-btn"
+                onClick={handleResetAllFilters}
+              >
+                {t("register-active-filters-reset")}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {showColumnMenu && (

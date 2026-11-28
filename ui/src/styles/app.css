@@ -1607,6 +1607,144 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+.register-quick-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 190px;
+  max-width: 260px;
+  flex: 0 1 220px;
+}
+
+.register-quick-search-input {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.register-quick-search-input--has-clear {
+  padding-right: 28px;
+}
+
+.register-quick-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.register-quick-search-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.register-quick-search-clear:hover {
+  color: var(--text-primary);
+  background: var(--surface-row-hover);
+  border-color: var(--separator);
+}
+
+.register-quick-search-clear:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
+.register-active-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-inset, var(--surface-card));
+  border: 1px solid var(--separator);
+}
+
+.register-active-filters-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.register-active-filters-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.register-active-filters-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.filter-chip-removable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 280px;
+  padding: 2px 4px 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--accent-mute, var(--surface-card));
+  color: var(--text-primary);
+  border: 1px solid var(--separator-strong);
+}
+
+.filter-chip-removable-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-chip-removable-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.filter-chip-removable-btn:hover {
+  color: var(--text-primary);
+  background: var(--surface-row-hover);
+  border-color: var(--separator-strong);
+}
+
+.filter-chip-removable-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
 .chip-group {
   display: flex;
   align-items: center;
@@ -5624,9 +5762,31 @@ input[type="checkbox"] {
   border-color: var(--focus-ring, var(--accent));
 }
 
-:root[data-contrast="high"] .search-clear-btn {
+:root[data-contrast="high"] .search-clear-btn,
+:root[data-contrast="high"] .register-quick-search-clear {
   color: var(--text-primary);
   border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .register-active-filters {
+  border-width: 1.5px;
+  border-color: var(--text-secondary);
+}
+
+:root[data-contrast="high"] .filter-chip-removable {
+  border-width: 1.5px;
+  border-color: var(--text-primary);
+  font-weight: 600;
+}
+
+:root[data-contrast="high"] .filter-chip-removable-btn {
+  color: var(--text-primary);
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .filter-chip-removable-btn:hover,
+:root[data-contrast="high"] .filter-chip-removable-btn:focus-visible {
+  border-color: var(--focus-ring, var(--accent));
 }
 
 :root[data-contrast="high"] .spreadsheet-filter-clear {

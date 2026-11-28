@@ -1464,6 +1464,7 @@ function AppInner({
                 attachmentsMeta={session.accountAttachmentsMeta}
                 readOnly={isReadOnlyMismatch}
                 isMobile={isMobile}
+                lockEpoch={lockEpoch}
                 onOpenCustomColumns={session.handleOpenCustomColumns}
                 onOpenAttachments={session.handleOpenAttachments}
               />

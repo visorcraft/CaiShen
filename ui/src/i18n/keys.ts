@@ -171,6 +171,15 @@ export interface MessageVariableMap {
   "register-filter-value": undefined;
   "register-filter-value-placeholder": undefined;
   "register-filter-clear": undefined;
+  "register-quick-search-placeholder": undefined;
+  "register-active-filters-reset": undefined;
+  "register-filter-chip-search": { query: string };
+  "register-filter-chip-owner": { name: string };
+  "register-filter-chip-tab": { tab: string };
+  "register-filter-chip-status": { status: string };
+  "register-filter-chip-column": { field: string; value: string };
+  "register-filter-chip-entities-hidden": undefined;
+  "register-filter-remove-chip": { label: string };
   "register-columns-button": undefined;
   "register-columns-title": undefined;
   "register-columns-move-left": undefined;
