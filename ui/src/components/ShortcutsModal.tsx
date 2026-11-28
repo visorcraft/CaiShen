@@ -77,6 +77,17 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         ],
       },
       {
+        id: "global-quick-nav",
+        labelKey: "shortcuts-global-quick-nav",
+        keys: [
+          { kind: "key", text: "Alt" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "1" },
+          { kind: "sep", text: "-" },
+          { kind: "key", text: "9" },
+        ],
+      },
+      {
         id: "global-mask",
         labelKey: "shortcuts-global-mask",
         keys: [

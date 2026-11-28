@@ -1881,6 +1881,10 @@ export interface MessageVariableMap {
   "nav-shortcuts": undefined;
   "nav-sidebar-collapse": undefined;
   "nav-sidebar-expand": undefined;
+  "nav-group-overview": undefined;
+  "nav-group-accounts": undefined;
+  "nav-group-wealth": undefined;
+  "nav-group-planning": undefined;
   "nav-mask-amounts-hide": undefined;
   "nav-mask-amounts-show": undefined;
   "shortcuts-title": undefined;
@@ -1891,6 +1895,7 @@ export interface MessageVariableMap {
   "shortcuts-global-palette": undefined;
   "shortcuts-global-search": undefined;
   "shortcuts-global-sidebar": undefined;
+  "shortcuts-global-quick-nav": undefined;
   "shortcuts-global-mask": undefined;
   "shortcuts-global-lock": undefined;
   "shortcuts-global-help": undefined;

@@ -1,11 +1,35 @@
 import type { StaticMessageId } from "@/i18n/keys";
 import type { ActiveScreen } from "./appDefaults";
 
+export type NavGroupId = "overview" | "accounts" | "wealth" | "planning";
+
 export interface ScreenNavSpec {
   readonly id: ActiveScreen;
   readonly labelKey: StaticMessageId;
   readonly icon: ActiveScreen;
+  readonly group: NavGroupId;
 }
+
+export const NAV_GROUP_LABEL_KEY: Readonly<Record<NavGroupId, StaticMessageId>> = {
+  overview: "nav-group-overview",
+  accounts: "nav-group-accounts",
+  wealth: "nav-group-wealth",
+  planning: "nav-group-planning",
+};
+
+export type AltNavDigit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+export const ALT_NUMBER_SCREENS: Readonly<Record<AltNavDigit, ActiveScreen>> = {
+  1: "needs-review",
+  2: "net-worth",
+  3: "register",
+  4: "credit-cards",
+  5: "bank-accounts",
+  6: "investments",
+  7: "retirement",
+  8: "education",
+  9: "benefits",
+};
 
 /**
  * Main left-sidebar navigation order:
@@ -18,23 +42,23 @@ export interface ScreenNavSpec {
  * - "Backup & export" lives inside Settings rather than the main sidebar
  */
 export const SCREEN_NAV_SPECS: readonly ScreenNavSpec[] = [
-  { id: "needs-review", labelKey: "nav-needs-review", icon: "needs-review" },
-  { id: "net-worth", labelKey: "nav-net-worth", icon: "net-worth" },
-  { id: "register", labelKey: "nav-register", icon: "register" },
-  { id: "credit-cards", labelKey: "nav-credit-cards", icon: "credit-cards" },
-  { id: "bank-accounts", labelKey: "nav-bank-accounts", icon: "bank-accounts" },
-  { id: "investments", labelKey: "nav-investments", icon: "investments" },
-  { id: "retirement", labelKey: "nav-retirement", icon: "retirement" },
-  { id: "education", labelKey: "nav-education", icon: "education" },
-  { id: "benefits", labelKey: "nav-benefits", icon: "benefits" },
-  { id: "assets-property", labelKey: "nav-assets-property", icon: "assets-property" },
-  { id: "insurance", labelKey: "nav-insurance", icon: "insurance" },
-  { id: "budget", labelKey: "nav-budget", icon: "budget" },
-  { id: "contributions", labelKey: "nav-contributions", icon: "contributions" },
-  { id: "tax", labelKey: "nav-tax", icon: "tax" },
-  { id: "loyalty", labelKey: "nav-loyalty", icon: "loyalty" },
-  { id: "identity", labelKey: "nav-identity", icon: "identity" },
-  { id: "agenda", labelKey: "nav-agenda", icon: "agenda" },
+  { id: "needs-review", labelKey: "nav-needs-review", icon: "needs-review", group: "overview" },
+  { id: "net-worth", labelKey: "nav-net-worth", icon: "net-worth", group: "overview" },
+  { id: "register", labelKey: "nav-register", icon: "register", group: "overview" },
+  { id: "credit-cards", labelKey: "nav-credit-cards", icon: "credit-cards", group: "accounts" },
+  { id: "bank-accounts", labelKey: "nav-bank-accounts", icon: "bank-accounts", group: "accounts" },
+  { id: "investments", labelKey: "nav-investments", icon: "investments", group: "accounts" },
+  { id: "retirement", labelKey: "nav-retirement", icon: "retirement", group: "accounts" },
+  { id: "education", labelKey: "nav-education", icon: "education", group: "accounts" },
+  { id: "benefits", labelKey: "nav-benefits", icon: "benefits", group: "accounts" },
+  { id: "assets-property", labelKey: "nav-assets-property", icon: "assets-property", group: "wealth" },
+  { id: "insurance", labelKey: "nav-insurance", icon: "insurance", group: "wealth" },
+  { id: "budget", labelKey: "nav-budget", icon: "budget", group: "planning" },
+  { id: "contributions", labelKey: "nav-contributions", icon: "contributions", group: "planning" },
+  { id: "tax", labelKey: "nav-tax", icon: "tax", group: "planning" },
+  { id: "loyalty", labelKey: "nav-loyalty", icon: "loyalty", group: "planning" },
+  { id: "identity", labelKey: "nav-identity", icon: "identity", group: "planning" },
+  { id: "agenda", labelKey: "nav-agenda", icon: "agenda", group: "planning" },
 ] as const;
 
 export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> = {
@@ -49,6 +73,7 @@ export interface NavItem {
   readonly id: ActiveScreen;
   readonly labelKey: StaticMessageId;
   readonly icon: ActiveScreen;
+  readonly group: NavGroupId;
   readonly count?: number;
 }
 

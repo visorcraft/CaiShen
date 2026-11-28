@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import type { ActiveScreen } from "@/hooks/appDefaults";
-import { SCREEN_NAV_LABEL_KEY, buildNavItems } from "@/hooks/appNav";
+import { NAV_GROUP_LABEL_KEY, SCREEN_NAV_LABEL_KEY, buildNavItems } from "@/hooks/appNav";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
@@ -290,6 +290,16 @@ function AppInner({
     });
   }, [session.setupWizardOpen, settingsBlade]);
 
+  const navigateFromShortcut = useCallback(
+    (target: ActiveScreen) => {
+      if (settingsBlade !== null || session.setupWizardOpen) {
+        return;
+      }
+      session.navigateToScreen(target);
+    },
+    [session.navigateToScreen, session.setupWizardOpen, settingsBlade],
+  );
+
   useGlobalShortcuts({
     enabled: isInteractiveUnlocked,
     onFocusSearch: focusGlobalSearch,
@@ -298,6 +308,7 @@ function AppInner({
     onToggleShortcuts: toggleShortcuts,
     onToggleCommandPalette: toggleCommandPalette,
     onToggleSidebar: toggleSidebarCollapsed,
+    onNavigateToScreen: navigateFromShortcut,
   });
 
   const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
@@ -800,40 +811,62 @@ function AppInner({
         </div>
 
         <nav className="nav-list" aria-label={t("mobile-nav-label")}>
-          {navItems.map((item) => {
+          {navItems.map((item, idx) => {
             const label = t(item.labelKey);
             const hasCount = showSidebarCounts && item.count !== undefined;
             const countText = hasCount ? formatInt(item.count!) : null;
             const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
+            const prevItem = idx > 0 ? navItems[idx - 1] : undefined;
+            const isGroupStart = !prevItem || prevItem.group !== item.group;
             return (
-              <button
-                key={item.id}
-                type="button"
-                className="nav-item"
-                aria-current={screen === item.id ? "page" : undefined}
-                aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                onClick={() => session.navigateToScreen(item.id)}
-              >
-                <NavScreenIcon screen={item.icon} />
-                <span
-                  className={
-                    effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
-                  }
+              <Fragment key={item.id}>
+                {isGroupStart &&
+                  (effectiveSidebarCollapsed ? (
+                    idx > 0 ? (
+                      <div
+                        className="nav-group-divider"
+                        role="separator"
+                        aria-hidden="true"
+                        data-testid={`nav-group-divider-${item.group}`}
+                      />
+                    ) : null
+                  ) : (
+                    <div
+                      className={`nav-group-header${idx === 0 ? " nav-group-header--first" : ""}`}
+                      aria-hidden="true"
+                      data-testid={`nav-group-header-${item.group}`}
+                    >
+                      {t(NAV_GROUP_LABEL_KEY[item.group])}
+                    </div>
+                  ))}
+                <button
+                  type="button"
+                  className="nav-item"
+                  aria-current={screen === item.id ? "page" : undefined}
+                  aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                  title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                  onClick={() => session.navigateToScreen(item.id)}
                 >
-                  {label}
-                </span>
-                {hasCount && (
+                  <NavScreenIcon screen={item.icon} />
                   <span
-                    className={`nav-count-pill${
-                      item.count === 0 ? " nav-count-pill--zero" : ""
-                    }`}
-                    data-testid={`nav-count-${item.id}`}
+                    className={
+                      effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
+                    }
                   >
-                    {countText}
+                    {label}
                   </span>
-                )}
-              </button>
+                  {hasCount && (
+                    <span
+                      className={`nav-count-pill${
+                        item.count === 0 ? " nav-count-pill--zero" : ""
+                      }`}
+                      data-testid={`nav-count-${item.id}`}
+                    >
+                      {countText}
+                    </span>
+                  )}
+                </button>
+              </Fragment>
             );
           })}
         </nav>

@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import type { ActiveScreen } from "./appDefaults";
+import { ALT_NUMBER_SCREENS, type AltNavDigit } from "./appNav";
 
 export interface UseGlobalShortcutsOptions {
   enabled: boolean;
@@ -8,6 +10,20 @@ export interface UseGlobalShortcutsOptions {
   onToggleShortcuts?: () => void;
   onToggleCommandPalette?: () => void;
   onToggleSidebar?: () => void;
+  onNavigateToScreen?: (screen: ActiveScreen) => void;
+}
+
+function getAltNumberDigit(e: KeyboardEvent): AltNavDigit | null {
+  if (e.key.length === 1 && e.key >= "1" && e.key <= "9") {
+    return Number(e.key) as AltNavDigit;
+  }
+  if (e.code.startsWith("Digit") && e.code.length === 6) {
+    const ch = e.code.charAt(5);
+    if (ch >= "1" && ch <= "9") {
+      return Number(ch) as AltNavDigit;
+    }
+  }
+  return null;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -47,6 +63,7 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  *   `aria-modal="true"` dialog is open so modal focus traps stay intact)
  * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
  * - `Ctrl+B` / `Cmd+B` (outside text inputs): collapses or expands the left sidebar rail
+ * - `Alt+1` .. `Alt+9` (outside text inputs and modals): jumps to screens 1-9
  * - `Ctrl+Shift+M` / `Cmd+Shift+M`: toggles privacy masking of monetary amounts
  * - `Ctrl+Shift+L` / `Cmd+Shift+L`: locks the book immediately
  * - `?` (outside text inputs) or `Ctrl+/` / `Cmd+/`: toggles the keyboard
@@ -60,6 +77,7 @@ export function useGlobalShortcuts({
   onToggleShortcuts,
   onToggleCommandPalette,
   onToggleSidebar,
+  onNavigateToScreen,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
   const onLockBookRef = useRef(onLockBook);
@@ -67,6 +85,7 @@ export function useGlobalShortcuts({
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
   const onToggleCommandPaletteRef = useRef(onToggleCommandPalette);
   const onToggleSidebarRef = useRef(onToggleSidebar);
+  const onNavigateToScreenRef = useRef(onNavigateToScreen);
 
   useLayoutEffect(() => {
     onFocusSearchRef.current = onFocusSearch;
@@ -75,6 +94,7 @@ export function useGlobalShortcuts({
     onToggleShortcutsRef.current = onToggleShortcuts;
     onToggleCommandPaletteRef.current = onToggleCommandPalette;
     onToggleSidebarRef.current = onToggleSidebar;
+    onNavigateToScreenRef.current = onNavigateToScreen;
   }, [
     onFocusSearch,
     onLockBook,
@@ -82,6 +102,7 @@ export function useGlobalShortcuts({
     onToggleShortcuts,
     onToggleCommandPalette,
     onToggleSidebar,
+    onNavigateToScreen,
   ]);
 
   useEffect(() => {
@@ -89,7 +110,32 @@ export function useGlobalShortcuts({
       return;
     }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.altKey) {
+      if (e.defaultPrevented) {
+        return;
+      }
+
+      if (e.altKey) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || !onNavigateToScreenRef.current) {
+          return;
+        }
+        const digit = getAltNumberDigit(e);
+        if (digit === null) {
+          return;
+        }
+        if (
+          isEditableElement(e.target) ||
+          (typeof document !== "undefined" && isEditableElement(document.activeElement))
+        ) {
+          return;
+        }
+        if (
+          typeof document !== "undefined" &&
+          document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+        ) {
+          return;
+        }
+        e.preventDefault();
+        onNavigateToScreenRef.current(ALT_NUMBER_SCREENS[digit]);
         return;
       }
 
