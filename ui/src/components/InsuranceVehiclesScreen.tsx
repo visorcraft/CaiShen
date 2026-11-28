@@ -12,6 +12,7 @@ import type {
 } from "@/ipc/types";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
+import { InsuranceKpiStrip } from "./InsuranceKpiStrip";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeBucket } from "./StalenessBadge";
@@ -488,6 +489,14 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
+      <InsuranceKpiStrip
+        policies={policies}
+        today={today}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
+      />
+
       <div className="screen-filter-bar">
         <StatusFilterBar
           value={policiesStatusFilter}
@@ -611,6 +620,15 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         )}
                         {p.is_joint && (
                           <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                        )}
+                        {!isInactive && !p.autopay && (
+                          <span
+                            className="badge badge--aging"
+                            data-testid={`ins-manual-pay-badge-${p.id}`}
+                            title={t("ins-manual-pay-tooltip")}
+                          >
+                            {t("ins-manual-pay-badge")}
+                          </span>
                         )}
                         {p.no_autopay_warning && (
                           <span

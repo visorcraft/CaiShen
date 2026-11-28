@@ -286,8 +286,19 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                           {t("status-filter-inactive")}
                         </span>
                       ) : (
-                        <span className="badge badge--fresh">
-                          {t("status-filter-active")}
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                          <span className="badge badge--fresh">
+                            {t("status-filter-active")}
+                          </span>
+                          {!row.autopay && (
+                            <span
+                              className="badge badge--aging"
+                              data-testid={`sheet-ins-manual-pay-badge-${row.id}`}
+                              title={t("ins-manual-pay-tooltip")}
+                            >
+                              {t("ins-manual-pay-badge")}
+                            </span>
+                          )}
                         </span>
                       )}
                     </td>

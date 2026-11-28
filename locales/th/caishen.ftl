@@ -2373,3 +2373,21 @@ edu-courses-filter-search-clear = ล้างคำค้นหารายว�
 edu-courses-filter-showing-count = แสดง { $shown } จาก { $total }
 edu-courses-filter-clear = ล้างตัวกรอง
 edu-courses-filter-empty = ไม่พบรายวิชาที่ตรงกับคำค้นหาหรือตัวกรองปัจจุบัน
+
+## แถบตัวชี้วัดเบี้ยประกันรายปีและป้ายเตือนการชำระเอง
+ins-kpi-aria = สรุปกรมธรรม์ประกันภัย
+ins-kpi-annual = เบี้ยประกันรายปีรวม
+ins-kpi-monthly = เฉลี่ยต่อเดือน
+ins-kpi-monthly-sub = ค่าเฉลี่ยรายเดือน
+ins-kpi-active = กรมธรรม์ที่ใช้งานอยู่
+ins-kpi-no-active = ไม่มีกรมธรรม์ที่ใช้งานอยู่
+ins-kpi-priced-count = คำนวณเบี้ย { $count } ฉบับ
+ins-kpi-excluded = ไม่รวม { $count } ฉบับ
+ins-kpi-manual-pay-count = ชำระเอง { $count } ฉบับ
+ins-kpi-all-autopay = หักอัตโนมัติทั้งหมด
+ins-kpi-renewals = ใกล้ต่ออายุ (<= 30 วัน)
+ins-kpi-renewals-due = ครบกำหนดภายใน 30 วัน
+ins-kpi-renewals-none = ไม่มีรายการใน 30 วันข้างหน้า
+ins-kpi-overdue-count = เกินกำหนด { $count } ฉบับ
+ins-manual-pay-badge = ชำระเอง
+ins-manual-pay-tooltip = ไม่ได้หักบัญชีอัตโนมัติ - ต้องต่ออายุและชำระเองก่อนครบกำหนด

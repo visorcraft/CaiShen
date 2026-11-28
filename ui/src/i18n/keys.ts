@@ -2259,6 +2259,22 @@ export interface MessageVariableMap {
   "edu-courses-filter-showing-count": { shown: number; total: number };
   "edu-courses-filter-clear": undefined;
   "edu-courses-filter-empty": undefined;
+  "ins-kpi-aria": undefined;
+  "ins-kpi-annual": undefined;
+  "ins-kpi-monthly": undefined;
+  "ins-kpi-monthly-sub": undefined;
+  "ins-kpi-active": undefined;
+  "ins-kpi-no-active": undefined;
+  "ins-kpi-priced-count": { count: number };
+  "ins-kpi-excluded": { count: number };
+  "ins-kpi-manual-pay-count": { count: number };
+  "ins-kpi-all-autopay": undefined;
+  "ins-kpi-renewals": undefined;
+  "ins-kpi-renewals-due": undefined;
+  "ins-kpi-renewals-none": undefined;
+  "ins-kpi-overdue-count": { count: number };
+  "ins-manual-pay-badge": undefined;
+  "ins-manual-pay-tooltip": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

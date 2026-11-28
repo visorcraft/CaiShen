@@ -2385,3 +2385,21 @@ edu-courses-filter-search-clear = Clear course search
 edu-courses-filter-showing-count = Showing { $shown } of { $total }
 edu-courses-filter-clear = Clear filters
 edu-courses-filter-empty = No courses match the current search or filters.
+
+## Insurance Annualized Premium KPI Strip & Manual-Pay Warning
+ins-kpi-aria = Insurance summary
+ins-kpi-annual = Annualized premium
+ins-kpi-monthly = Monthly equivalent
+ins-kpi-monthly-sub = Average per month
+ins-kpi-active = Active policies
+ins-kpi-no-active = No active policies
+ins-kpi-priced-count = { $count } priced
+ins-kpi-excluded = { $count } excluded
+ins-kpi-manual-pay-count = { $count } manual pay
+ins-kpi-all-autopay = All on autopay
+ins-kpi-renewals = Renewing soon (<= 30d)
+ins-kpi-renewals-due = Due within 30 days
+ins-kpi-renewals-none = None in next 30 days
+ins-kpi-overdue-count = { $count } overdue
+ins-manual-pay-badge = Manual pay
+ins-manual-pay-tooltip = Not on autopay - renew manually before due date
