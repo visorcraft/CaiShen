@@ -45,13 +45,18 @@ import type {
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
 import { ColumnLayoutPanel, type ColumnLayoutPreset } from "./ColumnLayoutPanel";
-import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
+import { buildAccountContextMenuEntries, copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
+import {
+  StalenessBadge,
+  localizeBucket,
+  localizeKind,
+  normalizeStaleness,
+} from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import {
   ClosedBadge,
@@ -64,7 +69,7 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
-import { ViewModeToggle } from "./spreadsheet";
+import { ViewModeToggle, serializeTableToTsv } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 const SECRET_COLUMN_BLOCKLIST = new Set([
@@ -1082,7 +1087,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   onAddAccount,
   onRowRender,
 }: RegisterGridProps) {
-  const { locale, t, formatMoney } = useI18n();
+  const { locale, t, formatMoney, formatDate, formatPercent } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const { pushToast } = useToast();
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -3032,6 +3037,117 @@ export const RegisterGrid = memo(function RegisterGrid({
     trimmedQuickSearch,
   ]);
 
+  const isCopyTsvDisabled = maskAmounts || sortedRows.length === 0;
+  const copyTsvTooltip = maskAmounts
+    ? t("sheet-copy-tsv-disabled-masked")
+    : t("sheet-copy-tsv");
+
+  const handleCopyTsv = useCallback(async () => {
+    if (maskAmounts || sortedRows.length === 0) {
+      return;
+    }
+    const exportColumns = visibleColumns.filter((col) => !SECRET_COLUMN_BLOCKLIST.has(col.id));
+    const headers = exportColumns.map((col) =>
+      col.labelKey ? t(col.labelKey) : (col.customLabel ?? col.id),
+    );
+    const dash = t("balance-unknown-dash");
+
+    const rows = sortedRows.map((row) => {
+      const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+      const rowCustom = customValuesByRow.get(row.id);
+
+      return exportColumns.map((col): string => {
+        if (col.customDef) {
+          const def = col.customDef;
+          const rawVal = rowCustom?.get(def.id) ?? null;
+          if (rawVal == null) {
+            return def.col_type === "boolean" ? t("ccol-bool-unset") : dash;
+          }
+          if (def.col_type === "boolean") {
+            return rawVal === "true" ? t("ccol-bool-true") : t("ccol-bool-false");
+          }
+          if (def.col_type === "money") {
+            return formatMoney(rawVal, reportingCurrency, reportingScale);
+          }
+          if (def.col_type === "date") {
+            return formatDate(rawVal);
+          }
+          return rawVal;
+        }
+
+        switch (col.id) {
+          case "name":
+            return row.name;
+          case "owners":
+            return row.owner_names.join(", ");
+          case "balance":
+            return formatMoney(row.balance_minor, row.currency, scale);
+          case "staleness": {
+            const code = normalizeStaleness(row.staleness);
+            return code === "fresh"
+              ? t("staleness-fresh")
+              : code === "aging"
+                ? t("staleness-aging")
+                : code === "stale"
+                  ? t("staleness-stale")
+                  : t("staleness-unknown");
+          }
+          case "last_checked":
+            return row.last_checked ? formatDate(row.last_checked) : t("sheet-never");
+          case "kind":
+            return localizeKind(row.kind, t);
+          case "bucket":
+            return localizeBucket(row.bucket, t);
+          case "credit_limit":
+            return formatMoney(row.credit_limit_minor, row.currency, scale);
+          case "utilization": {
+            const utilization =
+              row.utilization ??
+              computeUtilizationDecimalString(row.balance_minor, row.credit_limit_minor, 3);
+            return formatPercent(utilization);
+          }
+          case "pending_amount":
+            return formatMoney(row.pending_amount_minor, row.currency, scale);
+          case "annual_fee":
+            return formatMoney(row.annual_fee_minor, row.currency, scale);
+          case "due_day":
+            return row.due_day != null ? String(row.due_day) : dash;
+          case "statement_close_day":
+            return row.statement_close_day != null ? String(row.statement_close_day) : dash;
+          case "last4":
+            return row.last4 ?? dash;
+          case "login":
+            return row.login_username || row.login_url || dash;
+          case "notes":
+            return row.notes ?? "";
+          default:
+            return "";
+        }
+      });
+    });
+
+    const tsv = serializeTableToTsv(headers, rows);
+    const ok = await copyPlainText(tsv);
+    if (ok) {
+      pushToast({
+        kind: "success",
+        text: t("sheet-copy-tsv-success", { count: sortedRows.length }),
+      });
+    }
+  }, [
+    customValuesByRow,
+    formatDate,
+    formatMoney,
+    formatPercent,
+    maskAmounts,
+    pushToast,
+    reportingCurrency,
+    reportingScale,
+    sortedRows,
+    t,
+    visibleColumns,
+  ]);
+
   const effectiveUndoCount = undoCount ?? localUndoStack.length;
   const effectiveUndoTopLabel =
     undoCount !== undefined
@@ -3112,6 +3228,17 @@ export const RegisterGrid = memo(function RegisterGrid({
                 {t("review-confirm-unchanged")}
               </button>
             )}
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid="register-copy-tsv-btn"
+              disabled={isCopyTsvDisabled}
+              title={copyTsvTooltip}
+              aria-label={copyTsvTooltip}
+              onClick={() => void handleCopyTsv()}
+            >
+              {t("sheet-copy-tsv")}
+            </button>
             <button
               ref={columnsButtonRef}
               type="button"
