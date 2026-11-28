@@ -1,8 +1,10 @@
 import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
+import type { CaiShenClient } from "@/ipc/client";
 import type { MinorUnitsString, TaxPaymentDto } from "@/ipc/types";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
+import { TaxRefCopyPill } from "../TaxRefCopyPill";
 import {
   MaskedMoneyValue,
   SortableHeader,
@@ -50,6 +52,9 @@ export interface TaxPaymentsSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  client?: CaiShenClient;
+  lockEpoch?: number;
+  onLockedError?: () => void;
   onEditPayment?: (payment: TaxPaymentDto) => void;
   onDeletePayment?: (id: number) => void | Promise<void>;
 }
@@ -59,6 +64,9 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  client,
+  lockEpoch = 0,
+  onLockedError,
   onEditPayment,
   onDeletePayment,
 }: TaxPaymentsSpreadsheetProps) {
@@ -74,17 +82,6 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
       (p): p is string => Boolean(p && p.trim()),
     );
     return parts.join(" / ");
-  };
-
-  const confEftSummary = (row: TaxPaymentDto): string => {
-    const parts: string[] = [];
-    if (row.has_confirmation_number) {
-      parts.push(`${t("tax-pay-conf")}: ${t("secret-masked")}`);
-    }
-    if (row.has_eft_number) {
-      parts.push(`${t("tax-pay-eft")}: ${t("secret-masked")}`);
-    }
-    return parts.join(" · ");
   };
 
   const visibleRows = useMemo(() => {
@@ -196,8 +193,9 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
             ) : (
               visibleRows.map((row) => {
                 const chargedMinor = paymentTotalChargedMinor(row);
+                const feeMinorBigInt = parseStrictBigInt(row.processor_fee_minor) ?? 0n;
+                const hasProcessorFee = feeMinorBigInt > 0n;
                 const methodLabel = methodProcessorLabel(row);
-                const confLabel = confEftSummary(row);
 
                 return (
                   <tr
@@ -256,12 +254,28 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                       />
                     </td>
                     <td className="spreadsheet-td--num">
-                      <MaskedMoneyValue
-                        valueMinor={row.processor_fee_minor}
-                        currency={reportingCurrency}
-                        scale={reportingScale}
-                        maskAmounts={maskAmounts}
-                      />
+                      {hasProcessorFee ? (
+                        <span
+                          className="badge badge--aging tax-fee-pill tax-fee-pill--compact"
+                          title={t("tax-fee-on-top-tooltip")}
+                          data-testid={`sheet-tax-fee-pill-${row.id}`}
+                        >
+                          <span>+</span>
+                          <MaskedMoneyValue
+                            valueMinor={row.processor_fee_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </span>
+                      ) : (
+                        <MaskedMoneyValue
+                          valueMinor={row.processor_fee_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      )}
                     </td>
                     <td className="spreadsheet-td--num">
                       <MaskedMoneyValue
@@ -275,7 +289,28 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                       {methodLabel || <span className="spreadsheet-muted">{dash}</span>}
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
-                      {confLabel || <span className="spreadsheet-muted">{dash}</span>}
+                      {row.has_confirmation_number || row.has_eft_number ? (
+                        <span className="spreadsheet-conf-eft-cell">
+                          {row.has_confirmation_number && (
+                            <TaxRefCopyPill
+                              hasConfirmationNumber={row.has_confirmation_number}
+                              paymentId={row.id}
+                              client={client}
+                              lockEpoch={lockEpoch}
+                              onLockedError={onLockedError}
+                              compact
+                              testId={`sheet-tax-copy-ref-${row.id}`}
+                            />
+                          )}
+                          {row.has_eft_number && (
+                            <span>
+                              {t("tax-pay-eft")}: {t("secret-masked")}
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="spreadsheet-muted">{dash}</span>
+                      )}
                     </td>
                     <td className="spreadsheet-cell-truncate" title={row.notes ?? undefined}>
                       {row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}

@@ -25,6 +25,7 @@ import {
   inferTaxPaymentQuarter,
   type TaxQuarter,
 } from "./TaxPaymentsKpiStrip";
+import { TaxRefCopyPill } from "./TaxRefCopyPill";
 import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
@@ -1062,6 +1063,9 @@ export const TaxScreen = memo(function TaxScreen({
                       reportingCurrency={reportingCurrency}
                       reportingScale={reportingScale}
                       maskAmounts={maskAmounts}
+                      client={client}
+                      lockEpoch={lockEpoch}
+                      onLockedError={onLockedError}
                       onEditPayment={(p) => {
                         startEditPay(p);
                         onChangeViewMode?.("boxes");
@@ -1088,6 +1092,11 @@ export const TaxScreen = memo(function TaxScreen({
                       field: "eft_number",
                     };
                     const totalChargedMinor = paymentTotalChargedMinor(p);
+                    const feeMinorBigInt = parseStrictBigInt(p.processor_fee_minor) ?? 0n;
+                    const hasProcessorFee = feeMinorBigInt > 0n;
+                    const revealedConf = secretActions.isRevealed(confReq)
+                      ? secretActions.getValue(confReq)
+                      : null;
                     return (
                       <article
                         key={p.id}
@@ -1132,6 +1141,15 @@ export const TaxScreen = memo(function TaxScreen({
                             {p.processor_name && (
                               <span className="tag-badge">{p.processor_name}</span>
                             )}
+                            <TaxRefCopyPill
+                              hasConfirmationNumber={p.has_confirmation_number}
+                              paymentId={p.id}
+                              revealedValue={revealedConf}
+                              client={client}
+                              lockEpoch={lockEpoch}
+                              onLockedError={onLockedError}
+                              testId={`tax-copy-ref-${p.id}`}
+                            />
                           </div>
                           <div className="btn-row">
                             {p.site_url && (
@@ -1159,6 +1177,51 @@ export const TaxScreen = memo(function TaxScreen({
                               {t("nw-action-delete")}
                             </button>
                           </div>
+                        </div>
+
+                        <div className="tax-amount-badges" data-testid={`tax-pay-badges-${p.id}`}>
+                          <span
+                            className="badge badge--fresh tax-amount-badge"
+                            data-testid={`tax-badge-credited-${p.id}`}
+                          >
+                            <span>{t("tax-badge-credited")}</span>
+                            <span className={amountMonoClass}>
+                              {formatMoney(p.amount_minor, reportingCurrency, reportingScale)}
+                            </span>
+                          </span>
+                          {hasProcessorFee ? (
+                            <span
+                              className="badge badge--aging tax-fee-pill"
+                              title={t("tax-fee-on-top-tooltip")}
+                              data-testid={`tax-badge-fee-${p.id}`}
+                            >
+                              <span>+</span>
+                              <span className={amountMonoClass}>
+                                {formatMoney(
+                                  p.processor_fee_minor,
+                                  reportingCurrency,
+                                  reportingScale,
+                                )}
+                              </span>
+                              <span>{t("tax-badge-fee-on-top")}</span>
+                            </span>
+                          ) : (
+                            <span
+                              className="badge badge--fresh tax-fee-pill"
+                              data-testid={`tax-badge-no-fee-${p.id}`}
+                            >
+                              {t("tax-badge-no-fee")}
+                            </span>
+                          )}
+                          <span
+                            className="tag-badge tax-outlay-badge"
+                            data-testid={`tax-badge-outlay-${p.id}`}
+                          >
+                            <span>{t("tax-kpi-outlay")}</span>
+                            <span className={amountMonoClass}>
+                              {formatMoney(totalChargedMinor, reportingCurrency, reportingScale)}
+                            </span>
+                          </span>
                         </div>
 
                         <div className="inv-amounts-row">

@@ -2230,6 +2230,13 @@ export interface MessageVariableMap {
   "tax-quarter-filter-active": { quarter: number; shown: number; total: number };
   "tax-quarter-filter-clear": undefined;
   "tax-quarter-empty-filtered": { quarter: number };
+  "tax-copy-ref-title": undefined;
+  "tax-copied-ref": undefined;
+  "tax-ref-pill-masked": undefined;
+  "tax-badge-credited": undefined;
+  "tax-badge-fee-on-top": undefined;
+  "tax-badge-no-fee": undefined;
+  "tax-fee-on-top-tooltip": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
