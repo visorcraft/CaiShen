@@ -2122,3 +2122,15 @@ card-utilization-over-limit = เกินวงเงิน
 card-due-today = ครบกำหนดวันนี้
 card-due-tomorrow = ครบกำหนดพรุ่งนี้
 card-due-in-days = ครบกำหนดใน { $days } วัน
+
+## แถบตัวชี้วัดสรุปบัญชีธนาคาร
+bank-kpi-aria = สรุปบัญชีธนาคาร
+bank-kpi-total = เงินสดรวม
+bank-kpi-checking = บัญชีกระแสรายวัน
+bank-kpi-savings = บัญชีออมทรัพย์
+bank-kpi-gift-cash = บัตรของขวัญและเงินสด
+bank-kpi-top-apy = ดอกเบี้ย APY สูงสุด
+bank-kpi-high-yield = ดอกเบี้ยสูง
+bank-kpi-accounts-counted = { $count } บัญชี
+bank-kpi-unknown-excluded = ไม่รวม { $count } บัญชี
+bank-kpi-no-apy = ยังไม่ระบุ APY

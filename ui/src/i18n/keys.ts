@@ -2046,6 +2046,16 @@ export interface MessageVariableMap {
   "card-due-today": undefined;
   "card-due-tomorrow": undefined;
   "card-due-in-days": { days: number };
+  "bank-kpi-aria": undefined;
+  "bank-kpi-total": undefined;
+  "bank-kpi-checking": undefined;
+  "bank-kpi-savings": undefined;
+  "bank-kpi-gift-cash": undefined;
+  "bank-kpi-top-apy": undefined;
+  "bank-kpi-high-yield": undefined;
+  "bank-kpi-accounts-counted": { count: number };
+  "bank-kpi-unknown-excluded": { count: number };
+  "bank-kpi-no-apy": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

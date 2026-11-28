@@ -2131,3 +2131,15 @@ card-utilization-over-limit = Over limit
 card-due-today = Due today
 card-due-tomorrow = Due tomorrow
 card-due-in-days = Due in { $days }d
+
+## Bank Accounts KPI Strip
+bank-kpi-aria = Bank accounts summary
+bank-kpi-total = Total cash
+bank-kpi-checking = Checking
+bank-kpi-savings = Savings
+bank-kpi-gift-cash = Gift cards & cash
+bank-kpi-top-apy = Highest APY
+bank-kpi-high-yield = High yield
+bank-kpi-accounts-counted = { $count } accounts
+bank-kpi-unknown-excluded = { $count } excluded
+bank-kpi-no-apy = No APY set

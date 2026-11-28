@@ -20,6 +20,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
 import { CardDueCountdownPill } from "./CardDueCountdownPill";
 import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
 import {
@@ -1855,6 +1856,13 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               {t("register-row-count", { count: displayedCash.length })}
             </span>
           </div>
+
+          <BankAccountsKpiStrip
+            rows={displayedCash}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+          />
 
           {viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cash-spreadsheet-wrap">
