@@ -1342,37 +1342,118 @@ export const SettingsPage = memo(function SettingsPage({
                   role="group"
                   aria-label={t("settings-theme")}
                 >
-                  {GREXA_THEMES.map((theme, index) => (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      className="theme-card"
-                      aria-pressed={settings.theme === theme.id}
-                      data-theme-choice={theme.id}
-                      onClick={() => updateDeviceSetting({ theme: theme.id })}
-                      onKeyDown={(e) => handleThemeSwatchKeyDown(index, e)}
-                    >
-                      <div className="theme-swatch-dots" aria-hidden="true">
-                        <span
-                          className="theme-swatch-dot"
-                          style={{ background: theme.swatch.surface0 }}
-                        />
-                        <span
-                          className="theme-swatch-dot"
-                          style={{ background: theme.swatch.surface1 }}
-                        />
-                        <span
-                          className="theme-swatch-dot"
-                          style={{ background: theme.swatch.textPrimary }}
-                        />
-                        <span
-                          className="theme-swatch-dot"
-                          style={{ background: theme.swatch.accent }}
-                        />
-                      </div>
-                      <span>{t(theme.labelKey)}</span>
-                    </button>
-                  ))}
+                  {GREXA_THEMES.map((theme, index) => {
+                    const isSelected = settings.theme === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        className="theme-card"
+                        aria-pressed={isSelected}
+                        data-theme-choice={theme.id}
+                        data-theme-mode={theme.mode}
+                        onClick={() => updateDeviceSetting({ theme: theme.id })}
+                        onKeyDown={(e) => handleThemeSwatchKeyDown(index, e)}
+                      >
+                        <div
+                          className="theme-card-preview"
+                          aria-hidden="true"
+                          style={
+                            theme.mode === "system"
+                              ? {
+                                  background: `linear-gradient(135deg, ${theme.palette[0]} 50%, ${theme.palette[1]} 50%)`,
+                                }
+                              : { backgroundColor: theme.palette[0] }
+                          }
+                        >
+                          <span
+                            className="theme-card-preview-bar"
+                            style={{ backgroundColor: theme.palette[1] }}
+                          />
+                          <span
+                            className="theme-card-preview-accent"
+                            style={{ backgroundColor: theme.palette[3] }}
+                          />
+                          {isSelected && (
+                            <span
+                              className="theme-card-active-check"
+                              data-testid={`theme-active-check-${theme.id}`}
+                              aria-hidden="true"
+                            >
+                              ✓
+                            </span>
+                          )}
+                        </div>
+                        <div className="theme-card-meta-row">
+                          <div
+                            className="theme-palette-dots"
+                            data-testid={`theme-palette-${theme.id}`}
+                            aria-hidden="true"
+                          >
+                            {theme.palette.map((color, dotIndex) => (
+                              <span
+                                key={dotIndex}
+                                className="theme-palette-dot"
+                                style={{ backgroundColor: color }}
+                              />
+                            ))}
+                          </div>
+                          <span className="theme-card-mode-icon" aria-hidden="true">
+                            {theme.mode === "light" ? (
+                              <svg
+                                width="12"
+                                height="12"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <circle cx="12" cy="12" r="4" />
+                                <line x1="12" y1="2" x2="12" y2="5" />
+                                <line x1="12" y1="19" x2="12" y2="22" />
+                                <line x1="4.93" y1="4.93" x2="7.05" y2="7.05" />
+                                <line x1="16.95" y1="16.95" x2="19.07" y2="19.07" />
+                                <line x1="2" y1="12" x2="5" y2="12" />
+                                <line x1="19" y1="12" x2="22" y2="12" />
+                                <line x1="4.93" y1="19.07" x2="7.05" y2="16.95" />
+                                <line x1="16.95" y1="7.05" x2="19.07" y2="4.93" />
+                              </svg>
+                            ) : theme.mode === "dark" ? (
+                              <svg
+                                width="12"
+                                height="12"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                              </svg>
+                            ) : (
+                              <svg
+                                width="12"
+                                height="12"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <circle cx="12" cy="12" r="9" />
+                                <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" />
+                              </svg>
+                            )}
+                          </span>
+                        </div>
+                        <span className="theme-card-label">{t(theme.labelKey)}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 

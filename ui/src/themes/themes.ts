@@ -27,6 +27,11 @@ export interface ThemeDefinition {
   readonly labelKey: `theme-${ThemeId}`;
   /** Whether the theme is dark, light, or dynamically follows OS color-scheme. */
   readonly mode: "system" | "light" | "dark";
+  /**
+   * 4-color live palette tuple matching exact CSS token hex values:
+   * `[surface0, surface1, textPrimary, accent]` (for `"system"`, light+dark+muted+accent).
+   */
+  readonly palette: readonly [string, string, string, string];
   /** Exact WCAG-verified hex stops for swatches and programmatic inspection. */
   readonly swatch: {
     readonly surface0: string;
@@ -52,6 +57,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 0,
     labelKey: "theme-system",
     mode: "system",
+    palette: ["#F5F5F5", "#1A1A1A", "#BDBDBD", "#2D7FF9"],
     swatch: {
       surface0: "#1A1A1A",
       surfaceSidebar: "#141414",
@@ -69,6 +75,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 1,
     labelKey: "theme-light",
     mode: "light",
+    palette: ["#F5F5F5", "#EBEBEB", "#1A1A1A", "#2D7FF9"],
     swatch: {
       surface0: "#F5F5F5",
       surfaceSidebar: "#E9EBEE",
@@ -87,6 +94,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 2,
     labelKey: "theme-dark",
     mode: "dark",
+    palette: ["#181818", "#282828", "#F5F5F5", "#2D7FF9"],
     swatch: {
       surface0: "#181818",
       surfaceSidebar: "#131313",
@@ -104,6 +112,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 12,
     labelKey: "theme-oled-black",
     mode: "dark",
+    palette: ["#000000", "#050505", "#F5F5F5", "#2D7FF9"],
     swatch: {
       surface0: "#000000",
       surfaceSidebar: "#050505",
@@ -121,6 +130,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 3,
     labelKey: "theme-gentle-gecko",
     mode: "dark",
+    palette: ["#000000", "#003322", "#FFFFFF", "#00B86B"],
     swatch: {
       surface0: "#000000",
       surfaceSidebar: "#003322",
@@ -138,6 +148,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 4,
     labelKey: "theme-black-knight",
     mode: "dark",
+    palette: ["#000000", "#003366", "#FFFFFF", "#0078D4"],
     swatch: {
       surface0: "#000000",
       surfaceSidebar: "#003366",
@@ -156,6 +167,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 5,
     labelKey: "theme-diamond",
     mode: "dark",
+    palette: ["#214954", "#285663", "#D4ECF7", "#A5C5D5"],
     swatch: {
       surface0: "#214954",
       surfaceSidebar: "#1A3B44",
@@ -174,6 +186,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 6,
     labelKey: "theme-dreams",
     mode: "dark",
+    palette: ["#210B4B", "#341664", "#FF78B8", "#B5307E"],
     swatch: {
       surface0: "#210B4B",
       surfaceSidebar: "#2A1058",
@@ -192,6 +205,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 7,
     labelKey: "theme-paranoid",
     mode: "dark",
+    palette: ["#1D1D4E", "#2F2F75", "#E0E0FA", "#9A9AE0"],
     swatch: {
       surface0: "#1D1D4E",
       surfaceSidebar: "#2B2B6E",
@@ -209,6 +223,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 8,
     labelKey: "theme-red-velvet",
     mode: "dark",
+    palette: ["#1A0F0F", "#3C1414", "#FFDCDC", "#DC3C3C"],
     swatch: {
       surface0: "#1A0F0F",
       surfaceSidebar: "#3C1414",
@@ -227,6 +242,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 9,
     labelKey: "theme-subspace",
     mode: "dark",
+    palette: ["#2E1A47", "#412462", "#EBD4EE", "#B77BB4"],
     swatch: {
       surface0: "#2E1A47",
       surfaceSidebar: "#3D225C",
@@ -244,6 +260,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 10,
     labelKey: "theme-tiefling",
     mode: "dark",
+    palette: ["#3A0A4D", "#57157A", "#F9C54E", "#FF5C8A"],
     swatch: {
       surface0: "#3A0A4D",
       surfaceSidebar: "#57157A",
@@ -261,6 +278,7 @@ export const GREXA_THEMES: readonly ThemeDefinition[] = [
     grexaId: 11,
     labelKey: "theme-vibes",
     mode: "dark",
+    palette: ["#0F0F1E", "#1E1E3C", "#00FFCC", "#FFCC00"],
     swatch: {
       surface0: "#0F0F1E",
       surfaceSidebar: "#1E1E3C",
