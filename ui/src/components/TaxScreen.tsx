@@ -20,6 +20,11 @@ import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import {
+  TaxPaymentsKpiStrip,
+  inferTaxPaymentQuarter,
+  type TaxQuarter,
+} from "./TaxPaymentsKpiStrip";
 import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
@@ -95,6 +100,7 @@ export const TaxScreen = memo(function TaxScreen({
     [accounts],
   );
   const [selectedYearId, setSelectedYearId] = useState<number | null>(taxYears[0]?.id ?? null);
+  const [selectedQuarter, setSelectedQuarter] = useState<TaxQuarter | null>(null);
   const [tab, setTab] = useState<"installments" | "payments" | "links">("installments");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const secretActions = useSecretActions({
@@ -158,6 +164,18 @@ export const TaxScreen = memo(function TaxScreen({
   }, [taxYears, selectedYearId]);
 
   const selectedYear = taxYears.find((y) => y.id === selectedYearId) ?? null;
+
+  useEffect(() => {
+    setSelectedQuarter(null);
+  }, [lockEpoch, selectedYearId]);
+
+  const filteredPayments = useMemo(() => {
+    if (!selectedYear) return [];
+    if (selectedQuarter === null) return selectedYear.payments;
+    return selectedYear.payments.filter(
+      (p) => inferTaxPaymentQuarter(p) === selectedQuarter,
+    );
+  }, [selectedQuarter, selectedYear]);
 
   const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
     client,
@@ -593,6 +611,15 @@ export const TaxScreen = memo(function TaxScreen({
 
       {selectedYear ? (
         <>
+          <TaxPaymentsKpiStrip
+            payments={selectedYear.payments}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            selectedQuarter={selectedQuarter}
+            onSelectQuarter={setSelectedQuarter}
+          />
+
           {/* Year summary strip */}
           <div className="nw-chart-card" data-testid="tax-year-summary">
             <div className="footer-metrics">
@@ -1005,10 +1032,33 @@ export const TaxScreen = memo(function TaxScreen({
                   </div>
                 </form>
 
+                {selectedQuarter !== null && (
+                  <div
+                    className="tax-quarter-filter-bar"
+                    data-testid="tax-quarter-filter-bar"
+                  >
+                    <span className="field-hint">
+                      {t("tax-quarter-filter-active", {
+                        quarter: selectedQuarter,
+                        shown: filteredPayments.length,
+                        total: selectedYear.payments.length,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      data-testid="tax-quarter-filter-clear"
+                      onClick={() => setSelectedQuarter(null)}
+                    >
+                      {t("tax-quarter-filter-clear")}
+                    </button>
+                  </div>
+                )}
+
                 {viewMode === "spreadsheet" ? (
                   <div data-testid="tax-payments-spreadsheet-wrap">
                     <TaxPaymentsSpreadsheet
-                      rows={selectedYear.payments}
+                      rows={filteredPayments}
                       reportingCurrency={reportingCurrency}
                       reportingScale={reportingScale}
                       maskAmounts={maskAmounts}
@@ -1021,8 +1071,12 @@ export const TaxScreen = memo(function TaxScreen({
                   </div>
                 ) : selectedYear.payments.length === 0 ? (
                   <EmptyState message={t("tax-pay-empty")} />
+                ) : filteredPayments.length === 0 && selectedQuarter !== null ? (
+                  <EmptyState
+                    message={t("tax-quarter-empty-filtered", { quarter: selectedQuarter })}
+                  />
                 ) : (
-                  selectedYear.payments.map((p) => {
+                  filteredPayments.map((p) => {
                     const confReq = {
                       entity: "tax_payment" as const,
                       id: p.id,

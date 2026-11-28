@@ -2035,6 +2035,112 @@ input[type="checkbox"] {
   border-width: 1.5px;
 }
 
+/* ---- Tax Payments KPI Strip & Q1-Q4 Status Pills ---- */
+.tax-kpi-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.tax-quarter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tax-quarter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.tax-quarter-pill:hover {
+  border-color: var(--separator-strong);
+  color: var(--text-primary);
+}
+
+.tax-quarter-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tax-quarter-pill--paid {
+  border-color: var(--status-fresh-border);
+  background: var(--status-fresh-bg);
+  color: var(--status-fresh-text);
+}
+
+.tax-quarter-pill--paid:hover {
+  border-color: var(--status-fresh-text);
+  color: var(--status-fresh-text);
+}
+
+.tax-quarter-pill--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  color: var(--text-primary);
+}
+
+.tax-quarter-pill--paid.tax-quarter-pill--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--status-fresh-bg) 75%, var(--accent) 25%);
+  color: var(--status-fresh-text);
+}
+
+.tax-quarter-pill-check {
+  flex-shrink: 0;
+}
+
+.tax-quarter-pill-label {
+  font-weight: 700;
+}
+
+.tax-quarter-pill-status {
+  font-weight: 500;
+}
+
+.tax-quarter-pill-amount {
+  font-weight: 600;
+}
+
+.tax-quarter-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--separator));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+}
+
+:root[data-contrast="high"] .tax-quarter-pill {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .tax-quarter-pill--paid {
+  border-color: var(--status-fresh-border);
+}
+
+:root[data-contrast="high"] .tax-quarter-pill--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
 /* ---- Investments KPI Strip & Proportional Stacked Asset-Mix Bar ---- */
 .inv-kpi-wrap {
   display: flex;
@@ -8345,7 +8451,8 @@ input[type="checkbox"] {
 
   .tag-badge--closed,
   .kpi-card,
-  .kpi-tone-badge {
+  .kpi-tone-badge,
+  .tax-quarter-pill {
     border: 1px solid CanvasText;
   }
 

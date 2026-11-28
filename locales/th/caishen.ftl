@@ -2323,3 +2323,20 @@ contrib-quick-log-aria = บันทึกเงินสมทบสำหร�
 contrib-fill-remaining = เติมยอดคงเหลือ ({ $amount })
 contrib-fill-remaining-masked = เติมยอดคงเหลือ
 contrib-logged-toast = บันทึกเงินสมทบสำหรับ { $account } แล้ว
+
+## แถบตัวชี้วัดการชำระภาษีและสถานะรายไตรมาส
+tax-kpi-aria = สรุปการชำระภาษีสำหรับปีที่เลือก
+tax-kpi-credited = ยอดภาษีที่ได้รับเครดิตรวม
+tax-kpi-fees = ค่าธรรมเนียมผู้ให้บริการรวม
+tax-kpi-outlay = ยอดจ่ายรวมทั้งหมด
+tax-kpi-fee-rate = อัตราค่าธรรมเนียมเฉลี่ย
+tax-kpi-fee-none = ไม่มีค่าธรรมเนียม
+tax-kpi-fee-low = ค่าธรรมเนียมต่ำ
+tax-kpi-fee-high = ค่าธรรมเนียมสูง
+tax-quarter-pills-aria = สถานะภาษีประมาณการรายไตรมาส
+tax-quarter-label = Q{ $quarter }
+tax-quarter-paid = ชำระแล้ว
+tax-quarter-unpaid = ยังไม่มีการชำระ
+tax-quarter-filter-active = แสดงรายการชำระภาษี Q{ $quarter } ({ $shown } จาก { $total })
+tax-quarter-filter-clear = แสดงทุกไตรมาส
+tax-quarter-empty-filtered = ยังไม่มีรายการชำระภาษีสำหรับ Q{ $quarter }

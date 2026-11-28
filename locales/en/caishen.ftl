@@ -2335,3 +2335,20 @@ contrib-quick-log-aria = Log contribution for { $person } { $subtype }
 contrib-fill-remaining = Fill remaining ({ $amount })
 contrib-fill-remaining-masked = Fill remaining
 contrib-logged-toast = Contribution logged for { $account }.
+
+## Tax Payments KPI Strip & Quarterly Status Pills
+tax-kpi-aria = Tax payments summary for selected year
+tax-kpi-credited = Total credited
+tax-kpi-fees = Processor fees
+tax-kpi-outlay = Total outlay
+tax-kpi-fee-rate = Effective fee rate
+tax-kpi-fee-none = No fees
+tax-kpi-fee-low = Low fee
+tax-kpi-fee-high = High fee
+tax-quarter-pills-aria = Quarterly estimated tax status
+tax-quarter-label = Q{ $quarter }
+tax-quarter-paid = Paid
+tax-quarter-unpaid = No payments
+tax-quarter-filter-active = Showing Q{ $quarter } payments ({ $shown } of { $total })
+tax-quarter-filter-clear = Show all quarters
+tax-quarter-empty-filtered = No tax payments recorded for Q{ $quarter }.

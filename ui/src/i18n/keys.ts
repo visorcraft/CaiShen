@@ -2215,6 +2215,21 @@ export interface MessageVariableMap {
   "contrib-fill-remaining": { amount: string };
   "contrib-fill-remaining-masked": undefined;
   "contrib-logged-toast": { account: string };
+  "tax-kpi-aria": undefined;
+  "tax-kpi-credited": undefined;
+  "tax-kpi-fees": undefined;
+  "tax-kpi-outlay": undefined;
+  "tax-kpi-fee-rate": undefined;
+  "tax-kpi-fee-none": undefined;
+  "tax-kpi-fee-low": undefined;
+  "tax-kpi-fee-high": undefined;
+  "tax-quarter-pills-aria": undefined;
+  "tax-quarter-label": { quarter: number };
+  "tax-quarter-paid": undefined;
+  "tax-quarter-unpaid": undefined;
+  "tax-quarter-filter-active": { quarter: number; shown: number; total: number };
+  "tax-quarter-filter-clear": undefined;
+  "tax-quarter-empty-filtered": { quarter: number };
 }
 
 export type MessageId = keyof MessageVariableMap;
