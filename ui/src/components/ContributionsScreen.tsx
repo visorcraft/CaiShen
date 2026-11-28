@@ -2070,12 +2070,12 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       )}
                     </tbody>
                     {sheetLimits.length > 0 && (
-                      <tfoot>
+                      <tfoot className="spreadsheet-tfoot">
                         <tr className="spreadsheet-totals-row">
                           <td className="spreadsheet-col-sticky" colSpan={3}>
                             <strong>{t("sheet-totals")}</strong>
                           </td>
-                          <td className="spreadsheet-td--num">
+                          <td className="spreadsheet-td--num mono-num">
                             <MaskedMoneyValue valueMinor={sumMinorUnits(sheetLimits.map((l) => l.limit_amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
                           </td>
                           <td colSpan={2} />

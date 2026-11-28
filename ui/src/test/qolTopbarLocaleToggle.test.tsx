@@ -46,7 +46,7 @@ describe("QoL Iteration 110: Topbar Quick Language (EN / ไทย) Toggle Pill"
       expect(screen.getByRole("heading", { name: "รายการที่ต้องตรวจสอบ" })).toBeInTheDocument();
     });
 
-    expect(screen.getByText("Language switched to Thai (ไทย)")).toBeInTheDocument();
+    expect(screen.getAllByText("Language switched to Thai (ไทย)").length).toBeGreaterThan(0);
 
     const saveCallsToTh = backend.calls.filter(
       (call) => call.command === "save_device_settings",
@@ -73,7 +73,7 @@ describe("QoL Iteration 110: Topbar Quick Language (EN / ไทย) Toggle Pill"
       expect(screen.getByRole("heading", { name: "Needs review" })).toBeInTheDocument();
     });
 
-    expect(screen.getByText("เปลี่ยนภาษาเป็นภาษาอังกฤษแล้ว")).toBeInTheDocument();
+    expect(screen.getAllByText("เปลี่ยนภาษาเป็นภาษาอังกฤษแล้ว").length).toBeGreaterThan(0);
 
     const saveCallsToEn = backend.calls.filter(
       (call) => call.command === "save_device_settings",

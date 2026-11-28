@@ -244,7 +244,7 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
       {savedBeneficiaries.length > 0 && (
         <div className="chip-group" data-testid={summaryTestId}>
           {savedBeneficiaries.map((b) => (
-            <span key={b.id} className="tag-badge">
+            <span key={b.id} className="tag-badge mono-num">
               {b.person_name}
               {b.percent_bps != null ? ` (${formatBpsPercent(b.percent_bps)})` : ""}
             </span>

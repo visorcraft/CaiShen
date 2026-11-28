@@ -361,7 +361,7 @@ export const CreditScoreSparkline = memo(function CreditScoreSparkline({
               {series.latestScore}
             </span>
           )}
-          <span className="field-hint">
+          <span className="field-hint mono-num">
             {t("id-score-sparkline-obs-count", { count: series.points.length })}
           </span>
         </div>

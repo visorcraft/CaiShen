@@ -394,7 +394,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                   )}
                 </td>
                 <td
-                  className="spreadsheet-cell-nowrap mono-num"
+                  className="spreadsheet-td--num spreadsheet-cell-nowrap mono-num"
                   data-testid="ins-sheet-total-monthly"
                 >
                   {insuranceTotals.monthlyEquivalentMinor !== null ? (

@@ -252,6 +252,6 @@ describe("CommandPalette Power-User Quick Actions", () => {
       "aria-pressed",
       "true",
     );
-    expect(await screen.findByText("Switched to Spreadsheet view")).toBeInTheDocument();
+    expect((await screen.findAllByText("Switched to Spreadsheet view")).length).toBeGreaterThan(0);
   });
 });

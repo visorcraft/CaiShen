@@ -18597,3 +18597,20 @@ input[type="checkbox"] {
     forced-color-adjust: none;
   }
 }
+
+/* ---- Round 2 Tabular Numerals & Right-Alignment Audit (Wave 19) ---- */
+.spreadsheet-tfoot td.spreadsheet-td--num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.spreadsheet-total-inline,
+.credit-sparkline-score,
+.edu-degree-progress-target,
+.budget-timeline-chip-due,
+.budget-timeline-chip--more,
+.kpi-card-sub,
+.kpi-card-excluded {
+  font-variant-numeric: tabular-nums;
+}
