@@ -22,6 +22,7 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
   isPolicyInactive,
   matchesStatusFilter,
   type AccountStatusFilter,
@@ -182,6 +183,17 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       setSelectedPersonId(null);
     }
   }, [activePeople, selectedPersonId]);
+
+  const policyStatusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        policies,
+        (p) => isPolicyInactive(p.term_end, today),
+        policiesStatusFilter,
+        true,
+      ),
+    [policies, policiesStatusFilter, today],
+  );
 
   const statusFilteredPolicies = useMemo(
     () =>
@@ -620,6 +632,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
           closedLabel={t("status-filter-inactive")}
           allLabel={t("status-filter-all")}
           ariaLabel={t("status-filter-policies-aria")}
+          counts={policyStatusCounts}
           testId="policies-status-filter"
         />
         <span className="tag-badge" data-testid="policies-row-count">

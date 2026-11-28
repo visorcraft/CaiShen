@@ -55,6 +55,7 @@ import { StatusBanner } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
   filterNeedsClosedRows,
   isClosedOnDate,
   matchesStatusFilter,
@@ -1352,11 +1353,9 @@ export const RegisterGrid = memo(function RegisterGrid({
   const trimmedQuickSearch = quickSearch.trim();
   const hasActiveQuickSearch = trimmedQuickSearch.length > 0;
 
-  const sortedRows = useMemo(() => {
+  const rowsBeforeStatusFilter = useMemo(() => {
     let rows = view.rows.filter(
-      (row) =>
-        matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter) &&
-        (showZeroBalances || !isZeroMinorBalance(row.balance_minor)),
+      (row) => showZeroBalances || !isZeroMinorBalance(row.balance_minor),
     );
     if (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) {
       const needle = customFilter.query.trim().toLowerCase();
@@ -1396,6 +1395,35 @@ export const RegisterGrid = memo(function RegisterGrid({
         return false;
       });
     }
+    return rows;
+  }, [
+    view.rows,
+    showZeroBalances,
+    activeCustomFilterDef,
+    customFilter,
+    trimmedQuickSearch,
+    customValueMap,
+    formatMoney,
+    reportingCurrency,
+    reportingScale,
+    t,
+  ]);
+
+  const statusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        rowsBeforeStatusFilter,
+        (row) => isClosedOnDate(row.closed_on, today),
+        effectiveStatusFilter,
+        Boolean(filter.include_closed) || filterNeedsClosedRows(effectiveStatusFilter),
+      ),
+    [rowsBeforeStatusFilter, today, effectiveStatusFilter, filter.include_closed],
+  );
+
+  const sortedRows = useMemo(() => {
+    const rows = rowsBeforeStatusFilter.filter((row) =>
+      matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter),
+    );
 
     if (activeCustomSortDef && customSort) {
       return rows.sort((a, b) =>
@@ -1410,23 +1438,15 @@ export const RegisterGrid = memo(function RegisterGrid({
     const desc = Boolean(filter.sort_desc);
     return rows.sort((a, b) => compareByField(a, b, sortField, desc, collator));
   }, [
-    view.rows,
+    rowsBeforeStatusFilter,
     today,
     effectiveStatusFilter,
-    showZeroBalances,
-    activeCustomFilterDef,
-    customFilter,
-    trimmedQuickSearch,
     activeCustomSortDef,
     customSort,
     customValueMap,
     filter.sort_by,
     filter.sort_desc,
     collator,
-    formatMoney,
-    reportingCurrency,
-    reportingScale,
-    t,
   ]);
 
   // Measure sticky header height synchronously in useLayoutEffect to avoid post-paint render storms.
@@ -3176,6 +3196,7 @@ export const RegisterGrid = memo(function RegisterGrid({
           <StatusFilterBar
             value={effectiveStatusFilter}
             onChange={handleStatusFilterChange}
+            counts={statusCounts}
             testId="register-status-filter"
           />
 

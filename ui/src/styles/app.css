@@ -2330,9 +2330,45 @@ input[type="checkbox"] {
 }
 
 .status-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  border: 1px solid var(--separator-strong);
+}
+
+.status-filter-btn[aria-pressed="true"] .status-filter-count,
+.status-filter-btn--active .status-filter-count {
+  background: color-mix(in srgb, var(--color-on-accent) 16%, var(--accent));
+  color: var(--color-on-accent);
+  border-color: color-mix(in srgb, var(--color-on-accent) 45%, transparent);
+}
+
+:root[data-contrast="high"] .status-filter-bar {
+  border-width: 1.5px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .status-filter-count {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  border: 1.5px solid var(--text-primary);
+}
+
+:root[data-contrast="high"] .status-filter-btn[aria-pressed="true"] .status-filter-count,
+:root[data-contrast="high"] .status-filter-btn--active .status-filter-count {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--color-on-accent);
 }
 
 .screen-filter-bar {
@@ -9756,6 +9792,20 @@ input[type="checkbox"] {
     background: Highlight;
     color: HighlightText;
     border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .status-filter-count {
+    border: 1px solid ButtonBorder;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .status-filter-btn[aria-pressed="true"] .status-filter-count,
+  .status-filter-btn--active .status-filter-count {
+    background: Highlight;
+    color: HighlightText;
+    border-color: HighlightText;
     forced-color-adjust: none;
   }
 

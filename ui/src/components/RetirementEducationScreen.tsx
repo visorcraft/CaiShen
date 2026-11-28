@@ -28,6 +28,8 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
+  filterNeedsClosedRows,
   isClosedOnDate,
   matchesStatusFilter,
   type AccountStatusFilter,
@@ -298,6 +300,21 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     return activePeople.find((p) => p.id === selectedPersonId)?.preferred_name ?? "";
   }, [activePeople, selectedPersonId]);
 
+  const statusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        view.rows.filter(
+          (row) =>
+            row.account.kind === "retirement" &&
+            (showZeroBalances || !isZeroMinorBalance(row.account.balance_minor)),
+        ),
+        (row) => isClosedOnDate(row.account.closed_on, today),
+        effectiveStatusFilter,
+        filterNeedsClosedRows(effectiveStatusFilter),
+      ),
+    [view.rows, effectiveStatusFilter, showZeroBalances, today],
+  );
+
   const rowsBeforePersonFilter = useMemo(
     () =>
       view.rows.filter(
@@ -357,6 +374,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         <StatusFilterBar
           value={effectiveStatusFilter}
           onChange={handleStatusFilterChange}
+          counts={statusCounts}
           testId="retirement-status-filter"
         />
         {activePeople.length > 0 && (

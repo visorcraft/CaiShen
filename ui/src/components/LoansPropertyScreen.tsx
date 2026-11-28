@@ -34,6 +34,8 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
+  filterNeedsClosedRows,
   isClosedOnDate,
   matchesStatusFilter,
   type AccountStatusFilter,
@@ -276,6 +278,19 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   const handlePropertiesStatusChange = onPropertiesStatusFilterChange ?? setLocalPropertiesStatus;
   const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
 
+  const loansStatusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        loansView.rows.filter(
+          (item) => showZeroBalances || !isZeroMinorBalance(item.account.balance_minor),
+        ),
+        (item) => isClosedOnDate(item.account.closed_on, today),
+        effectiveLoansStatus,
+        filterNeedsClosedRows(effectiveLoansStatus),
+      ),
+    [loansView.rows, effectiveLoansStatus, showZeroBalances, today],
+  );
+
   const displayedLoans = useMemo(
     () =>
       loansView.rows.filter(
@@ -300,6 +315,17 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
       today,
     ],
   );
+  const propertiesStatusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        propertiesView.rows,
+        (prop) => isClosedOnDate(prop.closed_on, today),
+        effectivePropertiesStatus,
+        filterNeedsClosedRows(effectivePropertiesStatus),
+      ),
+    [propertiesView.rows, effectivePropertiesStatus, today],
+  );
+
   const displayedProperties = useMemo(
     () =>
       propertiesView.rows.filter((prop) =>
@@ -1030,6 +1056,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 <StatusFilterBar
                   value={effectiveLoansStatus}
                   onChange={handleLoansStatusChange}
+                  counts={loansStatusCounts}
                   testId="loans-status-filter"
                 />
                 <span className="tag-badge" data-testid="loans-row-count">
@@ -1049,6 +1076,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
               <StatusFilterBar
                 value={effectivePropertiesStatus}
                 onChange={handlePropertiesStatusChange}
+                counts={propertiesStatusCounts}
                 testId="properties-status-filter"
               />
               <span className="tag-badge" data-testid="properties-row-count">
@@ -1593,6 +1621,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             <StatusFilterBar
               value={effectiveLoansStatus}
               onChange={handleLoansStatusChange}
+              counts={loansStatusCounts}
               testId="loans-status-filter"
             />
             <span className="tag-badge" data-testid="loans-row-count">
@@ -1942,6 +1971,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             <StatusFilterBar
               value={effectivePropertiesStatus}
               onChange={handlePropertiesStatusChange}
+              counts={propertiesStatusCounts}
               testId="properties-status-filter"
             />
             <span className="tag-badge" data-testid="properties-row-count">

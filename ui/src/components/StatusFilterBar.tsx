@@ -57,6 +57,34 @@ export function filterNeedsClosedRows(filter: AccountStatusFilter): boolean {
   return filter !== "open";
 }
 
+/**
+ * Computes accurate per-segment counts for `StatusFilterBar` from already-loaded
+ * rows without issuing extra IPCs. When only open rows were fetched from the
+ * backend (`hasClosedRowsLoaded` is false and no closed rows are present), only
+ * the `open` count is returned so the UI never displays a misleading `0` for
+ * unfetched closed rows.
+ */
+export function computeStatusCounts<T>(
+  items: readonly T[],
+  isClosed: (item: T) => boolean,
+  activeFilter: AccountStatusFilter,
+  hasClosedRowsLoaded: boolean,
+): Partial<Record<AccountStatusFilter, number>> {
+  let open = 0;
+  let closed = 0;
+  for (const item of items) {
+    if (isClosed(item)) {
+      closed += 1;
+    } else {
+      open += 1;
+    }
+  }
+  if (hasClosedRowsLoaded || closed > 0 || activeFilter !== "open") {
+    return { open, closed, all: open + closed };
+  }
+  return { open };
+}
+
 export interface StatusFilterBarProps {
   value: AccountStatusFilter;
   onChange: (next: AccountStatusFilter) => void;
@@ -105,6 +133,7 @@ export const StatusFilterBar = memo(function StatusFilterBar({
       {options.map((opt) => {
         const isSelected = value === opt.id;
         const count = counts?.[opt.id];
+        const hasCount = typeof count === "number";
         return (
           <button
             key={opt.id}
@@ -116,6 +145,7 @@ export const StatusFilterBar = memo(function StatusFilterBar({
             }
             aria-pressed={isSelected}
             disabled={disabled}
+            title={hasCount ? `${opt.label} (${formatInt(count)})` : undefined}
             data-status-option={opt.id}
             data-testid={`${baseTestId}-${opt.id}`}
             onClick={() => {
@@ -125,8 +155,14 @@ export const StatusFilterBar = memo(function StatusFilterBar({
             }}
           >
             <span>{opt.label}</span>
-            {count !== undefined && (
-              <span className="status-filter-count">{formatInt(count)}</span>
+            {hasCount && (
+              <span
+                className="status-filter-count mono-num"
+                aria-hidden="true"
+                data-testid={`${baseTestId}-count-${opt.id}`}
+              >
+                {formatInt(count)}
+              </span>
             )}
           </button>
         );

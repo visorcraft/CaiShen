@@ -50,6 +50,8 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
+  filterNeedsClosedRows,
   isClosedOnDate,
   matchesStatusFilter,
   type AccountStatusFilter,
@@ -460,6 +462,19 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     [activePeople, selectedPersonId],
   );
 
+  const cardsStatusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        cardsView.rows.filter(
+          (r) => showZeroBalances || !isZeroMinorBalance(r.account.balance_minor),
+        ),
+        (r) => isClosedOnDate(r.account.closed_on, today),
+        effectiveCardsStatus,
+        filterNeedsClosedRows(effectiveCardsStatus),
+      ),
+    [cardsView.rows, effectiveCardsStatus, showZeroBalances, today],
+  );
+
   const cardsBeforePersonFilter = useMemo(
     () =>
       cardsView.rows.filter(
@@ -485,6 +500,19 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         : cardsBeforePersonFilter.filter((r) => r.account.owner_ids.includes(selectedPersonId)),
     [cardsBeforePersonFilter, selectedPersonId],
   );
+  const cashStatusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        cashView.rows.filter(
+          (r) => showZeroBalances || !isZeroMinorBalance(r.account.balance_minor),
+        ),
+        (r) => isClosedOnDate(r.account.closed_on, today),
+        effectiveCashStatus,
+        filterNeedsClosedRows(effectiveCashStatus),
+      ),
+    [cashView.rows, effectiveCashStatus, showZeroBalances, today],
+  );
+
   const cashBeforePersonFilter = useMemo(
     () =>
       cashView.rows.filter(
@@ -1107,6 +1135,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             <StatusFilterBar
               value={effectiveCardsStatus}
               onChange={handleCardsStatusChange}
+              counts={cardsStatusCounts}
               testId="cards-status-filter"
             />
             {activePeople.length > 0 && (
@@ -2183,6 +2212,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             <StatusFilterBar
               value={effectiveCashStatus}
               onChange={handleCashStatusChange}
+              counts={cashStatusCounts}
               testId="cash-status-filter"
             />
             {activePeople.length > 0 && (

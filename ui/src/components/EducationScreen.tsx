@@ -33,6 +33,8 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
+  filterNeedsClosedRows,
   isClosedOnDate,
   matchesStatusFilter,
   type AccountStatusFilter,
@@ -196,6 +198,16 @@ export const EducationScreen = memo(function EducationScreen({
         }
         return true;
       }),
+    [educationRows, effectiveStatusFilter, showZeroBalances, today],
+  );
+  const educationStatusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        educationRows.filter((row) => showZeroBalances || !isZeroMinorBalance(row.account.balance_minor)),
+        (row) => isClosedOnDate(row.account.closed_on, today),
+        effectiveStatusFilter,
+        filterNeedsClosedRows(effectiveStatusFilter),
+      ),
     [educationRows, effectiveStatusFilter, showZeroBalances, today],
   );
   const educationAccountCountsByPerson = useMemo(() => {
@@ -467,6 +479,7 @@ export const EducationScreen = memo(function EducationScreen({
             <StatusFilterBar
               value={effectiveStatusFilter}
               onChange={handleStatusFilterChange}
+              counts={educationStatusCounts}
               testId="education-status-filter"
             />
             {activePeople.length > 0 && (

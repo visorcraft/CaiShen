@@ -39,6 +39,8 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
+  computeStatusCounts,
+  filterNeedsClosedRows,
   isClosedOnDate,
   matchesStatusFilter,
   type AccountStatusFilter,
@@ -585,6 +587,17 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
     }
   };
 
+  const statusCounts = useMemo(
+    () =>
+      computeStatusCounts(
+        view.rows.filter((item) => showZeroBalances || !isZeroMinorBalance(item.account.balance_minor)),
+        (item) => isClosedOnDate(item.account.closed_on, today),
+        effectiveStatusFilter,
+        filterNeedsClosedRows(effectiveStatusFilter),
+      ),
+    [view.rows, effectiveStatusFilter, showZeroBalances, today],
+  );
+
   const displayedRows = useMemo(
     () =>
       view.rows.filter(
@@ -648,6 +661,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             <StatusFilterBar
               value={effectiveStatusFilter}
               onChange={handleStatusFilterChange}
+              counts={statusCounts}
               testId="investments-status-filter"
             />
             <span className="tag-badge" data-testid="inv-row-count">
