@@ -247,6 +247,24 @@ export const BenefitsScreen = memo(function BenefitsScreen({
     return filtered;
   }, [collator, displayedBenefits, sheetQuery, sortCol, sortDir]);
 
+  const buildBenefitsTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-program"),
+        t("sheet-col-person"),
+        t("ret-benefits-login-user"),
+        t("sheet-col-notes"),
+      ],
+      rows: sheetBenefits.map((b) => [
+        b.program_name,
+        b.person_name,
+        (b.login_username ?? "").trim() || dash,
+        (b.notes ?? "").trim() || dash,
+      ]),
+    }),
+    [dash, sheetBenefits, t],
+  );
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="benefits-screen">
       <ScreenHeader
@@ -298,6 +316,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                 onQueryChange={setSheetQuery}
                 rowCount={sheetBenefits.length}
                 totalCount={displayedBenefits.length}
+                onCopyTsv={buildBenefitsTsv}
                 testId="benefits-sheet-toolbar"
               />
               <SpreadsheetScrollFrame>

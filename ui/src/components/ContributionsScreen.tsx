@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -294,10 +295,13 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     onBanner: setBanner,
   });
 
-  const localizeSource = (source: string): string => {
-    const found = CONTRIBUTION_SOURCES.find((s) => s.code === source);
-    return found ? t(found.labelKey) : source;
-  };
+  const localizeSource = useCallback(
+    (source: string): string => {
+      const found = CONTRIBUTION_SOURCES.find((s) => s.code === source);
+      return found ? t(found.labelKey) : source;
+    },
+    [t],
+  );
 
   const handleSeedStarterLimits = async () => {
     setSeedBusy(true);
@@ -846,6 +850,90 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     return filtered;
   }, [collator, entriesQuery, entriesSort.sortCol, entriesSort.sortDir, overview.entries]);
 
+  const buildRoomsTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-person"),
+        t("sheet-col-subtype"),
+        t("sheet-col-type"),
+        t("ctr-room-employee-used"),
+        t("ctr-room-limit"),
+        t("ctr-room-remaining"),
+        t("sheet-col-used-pct"),
+        t("ctr-room-employer-total"),
+        t("ctr-room-rollover-total"),
+        t("sheet-col-status"),
+      ],
+      rows: sheetRooms.map((room) => [
+        room.person_name,
+        room.subtype_label,
+        localizeKind(room.account_kind, t),
+        formatMoney(room.employee_used_minor, reportingCurrency, reportingScale),
+        room.limit_amount_minor != null
+          ? formatMoney(room.limit_amount_minor, reportingCurrency, reportingScale)
+          : t("ctr-room-limit-none"),
+        room.remaining_room_minor != null
+          ? formatMoney(room.remaining_room_minor, reportingCurrency, reportingScale)
+          : t("ctr-room-limit-none"),
+        room.percent_used_bps != null ? formatBpsPercent(room.percent_used_bps) : dash,
+        formatMoney(room.employer_total_minor, reportingCurrency, reportingScale),
+        formatMoney(room.rollover_total_minor, reportingCurrency, reportingScale),
+        room.over_limit
+          ? t("ctr-warn-over-limit")
+          : room.at_100_percent
+            ? t("ctr-warn-at-100")
+            : room.at_90_percent
+              ? t("ctr-warn-at-90")
+              : t("ctr-dash-status-room-left"),
+      ]),
+    }),
+    [dash, formatMoney, reportingCurrency, reportingScale, sheetRooms, t],
+  );
+
+  const buildLimitsTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-person"),
+        t("sheet-col-subtype"),
+        t("sheet-col-type"),
+        t("ctr-limit-amount"),
+        t("sheet-col-notes"),
+      ],
+      rows: sheetLimits.map((lim) => [
+        lim.person_name,
+        lim.subtype_label,
+        localizeKind(lim.account_kind, t),
+        formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale),
+        (lim.note ?? "").trim() || dash,
+      ]),
+    }),
+    [dash, formatMoney, reportingCurrency, reportingScale, sheetLimits, t],
+  );
+
+  const buildEntriesTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-date"),
+        t("sheet-col-account"),
+        t("sheet-col-person"),
+        t("sheet-col-subtype"),
+        t("ctr-entry-source"),
+        t("sheet-col-amount"),
+        t("sheet-col-notes"),
+      ],
+      rows: sheetEntries.map((entry) => [
+        formatDate(entry.contributed_on),
+        entry.account_name,
+        entry.primary_owner_name || dash,
+        entry.subtype_label || dash,
+        localizeSource(entry.source),
+        formatMoney(entry.amount_minor, reportingCurrency, reportingScale),
+        (entry.notes ?? "").trim() || dash,
+      ]),
+    }),
+    [dash, formatDate, formatMoney, localizeSource, reportingCurrency, reportingScale, sheetEntries, t],
+  );
+
   const parsedTodayYear = useMemo(() => {
     const match = /^(\d{4})/.exec(today.trim());
     if (!match) return null;
@@ -993,6 +1081,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   onQueryChange={setRoomsQuery}
                   rowCount={sheetRooms.length}
                   totalCount={overview.rooms.length}
+                  onCopyTsv={buildRoomsTsv}
+                  maskAmounts={maskAmounts}
                   testId="ctr-rooms-sheet-toolbar"
                 />
                 <SpreadsheetScrollFrame>
@@ -1571,6 +1661,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   onQueryChange={setLimitsQuery}
                   rowCount={sheetLimits.length}
                   totalCount={overview.limits.length}
+                  onCopyTsv={buildLimitsTsv}
+                  maskAmounts={maskAmounts}
                   testId="ctr-limits-sheet-toolbar"
                 />
                 <SpreadsheetScrollFrame>
@@ -1837,6 +1929,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   onQueryChange={setEntriesQuery}
                   rowCount={sheetEntries.length}
                   totalCount={overview.entries.length}
+                  onCopyTsv={buildEntriesTsv}
+                  maskAmounts={maskAmounts}
                   testId="ctr-entries-sheet-toolbar"
                 />
                 <SpreadsheetScrollFrame>

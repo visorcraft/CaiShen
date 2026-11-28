@@ -350,10 +350,13 @@ export const AgendaScreen = memo(function AgendaScreen({
     onBanner: setBanner,
   });
 
-  const localizeKind = (kind: string): string => {
-    const found = AGENDA_KINDS.find((k) => k.kind === kind);
-    return found ? t(found.labelKey) : kind;
-  };
+  const localizeKind = useCallback(
+    (kind: string): string => {
+      const found = AGENDA_KINDS.find((k) => k.kind === kind);
+      return found ? t(found.labelKey) : kind;
+    },
+    [t],
+  );
 
   const visibleItems = useMemo(() => {
     return view.items.filter((item) => {
@@ -699,6 +702,92 @@ export const AgendaScreen = memo(function AgendaScreen({
     return filtered;
   }, [collator, horizonItems, sheetQuery, sortCol, sortDir]);
 
+  const buildAgendaTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-status"),
+        t("sheet-col-category"),
+        t("sheet-col-title"),
+        t("sheet-col-owner"),
+        t("sheet-col-date"),
+        t("sheet-col-timing"),
+        t("sheet-col-amount"),
+      ],
+      rows: sheetItems.map((item) => {
+        const ownerText =
+          item.owner_ids.length > 1
+            ? item.owner_ids
+                .map((id) => peopleById.get(id)?.preferred_name)
+                .filter((n): n is string => Boolean(n))
+                .join(", ") ||
+              item.person_name ||
+              t("ag-owner-household")
+            : (() => {
+                const pid = item.person_id ?? item.owner_ids[0];
+                if (pid != null) {
+                  return (
+                    item.person_name ||
+                    peopleById.get(pid)?.preferred_name ||
+                    t("ag-owner-household")
+                  );
+                }
+                return t("ag-owner-household");
+              })();
+
+        const timingParts: string[] = [];
+        if (item.days_remaining != null) {
+          if (item.days_remaining < 0) {
+            timingParts.push(t("ag-days-overdue", { days: Math.abs(item.days_remaining) }));
+          } else if (item.days_remaining === 0) {
+            timingParts.push(t("ag-days-today"));
+          } else {
+            timingParts.push(t("ag-days-remaining", { days: item.days_remaining }));
+          }
+        }
+        if (item.kind === "warranty_mileage" && item.remaining_miles != null) {
+          timingParts.push(
+            item.remaining_miles <= 0
+              ? t("ag-miles-exceeded", { miles: formatInteger(locale, item.remaining_miles) })
+              : t("ag-miles-remaining", { miles: formatInteger(locale, item.remaining_miles) }),
+          );
+        }
+        if (item.percent_used_bps != null) {
+          timingParts.push(
+            t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }),
+          );
+        }
+
+        const currency = item.currency || reportingCurrency;
+        const scale =
+          currency === reportingCurrency ? reportingScale : defaultCurrencyScale(currency);
+        const amountText =
+          item.amount_minor != null ? formatMoney(item.amount_minor, currency, scale) : dash;
+
+        return [
+          item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming"),
+          localizeKind(item.kind),
+          item.subtitle ? `${item.title} - ${item.subtitle}` : item.title,
+          ownerText,
+          item.due_on ? formatDate(item.due_on) : dash,
+          timingParts.join(" · ") || dash,
+          amountText,
+        ];
+      }),
+    }),
+    [
+      dash,
+      formatDate,
+      formatMoney,
+      locale,
+      localizeKind,
+      peopleById,
+      reportingCurrency,
+      reportingScale,
+      sheetItems,
+      t,
+    ],
+  );
+
   return (
     <section className="screen-shell" data-testid="agenda-screen">
       <ScreenHeader
@@ -903,6 +992,8 @@ export const AgendaScreen = memo(function AgendaScreen({
                   onQueryChange={setSheetQuery}
                   rowCount={sheetItems.length}
                   totalCount={horizonItems.length}
+                  onCopyTsv={buildAgendaTsv}
+                  maskAmounts={maskAmounts}
                   testId="agenda-sheet-toolbar"
                 />
                 <SpreadsheetScrollFrame>

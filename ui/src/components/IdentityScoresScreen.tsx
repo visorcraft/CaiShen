@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -169,10 +170,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     onBanner: setBanner,
   });
 
-  const localizeDocType = (raw: string): string => {
-    const found = SEEDED_DOC_TYPES.find((d) => d.code === raw);
-    return found ? t(found.labelKey) : raw;
-  };
+  const localizeDocType = useCallback(
+    (raw: string): string => {
+      const found = SEEDED_DOC_TYPES.find((d) => d.code === raw);
+      return found ? t(found.labelKey) : raw;
+    },
+    [t],
+  );
 
   const ownerColor = (personId: number): string =>
     peopleById.get(personId)?.color ?? "var(--color-joint-accent)";
@@ -593,6 +597,54 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     return filtered;
   }, [collator, scoreQuery, scoreSort.sortCol, scoreSort.sortDir, visibleScoreHistory]);
 
+  const buildDocsTsv = useCallback(
+    () => ({
+      headers: [
+        t("id-doc-person"),
+        t("id-doc-type"),
+        t("id-doc-issuing-region"),
+        t("id-doc-issued-on"),
+        t("id-doc-expires-on"),
+        t("sheet-col-notes"),
+      ],
+      rows: sheetDocs.map((doc) => [
+        doc.person_name,
+        localizeDocType(doc.doc_type),
+        (doc.issuing_region ?? "").trim() || dash,
+        doc.issued_on ? formatDate(doc.issued_on) : dash,
+        doc.expires_on ? formatDate(doc.expires_on) : dash,
+        (doc.notes ?? "").trim() || dash,
+      ]),
+    }),
+    [dash, formatDate, localizeDocType, sheetDocs, t],
+  );
+
+  const buildScoresTsv = useCallback(
+    () => ({
+      headers: [
+        t("id-doc-person"),
+        t("id-score-bureau"),
+        t("id-score-value"),
+        t("sheet-col-date"),
+        t("nw-sheet-col-delta"),
+        t("sheet-col-notes"),
+      ],
+      rows: sheetScores.map((s) => {
+        const delta = scoreDeltas.get(s.id) ?? null;
+        const deltaText = delta === null ? dash : delta > 0 ? `+${delta}` : String(delta);
+        return [
+          s.person_name,
+          s.bureau,
+          String(s.score),
+          formatDate(s.recorded_on),
+          deltaText,
+          (s.notes ?? "").trim() || dash,
+        ];
+      }),
+    }),
+    [dash, formatDate, scoreDeltas, sheetScores, t],
+  );
+
   return (
     <section className="screen-shell" data-testid="identity-scores-screen">
       <ScreenHeader
@@ -849,6 +901,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                   onQueryChange={setDocQuery}
                   rowCount={sheetDocs.length}
                   totalCount={visibleDocs.length}
+                  onCopyTsv={buildDocsTsv}
                   testId="identity-docs-sheet-toolbar"
                 />
                 <SpreadsheetScrollFrame>
@@ -1258,6 +1311,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                     onQueryChange={setScoreQuery}
                     rowCount={sheetScores.length}
                     totalCount={visibleScoreHistory.length}
+                    onCopyTsv={buildScoresTsv}
                     testId="identity-scores-sheet-toolbar"
                   />
                   <SpreadsheetScrollFrame>
