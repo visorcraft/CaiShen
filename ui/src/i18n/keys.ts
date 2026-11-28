@@ -2272,6 +2272,7 @@ export interface MessageVariableMap {
   "toast-dismiss": undefined;
   "toast-copied": undefined;
   "toast-action-reopen": undefined;
+  "toast-repeat-count": { count: number };
   "balance-expression-hint": undefined;
   "balance-expression-preview": { value: string };
   "cards-kpi-aria": undefined;

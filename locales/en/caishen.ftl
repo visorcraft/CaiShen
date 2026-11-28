@@ -2362,6 +2362,7 @@ age-in-days = in { $count }d
 toast-dismiss = Dismiss notification
 toast-copied = Copied
 toast-action-reopen = Reopen
+toast-repeat-count = Repeated { $count } times
 
 ## Inline Balance Expression Math
 balance-expression-hint = Tip: supports + and - math (e.g. 1250.50 + 49.50)

@@ -11109,6 +11109,8 @@ input[type="checkbox"] {
 }
 
 .toast-card {
+  position: relative;
+  overflow: hidden;
   pointer-events: auto;
   display: flex;
   align-items: center;
@@ -11166,6 +11168,49 @@ input[type="checkbox"] {
   flex: 1 1 auto;
   min-width: 0;
   word-break: break-word;
+}
+
+.toast-repeat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
+.toast-progress-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.45;
+  transform-origin: left center;
+  pointer-events: none;
+  animation: toast-progress-shrink 3500ms linear forwards;
+}
+
+.toast-card:hover .toast-progress-bar,
+.toast-card:focus-within .toast-progress-bar,
+.toast-card[data-paused="true"] .toast-progress-bar {
+  animation-play-state: paused;
+}
+
+@keyframes toast-progress-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 .toast-actions {
@@ -11229,6 +11274,15 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .toast-dismiss-btn {
   border-color: currentColor;
   opacity: 1;
+}
+
+:root[data-contrast="high"] .toast-repeat-badge {
+  border-width: 1.5px;
+  opacity: 1;
+}
+
+:root[data-contrast="high"] .toast-progress-bar {
+  opacity: 0.85;
 }
 
 /* ---- Comprehensive Reduced-Motion & :focus-visible Audit Rules ---- */
@@ -11304,6 +11358,11 @@ input[type="checkbox"] {
   opacity: 1;
 }
 
+:root[data-motion="reduced"] .toast-progress-bar {
+  display: none;
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   body,
@@ -11348,6 +11407,11 @@ input[type="checkbox"] {
   .ag-row--navigable:hover .ag-row-nav-arrow,
   .ag-row--navigable:focus-visible .ag-row-nav-arrow {
     transform: none;
+  }
+
+  .toast-progress-bar {
+    display: none;
+    animation: none;
   }
 
   .spreadsheet-cell--saved {

@@ -2338,6 +2338,7 @@ age-in-days = ในอีก { $count } วัน
 toast-dismiss = ปิดการแจ้งเตือน
 toast-copied = คัดลอกแล้ว
 toast-action-reopen = เปิดบัญชีอีกครั้ง
+toast-repeat-count = เกิดซ้ำ { $count } ครั้ง
 
 ## การคำนวณยอดคงเหลือแบบอินไลน์
 balance-expression-hint = เคล็ดลับ: รองรับการบวก + และลบ - (เช่น 1250.50 + 49.50)

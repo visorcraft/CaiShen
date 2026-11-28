@@ -24,6 +24,10 @@ export interface PushToastInput {
 
 export interface ToastItem extends PushToastInput {
   readonly id: number;
+  readonly repeatCount: number;
+  readonly revision: number;
+  readonly resolvedDurationMs: number;
+  readonly paused: boolean;
 }
 
 export interface ToastController {
@@ -119,6 +123,7 @@ function createToastStore(): ToastStore {
     if (!entry) {
       return;
     }
+    const wasPaused = entry.hovered || entry.focused;
     if (reason === "hover") {
       entry.hovered = true;
     } else {
@@ -130,6 +135,10 @@ function createToastStore(): ToastStore {
       const elapsed = Date.now() - entry.startedAt;
       entry.remainingMs = Math.max(MIN_RESUME_DURATION_MS, entry.remainingMs - elapsed);
     }
+    if (!wasPaused) {
+      toasts = toasts.map((item) => (item.id === id ? { ...item, paused: true } : item));
+      emit();
+    }
   };
 
   const resumeToast = (id: number, reason: "hover" | "focus") => {
@@ -137,22 +146,73 @@ function createToastStore(): ToastStore {
     if (!entry) {
       return;
     }
+    const wasPaused = entry.hovered || entry.focused;
     if (reason === "hover") {
       entry.hovered = false;
     } else {
       entry.focused = false;
     }
-    if (!entry.hovered && !entry.focused && entry.timerId === null && entry.remainingMs > 0) {
+    const stillPaused = entry.hovered || entry.focused;
+    if (!stillPaused && entry.timerId === null && entry.remainingMs > 0) {
       scheduleAutoDismiss(id, entry.remainingMs);
+    }
+    if (wasPaused && !stillPaused) {
+      toasts = toasts.map((item) => (item.id === id ? { ...item, paused: false } : item));
+      emit();
     }
   };
 
   const pushToast = (input: PushToastInput): number => {
+    const actionKey = input.actionLabel ?? "";
+    const existingIdx = toasts.findIndex(
+      (item) =>
+        item.kind === input.kind &&
+        item.text === input.text &&
+        (item.actionLabel ?? "") === actionKey,
+    );
+
+    if (existingIdx !== -1) {
+      const existing = toasts[existingIdx]!;
+      const durationMs = input.durationMs ?? existing.resolvedDurationMs;
+      const updated: ToastItem = {
+        ...existing,
+        onAction: input.onAction ?? existing.onAction,
+        durationMs: input.durationMs ?? existing.durationMs,
+        resolvedDurationMs: durationMs,
+        repeatCount: existing.repeatCount + 1,
+        revision: existing.revision + 1,
+      };
+      toasts = toasts.map((item, idx) => (idx === existingIdx ? updated : item));
+
+      const timerEntry = timers.get(existing.id);
+      if (durationMs > 0) {
+        if (timerEntry && (timerEntry.hovered || timerEntry.focused)) {
+          if (timerEntry.timerId !== null) {
+            clearTimeout(timerEntry.timerId);
+            timerEntry.timerId = null;
+          }
+          timerEntry.remainingMs = durationMs;
+          timerEntry.startedAt = Date.now();
+        } else {
+          scheduleAutoDismiss(existing.id, durationMs);
+        }
+      } else {
+        clearTimerFor(existing.id);
+      }
+
+      emit();
+      return existing.id;
+    }
+
     const id = nextId++;
     const durationMs = input.durationMs ?? DEFAULT_TOAST_DURATION_MS;
     const item: ToastItem = {
       ...input,
       id,
+      repeatCount: 1,
+      revision: 1,
+      resolvedDurationMs: durationMs,
+      paused: false,
     };
     const next = [...toasts, item];
     if (next.length > MAX_VISIBLE_TOASTS) {
@@ -232,9 +292,11 @@ const ToastOverlay = memo(function ToastOverlay({ store }: { store: ToastStore }
           className={`toast-card toast-card--${toast.kind}`}
           role={toast.kind === "error" ? "alert" : "status"}
           aria-live={toast.kind === "error" ? "assertive" : "polite"}
+          tabIndex={-1}
           data-testid="toast-card"
           data-toast-id={toast.id}
           data-toast-kind={toast.kind}
+          data-paused={toast.paused ? "true" : undefined}
           onMouseEnter={() => store.pauseToast(toast.id, "hover")}
           onMouseLeave={() => store.resumeToast(toast.id, "hover")}
           onFocus={() => store.pauseToast(toast.id, "focus")}
@@ -243,8 +305,24 @@ const ToastOverlay = memo(function ToastOverlay({ store }: { store: ToastStore }
               store.resumeToast(toast.id, "focus");
             }
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              store.controller.dismissToast(toast.id);
+            }
+          }}
         >
           <span className="toast-text">{toast.text}</span>
+          {toast.repeatCount > 1 && (
+            <span
+              className="toast-repeat-badge"
+              data-testid="toast-repeat-badge"
+              aria-label={t("toast-repeat-count", { count: toast.repeatCount })}
+            >
+              x{toast.repeatCount}
+            </span>
+          )}
           <div className="toast-actions">
             {toast.actionLabel && toast.onAction && (
               <button
@@ -270,6 +348,15 @@ const ToastOverlay = memo(function ToastOverlay({ store }: { store: ToastStore }
               ×
             </button>
           </div>
+          {toast.resolvedDurationMs > 0 && (
+            <span
+              key={toast.revision}
+              className="toast-progress-bar"
+              data-testid="toast-progress-bar"
+              aria-hidden="true"
+              style={{ animationDuration: `${toast.resolvedDurationMs}ms` }}
+            />
+          )}
         </div>
       ))}
     </div>

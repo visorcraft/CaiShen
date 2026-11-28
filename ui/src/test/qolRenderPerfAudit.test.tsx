@@ -67,6 +67,7 @@ describe("Wave 10 Render Stability & Memoization Perf Audit", () => {
     let triggerRenders = 0;
     let siblingRenders = 0;
     let lastToastId = 0;
+    let pushSeq = 0;
 
     function ToastTrigger() {
       triggerRenders += 1;
@@ -77,7 +78,12 @@ describe("Wave 10 Render Stability & Memoization Perf Audit", () => {
             type="button"
             data-testid="push-toast-btn"
             onClick={() => {
-              lastToastId = pushToast({ kind: "success", text: "Saved balance", durationMs: 3500 });
+              pushSeq += 1;
+              lastToastId = pushToast({
+                kind: "success",
+                text: `Saved balance #${pushSeq}`,
+                durationMs: 3500,
+              });
             }}
           >
             Push
