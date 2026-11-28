@@ -2400,6 +2400,15 @@ export interface MessageVariableMap {
   "budget-kpi-rate-modest": undefined;
   "budget-kpi-rate-deficit": undefined;
   "budget-kpi-no-income": undefined;
+  "budget-kpi-annual-aria": undefined;
+  "budget-kpi-annual-income": undefined;
+  "budget-kpi-annual-outflow": undefined;
+  "budget-kpi-annual-net-cashflow": undefined;
+  "budget-kpi-annual-surplus": undefined;
+  "budget-kpi-annual-deficit": undefined;
+  "budget-period-toggle-aria": undefined;
+  "budget-period-monthly": undefined;
+  "budget-period-annualized": undefined;
   "budget-month-prev": undefined;
   "budget-month-next": undefined;
   "budget-month-current": undefined;

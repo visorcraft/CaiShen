@@ -2537,6 +2537,15 @@ budget-kpi-rate-strong = Strong
 budget-kpi-rate-modest = Modest
 budget-kpi-rate-deficit = Deficit
 budget-kpi-no-income = No income
+budget-kpi-annual-aria = Annualized cashflow estimate (x12)
+budget-kpi-annual-income = Est. annual income
+budget-kpi-annual-outflow = Est. annual bills
+budget-kpi-annual-net-cashflow = Est. annual net
+budget-kpi-annual-surplus = Est. annual surplus
+budget-kpi-annual-deficit = Est. annual deficit
+budget-period-toggle-aria = Cashflow display period
+budget-period-monthly = Monthly
+budget-period-annualized = Annualized (x12)
 
 ## Budget Month Stepper
 budget-month-prev = Prev

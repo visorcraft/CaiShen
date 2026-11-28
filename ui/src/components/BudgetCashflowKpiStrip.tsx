@@ -1,10 +1,23 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { BudgetViewDto } from "@/ipc/types";
+
+export type BudgetPeriodMode = "monthly" | "annualized";
+
+/**
+ * Scales an exact BigInt monthly minor-unit amount for the selected display period.
+ * Uses strict BigInt multiplication (`* 12n`) with zero JS float math.
+ */
+export function scaleBudgetMinorForPeriod(
+  monthlyMinor: bigint,
+  mode: BudgetPeriodMode,
+): bigint {
+  return mode === "annualized" ? monthlyMinor * 12n : monthlyMinor;
+}
 
 export type BudgetCashflowSummaryInput = Pick<
   BudgetViewDto,
@@ -85,18 +98,25 @@ export function computeBudgetCashflowKpis(
   summary: BudgetCashflowSummaryInput,
   reportingCurrency: string,
   reportingScale: number,
+  periodMode: BudgetPeriodMode = "monthly",
 ): BudgetCashflowKpis {
-  const incomeMinor = parseStrictBigInt(summary.income_monthly_minor) ?? 0n;
-  const outflowMinor = parseStrictBigInt(summary.bills_monthly_minor) ?? 0n;
-  const surplusMinor = incomeMinor - outflowMinor;
+  const monthlyIncomeMinor = parseStrictBigInt(summary.income_monthly_minor) ?? 0n;
+  const monthlyOutflowMinor = parseStrictBigInt(summary.bills_monthly_minor) ?? 0n;
+  const monthlySurplusMinor = monthlyIncomeMinor - monthlyOutflowMinor;
 
+  // Compute savings rate from monthly base amounts so it remains strictly invariant
+  // between monthly and annualized (x12) views even on odd minor-unit boundaries.
   let savingsRateBps: bigint | null = null;
-  if (incomeMinor > 0n) {
-    const half = incomeMinor / 2n;
-    const absSurplus = surplusMinor < 0n ? -surplusMinor : surplusMinor;
-    const absBps = (absSurplus * 10000n + half) / incomeMinor;
-    savingsRateBps = surplusMinor < 0n ? -absBps : absBps;
+  if (monthlyIncomeMinor > 0n) {
+    const half = monthlyIncomeMinor / 2n;
+    const absSurplus = monthlySurplusMinor < 0n ? -monthlySurplusMinor : monthlySurplusMinor;
+    const absBps = (absSurplus * 10000n + half) / monthlyIncomeMinor;
+    savingsRateBps = monthlySurplusMinor < 0n ? -absBps : absBps;
   }
+
+  const incomeMinor = scaleBudgetMinorForPeriod(monthlyIncomeMinor, periodMode);
+  const outflowMinor = scaleBudgetMinorForPeriod(monthlyOutflowMinor, periodMode);
+  const surplusMinor = scaleBudgetMinorForPeriod(monthlySurplusMinor, periodMode);
 
   return {
     incomeMinor,
@@ -115,6 +135,7 @@ export interface BudgetCashflowKpiStripProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  lockEpoch?: number;
 }
 
 export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
@@ -122,13 +143,25 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  lockEpoch = 0,
 }: BudgetCashflowKpiStripProps) {
   const { t, formatMoney } = useI18n();
   const dash = t("balance-unknown-dash");
 
+  const [periodMode, setPeriodMode] = useState<BudgetPeriodMode>("monthly");
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    if (periodMode !== "monthly") {
+      setPeriodMode("monthly");
+    }
+  }
+
+  const isAnnualized = periodMode === "annualized";
+
   const kpis = useMemo(
-    () => computeBudgetCashflowKpis(summary, reportingCurrency, reportingScale),
-    [reportingCurrency, reportingScale, summary],
+    () => computeBudgetCashflowKpis(summary, reportingCurrency, reportingScale, periodMode),
+    [periodMode, reportingCurrency, reportingScale, summary],
   );
 
   const formattedIncome = formatMoney(
@@ -149,6 +182,11 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
   const formattedSurplus =
     kpis.surplusMinor > 0n ? `+${rawSurplusFormatted}` : rawSurplusFormatted;
   const formattedSavingsRate = formatSavingsRateBps(kpis.savingsRateBps, dash);
+
+  const maskedDots = "••••";
+  const maskAttrs = maskAmounts
+    ? { "data-masked": "true", "data-mask-dots": "true" }
+    : {};
 
   const baseMoneyValueClass = maskAmounts
     ? "kpi-card-value mono-num amount-masked"
@@ -198,47 +236,86 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
           ? t("budget-kpi-rate-deficit")
           : t("budget-kpi-no-income");
 
+  const incomeLabel = isAnnualized ? t("budget-kpi-annual-income") : t("budget-kpi-income");
+  const outflowLabel = isAnnualized ? t("budget-kpi-annual-outflow") : t("budget-kpi-outflow");
+  const surplusLabel = maskAmounts
+    ? isAnnualized
+      ? t("budget-kpi-annual-net-cashflow")
+      : t("budget-kpi-net-cashflow")
+    : kpis.isDeficit
+      ? isAnnualized
+        ? t("budget-kpi-annual-deficit")
+        : t("budget-kpi-deficit")
+      : isAnnualized
+        ? t("budget-kpi-annual-surplus")
+        : t("budget-kpi-surplus");
+
   return (
     <section
       data-testid="budget-kpi-strip"
       className="kpi-strip budget-kpi-strip"
-      aria-label={t("budget-kpi-aria")}
+      aria-label={isAnnualized ? t("budget-kpi-annual-aria") : t("budget-kpi-aria")}
     >
+      <div className="budget-kpi-toolbar">
+        <span className="budget-kpi-toolbar-title">
+          {isAnnualized ? t("budget-kpi-annual-aria") : t("budget-kpi-aria")}
+        </span>
+        <div
+          className="view-mode-toggle budget-period-toggle"
+          role="group"
+          aria-label={t("budget-period-toggle-aria")}
+          data-testid="budget-period-toggle"
+        >
+          <button
+            type="button"
+            className={periodMode === "monthly" ? "view-mode-btn view-mode-btn--active" : "view-mode-btn"}
+            aria-pressed={periodMode === "monthly"}
+            data-testid="budget-period-monthly"
+            onClick={() => setPeriodMode("monthly")}
+          >
+            {t("budget-period-monthly")}
+          </button>
+          <button
+            type="button"
+            className={periodMode === "annualized" ? "view-mode-btn view-mode-btn--active" : "view-mode-btn"}
+            aria-pressed={periodMode === "annualized"}
+            data-testid="budget-period-annualized"
+            onClick={() => setPeriodMode("annualized")}
+          >
+            {t("budget-period-annualized")}
+          </button>
+        </div>
+      </div>
+
       <div className="kpi-card" data-testid="budget-kpi-income">
         <div className="kpi-card-header">
-          <span className="kpi-card-label">{t("budget-kpi-income")}</span>
+          <span className="kpi-card-label">{incomeLabel}</span>
         </div>
-        <div className={baseMoneyValueClass} data-testid="budget-kpi-income-value">
-          {formattedIncome}
+        <div className={baseMoneyValueClass} data-testid="budget-kpi-income-value" {...maskAttrs}>
+          {maskAmounts ? maskedDots : formattedIncome}
         </div>
       </div>
 
       <div className="kpi-card" data-testid="budget-kpi-outflow">
         <div className="kpi-card-header">
-          <span className="kpi-card-label">{t("budget-kpi-outflow")}</span>
+          <span className="kpi-card-label">{outflowLabel}</span>
         </div>
-        <div className={baseMoneyValueClass} data-testid="budget-kpi-outflow-value">
-          {formattedOutflow}
+        <div className={baseMoneyValueClass} data-testid="budget-kpi-outflow-value" {...maskAttrs}>
+          {maskAmounts ? maskedDots : formattedOutflow}
         </div>
       </div>
 
       <div className={surplusCardClass} data-testid="budget-kpi-surplus">
         <div className="kpi-card-header">
-          <span className="kpi-card-label">
-            {maskAmounts
-              ? t("budget-kpi-net-cashflow")
-              : kpis.isDeficit
-                ? t("budget-kpi-deficit")
-                : t("budget-kpi-surplus")}
-          </span>
+          <span className="kpi-card-label">{surplusLabel}</span>
           {!maskAmounts && (
             <span className={surplusBadgeClass} data-testid="budget-kpi-surplus-badge">
               {kpis.isDeficit ? t("budget-kpi-deficit") : t("budget-kpi-surplus")}
             </span>
           )}
         </div>
-        <div className={surplusValueClass} data-testid="budget-kpi-surplus-value">
-          {formattedSurplus}
+        <div className={surplusValueClass} data-testid="budget-kpi-surplus-value" {...maskAttrs}>
+          {maskAmounts ? maskedDots : formattedSurplus}
         </div>
       </div>
 
@@ -251,8 +328,8 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
             </span>
           )}
         </div>
-        <div className={rateValueClass} data-testid="budget-kpi-savings-rate-value">
-          {formattedSavingsRate}
+        <div className={rateValueClass} data-testid="budget-kpi-savings-rate-value" {...maskAttrs}>
+          {maskAmounts ? maskedDots : formattedSavingsRate}
         </div>
       </div>
     </section>

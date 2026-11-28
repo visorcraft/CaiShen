@@ -2514,6 +2514,15 @@ budget-kpi-rate-strong = ดีมาก
 budget-kpi-rate-modest = ปานกลาง
 budget-kpi-rate-deficit = ขาดดุล
 budget-kpi-no-income = ไม่มีรายได้
+budget-kpi-annual-aria = ประมาณการกระแสเงินสดรายปี (×12)
+budget-kpi-annual-income = ประมาณการรายได้รายปี
+budget-kpi-annual-outflow = ประมาณการบิลรายปี
+budget-kpi-annual-net-cashflow = ประมาณการสุทธิรายปี
+budget-kpi-annual-surplus = ประมาณการเงินเหลือรายปี
+budget-kpi-annual-deficit = ประมาณการขาดดุลรายปี
+budget-period-toggle-aria = ช่วงเวลาแสดงกระแสเงินสด
+budget-period-monthly = รายเดือน
+budget-period-annualized = รายปี (×12)
 
 ## ตัวเลื่อนเดือนงบประมาณ
 budget-month-prev = ก่อนหน้า

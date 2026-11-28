@@ -1308,6 +1308,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
+        lockEpoch={lockEpoch}
       />
 
       <BudgetCategoryBreakdown

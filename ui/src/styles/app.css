@@ -15313,3 +15313,28 @@ input[type="checkbox"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+ * Budget Cashflow KPI Period Toggle (Monthly vs Annualized x12)
+ * ============================================================================ */
+
+.budget-kpi-toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.budget-kpi-toolbar-title {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.budget-period-toggle {
+  flex-shrink: 0;
+}
