@@ -2218,3 +2218,16 @@ ret-kpi-accounts-counted = { $count } บัญชี
 ret-kpi-excluded = ไม่รวม { $count } บัญชี
 ret-no-person-matches = ไม่พบบัญชีเกษียณสำหรับ { $person }
 ret-show-everyone = แสดงทุกคน
+
+## แถบตัวชี้วัดสินทรัพย์และอสังหาริมทรัพย์
+assets-kpi-aria = สรุปสินทรัพย์และอสังหาริมทรัพย์
+assets-kpi-properties = มูลค่าอสังหาริมทรัพย์
+assets-kpi-vehicles = มูลค่ายานพาหนะ
+assets-kpi-loans = ยอดสินเชื่อรวม
+assets-kpi-equity = มูลค่าสุทธิ
+assets-kpi-equity-sub = สินทรัพย์หักสินเชื่อ
+assets-kpi-ltv-pill = LTV { $pct }
+assets-kpi-properties-counted = ประเมินมูลค่า { $count } รายการ
+assets-kpi-vehicles-counted = ประเมินมูลค่า { $count } คัน
+assets-kpi-loans-counted = { $count } สินเชื่อ
+assets-kpi-excluded = ไม่รวม { $count } รายการ

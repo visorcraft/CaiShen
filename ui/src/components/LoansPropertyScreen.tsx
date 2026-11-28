@@ -23,6 +23,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
+import { AssetsPropertyKpiStrip } from "./AssetsPropertyKpiStrip";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
 import { computeFilteredFooter } from "./RegisterGrid";
@@ -1004,6 +1005,15 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             )}
           </div>
         }
+      />
+
+      <AssetsPropertyKpiStrip
+        properties={displayedProperties}
+        vehicles={vehicles}
+        loans={displayedLoans}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
       />
 
       {tab === "property" && <div className="field-hint">{t("lp-equity-note")}</div>}

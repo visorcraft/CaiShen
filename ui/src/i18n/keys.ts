@@ -2126,6 +2126,17 @@ export interface MessageVariableMap {
   "ret-kpi-excluded": { count: number };
   "ret-no-person-matches": { person: string };
   "ret-show-everyone": undefined;
+  "assets-kpi-aria": undefined;
+  "assets-kpi-properties": undefined;
+  "assets-kpi-vehicles": undefined;
+  "assets-kpi-loans": undefined;
+  "assets-kpi-equity": undefined;
+  "assets-kpi-equity-sub": undefined;
+  "assets-kpi-ltv-pill": { pct: string };
+  "assets-kpi-properties-counted": { count: number };
+  "assets-kpi-vehicles-counted": { count: number };
+  "assets-kpi-loans-counted": { count: number };
+  "assets-kpi-excluded": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

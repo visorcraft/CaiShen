@@ -2230,3 +2230,16 @@ ret-kpi-accounts-counted = { $count } accounts
 ret-kpi-excluded = { $count } excluded
 ret-no-person-matches = No retirement accounts for { $person }.
 ret-show-everyone = Show everyone
+
+## Assets & Property KPI Strip
+assets-kpi-aria = Assets and property summary
+assets-kpi-properties = Properties value
+assets-kpi-vehicles = Vehicles value
+assets-kpi-loans = Total loans
+assets-kpi-equity = Net equity
+assets-kpi-equity-sub = Assets minus loans
+assets-kpi-ltv-pill = { $pct } LTV
+assets-kpi-properties-counted = { $count } valued
+assets-kpi-vehicles-counted = { $count } valued
+assets-kpi-loans-counted = { $count } loans
+assets-kpi-excluded = { $count } excluded
