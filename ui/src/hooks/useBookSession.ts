@@ -118,6 +118,7 @@ export interface UseBookSessionResult {
   setPropertiesStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   filter: RegisterFilterDto;
   setFilter: Dispatch<SetStateAction<RegisterFilterDto>>;
+  isRegisterFiltered: boolean;
   coreLoaded: boolean;
   navCounts: NavCountsDto | null;
   isAreaFresh: (area: DataArea) => boolean;
@@ -200,6 +201,7 @@ export interface UseBookSessionResult {
   handleCustomColumnsUpdated: () => Promise<void>;
   handleAttachmentsUpdated: () => Promise<void>;
   handleRegisterBalanceSaved: (res: SaveBalanceResponseDto) => void;
+  handleDrawerBalanceSaved: (res: SaveBalanceResponseDto) => void;
   handleRegisterUndoApplied: (res: UndoResponseDto) => void;
   handleRegisterCustomValueSaved: (
     defId: number,
@@ -402,8 +404,7 @@ export function useBookSession({
   const effectiveContributionYearRef = useRef(effectiveContributionYear);
   effectiveContributionYearRef.current = effectiveContributionYear;
 
-  const isRegisterFilteredRef = useRef(false);
-  isRegisterFilteredRef.current = Boolean(
+  const isRegisterFiltered = Boolean(
     registerTab !== "all" ||
       registerStatusFilter !== "open" ||
       filter.person_id != null ||
@@ -411,6 +412,8 @@ export function useBookSession({
       filter.include_closed ||
       filter.include_entities === false,
   );
+  const isRegisterFilteredRef = useRef(isRegisterFiltered);
+  isRegisterFilteredRef.current = isRegisterFiltered;
 
   const clearIdleTimerSync = useCallback(() => {
     if (idleTimerRef.current !== null) {
@@ -662,18 +665,18 @@ export function useBookSession({
     if (!bookUnlockedRef.current) {
       return;
     }
-    markDirty();
+    markDirtyExcept("core");
     await Promise.all([
       refreshScreen(screenRef.current, { force: true }),
       refreshNavCounts(),
     ]);
-  }, [markDirty, refreshNavCounts, refreshScreen]);
+  }, [markDirtyExcept, refreshNavCounts, refreshScreen]);
 
   const handleAgendaDataUpdated = useCallback(async () => {
-    markDirty();
+    markDirtyExcept("core");
     await Promise.all([refreshAgenda(), refreshNavCounts()]);
     void runBackgroundNotificationSync();
-  }, [markDirty, refreshAgenda, refreshNavCounts, runBackgroundNotificationSync]);
+  }, [markDirtyExcept, refreshAgenda, refreshNavCounts, runBackgroundNotificationSync]);
 
   const handleManualRefresh = useCallback(async () => {
     markDirty();
@@ -720,6 +723,9 @@ export function useBookSession({
       const snapshotCountMayChange =
         res.snapshot !== undefined && Boolean(prevView.snapshot) !== Boolean(res.snapshot);
       dispatchData({ type: "PATCH_BALANCE_SAVED", res });
+      if (selectedRowIdRef.current === res.row.id) {
+        setSelectedRowOverride(res.row);
+      }
       markDirtyExcept("core", "accounts", "register-meta");
       if (isRegisterFilteredRef.current) {
         void refreshAccounts(accountsBackendFilterRef.current);
@@ -731,6 +737,21 @@ export function useBookSession({
     [markDirtyExcept, pushUndoLabel, refreshAccounts, refreshNavCounts],
   );
 
+  // Drawer balance edits immediately follow with `onDataUpdated` (`handleActiveScreenMutation`),
+  // so only record undo history (and patch Register in place when Register is active) without
+  // firing duplicate `list_accounts` or `get_nav_counts` IPCs.
+  const handleDrawerBalanceSaved = useCallback(
+    (res: SaveBalanceResponseDto) => {
+      if (res.outcome === "applied" || res.outcome === "confirmed") {
+        pushUndoLabel(res.row.name);
+      }
+      if (screenRef.current === "register") {
+        dispatchData({ type: "PATCH_BALANCE_SAVED", res });
+      }
+    },
+    [pushUndoLabel],
+  );
+
   const handleRegisterUndoApplied = useCallback(
     (res: UndoResponseDto) => {
       if (res.status === "refused" && res.reason === "empty") {
@@ -740,6 +761,9 @@ export function useBookSession({
       setUndoStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
       if (res.row) {
         dispatchData({ type: "PATCH_UNDO_APPLIED", res });
+        if (selectedRowIdRef.current === res.row.id) {
+          setSelectedRowOverride(res.row);
+        }
       }
       markDirtyExcept("core", "accounts", "register-meta");
       if (isRegisterFilteredRef.current || !res.row) {
@@ -1286,6 +1310,7 @@ export function useBookSession({
     setPropertiesStatusFilter,
     filter,
     setFilter,
+    isRegisterFiltered,
     coreLoaded: data.coreLoaded,
     navCounts: data.navCounts,
     isAreaFresh,
@@ -1368,6 +1393,7 @@ export function useBookSession({
     handleCustomColumnsUpdated,
     handleAttachmentsUpdated,
     handleRegisterBalanceSaved,
+    handleDrawerBalanceSaved,
     handleRegisterUndoApplied,
     handleRegisterCustomValueSaved,
     undoCount: undoStack.length,

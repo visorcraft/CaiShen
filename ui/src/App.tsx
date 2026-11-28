@@ -531,42 +531,51 @@ function AppInner({
   const agendaCount = session.isAreaFresh("agenda")
     ? session.agendaView.items.length
     : (nc?.agenda_count ?? session.agendaView.items.length);
-  const registerCount = session.isAreaFresh("accounts")
-    ? session.accountsView.rows.length
-    : (nc?.register_count ?? session.accountsView.rows.length);
-  const creditCardsCount = session.isAreaFresh("credit-cards")
-    ? session.cardsView.rows.length
-    : (nc?.credit_cards_count ?? session.cardsView.rows.length);
-  const bankAccountsCount = session.isAreaFresh("bank-accounts")
-    ? session.cashView.rows.length
-    : (nc?.bank_accounts_count ?? session.cashView.rows.length);
+  const registerCount =
+    session.isAreaFresh("accounts") && !session.isRegisterFiltered
+      ? session.accountsView.rows.length
+      : (nc?.register_count ?? session.accountsView.rows.length);
+  const creditCardsCount =
+    session.isAreaFresh("credit-cards") && session.cardsStatusFilter === "open"
+      ? session.cardsView.rows.length
+      : (nc?.credit_cards_count ?? session.cardsView.rows.length);
+  const bankAccountsCount =
+    session.isAreaFresh("bank-accounts") && session.cashStatusFilter === "open"
+      ? session.cashView.rows.length
+      : (nc?.bank_accounts_count ?? session.cashView.rows.length);
   const netWorthCount = session.isAreaFresh("net-worth")
     ? session.netWorthOverview.snapshots.length
     : (nc?.net_worth_count ?? session.netWorthOverview.snapshots.length);
-  const investmentsCount = session.isAreaFresh("investments")
-    ? session.investmentsView.rows.length
-    : (nc?.investments_count ?? session.investmentsView.rows.length);
+  const investmentsCount =
+    session.isAreaFresh("investments") && session.investmentsStatusFilter === "open"
+      ? session.investmentsView.rows.length
+      : (nc?.investments_count ?? session.investmentsView.rows.length);
   const liveRetirementOnlyCount = session.retirementView.rows.filter(
     (r) => r.account.kind === "retirement",
   ).length;
-  const retirementCount = session.isAreaFresh("retirement")
-    ? liveRetirementOnlyCount
-    : (nc?.retirement_count ?? liveRetirementOnlyCount);
+  const retirementCount =
+    session.isAreaFresh("retirement") && session.retirementStatusFilter === "open"
+      ? liveRetirementOnlyCount
+      : (nc?.retirement_count ?? liveRetirementOnlyCount);
   const liveEducationCount =
     session.retirementView.rows.filter((r) => r.account.kind === "education").length +
     session.educationOverview.courses.length;
-  const educationCount = session.isAreaFresh("education")
-    ? liveEducationCount
-    : (nc?.education_count ?? liveEducationCount);
+  const educationCount =
+    session.isAreaFresh("education") && session.educationStatusFilter === "open"
+      ? liveEducationCount
+      : (nc?.education_count ?? liveEducationCount);
   const benefitsCount = session.isAreaFresh("benefits")
     ? session.benefits.length
     : (nc?.benefits_count ?? session.benefits.length);
-  const assetsPropertyCount = session.isAreaFresh("assets-property")
-    ? session.loansView.rows.length + session.propertiesView.rows.length + session.vehicles.length
-    : (nc?.assets_property_count ??
-      session.loansView.rows.length +
-        session.propertiesView.rows.length +
-        session.vehicles.length);
+  const assetsPropertyCount =
+    session.isAreaFresh("assets-property") &&
+    session.loansStatusFilter === "open" &&
+    session.propertiesStatusFilter === "open"
+      ? session.loansView.rows.length + session.propertiesView.rows.length + session.vehicles.length
+      : (nc?.assets_property_count ??
+        session.loansView.rows.length +
+          session.propertiesView.rows.length +
+          session.vehicles.length);
   const insuranceCount = session.isAreaFresh("insurance")
     ? session.policies.length
     : (nc?.insurance_count ?? session.policies.length);
@@ -1498,7 +1507,7 @@ function AppInner({
           lockEpoch={lockEpoch}
           attachmentCount={selectedRowAttachmentCount}
           onOpenAttachments={session.handleOpenRowAttachmentsFromDrawer}
-          onBalanceSaved={session.handleRegisterBalanceSaved}
+          onBalanceSaved={session.handleDrawerBalanceSaved}
           onDataUpdated={session.handleActiveScreenMutation}
           onRowUpdated={session.handleSelectedRowUpdated}
           onClose={session.clearSelectedRow}

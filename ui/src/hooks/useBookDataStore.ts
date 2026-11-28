@@ -476,14 +476,23 @@ export function findSelectedAccountRow(
   if (selectedRowId === null) {
     return null;
   }
-  return (
-    state.accountsView.rows.find((r) => r.id === selectedRowId) ??
-    state.reviewData.rows.find((r) => r.id === selectedRowId) ??
-    state.investmentsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
-    state.retirementView.rows.find((r) => r.account.id === selectedRowId)?.account ??
-    state.loansView.rows.find((r) => r.account.id === selectedRowId)?.account ??
-    state.cardsView.rows.find((r) => r.account.id === selectedRowId)?.account ??
-    state.cashView.rows.find((r) => r.account.id === selectedRowId)?.account ??
-    null
-  );
+  const candidates: Array<AccountRowDto | undefined> = [
+    state.accountsView.rows.find((r) => r.id === selectedRowId),
+    state.reviewData.rows.find((r) => r.id === selectedRowId),
+    state.investmentsView.rows.find((r) => r.account.id === selectedRowId)?.account,
+    state.retirementView.rows.find((r) => r.account.id === selectedRowId)?.account,
+    state.loansView.rows.find((r) => r.account.id === selectedRowId)?.account,
+    state.cardsView.rows.find((r) => r.account.id === selectedRowId)?.account,
+    state.cashView.rows.find((r) => r.account.id === selectedRowId)?.account,
+  ];
+  let best: AccountRowDto | null = null;
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+    if (!best || candidate.version > best.version) {
+      best = candidate;
+    }
+  }
+  return best;
 }
