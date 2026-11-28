@@ -17192,3 +17192,67 @@ input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
 }
+
+/* ---- Settings -> Ledger & Security: Hosted Server & Connection Diagnostics (Wave 18) ---- */
+.settings-hosted-posture-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.settings-hosted-status-badge {
+  font-size: var(--text-caption);
+  line-height: 1.3;
+}
+
+.settings-hosted-url-field {
+  margin-top: var(--space-xs);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.settings-hosted-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.settings-hosted-url-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-hosted-validation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-s);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.settings-hosted-validation-bar .field-hint {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.settings-hosted-extra-hint {
+  margin: 0;
+}
+
+:root[data-contrast="high"] .settings-hosted-validation-bar {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .settings-hosted-validation-bar {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}

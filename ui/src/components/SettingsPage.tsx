@@ -70,6 +70,15 @@ import {
   type RemindersHorizonPreview,
 } from "./SettingsRemindersPreview";
 import {
+  SettingsHostedDiagnosticsCard,
+  type SettingsHostedDiagnosticsCardProps,
+} from "./SettingsHostedDiagnosticsCard";
+import {
+  validateHostedServerUrl,
+  type HostedUrlValidationResult,
+  type HostedUrlValidationStatus,
+} from "./hostedUrlValidation";
+import {
   SettingsSecurityOverviewCard,
   computeSecurityPostureSummary,
   type SecurityPostureMetaInput,
@@ -82,11 +91,15 @@ import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 export {
+  SettingsHostedDiagnosticsCard,
   SettingsRemindersPreviewCard,
   SettingsSecurityOverviewCard,
   buildRemindersHorizonPreview,
   computePersonUsageCounts,
   computeSecurityPostureSummary,
+  validateHostedServerUrl,
+  type HostedUrlValidationResult,
+  type HostedUrlValidationStatus,
   type PersonUsageAccountInput,
   type PersonUsageSummary,
   type ReminderHorizonCategoryId,
@@ -95,6 +108,7 @@ export {
   type RemindersHorizonPreview,
   type SecurityPostureMetaInput,
   type SecurityPostureSummary,
+  type SettingsHostedDiagnosticsCardProps,
 };
 
 export const VIEW_LAYOUT_STORAGE_KEYS = [
@@ -311,6 +325,11 @@ export const SETTINGS_BLADE_KEYWORDS: Record<SettingsBladeId, readonly string[]>
     "setup wizard",
     "lock book",
     "host",
+    "hosted",
+    "https",
+    "tls",
+    "reverse proxy",
+    "server url",
     "connection",
   ],
   people: [
@@ -2450,6 +2469,12 @@ export const SettingsPage = memo(function SettingsPage({
                 settings={settings}
                 idleMinutes={bookStatus?.idle_minutes}
                 schemaVersion={healthReport?.schema_version ?? aboutInfo.schema_version}
+                lockEpoch={lockEpoch}
+              />
+
+              <SettingsHostedDiagnosticsCard
+                bookMode={bookMode}
+                bookStatus={bookStatus}
                 lockEpoch={lockEpoch}
               />
 

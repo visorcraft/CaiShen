@@ -3003,6 +3003,34 @@ export interface MessageVariableMap {
   "settings-security-tester-memory-note": undefined;
   "settings-security-rekey-guidance-title": undefined;
   "settings-security-rekey-guidance-body": undefined;
+  "settings-hosted-diagnostics-title": undefined;
+  "settings-hosted-diagnostics-desc": undefined;
+  "settings-hosted-mode-label": undefined;
+  "settings-hosted-mode-hosted": undefined;
+  "settings-hosted-mode-local": undefined;
+  "settings-hosted-tls-label": undefined;
+  "settings-hosted-tls-posture": undefined;
+  "settings-hosted-target-label": undefined;
+  "settings-hosted-not-configured": undefined;
+  "settings-hosted-token-label": undefined;
+  "settings-hosted-token-configured": undefined;
+  "settings-hosted-token-not-set": undefined;
+  "settings-hosted-url-label": undefined;
+  "settings-hosted-url-placeholder": undefined;
+  "settings-hosted-copy-url": undefined;
+  "settings-hosted-copy-toast": { url: string };
+  "settings-hosted-url-badge-https": undefined;
+  "settings-hosted-url-badge-http": undefined;
+  "settings-hosted-url-badge-invalid": undefined;
+  "settings-hosted-url-badge-empty": undefined;
+  "settings-hosted-url-hint-empty": undefined;
+  "settings-hosted-url-hint-valid": { origin: string };
+  "settings-hosted-url-hint-normalized": undefined;
+  "settings-hosted-url-hint-loopback": undefined;
+  "settings-hosted-url-hint-http": undefined;
+  "settings-hosted-url-hint-credentials": undefined;
+  "settings-hosted-url-hint-scheme": undefined;
+  "settings-hosted-url-hint-invalid": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
