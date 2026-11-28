@@ -2231,6 +2231,16 @@ export interface MessageVariableMap {
   "cards-kpi-annual-fees": undefined;
   "cards-kpi-af-cards-with-fee": { count: number };
   "cards-kpi-af-due-soon": { count: number };
+  "cards-filter-quick-aria": undefined;
+  "cards-filter-all": undefined;
+  "cards-filter-high-util": undefined;
+  "cards-filter-active-sub": undefined;
+  "cards-filter-has-fee": undefined;
+  "cards-filter-network-aria": undefined;
+  "cards-filter-network-all": undefined;
+  "cards-filter-showing-count": { shown: number; total: number };
+  "cards-filter-clear": undefined;
+  "cards-filter-empty": undefined;
   "card-utilization-aria": undefined;
   "card-utilization-aria-named": { name: string };
   "card-utilization-over-limit": undefined;

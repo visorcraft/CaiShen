@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -33,6 +34,11 @@ import { AnnualFeeCountdownPill } from "./AnnualFeeCountdownPill";
 import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
 import { CardDueCountdownPill } from "./CardDueCountdownPill";
+import {
+  CreditCardsFilterBar,
+  filterCreditCards,
+  type CardQuickFilter,
+} from "./CreditCardsFilterBar";
 import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
 import {
   CreditCardUtilizationBar,
@@ -398,6 +404,43 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   const [localCardsStatus, setLocalCardsStatus] = useState<AccountStatusFilter>("open");
   const [localCashStatus, setLocalCashStatus] = useState<AccountStatusFilter>("open");
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [cardFilterState, setCardFilterState] = useState<{
+    epoch: number;
+    quickFilter: CardQuickFilter;
+    networkKey: string | null;
+  }>({
+    epoch: lockEpoch,
+    quickFilter: "all",
+    networkKey: null,
+  });
+  const cardQuickFilter: CardQuickFilter =
+    cardFilterState.epoch === lockEpoch ? cardFilterState.quickFilter : "all";
+  const cardNetworkFilter: string | null =
+    cardFilterState.epoch === lockEpoch ? cardFilterState.networkKey : null;
+  const hasActiveCardFilters = cardQuickFilter !== "all" || cardNetworkFilter !== null;
+  const handleCardQuickFilterChange = useCallback(
+    (next: CardQuickFilter) => {
+      setCardFilterState((prev) => ({
+        epoch: lockEpoch,
+        quickFilter: next,
+        networkKey: prev.epoch === lockEpoch ? prev.networkKey : null,
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleCardNetworkFilterChange = useCallback(
+    (next: string | null) => {
+      setCardFilterState((prev) => ({
+        epoch: lockEpoch,
+        quickFilter: prev.epoch === lockEpoch ? prev.quickFilter : "all",
+        networkKey: next,
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleClearCardFilters = useCallback(() => {
+    setCardFilterState({ epoch: lockEpoch, quickFilter: "all", networkKey: null });
+  }, [lockEpoch]);
   const [editingCardState, setEditingCardState] = useState<{ epoch: number; id: number | null }>({
     epoch: lockEpoch,
     id: null,
@@ -417,6 +460,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
   useEffect(() => {
     setSelectedPersonId(null);
+    setCardFilterState({ epoch: lockEpoch, quickFilter: "all", networkKey: null });
     setEditingCardState({ epoch: lockEpoch, id: null });
     setEditingCashState({ epoch: lockEpoch, id: null });
   }, [lockEpoch]);
@@ -497,12 +541,20 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     }
     return counts;
   }, [cardsBeforePersonFilter]);
-  const displayedCards = useMemo(
+  const cardsAfterPersonFilter = useMemo(
     () =>
       selectedPersonId === null
         ? cardsBeforePersonFilter
         : cardsBeforePersonFilter.filter((r) => r.account.owner_ids.includes(selectedPersonId)),
     [cardsBeforePersonFilter, selectedPersonId],
+  );
+  const displayedCards = useMemo(
+    () =>
+      filterCreditCards(cardsAfterPersonFilter, signupBonuses, {
+        quickFilter: cardQuickFilter,
+        networkKey: cardNetworkFilter,
+      }),
+    [cardNetworkFilter, cardQuickFilter, cardsAfterPersonFilter, signupBonuses],
   );
   const hiddenZeroCardsCount = useMemo(() => {
     if (showZeroBalances) {
@@ -575,12 +627,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     return count;
   }, [cashView.rows, effectiveCashStatus, selectedPersonId, showZeroBalances, today]);
   const visibleCardSignupBonuses = useMemo(() => {
-    if (selectedPersonId === null) {
+    if (selectedPersonId === null && !hasActiveCardFilters) {
       return signupBonuses;
     }
     const visibleIds = new Set(displayedCards.map((r) => r.account.id));
     return signupBonuses.filter((b) => visibleIds.has(b.account_id));
-  }, [displayedCards, selectedPersonId, signupBonuses]);
+  }, [displayedCards, hasActiveCardFilters, selectedPersonId, signupBonuses]);
   const visibleCashSignupBonuses = useMemo(() => {
     if (selectedPersonId === null) {
       return signupBonuses;
@@ -592,7 +644,10 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   const cashAccountRows = useMemo(() => displayedCash.map((r) => r.account), [displayedCash]);
   const effectiveCardsFooter = useMemo(
     () =>
-      effectiveCardsStatus === "closed" || !showZeroBalances || selectedPersonId !== null
+      effectiveCardsStatus === "closed" ||
+      !showZeroBalances ||
+      selectedPersonId !== null ||
+      hasActiveCardFilters
         ? computeFilteredFooter(
             cardAccountRows,
             cardsView.footer,
@@ -605,6 +660,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       cardAccountRows,
       cardsView.footer,
       effectiveCardsStatus,
+      hasActiveCardFilters,
       reportingCurrency,
       selectedPersonId,
       showZeroBalances,
@@ -1203,6 +1259,17 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             )}
           </div>
 
+          <CreditCardsFilterBar
+            rows={cardsAfterPersonFilter}
+            signupBonuses={signupBonuses}
+            filteredCount={displayedCards.length}
+            quickFilter={cardQuickFilter}
+            onQuickFilterChange={handleCardQuickFilterChange}
+            networkKey={cardNetworkFilter}
+            onNetworkKeyChange={handleCardNetworkFilterChange}
+            onClearFilters={handleClearCardFilters}
+          />
+
           <CreditCardsKpiStrip
             rows={displayedCards}
             signupBonuses={visibleCardSignupBonuses}
@@ -1213,7 +1280,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           />
 
           {selectedPersonId !== null &&
-          displayedCards.length === 0 &&
+          cardsAfterPersonFilter.length === 0 &&
           cardsBeforePersonFilter.length > 0 ? (
             <EmptyState
               variant="filtered"
@@ -1222,6 +1289,17 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               actionLabel={t("cards-cash-show-everyone")}
               onAction={() => setSelectedPersonId(null)}
               actionTestId="cards-cash-clear-person-filter"
+            />
+          ) : hasActiveCardFilters &&
+          displayedCards.length === 0 &&
+          cardsAfterPersonFilter.length > 0 ? (
+            <EmptyState
+              variant="filtered"
+              testId="cards-filter-empty"
+              message={t("cards-filter-empty")}
+              actionLabel={t("cards-filter-clear")}
+              onAction={handleClearCardFilters}
+              actionTestId="cards-filter-empty-clear"
             />
           ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cards-spreadsheet-wrap">

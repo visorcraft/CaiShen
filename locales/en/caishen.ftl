@@ -2331,6 +2331,18 @@ cards-kpi-annual-fees = Annual fees
 cards-kpi-af-cards-with-fee = { $count } with fee
 cards-kpi-af-due-soon = { $count } due <= 30d
 
+## Credit Cards Quick & Network Filters
+cards-filter-quick-aria = Filter credit cards by attribute
+cards-filter-all = All
+cards-filter-high-util = High util (>30%)
+cards-filter-active-sub = Active SUB
+cards-filter-has-fee = Has annual fee
+cards-filter-network-aria = Filter credit cards by network
+cards-filter-network-all = All networks
+cards-filter-showing-count = Showing { $shown } of { $total }
+cards-filter-clear = Clear filters
+cards-filter-empty = No credit cards match the current filters.
+
 ## Per-Card Utilization Progress Bar
 card-utilization-aria = Credit utilization
 card-utilization-aria-named = { $name } credit utilization

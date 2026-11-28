@@ -2308,6 +2308,18 @@ cards-kpi-annual-fees = ค่าธรรมเนียมรายปี
 cards-kpi-af-cards-with-fee = { $count } ใบมีค่าธรรมเนียม
 cards-kpi-af-due-soon = ครบกำหนดใน 30 วัน { $count } ใบ
 
+## ตัวกรองด่วนและเครือข่ายบัตรเครดิต
+cards-filter-quick-aria = กรองบัตรเครดิตตามคุณสมบัติ
+cards-filter-all = ทั้งหมด
+cards-filter-high-util = ใช้วงเงินสูง (>30%)
+cards-filter-active-sub = โบนัสสมัครที่กำลังทำ
+cards-filter-has-fee = มีค่าธรรมเนียมรายปี
+cards-filter-network-aria = กรองบัตรเครดิตตามเครือข่ายบัตร
+cards-filter-network-all = ทุกเครือข่าย
+cards-filter-showing-count = แสดง { $shown } จาก { $total }
+cards-filter-clear = ล้างตัวกรอง
+cards-filter-empty = ไม่มีบัตรเครดิตที่ตรงกับตัวกรองปัจจุบัน
+
 ## แถบแสดงอัตราการใช้วงเงินรายบัตร
 card-utilization-aria = อัตราการใช้วงเงินบัตรเครดิต
 card-utilization-aria-named = อัตราการใช้วงเงินบัตรเครดิตของ { $name }
