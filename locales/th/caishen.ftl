@@ -2810,3 +2810,10 @@ register-kind-group-education = การศึกษา
 register-kind-group-other = อื่นๆ
 register-kind-chip-aria = กรองตาม { $kind } ({ $count })
 register-filter-chip-kind = ประเภท: { $kind }
+
+# Net worth asset mix bucket breakdown bar
+nw-bucket-bar-title = สัดส่วนสินทรัพย์
+nw-bucket-bar-aria = รายละเอียดสัดส่วนสินทรัพย์สุทธิ
+nw-bucket-debt-ratio = หนี้สินต่อสินทรัพย์: { $pct }
+nw-bucket-debt-only = มีเฉพาะหนี้สิน
+nw-bucket-nav-hint = เปิดหมวด{ $bucket }

@@ -2836,3 +2836,10 @@ register-kind-group-education = Education
 register-kind-group-other = Other
 register-kind-chip-aria = Filter by { $kind } ({ $count })
 register-filter-chip-kind = Type: { $kind }
+
+# Net worth asset mix bucket breakdown bar
+nw-bucket-bar-title = Asset mix
+nw-bucket-bar-aria = Net worth asset mix breakdown
+nw-bucket-debt-ratio = Debt-to-assets: { $pct }
+nw-bucket-debt-only = Liabilities only
+nw-bucket-nav-hint = Open { $bucket }

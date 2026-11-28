@@ -14079,3 +14079,192 @@ input[type="checkbox"] {
     display: none;
   }
 }
+
+/* ============================================================================
+ * Net Worth Asset Mix Proportional Breakdown Bar
+ * ============================================================================ */
+
+.nw-bucket-bar {
+  background: var(--surface-card);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-card);
+  padding: var(--space-m) var(--space-l);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.nw-bucket-bar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.nw-bucket-bar-title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.nw-bucket-debt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--status-stale-border);
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nw-bucket-bar-track {
+  display: flex;
+  width: 100%;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.nw-bucket-seg {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  transition:
+    opacity var(--duration-snap) var(--easing-standard),
+    transform var(--duration-snap) var(--easing-standard),
+    filter var(--duration-snap) var(--easing-standard);
+}
+
+.nw-bucket-seg--active {
+  filter: brightness(1.08);
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+}
+
+.nw-bucket-seg--dim {
+  opacity: 0.38;
+}
+
+.nw-bucket-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.nw-bucket-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  white-space: nowrap;
+  transition:
+    border-color var(--duration-snap) var(--easing-standard),
+    background-color var(--duration-snap) var(--easing-standard);
+}
+
+.nw-bucket-pill--interactive {
+  cursor: pointer;
+}
+
+.nw-bucket-pill--interactive:hover,
+.nw-bucket-pill--active {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.nw-bucket-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.nw-bucket-pill--liability {
+  border-color: var(--status-stale-border);
+}
+
+.nw-bucket-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.nw-bucket-pill-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.nw-bucket-pill-amount {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-bucket-pill-pct {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+:root[data-motion="reduced"] .nw-bucket-seg,
+:root[data-motion="reduced"] .nw-bucket-pill {
+  transition: none;
+}
+
+:root[data-contrast="high"] .nw-bucket-bar-track {
+  border: 1px solid var(--text-primary);
+  height: 14px;
+}
+
+:root[data-contrast="high"] .nw-bucket-pill,
+:root[data-contrast="high"] .nw-bucket-debt-pill {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .nw-bucket-pill-amount,
+:root[data-contrast="high"] .nw-bucket-pill-pct {
+  color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .nw-bucket-bar,
+  .nw-bucket-pill,
+  .nw-bucket-debt-pill {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .nw-bucket-bar-track {
+    border: 1px solid CanvasText;
+  }
+
+  .nw-bucket-seg,
+  .nw-bucket-dot {
+    forced-color-adjust: none;
+  }
+}
+
+@media print {
+  .nw-bucket-bar {
+    break-inside: avoid;
+  }
+
+  .nw-bucket-seg,
+  .nw-bucket-dot {
+    print-color-adjust: exact;
+  }
+}

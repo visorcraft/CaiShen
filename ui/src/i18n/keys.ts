@@ -2654,6 +2654,11 @@ export interface MessageVariableMap {
   "register-kind-group-other": undefined;
   "register-kind-chip-aria": { kind: string; count: number };
   "register-filter-chip-kind": { kind: string };
+  "nw-bucket-bar-title": undefined;
+  "nw-bucket-bar-aria": undefined;
+  "nw-bucket-debt-ratio": { pct: string };
+  "nw-bucket-debt-only": undefined;
+  "nw-bucket-nav-hint": { bucket: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

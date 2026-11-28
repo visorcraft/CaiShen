@@ -1694,6 +1694,7 @@ function AppInner({
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 lockEpoch={lockEpoch}
+                onNavigateToScreen={session.navigateToScreen}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
               />

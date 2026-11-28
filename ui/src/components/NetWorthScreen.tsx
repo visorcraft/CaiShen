@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import type { ActiveScreen } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -22,6 +23,7 @@ import type {
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
+import { NetWorthBucketBar } from "./NetWorthBucketBar";
 import { NetWorthDeltaKpiStrip } from "./NetWorthDeltaKpiStrip";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
@@ -707,6 +709,7 @@ export interface NetWorthScreenProps {
   reportingCurrency: string;
   reportingScale: number;
   lockEpoch?: number;
+  onNavigateToScreen?: (screen: ActiveScreen) => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -724,6 +727,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   reportingCurrency,
   reportingScale,
   lockEpoch,
+  onNavigateToScreen,
   onDataUpdated,
   onLockedError,
 }: NetWorthScreenProps) {
@@ -1099,6 +1103,15 @@ export const NetWorthScreen = memo(function NetWorthScreen({
           reportingCurrency={reportingCurrency}
           reportingScale={reportingScale}
           maskAmounts={maskAmounts}
+        />
+
+        <NetWorthBucketBar
+          source={overview.live}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+          lockEpoch={lockEpoch}
+          onNavigateToScreen={onNavigateToScreen}
         />
 
         {viewMode === "spreadsheet" && (
