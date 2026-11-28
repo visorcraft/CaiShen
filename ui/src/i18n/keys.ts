@@ -2183,6 +2183,20 @@ export interface MessageVariableMap {
   "budget-cat-uncategorized": undefined;
   "budget-cat-breakdown-masked": undefined;
   "budget-cat-breakdown-aria": undefined;
+  "budget-bills-search-placeholder": undefined;
+  "budget-bills-search-clear": undefined;
+  "budget-filter-cadence-aria": undefined;
+  "budget-filter-cadence-all": undefined;
+  "budget-filter-cadence-monthly": undefined;
+  "budget-filter-cadence-annual": undefined;
+  "budget-filter-cadence-other": undefined;
+  "budget-filter-autopay-aria": undefined;
+  "budget-filter-autopay-all": undefined;
+  "budget-filter-autopay-auto": undefined;
+  "budget-filter-autopay-manual": undefined;
+  "budget-bills-showing-count": { shown: number; total: number };
+  "budget-bills-empty-filtered": undefined;
+  "budget-bills-clear-filters": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

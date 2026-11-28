@@ -2287,3 +2287,19 @@ budget-cat-other = อื่นๆ
 budget-cat-uncategorized = ไม่ระบุหมวดหมู่
 budget-cat-breakdown-masked = ซ่อนสัดส่วนรายจ่ายตามหมวดหมู่
 budget-cat-breakdown-aria = สัดส่วนหมวดหมู่รายจ่ายหลักรายเดือน
+
+## การค้นหาและตัวกรองรายการบิลในงบประมาณ
+budget-bills-search-placeholder = ค้นหาบิล หมวดหมู่ หรือบันทึก...
+budget-bills-search-clear = ล้างการค้นหาบิล
+budget-filter-cadence-aria = กรองบิลตามรอบการชำระ
+budget-filter-cadence-all = ทั้งหมด
+budget-filter-cadence-monthly = รายเดือน
+budget-filter-cadence-annual = รายปี
+budget-filter-cadence-other = อื่นๆ
+budget-filter-autopay-aria = กรองบิลตามการหักบัญชีอัตโนมัติ
+budget-filter-autopay-all = ทั้งหมด
+budget-filter-autopay-auto = หักอัตโนมัติ
+budget-filter-autopay-manual = ชำระเอง
+budget-bills-showing-count = แสดง { $shown } จาก { $total }
+budget-bills-empty-filtered = ไม่มีบิลที่ตรงกับการค้นหาหรือตัวกรองปัจจุบัน
+budget-bills-clear-filters = ล้างตัวกรอง

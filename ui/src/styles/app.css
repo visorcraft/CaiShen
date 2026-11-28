@@ -2248,6 +2248,102 @@ input[type="checkbox"] {
   transition: none;
 }
 
+/* ---- Budget Bills Quick Search & Filter Bar ---- */
+.budget-bills-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  border: 1px solid var(--separator);
+}
+
+.budget-bills-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.budget-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-input);
+  border: 1px solid var(--separator-strong);
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.budget-filter-group .sub-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.budget-manual-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  background: color-mix(in srgb, var(--status-aging-text) 18%, transparent);
+  color: var(--status-aging-text);
+}
+
+.sub-filter-pill--active .budget-manual-badge {
+  background: color-mix(in srgb, var(--color-on-accent) 22%, transparent);
+  color: var(--color-on-accent);
+}
+
+.budget-bills-filter-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.budget-bills-count {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+:root[data-contrast="high"] .budget-bills-filter-bar {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .budget-filter-group {
+  border-width: 1.5px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .budget-manual-badge {
+  border: 1px solid currentColor;
+  background: transparent;
+}
+
+:root[data-contrast="high"] .budget-bills-count {
+  color: var(--text-primary);
+}
+
 /* ---- Net Worth Period-over-Period Delta KPI Strip ---- */
 .nw-delta-kpi-strip {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));

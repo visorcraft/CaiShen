@@ -2299,3 +2299,19 @@ budget-cat-other = Other
 budget-cat-uncategorized = Uncategorized
 budget-cat-breakdown-masked = Category spend breakdown hidden
 budget-cat-breakdown-aria = Top monthly spending categories breakdown
+
+## Budget Bills Quick Search & Filters
+budget-bills-search-placeholder = Search bills, categories, notes...
+budget-bills-search-clear = Clear bill search
+budget-filter-cadence-aria = Filter bills by cadence
+budget-filter-cadence-all = All
+budget-filter-cadence-monthly = Monthly
+budget-filter-cadence-annual = Annual
+budget-filter-cadence-other = Other
+budget-filter-autopay-aria = Filter bills by autopay
+budget-filter-autopay-all = All
+budget-filter-autopay-auto = Autopay
+budget-filter-autopay-manual = Manual pay
+budget-bills-showing-count = Showing { $shown } of { $total }
+budget-bills-empty-filtered = No bills match the current search or filters.
+budget-bills-clear-filters = Clear filters

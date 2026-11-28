@@ -40,6 +40,7 @@ export interface BudgetSpreadsheetProps {
   lines: readonly BudgetLineDto[];
   services: readonly ServiceDto[];
   filterKind?: "all" | "bills" | "services";
+  emptyMessage?: string;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -95,6 +96,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   lines,
   services,
   filterKind = "all",
+  emptyMessage,
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
@@ -399,7 +401,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={10} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
             ) : (

@@ -161,6 +161,16 @@ export function formatBudgetMonthLabel(monthYm: string, locale: string): string 
   }).format(utcDate);
 }
 
+export type BillCadenceFilter = "all" | "monthly" | "annual" | "other";
+export type BillAutopayFilter = "all" | "auto" | "manual";
+
+export function classifyBillCadence(cadence: string): "monthly" | "annual" | "other" {
+  const normalized = cadence.trim().toLowerCase();
+  if (normalized === "monthly") return "monthly";
+  if (normalized === "annual" || normalized === "yearly") return "annual";
+  return "other";
+}
+
 export interface BudgetScreenProps {
   client: CaiShenClient;
   view: BudgetViewDto;
@@ -281,8 +291,132 @@ export const BudgetScreen = memo(function BudgetScreen({
 
   const [tab, setTab] = useState<"bills" | "income">("bills");
   const [billsFilter, setBillsFilter] = useState<"all" | "bills" | "services">("all");
+  const [billsSearchQuery, setBillsSearchQuery] = useState("");
+  const [cadenceFilter, setCadenceFilter] = useState<BillCadenceFilter>("all");
+  const [autopayFilter, setAutopayFilter] = useState<BillAutopayFilter>("all");
   const [activeBillsForm, setActiveBillsForm] = useState<"line" | "service">("line");
+  const prevLockEpochRef = useRef(lockEpoch);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setBillsSearchQuery("");
+    setCadenceFilter("all");
+    setAutopayFilter("all");
+  }, [lockEpoch]);
+
+  const trimmedBillsQuery = billsSearchQuery.trim().toLowerCase();
+  const hasActiveBillsFilters =
+    trimmedBillsQuery.length > 0 || cadenceFilter !== "all" || autopayFilter !== "all";
+
+  const clearBillsFilters = () => {
+    setBillsSearchQuery("");
+    setCadenceFilter("all");
+    setAutopayFilter("all");
+  };
+
+  const filteredLines = useMemo(() => {
+    if (!hasActiveBillsFilters) return view.lines;
+    return view.lines.filter((line) => {
+      if (cadenceFilter !== "all" && classifyBillCadence(line.cadence) !== cadenceFilter) {
+        return false;
+      }
+      if (autopayFilter === "auto" && !line.autopay) return false;
+      if (autopayFilter === "manual" && line.autopay) return false;
+      if (trimmedBillsQuery) {
+        const linkedSvc =
+          line.linked_service_id != null
+            ? servicesById.get(line.linked_service_id)
+            : undefined;
+        const haystack = [
+          line.name,
+          line.category,
+          line.source_label ?? "",
+          line.pay_from_account_name ?? "",
+          linkedSvc?.provider_name ?? "",
+          linkedSvc?.name ?? "",
+          line.notes ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(trimmedBillsQuery)) return false;
+      }
+      return true;
+    });
+  }, [
+    autopayFilter,
+    cadenceFilter,
+    hasActiveBillsFilters,
+    servicesById,
+    trimmedBillsQuery,
+    view.lines,
+  ]);
+
+  const filterServicesList = (list: readonly ServiceDto[]): ServiceDto[] => {
+    if (!hasActiveBillsFilters) return [...list];
+    if (cadenceFilter !== "all") return [];
+    return list.filter((svc) => {
+      if (autopayFilter === "auto" && !svc.autopay) return false;
+      if (autopayFilter === "manual" && svc.autopay) return false;
+      if (trimmedBillsQuery) {
+        const haystack = [
+          svc.name,
+          svc.provider_name,
+          svc.rate_text ?? "",
+          svc.property_nickname ?? "",
+          svc.pay_from_account_name ?? "",
+          svc.notes ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(trimmedBillsQuery)) return false;
+      }
+      return true;
+    });
+  };
+
+  const filteredServices = useMemo(
+    () => filterServicesList(view.services),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [autopayFilter, cadenceFilter, hasActiveBillsFilters, trimmedBillsQuery, view.services],
+  );
+  const filteredUnlinkedServices = useMemo(
+    () => filterServicesList(unlinkedServices),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [autopayFilter, cadenceFilter, hasActiveBillsFilters, trimmedBillsQuery, unlinkedServices],
+  );
+
+  const manualPayCount = useMemo(() => {
+    if (billsFilter === "bills") {
+      return view.lines.filter((line) => !line.autopay).length;
+    }
+    if (billsFilter === "services") {
+      return view.services.filter((svc) => !svc.autopay).length;
+    }
+    return (
+      view.lines.filter((line) => !line.autopay).length +
+      unlinkedServices.filter((svc) => !svc.autopay).length
+    );
+  }, [billsFilter, unlinkedServices, view.lines, view.services]);
+
+  const totalInScopeCount =
+    billsFilter === "bills"
+      ? view.lines.length
+      : billsFilter === "services"
+        ? view.services.length
+        : unifiedBillsCount;
+
+  const filteredInScopeCount =
+    billsFilter === "bills"
+      ? filteredLines.length
+      : billsFilter === "services"
+        ? filteredServices.length
+        : filteredLines.length + filteredUnlinkedServices.length;
+
+  const hasAnyBillsOrServices = unifiedBillsCount > 0 || view.services.length > 0;
   const secretActions = useSecretActions({
     client,
     lockEpoch,
@@ -1370,13 +1504,162 @@ export const BudgetScreen = memo(function BudgetScreen({
               </div>
             </div>
 
+            {hasAnyBillsOrServices && (
+              <div className="budget-bills-filter-bar" data-testid="budget-bills-filter-bar">
+                <div className="budget-bills-filter-controls">
+                  <div className="register-quick-search-wrap">
+                    <input
+                      type="search"
+                      className={
+                        billsSearchQuery
+                          ? "register-quick-search-input register-quick-search-input--has-clear"
+                          : "register-quick-search-input"
+                      }
+                      value={billsSearchQuery}
+                      placeholder={t("budget-bills-search-placeholder")}
+                      aria-label={t("budget-bills-search-placeholder")}
+                      data-testid="budget-bills-search"
+                      onChange={(e) => setBillsSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape" && billsSearchQuery) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setBillsSearchQuery("");
+                        }
+                      }}
+                    />
+                    {billsSearchQuery && (
+                      <button
+                        type="button"
+                        className="register-quick-search-clear"
+                        aria-label={t("budget-bills-search-clear")}
+                        title={t("budget-bills-search-clear")}
+                        data-testid="budget-bills-search-clear"
+                        onClick={() => setBillsSearchQuery("")}
+                      >
+                        &times;
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    className="budget-filter-group"
+                    role="group"
+                    aria-label={t("budget-filter-cadence-aria")}
+                    data-testid="budget-cadence-filter"
+                  >
+                    {(
+                      [
+                        { id: "all", labelKey: "budget-filter-cadence-all" },
+                        { id: "monthly", labelKey: "budget-filter-cadence-monthly" },
+                        { id: "annual", labelKey: "budget-filter-cadence-annual" },
+                        { id: "other", labelKey: "budget-filter-cadence-other" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={
+                          cadenceFilter === opt.id
+                            ? "sub-filter-pill sub-filter-pill--active"
+                            : "sub-filter-pill"
+                        }
+                        aria-pressed={cadenceFilter === opt.id}
+                        data-testid={`budget-cadence-${opt.id}`}
+                        onClick={() => setCadenceFilter(opt.id)}
+                      >
+                        {t(opt.labelKey)}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div
+                    className="budget-filter-group"
+                    role="group"
+                    aria-label={t("budget-filter-autopay-aria")}
+                    data-testid="budget-autopay-filter"
+                  >
+                    <button
+                      type="button"
+                      className={
+                        autopayFilter === "all"
+                          ? "sub-filter-pill sub-filter-pill--active"
+                          : "sub-filter-pill"
+                      }
+                      aria-pressed={autopayFilter === "all"}
+                      data-testid="budget-autopay-all"
+                      onClick={() => setAutopayFilter("all")}
+                    >
+                      {t("budget-filter-autopay-all")}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        autopayFilter === "auto"
+                          ? "sub-filter-pill sub-filter-pill--active"
+                          : "sub-filter-pill"
+                      }
+                      aria-pressed={autopayFilter === "auto"}
+                      data-testid="budget-autopay-auto"
+                      onClick={() => setAutopayFilter("auto")}
+                    >
+                      {t("budget-filter-autopay-auto")}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        autopayFilter === "manual"
+                          ? "sub-filter-pill sub-filter-pill--active"
+                          : "sub-filter-pill"
+                      }
+                      aria-pressed={autopayFilter === "manual"}
+                      data-testid="budget-autopay-manual"
+                      onClick={() => setAutopayFilter("manual")}
+                    >
+                      <span>{t("budget-filter-autopay-manual")}</span>
+                      <span
+                        className="budget-manual-badge mono-num"
+                        data-testid="budget-autopay-manual-count"
+                      >
+                        {manualPayCount}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {hasActiveBillsFilters && (
+                  <div className="budget-bills-filter-meta">
+                    <span className="budget-bills-count mono-num" data-testid="budget-bills-count">
+                      {t("budget-bills-showing-count", {
+                        shown: filteredInScopeCount,
+                        total: totalInScopeCount,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      data-testid="budget-bills-clear-filters"
+                      onClick={clearBillsFilters}
+                    >
+                      {t("budget-bills-clear-filters")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {viewMode === "spreadsheet" ? (
               <div data-testid="budget-spreadsheet-wrap">
                 <BudgetSpreadsheet
                   client={client}
-                  lines={view.lines}
-                  services={view.services}
+                  lines={filteredLines}
+                  services={
+                    billsFilter === "services" ? filteredServices : filteredUnlinkedServices
+                  }
                   filterKind={billsFilter}
+                  emptyMessage={
+                    hasActiveBillsFilters ? t("budget-bills-empty-filtered") : undefined
+                  }
                   today={today}
                   reportingCurrency={reportingCurrency}
                   reportingScale={reportingScale}
@@ -1894,7 +2177,7 @@ export const BudgetScreen = memo(function BudgetScreen({
             </form>
                 )}
 
-            {billsFilter !== "services" && view.lines.map((line) => {
+            {billsFilter !== "services" && filteredLines.map((line) => {
               const linkedSvc =
                 line.linked_service_id != null
                   ? servicesById.get(line.linked_service_id)
@@ -2133,7 +2416,7 @@ export const BudgetScreen = memo(function BudgetScreen({
             })}
 
             {billsFilter !== "bills" &&
-              (billsFilter === "services" ? view.services : unlinkedServices).map((svc) => {
+              (billsFilter === "services" ? filteredServices : filteredUnlinkedServices).map((svc) => {
                 const secretReq = {
                   entity: "service" as const,
                   id: svc.id,
@@ -2239,13 +2522,23 @@ export const BudgetScreen = memo(function BudgetScreen({
                 );
               })}
 
-            {((billsFilter === "all" && view.lines.length === 0 && unlinkedServices.length === 0) ||
-              (billsFilter === "bills" && view.lines.length === 0) ||
-              (billsFilter === "services" && view.services.length === 0)) && (
+            {totalInScopeCount === 0 ? (
               <EmptyState
                 message={billsFilter === "services" ? t("bgt-svc-empty") : t("bgt-lines-empty")}
               />
-            )}
+            ) : filteredInScopeCount === 0 && hasActiveBillsFilters ? (
+              <div className="sub-filter-empty" data-testid="budget-bills-empty-filtered">
+                <span>{t("budget-bills-empty-filtered")}</span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="budget-bills-empty-clear"
+                  onClick={clearBillsFilters}
+                >
+                  {t("budget-bills-clear-filters")}
+                </button>
+              </div>
+            ) : null}
               </>
             )}
           </>
