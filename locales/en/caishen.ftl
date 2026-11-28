@@ -3238,3 +3238,25 @@ settings-reset-layout-confirm-prompt = Reset view and layout settings on this de
 settings-reset-layout-confirm = Confirm reset
 settings-reset-layout-cancel = Cancel
 settings-reset-layout-toast = View and layout defaults restored.
+
+# Settings -> Ledger & Security: Encryption & Passphrase Security overview card (Wave 18)
+settings-security-overview-title = Encryption & Passphrase Security
+settings-security-overview-desc = Live encryption, auto-lock, and passphrase readiness posture for this book.
+settings-security-badge-cipher = Argon2id + AES-256-GCM · Always encrypted
+settings-security-badge-autolock-on = Auto-lock: { $minutes }m
+settings-security-badge-autolock-off = Auto-lock: Off (manual lock Ctrl+Shift+L)
+settings-security-autolock-advisory = Idle auto-lock is disabled for this book. Lock manually with Ctrl+Shift+L whenever you step away.
+settings-security-badge-clipboard = Clipboard auto-wipe: { $seconds }s
+settings-security-badge-schema = Schema v{ $version }
+settings-security-badge-policy = Passphrase policy: >= { $min } Unicode characters
+settings-security-tester-toggle = Test a new passphrase strength / Rekey readiness
+settings-security-tester-input-label = Candidate passphrase
+settings-security-tester-input-placeholder = Type a candidate passphrase to test strength
+settings-security-tester-confirm-label = Confirm candidate passphrase (optional)
+settings-security-tester-confirm-placeholder = Re-type to verify match
+settings-security-tester-show = Show
+settings-security-tester-hide = Hide
+settings-security-tester-clear = Clear
+settings-security-tester-memory-note = Checked 100% in memory only. Never saved or transmitted, and wiped immediately when collapsed or locked.
+settings-security-rekey-guidance-title = Pre-rekey safety checklist
+settings-security-rekey-guidance-body = Create an encrypted backup in Backup & Export before rotating your book passphrase, and record the new passphrase in a trusted password manager. CaiShen cannot recover a lost passphrase.

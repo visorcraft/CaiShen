@@ -3187,3 +3187,25 @@ settings-reset-layout-confirm-prompt = รีเซ็ตการตั้ง�
 settings-reset-layout-confirm = ยืนยันการรีเซ็ต
 settings-reset-layout-cancel = ยกเลิก
 settings-reset-layout-toast = คืนค่าเริ่มต้นของมุมมองและเลย์เอาต์แล้ว
+
+# การตั้งค่าสมุดบัญชีและความปลอดภัย: การ์ดภาพรวมการเข้ารหัสและความพร้อมของรหัสผ่าน (Wave 18)
+settings-security-overview-title = การเข้ารหัสและความปลอดภัยของรหัสผ่าน
+settings-security-overview-desc = สรุปสถานะการเข้ารหัส การล็อกอัตโนมัติ และความพร้อมของรหัสผ่านสำหรับสมุดบัญชีนี้
+settings-security-badge-cipher = Argon2id + AES-256-GCM · เข้ารหัสเสมอ
+settings-security-badge-autolock-on = ล็อกอัตโนมัติ: { $minutes } นาที
+settings-security-badge-autolock-off = ล็อกอัตโนมัติ: ปิด (ล็อกด้วยตนเอง Ctrl+Shift+L)
+settings-security-autolock-advisory = ปิดการล็อกอัตโนมัติเมื่อไม่ได้ใช้งานสำหรับสมุดบัญชีนี้ กรุณาล็อกด้วยตนเองด้วย Ctrl+Shift+L ทุกครั้งที่ออกจากหน้าจอ
+settings-security-badge-clipboard = ล้างคลิปบอร์ดอัตโนมัติ: { $seconds } วินาที
+settings-security-badge-schema = สกีมา v{ $version }
+settings-security-badge-policy = นโยบายรหัสผ่าน: อย่างน้อย { $min } อักขระ Unicode
+settings-security-tester-toggle = ทดสอบความแข็งแรงของรหัสผ่านใหม่ / ความพร้อมก่อนเปลี่ยนรหัสผ่าน
+settings-security-tester-input-label = รหัสผ่านที่ต้องการทดสอบ
+settings-security-tester-input-placeholder = พิมพ์รหัสผ่านเพื่อตรวจสอบระดับความแข็งแรง
+settings-security-tester-confirm-label = ยืนยันรหัสผ่านที่ต้องการทดสอบ (ไม่บังคับ)
+settings-security-tester-confirm-placeholder = พิมพ์อีกครั้งเพื่อตรวจสอบว่าตรงกัน
+settings-security-tester-show = แสดง
+settings-security-tester-hide = ซ่อน
+settings-security-tester-clear = ล้าง
+settings-security-tester-memory-note = ตรวจสอบในหน่วยความจำเท่านั้น ไม่มีการบันทึกหรือส่งออก และจะถูกล้างทันทีเมื่อพับเก็บหรือล็อกสมุดบัญชี
+settings-security-rekey-guidance-title = ข้อควรปฏิบัติก่อนเปลี่ยนรหัสผ่านสมุดบัญชี
+settings-security-rekey-guidance-body = สร้างไฟล์สำรองข้อมูลแบบเข้ารหัสในหน้าสำรองข้อมูลและส่งออกก่อนเปลี่ยนรหัสผ่านเสมอ และเก็บรหัสผ่านใหม่ไว้ในตัวจัดการรหัสผ่านที่เชื่อถือได้ CaiShen ไม่สามารถกู้คืนรหัสผ่านที่สูญหายได้

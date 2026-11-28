@@ -2983,6 +2983,26 @@ export interface MessageVariableMap {
   "settings-reset-layout-confirm": undefined;
   "settings-reset-layout-cancel": undefined;
   "settings-reset-layout-toast": undefined;
+  "settings-security-overview-title": undefined;
+  "settings-security-overview-desc": undefined;
+  "settings-security-badge-cipher": undefined;
+  "settings-security-badge-autolock-on": { minutes: number };
+  "settings-security-badge-autolock-off": undefined;
+  "settings-security-autolock-advisory": undefined;
+  "settings-security-badge-clipboard": { seconds: number };
+  "settings-security-badge-schema": { version: number };
+  "settings-security-badge-policy": { min: number };
+  "settings-security-tester-toggle": undefined;
+  "settings-security-tester-input-label": undefined;
+  "settings-security-tester-input-placeholder": undefined;
+  "settings-security-tester-confirm-label": undefined;
+  "settings-security-tester-confirm-placeholder": undefined;
+  "settings-security-tester-show": undefined;
+  "settings-security-tester-hide": undefined;
+  "settings-security-tester-clear": undefined;
+  "settings-security-tester-memory-note": undefined;
+  "settings-security-rekey-guidance-title": undefined;
+  "settings-security-rekey-guidance-body": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

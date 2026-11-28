@@ -69,6 +69,12 @@ import {
   type RemindersHorizonInput,
   type RemindersHorizonPreview,
 } from "./SettingsRemindersPreview";
+import {
+  SettingsSecurityOverviewCard,
+  computeSecurityPostureSummary,
+  type SecurityPostureMetaInput,
+  type SecurityPostureSummary,
+} from "./SettingsSecurityOverviewCard";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
@@ -77,14 +83,18 @@ import { useScreenActions } from "./useScreenActions";
 
 export {
   SettingsRemindersPreviewCard,
+  SettingsSecurityOverviewCard,
   buildRemindersHorizonPreview,
   computePersonUsageCounts,
+  computeSecurityPostureSummary,
   type PersonUsageAccountInput,
   type PersonUsageSummary,
   type ReminderHorizonCategoryId,
   type ReminderHorizonRow,
   type RemindersHorizonInput,
   type RemindersHorizonPreview,
+  type SecurityPostureMetaInput,
+  type SecurityPostureSummary,
 };
 
 export const VIEW_LAYOUT_STORAGE_KEYS = [
@@ -2435,6 +2445,13 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                 </div>
               </section>
+
+              <SettingsSecurityOverviewCard
+                settings={settings}
+                idleMinutes={bookStatus?.idle_minutes}
+                schemaVersion={healthReport?.schema_version ?? aboutInfo.schema_version}
+                lockEpoch={lockEpoch}
+              />
 
               <section className="settings-card">
                 <div className="settings-card-head">
