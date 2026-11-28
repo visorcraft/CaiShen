@@ -1405,6 +1405,8 @@ function AppInner({
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
               />

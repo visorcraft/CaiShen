@@ -2445,3 +2445,12 @@ loy-filter-category-bank = Bank
 loy-filter-category-other = Other
 loy-filter-empty = No loyalty programs match the current filters.
 loy-filter-clear = Clear filters
+
+## Loyalty Sold / Redeemed Points Summary & CPP Telemetry
+loy-sold-summary-aria = Redeemed and sold points summary
+loy-sold-summary-title = Redeemed / sold
+loy-sold-points-label = Points redeemed
+loy-sold-proceeds-label = Realized value
+loy-sold-count = { $count } redemptions
+loy-cpp-label = Avg value
+loy-cpp-value = { $cpp } cpp

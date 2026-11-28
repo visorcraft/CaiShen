@@ -4,7 +4,7 @@
 import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { civilDaysBetween, formatInteger, parseStrictBigInt } from "@/i18n/format";
-import type { LoyaltyProgramDto } from "@/ipc/types";
+import type { LoyaltyActivityDto, LoyaltyProgramDto } from "@/ipc/types";
 
 export type LoyaltyCategory = "airline" | "hotel" | "bank" | "other";
 
@@ -136,16 +136,246 @@ export function computeLoyaltyKpis(
   };
 }
 
+export interface LoyaltyRedemptionEntryMetric {
+  id: number;
+  programId: number;
+  points: bigint;
+  /** Realized value in minor units (e.g. USD cents) parsed from an unambiguous `$amount` note, or null. */
+  proceedsMinor: bigint | null;
+  /** Realized cents-per-point in hundredths of a cent (e.g. `185n` -> `"1.85"`), or null. */
+  cppHundredths: bigint | null;
+}
+
+export interface LoyaltyRedemptionsSummary {
+  redemptionCount: number;
+  /** Exact BigInt sum of redeemed/sold points (absolute magnitude). */
+  totalPointsRedeemed: bigint;
+  /** Number of redemption entries with a known monetary proceeds value. */
+  valuedCount: number;
+  /** Exact BigInt sum of realized proceeds in minor units across valued redemptions (null when none). */
+  totalProceedsMinor: bigint | null;
+  /** Exact BigInt sum of redeemed points across valued redemptions (denominator for weighted avg cpp). */
+  valuedPointsTotal: bigint;
+  /** Weighted average cents-per-point in hundredths of a cent (null when no valued redemptions). */
+  averageCppHundredths: bigint | null;
+  /** Per-activity metrics keyed by `LoyaltyActivityDto.id`. */
+  byActivityId: ReadonlyMap<number, LoyaltyRedemptionEntryMetric>;
+}
+
+const NOTE_USD_AMOUNT_RE = /(?:^|[\s([:])\$(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?(?=[\s)\],.;!?]|$)/g;
+
+/**
+ * Extracts a single unambiguous `$amount` from an activity note into exact BigInt minor units.
+ * Returns `null` if no amount is found, multiple amounts are present (ambiguous), fractional digits
+ * exceed `scale`, or the parsed amount is not strictly positive.
+ */
+export function parseProceedsMinorFromNotes(
+  notes: string | null | undefined,
+  scale = 2,
+): bigint | null {
+  if (!notes) return null;
+  const safeScale = Number.isInteger(scale) && scale >= 0 && scale <= 18 ? scale : 2;
+  const matches = Array.from(notes.matchAll(NOTE_USD_AMOUNT_RE));
+  if (matches.length !== 1) return null;
+  const match = matches[0]!;
+  const wholeRaw = (match[1] ?? "").replace(/,/g, "");
+  const fracRaw = match[2] ?? "";
+  if (!/^\d+$/.test(wholeRaw)) return null;
+  if (fracRaw.length > safeScale) return null;
+  const scaleFactor = 10n ** BigInt(safeScale);
+  const whole = BigInt(wholeRaw);
+  const fracPadded = fracRaw.padEnd(safeScale, "0");
+  const frac = safeScale > 0 && fracPadded.length > 0 ? BigInt(fracPadded) : 0n;
+  const minor = whole * scaleFactor + frac;
+  return minor > 0n ? minor : null;
+}
+
+/**
+ * Computes exact realized cents-per-point in hundredths of a cent (e.g. `185n` = `1.85 cpp`)
+ * using exact BigInt half-away-from-zero rounding. Returns `null` when `points <= 0n` or
+ * `proceedsMinor <= 0n` (zero-points division safe).
+ */
+export function computeCentsPerPointHundredths(
+  proceedsMinor: bigint,
+  points: bigint,
+  scale = 2,
+): bigint | null {
+  if (points <= 0n || proceedsMinor <= 0n) return null;
+  const safeScale = Number.isInteger(scale) && scale >= 0 && scale <= 18 ? scale : 2;
+  let numerator = proceedsMinor * 100n;
+  let denominator = points;
+  if (safeScale < 2) {
+    numerator *= 10n ** BigInt(2 - safeScale);
+  } else if (safeScale > 2) {
+    denominator *= 10n ** BigInt(safeScale - 2);
+  }
+  return (numerator + denominator / 2n) / denominator;
+}
+
+/**
+ * Formats exact BigInt hundredths-of-a-cent (`185n`) as `"1.85"` without JS floating point math.
+ */
+export function formatCentsPerPointValue(cppHundredths: bigint, locale: string): string {
+  const neg = cppHundredths < 0n;
+  const abs = neg ? -cppHundredths : cppHundredths;
+  const whole = abs / 100n;
+  const frac = (abs % 100n).toString().padStart(2, "0");
+  return `${neg ? "-" : ""}${formatInteger(locale, whole)}.${frac}`;
+}
+
+/**
+ * Computes exact BigInt redeemed/sold points rollup and realized cents-per-point (`cpp`) telemetry
+ * across `LoyaltyActivityDto` entries (`kind === "redeem"`).
+ */
+export function computeLoyaltyRedemptionsSummary(
+  activities: readonly LoyaltyActivityDto[],
+  options?: {
+    programIds?: ReadonlySet<number>;
+    scale?: number;
+  },
+): LoyaltyRedemptionsSummary {
+  const scale = options?.scale ?? 2;
+  const programIds = options?.programIds;
+  const byActivityId = new Map<number, LoyaltyRedemptionEntryMetric>();
+
+  let redemptionCount = 0;
+  let totalPointsRedeemed = 0n;
+  let valuedCount = 0;
+  let proceedsSum = 0n;
+  let valuedPointsTotal = 0n;
+
+  for (const act of activities) {
+    if (act.kind !== "redeem") continue;
+    if (programIds && !programIds.has(act.program_id)) continue;
+
+    const parsedDelta = parseStrictBigInt(act.delta_points);
+    if (parsedDelta === null) continue;
+    const points = parsedDelta < 0n ? -parsedDelta : parsedDelta;
+    if (points <= 0n) continue;
+
+    redemptionCount += 1;
+    totalPointsRedeemed += points;
+
+    const proceedsMinor = parseProceedsMinorFromNotes(act.notes, scale);
+    const cppHundredths =
+      proceedsMinor !== null
+        ? computeCentsPerPointHundredths(proceedsMinor, points, scale)
+        : null;
+
+    if (proceedsMinor !== null) {
+      valuedCount += 1;
+      proceedsSum += proceedsMinor;
+      valuedPointsTotal += points;
+    }
+
+    byActivityId.set(act.id, {
+      id: act.id,
+      programId: act.program_id,
+      points,
+      proceedsMinor,
+      cppHundredths,
+    });
+  }
+
+  const totalProceedsMinor = valuedCount > 0 ? proceedsSum : null;
+  const averageCppHundredths =
+    totalProceedsMinor !== null && valuedPointsTotal > 0n
+      ? computeCentsPerPointHundredths(totalProceedsMinor, valuedPointsTotal, scale)
+      : null;
+
+  return {
+    redemptionCount,
+    totalPointsRedeemed,
+    valuedCount,
+    totalProceedsMinor,
+    valuedPointsTotal,
+    averageCppHundredths,
+    byActivityId,
+  };
+}
+
+export interface LoyaltyRedemptionsSummaryBarProps {
+  summary: LoyaltyRedemptionsSummary;
+  reportingCurrency?: string;
+  reportingScale?: number;
+  maskAmounts?: boolean;
+}
+
+export const LoyaltyRedemptionsSummaryBar = memo(function LoyaltyRedemptionsSummaryBar({
+  summary,
+  reportingCurrency = "USD",
+  reportingScale = 2,
+  maskAmounts = false,
+}: LoyaltyRedemptionsSummaryBarProps) {
+  const { locale, t, formatMoney } = useI18n();
+  if (summary.redemptionCount === 0) return null;
+
+  const numClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const cppClass = maskAmounts
+    ? "loy-cpp-pill mono-num amount-masked"
+    : "loy-cpp-pill mono-num";
+
+  return (
+    <div
+      className="loy-redemptions-summary"
+      role="region"
+      aria-label={t("loy-sold-summary-aria")}
+      data-testid="loy-redemptions-summary"
+    >
+      <span className="loy-redemptions-summary-title">{t("loy-sold-summary-title")}</span>
+      <div className="loy-redemptions-summary-items">
+        <span className="loy-redemptions-stat">
+          <span className="loy-redemptions-stat-label">{t("loy-sold-points-label")}</span>
+          <strong className={numClass} data-testid="loy-redemptions-points">
+            {formatInteger(locale, summary.totalPointsRedeemed)}
+          </strong>
+        </span>
+        <span className="loy-redemptions-count field-hint" data-testid="loy-redemptions-count">
+          {t("loy-sold-count", { count: summary.redemptionCount })}
+        </span>
+        {summary.totalProceedsMinor !== null && (
+          <span className="loy-redemptions-stat">
+            <span className="loy-redemptions-stat-label">{t("loy-sold-proceeds-label")}</span>
+            <strong className={numClass} data-testid="loy-redemptions-proceeds">
+              {formatMoney(
+                summary.totalProceedsMinor.toString(),
+                reportingCurrency,
+                reportingScale,
+              )}
+            </strong>
+          </span>
+        )}
+        {summary.averageCppHundredths !== null && (
+          <span className="loy-redemptions-stat">
+            <span className="loy-redemptions-stat-label">{t("loy-cpp-label")}</span>
+            <span className={cppClass} data-testid="loy-redemptions-cpp">
+              {t("loy-cpp-value", {
+                cpp: formatCentsPerPointValue(summary.averageCppHundredths, locale),
+              })}
+            </span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export interface LoyaltyKpiStripProps {
   programs: readonly LoyaltyProgramDto[];
   today: string;
   maskAmounts?: boolean;
+  redemptions?: LoyaltyRedemptionsSummary;
+  reportingCurrency?: string;
+  reportingScale?: number;
 }
 
 export const LoyaltyKpiStrip = memo(function LoyaltyKpiStrip({
   programs,
   today,
   maskAmounts = false,
+  redemptions,
+  reportingCurrency = "USD",
+  reportingScale = 2,
 }: LoyaltyKpiStripProps) {
   const { locale, t } = useI18n();
   const dash = t("balance-unknown-dash");
@@ -267,6 +497,15 @@ export const LoyaltyKpiStrip = memo(function LoyaltyKpiStrip({
           )}
         </div>
       </div>
+
+      {redemptions && redemptions.redemptionCount > 0 && (
+        <LoyaltyRedemptionsSummaryBar
+          summary={redemptions}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
+      )}
     </section>
   );
 });

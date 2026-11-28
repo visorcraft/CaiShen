@@ -16,7 +16,10 @@ import { EmptyState } from "./EmptyState";
 import { confirmDeleteAction, isZeroMinorBalance, parseStrictPointsInteger } from "./formHelpers";
 import {
   LoyaltyKpiStrip,
+  LoyaltyRedemptionsSummaryBar,
   classifyLoyaltyCategory,
+  computeLoyaltyRedemptionsSummary,
+  formatCentsPerPointValue,
   type LoyaltyCategory,
 } from "./LoyaltyKpiStrip";
 import { PersonFilterBar } from "./PersonFilterBar";
@@ -91,6 +94,8 @@ export interface LoyaltyScreenProps {
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch?: number;
+  reportingCurrency?: string;
+  reportingScale?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -109,6 +114,8 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   confirmBeforeDelete = true,
   today,
   lockEpoch,
+  reportingCurrency = "USD",
+  reportingScale = 2,
   onDataUpdated,
   onLockedError,
 }: LoyaltyScreenProps) {
@@ -166,6 +173,22 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     [personFilteredPrograms, selectedCategory],
   );
   const hasActiveFilters = selectedPersonId !== null || selectedCategory !== null;
+  const displayedProgramIds = useMemo(
+    () => new Set(displayedPrograms.map((p) => p.id)),
+    [displayedPrograms],
+  );
+  const filteredRedemptions = useMemo(
+    () =>
+      computeLoyaltyRedemptionsSummary(activities, {
+        programIds: hasActiveFilters ? displayedProgramIds : undefined,
+        scale: reportingScale,
+      }),
+    [activities, displayedProgramIds, hasActiveFilters, reportingScale],
+  );
+  const allRedemptions = useMemo(
+    () => computeLoyaltyRedemptionsSummary(activities, { scale: reportingScale }),
+    [activities, reportingScale],
+  );
   const clearFilters = () => {
     setSelectedPersonId(null);
     setSelectedCategory(null);
@@ -535,6 +558,9 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
               programs={displayedPrograms}
               today={today}
               maskAmounts={maskAmounts}
+              redemptions={filteredRedemptions}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
             />
 
             {(programs.length > 0 || hasActiveFilters) && (
@@ -1147,30 +1173,58 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
               </form>
             )}
 
+            {allRedemptions.redemptionCount > 0 && (
+              <LoyaltyRedemptionsSummaryBar
+                summary={allRedemptions}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+              />
+            )}
+
             {activities.length === 0 ? (
               <EmptyState message={t("loy-activity-empty")} />
             ) : (
               <div className="nw-snapshot-list" data-testid="loy-activity-list">
-                {activities.map((a) => (
-                  <div
-                    key={a.id}
-                    className="nw-snapshot-row"
-                    data-testid={`loy-activity-row-${a.id}`}
-                  >
-                    <div className="row-wrap">
-                      <strong className="mono-num">{formatDate(a.activity_on)}</strong>
-                      <strong>{a.program_name}</strong>
-                      <span className="tag-badge">{localizeActivityKind(a.kind)}</span>
-                      <span className="mono-num text-strong">
-                        {formatPoints(a.delta_points, locale)}
-                      </span>
-                      {a.counterparty_program_name && (
-                        <span className="field-hint">↔ {a.counterparty_program_name}</span>
-                      )}
-                      {a.notes && <span className="field-hint">{a.notes}</span>}
+                {activities.map((a) => {
+                  const redemptionMetric = allRedemptions.byActivityId.get(a.id);
+                  const cppClass = maskAmounts
+                    ? "loy-cpp-pill mono-num amount-masked"
+                    : "loy-cpp-pill mono-num";
+                  return (
+                    <div
+                      key={a.id}
+                      className="nw-snapshot-row"
+                      data-testid={`loy-activity-row-${a.id}`}
+                    >
+                      <div className="row-wrap">
+                        <strong className="mono-num">{formatDate(a.activity_on)}</strong>
+                        <strong>{a.program_name}</strong>
+                        <span className="tag-badge">{localizeActivityKind(a.kind)}</span>
+                        <span className={`${amountClass} text-strong`}>
+                          {formatPoints(a.delta_points, locale)}
+                        </span>
+                        {redemptionMetric && redemptionMetric.cppHundredths !== null && (
+                          <span
+                            className={cppClass}
+                            data-testid={`loy-sale-cpp-${a.id}`}
+                          >
+                            {t("loy-cpp-value", {
+                              cpp: formatCentsPerPointValue(
+                                redemptionMetric.cppHundredths,
+                                locale,
+                              ),
+                            })}
+                          </span>
+                        )}
+                        {a.counterparty_program_name && (
+                          <span className="field-hint">↔ {a.counterparty_program_name}</span>
+                        )}
+                        {a.notes && <span className="field-hint">{a.notes}</span>}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </>

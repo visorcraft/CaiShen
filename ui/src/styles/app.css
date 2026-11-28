@@ -1933,6 +1933,67 @@ input[type="checkbox"] {
   border-color: var(--status-stale-border);
 }
 
+.loy-redemptions-summary {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.loy-redemptions-summary-title {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.loy-redemptions-summary-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-m);
+}
+
+.loy-redemptions-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.loy-redemptions-stat-label {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.loy-cpp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--separator));
+}
+
+:root[data-contrast="high"] .loy-redemptions-summary {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .loy-cpp-pill {
+  color: var(--text-primary);
+  background: var(--surface-0);
+  border-color: var(--text-primary);
+}
+
 .kpi-card-header {
   display: flex;
   align-items: center;

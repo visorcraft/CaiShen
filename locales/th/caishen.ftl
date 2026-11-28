@@ -2433,3 +2433,12 @@ loy-filter-category-bank = ธนาคาร
 loy-filter-category-other = อื่นๆ
 loy-filter-empty = ไม่มีโปรแกรมสะสมคะแนนที่ตรงกับตัวกรองปัจจุบัน
 loy-filter-clear = ล้างตัวกรอง
+
+## สรุปคะแนนที่แลก / ขาย และมูลค่าต่อคะแนน (cpp)
+loy-sold-summary-aria = สรุปคะแนนที่แลกและขาย
+loy-sold-summary-title = แลก / ขายแล้ว
+loy-sold-points-label = คะแนนที่แลก
+loy-sold-proceeds-label = มูลค่าที่ได้รับ
+loy-sold-count = { $count } รายการแลก
+loy-cpp-label = มูลค่าเฉลี่ย
+loy-cpp-value = { $cpp } cpp

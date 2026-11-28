@@ -2315,6 +2315,13 @@ export interface MessageVariableMap {
   "loy-filter-category-other": undefined;
   "loy-filter-empty": undefined;
   "loy-filter-clear": undefined;
+  "loy-sold-summary-aria": undefined;
+  "loy-sold-summary-title": undefined;
+  "loy-sold-points-label": undefined;
+  "loy-sold-proceeds-label": undefined;
+  "loy-sold-count": { count: number };
+  "loy-cpp-label": undefined;
+  "loy-cpp-value": { cpp: string };
 }
 
 export type MessageId = keyof MessageVariableMap;
