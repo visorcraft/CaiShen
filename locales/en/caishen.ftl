@@ -2372,3 +2372,16 @@ edu-kpi-graded-count = { $count } graded
 edu-kpi-entries-count = { $count } entries
 edu-kpi-accounts-count = { $count } open accounts
 edu-kpi-excluded = { $count } excluded
+
+## Education Courses Status Filter Chips & Quick Search
+edu-courses-filter-status-aria = Filter courses by status
+edu-courses-filter-all = All
+edu-courses-filter-enrolled = Enrolled
+edu-courses-filter-completed = Completed
+edu-courses-filter-planned = Planned
+edu-courses-filter-other = Other
+edu-courses-filter-search-placeholder = Search courses, subject, term, grade, notes...
+edu-courses-filter-search-clear = Clear course search
+edu-courses-filter-showing-count = Showing { $shown } of { $total }
+edu-courses-filter-clear = Clear filters
+edu-courses-filter-empty = No courses match the current search or filters.

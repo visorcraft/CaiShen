@@ -21,6 +21,11 @@ import type {
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
+import {
+  EducationCoursesFilterBar,
+  filterEducationCourses,
+  type CourseStatusFilter,
+} from "./EducationCoursesFilterBar";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
@@ -73,6 +78,11 @@ export interface EducationCoursesSectionProps {
   reportingScale: number;
   selectedPersonId?: number | null;
   onSelectPerson?: (personId: number | null) => void;
+  courseStatusFilter?: CourseStatusFilter;
+  onCourseStatusFilterChange?: (next: CourseStatusFilter) => void;
+  courseSearchQuery?: string;
+  onCourseSearchQueryChange?: (next: string) => void;
+  hideCourseFilterBar?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner: (banner: BannerMessage | null) => void;
@@ -89,6 +99,11 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   reportingScale,
   selectedPersonId: controlledPersonId,
   onSelectPerson,
+  courseStatusFilter: controlledCourseStatusFilter,
+  onCourseStatusFilterChange,
+  courseSearchQuery: controlledCourseSearchQuery,
+  onCourseSearchQueryChange,
+  hideCourseFilterBar = false,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -115,10 +130,27 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   const selectedPersonId = controlledPersonId !== undefined ? controlledPersonId : localPersonId;
   const setSelectedPersonId = onSelectPerson ?? setLocalPersonId;
 
-  // Course filters
-  const [courseFilterTerm, setCourseFilterTerm] = useState("");
-  const [courseFilterSubject, setCourseFilterSubject] = useState("");
-  const [courseFilterStatus, setCourseFilterStatus] = useState<string>("all");
+  // Course filters (supports controlled state from EducationScreen or standalone local state)
+  const [localCourseStatusFilter, setLocalCourseStatusFilter] =
+    useState<CourseStatusFilter>("all");
+  const [localCourseSearchQuery, setLocalCourseSearchQuery] = useState("");
+  const effectiveCourseStatusFilter =
+    controlledCourseStatusFilter !== undefined
+      ? controlledCourseStatusFilter
+      : localCourseStatusFilter;
+  const setEffectiveCourseStatusFilter =
+    onCourseStatusFilterChange ?? setLocalCourseStatusFilter;
+  const effectiveCourseSearchQuery =
+    controlledCourseSearchQuery !== undefined
+      ? controlledCourseSearchQuery
+      : localCourseSearchQuery;
+  const setEffectiveCourseSearchQuery =
+    onCourseSearchQueryChange ?? setLocalCourseSearchQuery;
+
+  useEffect(() => {
+    setLocalCourseStatusFilter("all");
+    setLocalCourseSearchQuery("");
+  }, [lockEpoch]);
 
   // Profile form state
   const [editingProfileId, setEditingProfileId] = useState<number | null>(null);
@@ -201,23 +233,31 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     [overview.profiles, selectedPersonId],
   );
 
-  const filteredCourses = useMemo(() => {
-    const termQ = courseFilterTerm.trim().toLowerCase();
-    const subjQ = courseFilterSubject.trim().toLowerCase();
-    return overview.courses.filter((c) => {
-      if (selectedPersonId !== null && c.person_id !== selectedPersonId) return false;
-      if (courseFilterStatus !== "all" && c.status !== courseFilterStatus) return false;
-      if (termQ && !(c.grade_or_term ?? "").toLowerCase().includes(termQ)) return false;
-      if (subjQ && !(c.subject ?? "").toLowerCase().includes(subjQ)) return false;
-      return true;
-    });
-  }, [
-    overview.courses,
-    selectedPersonId,
-    courseFilterStatus,
-    courseFilterTerm,
-    courseFilterSubject,
-  ]);
+  const personCourses = useMemo(
+    () =>
+      selectedPersonId === null
+        ? overview.courses
+        : overview.courses.filter((c) => c.person_id === selectedPersonId),
+    [overview.courses, selectedPersonId],
+  );
+
+  const filteredCourses = useMemo(
+    () =>
+      filterEducationCourses(
+        personCourses,
+        effectiveCourseStatusFilter,
+        effectiveCourseSearchQuery,
+      ),
+    [personCourses, effectiveCourseStatusFilter, effectiveCourseSearchQuery],
+  );
+
+  const hasActiveCourseFilters =
+    effectiveCourseStatusFilter !== "all" || effectiveCourseSearchQuery.trim().length > 0;
+
+  const clearCourseFilters = () => {
+    setEffectiveCourseStatusFilter("all");
+    setEffectiveCourseSearchQuery("");
+  };
 
   const filteredFunding = useMemo(
     () =>
@@ -903,42 +943,17 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         </div>
 
         {/* Course filters */}
-        <div className="edu-filter-bar" data-testid="edu-course-filters">
-          <div className="field-group">
-            <label htmlFor="edu-flt-term">{t("edu-course-filter-term")}</label>
-            <input
-              id="edu-flt-term"
-              type="text"
-              value={courseFilterTerm}
-              onChange={(e) => setCourseFilterTerm(e.target.value)}
-            />
-          </div>
-          <div className="field-group">
-            <label htmlFor="edu-flt-subj">{t("edu-course-filter-subject")}</label>
-            <input
-              id="edu-flt-subj"
-              type="text"
-              value={courseFilterSubject}
-              onChange={(e) => setCourseFilterSubject(e.target.value)}
-            />
-          </div>
-          <div className="field-group">
-            <label htmlFor="edu-flt-status">{t("edu-course-status")}</label>
-            <select
-              id="edu-flt-status"
-              data-testid="edu-course-status-filter"
-              value={courseFilterStatus}
-              onChange={(e) => setCourseFilterStatus(e.target.value)}
-            >
-              <option value="all">{t("edu-course-status-all")}</option>
-              {COURSE_STATUSES.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {t(s.labelKey)}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+        {!hideCourseFilterBar && (
+          <EducationCoursesFilterBar
+            courses={personCourses}
+            filteredCount={filteredCourses.length}
+            statusFilter={effectiveCourseStatusFilter}
+            onStatusFilterChange={setEffectiveCourseStatusFilter}
+            searchQuery={effectiveCourseSearchQuery}
+            onSearchQueryChange={setEffectiveCourseSearchQuery}
+            onClearFilters={clearCourseFilters}
+          />
+        )}
 
         {activePeople.length > 0 && (
           <form
@@ -1090,7 +1105,12 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         )}
 
         {filteredCourses.length === 0 ? (
-          <EmptyState compact={true} message={t("edu-courses-empty")} />
+          <EmptyState
+            compact={true}
+            message={
+              hasActiveCourseFilters ? t("edu-courses-filter-empty") : t("edu-courses-empty")
+            }
+          />
         ) : (
           <div className="edu-item-list">
             {filteredCourses.map((c) => (

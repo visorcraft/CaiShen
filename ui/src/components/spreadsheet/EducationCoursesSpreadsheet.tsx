@@ -40,6 +40,7 @@ type CourseSortCol =
 export interface EducationCoursesSpreadsheetProps {
   client: CaiShenClient;
   rows: readonly EducationCourseDto[];
+  emptyMessage?: string;
   today?: string;
   enterAdvancesRow?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -52,6 +53,7 @@ export interface EducationCoursesSpreadsheetProps {
 export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreadsheet({
   client,
   rows,
+  emptyMessage,
   enterAdvancesRow = true,
   onDataUpdated,
   onLockedError,
@@ -211,7 +213,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={8} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
             ) : (

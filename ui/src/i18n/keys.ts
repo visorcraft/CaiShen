@@ -2248,6 +2248,17 @@ export interface MessageVariableMap {
   "edu-kpi-entries-count": { count: number };
   "edu-kpi-accounts-count": { count: number };
   "edu-kpi-excluded": { count: number };
+  "edu-courses-filter-status-aria": undefined;
+  "edu-courses-filter-all": undefined;
+  "edu-courses-filter-enrolled": undefined;
+  "edu-courses-filter-completed": undefined;
+  "edu-courses-filter-planned": undefined;
+  "edu-courses-filter-other": undefined;
+  "edu-courses-filter-search-placeholder": undefined;
+  "edu-courses-filter-search-clear": undefined;
+  "edu-courses-filter-showing-count": { shown: number; total: number };
+  "edu-courses-filter-clear": undefined;
+  "edu-courses-filter-empty": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

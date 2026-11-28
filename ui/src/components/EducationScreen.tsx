@@ -14,6 +14,11 @@ import type {
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
+import {
+  EducationCoursesFilterBar,
+  filterEducationCourses,
+  type CourseStatusFilter,
+} from "./EducationCoursesFilterBar";
 import { EducationCoursesSection } from "./EducationCoursesSection";
 import { EducationStudentKpiStrip } from "./EducationStudentKpiStrip";
 import { EmptyState } from "./EmptyState";
@@ -150,10 +155,17 @@ export const EducationScreen = memo(function EducationScreen({
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"accounts" | "school">("accounts");
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [courseStatusFilter, setCourseStatusFilter] = useState<CourseStatusFilter>("all");
+  const [courseSearchQuery, setCourseSearchQuery] = useState("");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+
+  useEffect(() => {
+    setCourseStatusFilter("all");
+    setCourseSearchQuery("");
+  }, [lockEpoch]);
 
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -189,6 +201,16 @@ export const EducationScreen = memo(function EducationScreen({
         : educationOverview.courses.filter((c) => c.person_id === selectedPersonId),
     [educationOverview.courses, selectedPersonId],
   );
+  const filteredCourses = useMemo(
+    () => filterEducationCourses(kpiCourses, courseStatusFilter, courseSearchQuery),
+    [kpiCourses, courseStatusFilter, courseSearchQuery],
+  );
+  const hasActiveCourseFilters =
+    courseStatusFilter !== "all" || courseSearchQuery.trim().length > 0;
+  const clearCourseFilters = () => {
+    setCourseStatusFilter("all");
+    setCourseSearchQuery("");
+  };
   const kpiFunding = useMemo(
     () =>
       selectedPersonId === null
@@ -358,23 +380,37 @@ export const EducationScreen = memo(function EducationScreen({
       {tab === "school" ? (
         <div className="nw-scroll">
           {viewMode === "spreadsheet" && (
-            <EducationCoursesSpreadsheet
-              client={client}
-              rows={kpiCourses}
-              today={today}
-              enterAdvancesRow={enterAdvancesRow}
-              onDataUpdated={onDataUpdated}
-              onLockedError={onLockedError}
-              onBanner={setBanner}
-              onDeleteCourse={async (id) => {
-                try {
-                  await client.deleteEducationCourse(id);
-                  await onDataUpdated();
-                } catch (err) {
-                  handleError(err);
+            <>
+              <EducationCoursesFilterBar
+                courses={kpiCourses}
+                filteredCount={filteredCourses.length}
+                statusFilter={courseStatusFilter}
+                onStatusFilterChange={setCourseStatusFilter}
+                searchQuery={courseSearchQuery}
+                onSearchQueryChange={setCourseSearchQuery}
+                onClearFilters={clearCourseFilters}
+              />
+              <EducationCoursesSpreadsheet
+                client={client}
+                rows={filteredCourses}
+                emptyMessage={
+                  hasActiveCourseFilters ? t("edu-courses-filter-empty") : undefined
                 }
-              }}
-            />
+                today={today}
+                enterAdvancesRow={enterAdvancesRow}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onDeleteCourse={async (id) => {
+                  try {
+                    await client.deleteEducationCourse(id);
+                    await onDataUpdated();
+                  } catch (err) {
+                    handleError(err);
+                  }
+                }}
+              />
+            </>
           )}
           <EducationCoursesSection
             client={client}
@@ -387,6 +423,11 @@ export const EducationScreen = memo(function EducationScreen({
             reportingScale={reportingScale}
             selectedPersonId={selectedPersonId}
             onSelectPerson={setSelectedPersonId}
+            courseStatusFilter={courseStatusFilter}
+            onCourseStatusFilterChange={setCourseStatusFilter}
+            courseSearchQuery={courseSearchQuery}
+            onCourseSearchQueryChange={setCourseSearchQuery}
+            hideCourseFilterBar={viewMode === "spreadsheet"}
             onDataUpdated={onDataUpdated}
             onLockedError={onLockedError}
             onBanner={setBanner}

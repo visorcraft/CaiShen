@@ -2360,3 +2360,16 @@ edu-kpi-graded-count = มีเกรด { $count } วิชา
 edu-kpi-entries-count = { $count } รายการ
 edu-kpi-accounts-count = { $count } บัญชีที่เปิดอยู่
 edu-kpi-excluded = ไม่รวม { $count }
+
+## ตัวกรองสถานะรายวิชาและการค้นหาด่วน
+edu-courses-filter-status-aria = กรองรายวิชาตามสถานะ
+edu-courses-filter-all = ทั้งหมด
+edu-courses-filter-enrolled = กำลังเรียน
+edu-courses-filter-completed = เรียนจบแล้ว
+edu-courses-filter-planned = วางแผนไว้
+edu-courses-filter-other = อื่นๆ
+edu-courses-filter-search-placeholder = ค้นหารายวิชา กลุ่มวิชา ภาคเรียน เกรด หมายเหตุ...
+edu-courses-filter-search-clear = ล้างคำค้นหารายวิชา
+edu-courses-filter-showing-count = แสดง { $shown } จาก { $total }
+edu-courses-filter-clear = ล้างตัวกรอง
+edu-courses-filter-empty = ไม่พบรายวิชาที่ตรงกับคำค้นหาหรือตัวกรองปัจจุบัน
