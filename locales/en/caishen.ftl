@@ -2959,3 +2959,18 @@ lp-loan-add-title = Add loan
 lp-loan-add-toggle = + Add loan
 lp-loan-name = Loan name
 lp-loan-created = Added loan { $name }.
+
+# Upcoming bills due-day timeline strip
+budget-bills-timeline-aria = Upcoming bills due-day timeline
+budget-bills-timeline-week = Due within 7 days
+budget-bills-timeline-two-weeks = Next 8-14 days
+budget-bills-timeline-later = Later this cycle
+budget-bills-timeline-count = { $count ->
+    [one] { $count } bill
+   *[other] { $count } bills
+}
+budget-bills-timeline-today = Today
+budget-bills-timeline-in-days = in { $days }d
+budget-bills-timeline-more = +{ $count } more
+budget-bills-timeline-none = No bills due
+budget-bills-timeline-foreign-note = +{ $count } other currency

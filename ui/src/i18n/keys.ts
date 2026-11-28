@@ -2748,6 +2748,16 @@ export interface MessageVariableMap {
   "lp-loan-add-toggle": undefined;
   "lp-loan-name": undefined;
   "lp-loan-created": { name: string };
+  "budget-bills-timeline-aria": undefined;
+  "budget-bills-timeline-week": undefined;
+  "budget-bills-timeline-two-weeks": undefined;
+  "budget-bills-timeline-later": undefined;
+  "budget-bills-timeline-count": { count: number };
+  "budget-bills-timeline-today": undefined;
+  "budget-bills-timeline-in-days": { days: number };
+  "budget-bills-timeline-more": { count: number };
+  "budget-bills-timeline-none": undefined;
+  "budget-bills-timeline-foreign-note": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

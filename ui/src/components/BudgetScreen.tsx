@@ -23,6 +23,11 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import {
+  BudgetBillsTimelineStrip,
+  computeUpcomingBillsTimeline,
+  type BudgetBillWindow,
+} from "./BudgetBillsTimelineStrip";
 import { BudgetCashflowKpiStrip } from "./BudgetCashflowKpiStrip";
 import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
 import { ScreenHeader } from "./ScreenHeader";
@@ -294,7 +299,15 @@ export const BudgetScreen = memo(function BudgetScreen({
   const [billsSearchQuery, setBillsSearchQuery] = useState("");
   const [cadenceFilter, setCadenceFilter] = useState<BillCadenceFilter>("all");
   const [autopayFilter, setAutopayFilter] = useState<BillAutopayFilter>("all");
+  const [dueWindowFilter, setDueWindowFilter] = useState<BudgetBillWindow | null>(null);
   const [activeBillsForm, setActiveBillsForm] = useState<"line" | "service">("line");
+  const [prevTimelineLockEpoch, setPrevTimelineLockEpoch] = useState(lockEpoch);
+  if (prevTimelineLockEpoch !== lockEpoch) {
+    setPrevTimelineLockEpoch(lockEpoch);
+    if (dueWindowFilter !== null) {
+      setDueWindowFilter(null);
+    }
+  }
   const prevLockEpochRef = useRef(lockEpoch);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
@@ -307,22 +320,39 @@ export const BudgetScreen = memo(function BudgetScreen({
     setBillsSearchQuery("");
     setCadenceFilter("all");
     setAutopayFilter("all");
+    setDueWindowFilter(null);
     setBanner(null);
   }, [lockEpoch]);
 
+  const upcomingBillsTimeline = useMemo(
+    () => computeUpcomingBillsTimeline(view.lines, today, reportingCurrency),
+    [reportingCurrency, today, view.lines],
+  );
+
   const trimmedBillsQuery = billsSearchQuery.trim().toLowerCase();
   const hasActiveBillsFilters =
-    trimmedBillsQuery.length > 0 || cadenceFilter !== "all" || autopayFilter !== "all";
+    trimmedBillsQuery.length > 0 ||
+    cadenceFilter !== "all" ||
+    autopayFilter !== "all" ||
+    dueWindowFilter !== null;
 
   const clearBillsFilters = () => {
     setBillsSearchQuery("");
     setCadenceFilter("all");
     setAutopayFilter("all");
+    setDueWindowFilter(null);
   };
 
   const filteredLines = useMemo(() => {
     if (!hasActiveBillsFilters) return view.lines;
+    const dueWindowIds =
+      dueWindowFilter !== null
+        ? upcomingBillsTimeline.byWindow[dueWindowFilter].billIds
+        : null;
     return view.lines.filter((line) => {
+      if (dueWindowIds !== null && !dueWindowIds.has(line.id)) {
+        return false;
+      }
       if (cadenceFilter !== "all" && classifyBillCadence(line.cadence) !== cadenceFilter) {
         return false;
       }
@@ -351,15 +381,17 @@ export const BudgetScreen = memo(function BudgetScreen({
   }, [
     autopayFilter,
     cadenceFilter,
+    dueWindowFilter,
     hasActiveBillsFilters,
     servicesById,
     trimmedBillsQuery,
+    upcomingBillsTimeline,
     view.lines,
   ]);
 
   const filterServicesList = (list: readonly ServiceDto[]): ServiceDto[] => {
     if (!hasActiveBillsFilters) return [...list];
-    if (cadenceFilter !== "all") return [];
+    if (cadenceFilter !== "all" || dueWindowFilter !== null) return [];
     return list.filter((svc) => {
       if (autopayFilter === "auto" && !svc.autopay) return false;
       if (autopayFilter === "manual" && svc.autopay) return false;
@@ -383,12 +415,26 @@ export const BudgetScreen = memo(function BudgetScreen({
   const filteredServices = useMemo(
     () => filterServicesList(view.services),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [autopayFilter, cadenceFilter, hasActiveBillsFilters, trimmedBillsQuery, view.services],
+    [
+      autopayFilter,
+      cadenceFilter,
+      dueWindowFilter,
+      hasActiveBillsFilters,
+      trimmedBillsQuery,
+      view.services,
+    ],
   );
   const filteredUnlinkedServices = useMemo(
     () => filterServicesList(unlinkedServices),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [autopayFilter, cadenceFilter, hasActiveBillsFilters, trimmedBillsQuery, unlinkedServices],
+    [
+      autopayFilter,
+      cadenceFilter,
+      dueWindowFilter,
+      hasActiveBillsFilters,
+      trimmedBillsQuery,
+      unlinkedServices,
+    ],
   );
 
   const manualPayCount = useMemo(() => {
@@ -1506,6 +1552,19 @@ export const BudgetScreen = memo(function BudgetScreen({
                 </button>
               </div>
             </div>
+
+            <BudgetBillsTimelineStrip
+              bills={view.lines}
+              timeline={upcomingBillsTimeline}
+              today={today}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              selectedWindow={dueWindowFilter}
+              onToggleWindow={(win) =>
+                setDueWindowFilter((prev) => (prev === win ? null : win))
+              }
+              maskAmounts={maskAmounts}
+            />
 
             {hasAnyBillsOrServices && (
               <div className="budget-bills-filter-bar" data-testid="budget-bills-filter-bar">

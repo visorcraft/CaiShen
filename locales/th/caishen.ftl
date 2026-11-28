@@ -2924,3 +2924,15 @@ lp-loan-add-title = เพิ่มสินเชื่อ
 lp-loan-add-toggle = + เพิ่มสินเชื่อ
 lp-loan-name = ชื่อสินเชื่อ
 lp-loan-created = เพิ่มสินเชื่อ { $name } แล้ว
+
+# แถบไทม์ไลน์บิลครบกำหนดชำระ
+budget-bills-timeline-aria = ไทม์ไลน์บิลครบกำหนดชำระที่กำลังจะมาถึง
+budget-bills-timeline-week = ครบกำหนดใน 7 วัน
+budget-bills-timeline-two-weeks = ถัดไป 8-14 วัน
+budget-bills-timeline-later = ช่วงหลังของรอบนี้
+budget-bills-timeline-count = { $count } รายการ
+budget-bills-timeline-today = วันนี้
+budget-bills-timeline-in-days = ใน { $days } วัน
+budget-bills-timeline-more = +{ $count } รายการเพิ่มเติม
+budget-bills-timeline-none = ไม่มีบิลครบกำหนด
+budget-bills-timeline-foreign-note = +{ $count } สกุลเงินอื่น
