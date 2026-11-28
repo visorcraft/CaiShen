@@ -33,6 +33,7 @@ import {
   filterInvestmentAccounts,
   type InvestmentKindFilter,
 } from "./InvestmentsFilterBar";
+import { InvestmentsCurrencyStrip } from "./InvestmentsCurrencyStrip";
 import { InvestmentsKpiStrip } from "./InvestmentsKpiStrip";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
@@ -822,6 +823,15 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
+          />
+
+          <InvestmentsCurrencyStrip
+            rows={displayedRows}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            today={today}
+            maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
           />
 
           {hasActiveFilters &&

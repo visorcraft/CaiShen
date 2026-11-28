@@ -2850,3 +2850,13 @@ inv-filter-showing-count = แสดง { $shown } จาก { $total }
 inv-filter-clear = ล้างตัวกรอง
 inv-filter-empty = ไม่มีบัญชีการลงทุนที่ตรงกับตัวกรองปัจจุบัน
 inv-filter-no-person-matches = ไม่พบบัญชีการลงทุนที่ตรงกันสำหรับ { $person }
+
+# Investments multi-currency exposure summary strip
+inv-currency-aria = สรุปสัดส่วนสกุลเงิน
+inv-currency-title = สัดส่วนสกุลเงิน
+inv-currency-count = { $count } สกุลเงิน
+inv-currency-accounts = { $count } บัญชี
+inv-currency-missing-fx = ขาดอัตราแลกเปลี่ยน ({ $count })
+inv-currency-unknown-balance = ไม่ทราบยอด { $count }
+inv-currency-masked-note = ซ่อนยอดเงินและสัดส่วนขณะปิดบังยอดเงิน
+inv-currency-base-badge = หลัก

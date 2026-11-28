@@ -2686,6 +2686,14 @@ export interface MessageVariableMap {
   "inv-filter-clear": undefined;
   "inv-filter-empty": undefined;
   "inv-filter-no-person-matches": { person: string };
+  "inv-currency-aria": undefined;
+  "inv-currency-title": undefined;
+  "inv-currency-count": { count: number };
+  "inv-currency-accounts": { count: number };
+  "inv-currency-missing-fx": { count: number };
+  "inv-currency-unknown-balance": { count: number };
+  "inv-currency-masked-note": undefined;
+  "inv-currency-base-badge": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

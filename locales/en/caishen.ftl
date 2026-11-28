@@ -2879,3 +2879,19 @@ inv-filter-showing-count = Showing { $shown } of { $total }
 inv-filter-clear = Clear filters
 inv-filter-empty = No investment accounts match the current filter.
 inv-filter-no-person-matches = No matching investment accounts for { $person }.
+
+# Investments multi-currency exposure summary strip
+inv-currency-aria = Currency exposure summary
+inv-currency-title = Currency exposure
+inv-currency-count = { $count ->
+    [one] { $count } currency
+   *[other] { $count } currencies
+}
+inv-currency-accounts = { $count ->
+    [one] { $count } account
+   *[other] { $count } accounts
+}
+inv-currency-missing-fx = Missing FX ({ $count })
+inv-currency-unknown-balance = { $count } unknown
+inv-currency-masked-note = Balances and shares hidden while amounts are masked
+inv-currency-base-badge = Base

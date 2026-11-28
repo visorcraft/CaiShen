@@ -14522,3 +14522,244 @@ input[type="checkbox"] {
     print-color-adjust: exact;
   }
 }
+
+/* ============================================================================
+ * Investments Multi-Currency Exposure Summary Strip
+ * ============================================================================ */
+
+.inv-currency-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.inv-currency-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.inv-currency-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.inv-currency-title {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.inv-currency-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.inv-currency-masked-note {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.inv-currency-track {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
+  overflow: hidden;
+  gap: 1px;
+}
+
+.inv-currency-seg {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  transition:
+    opacity var(--duration-snap) var(--easing-standard),
+    filter var(--duration-snap) var(--easing-standard);
+}
+
+.inv-currency-seg--active {
+  filter: brightness(1.08);
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+}
+
+.inv-currency-seg--dim {
+  opacity: 0.38;
+}
+
+.inv-currency-seg--masked {
+  background: var(--separator-strong);
+  min-width: 0;
+}
+
+.inv-currency-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.inv-currency-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-snap) var(--easing-standard),
+    background-color var(--duration-snap) var(--easing-standard);
+}
+
+.inv-currency-pill:hover,
+.inv-currency-pill--active {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.inv-currency-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.inv-currency-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.inv-currency-dot--masked {
+  background: var(--separator-strong);
+}
+
+.inv-currency-code {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.inv-currency-base-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-mute);
+  color: var(--text-primary);
+}
+
+.inv-currency-acct-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-currency-native {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-currency-converted {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-currency-share {
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-currency-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--status-aging-border);
+  background: var(--status-aging-bg);
+  color: var(--status-aging-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-currency-unknown-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--status-unknown-border);
+  background: var(--status-unknown-bg);
+  color: var(--status-unknown-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-motion="reduced"] .inv-currency-seg,
+:root[data-motion="reduced"] .inv-currency-pill {
+  transition: none;
+}
+
+:root[data-contrast="high"] .inv-currency-strip,
+:root[data-contrast="high"] .inv-currency-pill {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .inv-currency-track {
+  border-color: var(--text-primary);
+  height: 12px;
+}
+
+:root[data-contrast="high"] .inv-currency-acct-count,
+:root[data-contrast="high"] .inv-currency-converted,
+:root[data-contrast="high"] .inv-currency-share {
+  color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .inv-currency-strip,
+  .inv-currency-pill {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .inv-currency-track {
+    border: 1px solid CanvasText;
+  }
+
+  .inv-currency-seg,
+  .inv-currency-dot {
+    forced-color-adjust: none;
+  }
+}
+
+@media print {
+  .inv-currency-strip {
+    break-inside: avoid;
+  }
+
+  .inv-currency-seg,
+  .inv-currency-dot {
+    print-color-adjust: exact;
+  }
+}
