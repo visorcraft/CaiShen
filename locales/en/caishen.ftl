@@ -2165,3 +2165,13 @@ bank-promo-compact-expired = Expired
 ## Credit Cards & Bank Accounts Person Filter
 cards-cash-no-person-matches = No matching accounts for { $person }.
 cards-cash-show-everyone = Show everyone
+
+## Net Worth Period-over-Period Delta KPI Cards
+nw-kpi-aria = Net worth period-over-period summary
+nw-kpi-vs-prior = vs. Prior snapshot
+nw-kpi-ytd = YTD change
+nw-kpi-ath = All-time high
+nw-kpi-since-date = Since { $date }
+nw-kpi-at-peak = At peak
+nw-kpi-from-peak = { $delta } from peak
+nw-kpi-needs-history = Needs 2+ snapshots

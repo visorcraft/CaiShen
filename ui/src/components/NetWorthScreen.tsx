@@ -12,6 +12,7 @@ import type {
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
+import { NetWorthDeltaKpiStrip } from "./NetWorthDeltaKpiStrip";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeSnapshotBucket } from "./StalenessBadge";
@@ -440,6 +441,17 @@ export const NetWorthScreen = memo(function NetWorthScreen({
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="nw-banner" />
 
       <div className="nw-scroll">
+        <NetWorthDeltaKpiStrip
+          currentNetWorthMinor={
+            filter.person_id == null ? parseStrictBigInt(overview.live.total_minor) : null
+          }
+          snapshots={overview.snapshots}
+          todayIso={overview.live.as_of}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
+
         {viewMode === "spreadsheet" && (
           <NetWorthSpreadsheet
             overview={overview}

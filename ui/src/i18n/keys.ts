@@ -2074,6 +2074,14 @@ export interface MessageVariableMap {
   "bank-promo-compact-expired": undefined;
   "cards-cash-no-person-matches": { person: string };
   "cards-cash-show-everyone": undefined;
+  "nw-kpi-aria": undefined;
+  "nw-kpi-vs-prior": undefined;
+  "nw-kpi-ytd": undefined;
+  "nw-kpi-ath": undefined;
+  "nw-kpi-since-date": { date: string };
+  "nw-kpi-at-peak": undefined;
+  "nw-kpi-from-peak": { delta: string };
+  "nw-kpi-needs-history": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

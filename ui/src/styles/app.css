@@ -2035,6 +2035,37 @@ input[type="checkbox"] {
   border-width: 1.5px;
 }
 
+/* ---- Net Worth Period-over-Period Delta KPI Strip ---- */
+.nw-delta-kpi-strip {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.nw-delta--up {
+  color: var(--status-fresh-text);
+}
+
+.nw-delta--down {
+  color: var(--status-stale-text);
+}
+
+.nw-delta--flat {
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .nw-delta--up {
+  color: var(--status-fresh-text);
+  font-weight: 700;
+}
+
+:root[data-contrast="high"] .nw-delta--down {
+  color: var(--status-stale-text);
+  font-weight: 700;
+}
+
+:root[data-contrast="high"] .nw-delta--flat {
+  color: var(--text-primary);
+}
+
 /* ---- Per-Card Visual Utilization Progress Bar ---- */
 .inv-amount-util {
   min-width: 120px;

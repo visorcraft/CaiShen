@@ -2156,3 +2156,13 @@ bank-promo-compact-expired = หมดอายุแล้ว
 ## ตัวกรองสมาชิกสำหรับหน้าบัตรเครดิตและบัญชีธนาคาร
 cards-cash-no-person-matches = ไม่พบบัญชีที่ตรงกันสำหรับ { $person }
 cards-cash-show-everyone = แสดงทุกคน
+
+## การ์ดตัวชี้วัดการเปลี่ยนแปลงมูลค่าสุทธิตามช่วงเวลา
+nw-kpi-aria = สรุปการเปลี่ยนแปลงมูลค่าสุทธิตามช่วงเวลา
+nw-kpi-vs-prior = เทียบสแนปช็อตก่อนหน้า
+nw-kpi-ytd = การเปลี่ยนแปลงตั้งแต่ต้นปี (YTD)
+nw-kpi-ath = จุดสูงสุดตลอดกาล
+nw-kpi-since-date = ตั้งแต่ { $date }
+nw-kpi-at-peak = อยู่ที่จุดสูงสุด
+nw-kpi-from-peak = { $delta } จากจุดสูงสุด
+nw-kpi-needs-history = ต้องมีอย่างน้อย 2 สแนปช็อต
