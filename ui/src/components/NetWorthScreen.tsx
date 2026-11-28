@@ -989,9 +989,24 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   const [seriesVisibility, setSeriesVisibility] = useState<NetWorthSeriesVisibility>(
     DEFAULT_NET_WORTH_SERIES_VISIBILITY,
   );
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
+    busyRef.current = false;
+    if (busy) {
+      setBusy(false);
+    }
     if (compareOpen) {
       setCompareOpen(false);
     }
@@ -1193,37 +1208,63 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   };
 
   const handleSnapshotNow = async () => {
+    if (busyRef.current) {
+      return;
+    }
+    const epochAtStart = lockEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setBanner(null);
     try {
       const snap = await client.snapshotNow();
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBanner({
         kind: "success",
         text: t("nw-snapshot-created", { date: formatDate(snap.as_of) }),
       });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
   const handleRevise = useCallback(
     async (asOf: string) => {
+      if (busyRef.current) {
+        return;
+      }
+      const epochAtStart = lockEpochRef.current;
+      busyRef.current = true;
       setBusy(true);
       setBanner(null);
       try {
         const snap = await client.reviseSnapshot(asOf);
+        if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+          return;
+        }
         setBanner({
           kind: "success",
           text: t("nw-snapshot-revised", { date: formatDate(snap.as_of) }),
         });
         await onDataUpdated();
       } catch (err) {
-        handleError(err);
+        if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          handleError(err);
+        }
       } finally {
-        setBusy(false);
+        if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     },
     [client, formatDate, handleError, onDataUpdated, t],
@@ -1231,22 +1272,35 @@ export const NetWorthScreen = memo(function NetWorthScreen({
 
   const handleDelete = useCallback(
     async (snap: SnapshotDto) => {
+      if (busyRef.current) {
+        return;
+      }
       if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
         return;
       }
+      const epochAtStart = lockEpochRef.current;
+      busyRef.current = true;
       setBusy(true);
       setBanner(null);
       try {
         await client.deleteSnapshot(snap.id);
+        if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+          return;
+        }
         setBanner({
           kind: "success",
           text: t("nw-snapshot-deleted", { date: formatDate(snap.as_of) }),
         });
         await onDataUpdated();
       } catch (err) {
-        handleError(err);
+        if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          handleError(err);
+        }
       } finally {
-        setBusy(false);
+        if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     },
     [client, confirmBeforeDelete, formatDate, handleError, onDataUpdated, t],
@@ -1257,16 +1311,29 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   }, []);
 
   const handleSaveEntitiesDefault = async () => {
+    if (busyRef.current) {
+      return;
+    }
+    const epochAtStart = lockEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setBanner(null);
     try {
       await client.setIncludeEntities(effectiveIncludeEntities);
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBanner({ kind: "success", text: t("nw-entities-default-saved") });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 

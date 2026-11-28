@@ -360,9 +360,11 @@ function AppInner({
       ...settings,
       high_contrast: nextContrast,
     });
+    const text = nextContrast ? t("palette-toast-contrast-on") : t("palette-toast-contrast-off");
+    announcePolite(text);
     pushToast({
       kind: "info",
-      text: nextContrast ? t("palette-toast-contrast-on") : t("palette-toast-contrast-off"),
+      text,
     });
   }, [onUpdateSettings, pushToast, settings, t]);
   const handlePaletteCycleDensity = useCallback(() => {
@@ -382,9 +384,11 @@ function AppInner({
         : nextDensity === "spacious"
           ? t("settings-density-spacious")
           : t("settings-density-normal");
+    const text = t("palette-toast-density", { density: densityLabel });
+    announcePolite(text);
     pushToast({
       kind: "info",
-      text: t("palette-toast-density", { density: densityLabel }),
+      text,
     });
   }, [onUpdateSettings, pushToast, settings, t]);
   const handleToggleLocale = useCallback(() => {
@@ -629,11 +633,13 @@ function AppInner({
   const handlePaletteToggleSidebar = useCallback(() => {
     const nextCollapsed = !sidebarCollapsed;
     toggleSidebarCollapsed();
+    const text = nextCollapsed
+      ? t("palette-toast-sidebar-collapsed")
+      : t("palette-toast-sidebar-expanded");
+    announcePolite(text);
     pushToast({
       kind: "info",
-      text: nextCollapsed
-        ? t("palette-toast-sidebar-collapsed")
-        : t("palette-toast-sidebar-expanded"),
+      text,
     });
   }, [pushToast, sidebarCollapsed, t, toggleSidebarCollapsed]);
 

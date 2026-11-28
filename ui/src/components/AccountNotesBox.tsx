@@ -42,12 +42,17 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const busyRef = useRef(false);
 
   // Synchronously discard unsaved draft text when lockEpoch increments so
   // in-progress note edits never linger across a lock/unlock cycle.
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   if (lockEpoch !== undefined && prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
+    busyRef.current = false;
+    if (busy) {
+      setBusy(false);
+    }
     const saved = account.notes ?? "";
     if (draft !== saved) {
       setDraft(saved);
@@ -78,7 +83,11 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   const isDirty = draft.trim() !== (account.notes ?? "").trim();
 
   const handleSave = async () => {
+    if (busyRef.current || busy) {
+      return;
+    }
     const epochAtStart = lockEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     onBanner?.(null);
     try {
@@ -108,7 +117,8 @@ export const AccountNotesBox = memo(function AccountNotesBox({
       }
       handleError(err);
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyRef.current = false;
         setBusy(false);
       }
     }

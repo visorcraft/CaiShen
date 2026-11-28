@@ -231,7 +231,7 @@ describe("CommandPalette Power-User Quick Actions", () => {
       expect(lastSavedSettings()?.high_contrast).toBe(true);
       expect(document.documentElement.dataset.contrast).toBe("high");
     });
-    expect(await screen.findByText("High contrast enabled")).toBeInTheDocument();
+    expect((await screen.findAllByText("High contrast enabled")).length).toBeGreaterThan(0);
 
     // 3. Ctrl+J -> "Spreadsheet" -> Enter persists view_mode: "spreadsheet" and updates live UI
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });

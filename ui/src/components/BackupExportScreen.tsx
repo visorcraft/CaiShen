@@ -302,6 +302,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   const [browsingDest, setBrowsingDest] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
+  const backupBusyRef = useRef(false);
   const destPathInputRef = useRef<HTMLInputElement | null>(null);
 
   // Pure render-time derivation: never leak stale CSV previews or paths across lockEpoch under StrictMode.
@@ -322,6 +323,10 @@ export const BackupExportScreen = memo(function BackupExportScreen({
     if (latestLockEpochRef.current !== lockEpoch) {
       latestLockEpochRef.current = lockEpoch;
       localGenRef.current += 1;
+      backupBusyRef.current = false;
+      setBackupBusy(false);
+      setCsvBusy(false);
+      setBrowsingDest(false);
       setScoped(emptyScopedExportState(lockEpoch));
     }
   }, [lockEpoch]);
@@ -477,10 +482,11 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   const handleRunBackup = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = viewState.destPath.trim();
-    if (!trimmed || backupBusy || readOnly) {
+    if (!trimmed || backupBusyRef.current || backupBusy || readOnly) {
       return;
     }
     const token = captureSessionToken();
+    backupBusyRef.current = true;
     setBackupBusy(true);
     patchScoped({ backupError: null, backupResult: null });
     try {
@@ -507,17 +513,19 @@ export const BackupExportScreen = memo(function BackupExportScreen({
       }
       patchScoped({ backupError: formatError(ipcErr.code) });
     } finally {
-      if (mountedRef.current) {
+      if (isSessionTokenValid(token)) {
+        backupBusyRef.current = false;
         setBackupBusy(false);
       }
     }
   };
 
   const handleHostedRequestBackup = async () => {
-    if (backupBusy || readOnly) {
+    if (backupBusyRef.current || backupBusy || readOnly) {
       return;
     }
     const token = captureSessionToken();
+    backupBusyRef.current = true;
     setBackupBusy(true);
     patchScoped({ backupError: null, hostedBackupDone: null });
     try {
@@ -545,7 +553,8 @@ export const BackupExportScreen = memo(function BackupExportScreen({
       }
       patchScoped({ backupError: formatError(ipcErr.code) });
     } finally {
-      if (mountedRef.current) {
+      if (isSessionTokenValid(token)) {
+        backupBusyRef.current = false;
         setBackupBusy(false);
       }
     }

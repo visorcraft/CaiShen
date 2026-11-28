@@ -318,6 +318,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   const [quickAdjustDrafts, setQuickAdjustDrafts] = useState<Record<number, string>>({});
   const [quickAdjustErrors, setQuickAdjustErrors] = useState<Record<number, string>>({});
   const [busyProgramId, setBusyProgramId] = useState<number | null>(null);
+  const busyProgramIdsRef = useRef<Set<number>>(new Set());
   const prevProgramsRef = useRef(programs);
 
   // Create / edit program form
@@ -342,6 +343,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
   if (lockEpoch !== seenLockEpoch) {
     setSeenLockEpoch(lockEpoch);
+    busyProgramIdsRef.current.clear();
     setSelectedPersonId(null);
     setSelectedCategory(null);
     setBanner(null);
@@ -565,12 +567,17 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   };
 
   const handleSaveBalance = async (prog: LoyaltyProgramDto, clear = false) => {
+    if (busyProgramIdsRef.current.has(prog.id) || busyProgramId === prog.id) {
+      return;
+    }
     const raw = clear ? "" : (balanceDrafts[prog.id] ?? "");
     const parsed = clear ? null : parseIntegerPoints(raw);
     if (parsed === "INVALID") {
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const epochAtStart = lockEpochRef.current;
+    busyProgramIdsRef.current.add(prog.id);
     setBusyProgramId(prog.id);
     setBanner(null);
     try {
@@ -580,18 +587,29 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
         balance: parsed,
         as_of: today || null,
       });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBalanceDrafts((prev) => ({ ...prev, [prog.id]: updated.balance ?? "" }));
       await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBanner({ kind: "success", text: t("loy-prog-balance-saved", { name: prog.name }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
     } finally {
-      setBusyProgramId(null);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyProgramIdsRef.current.delete(prog.id);
+        setBusyProgramId((current) => (current === prog.id ? null : current));
+      }
     }
   };
 
   const handleQuickAdjustPoints = async (prog: LoyaltyProgramDto, delta: bigint) => {
-    if (busyProgramId === prog.id) {
+    if (busyProgramIdsRef.current.has(prog.id) || busyProgramId === prog.id) {
       return;
     }
     const nextBalance = computeAdjustedPointsBalance(prog.balance, delta);
@@ -602,6 +620,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     }
 
     const epochAtStart = lockEpochRef.current;
+    busyProgramIdsRef.current.add(prog.id);
     setBusyProgramId(prog.id);
     setQuickAdjustErrors((prev) => {
       if (!(prog.id in prev)) return prev;
@@ -649,13 +668,17 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
         handleError(err);
       }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyProgramIdsRef.current.delete(prog.id);
         setBusyProgramId((current) => (current === prog.id ? null : current));
       }
     }
   };
 
   const handleApplyCustomQuickAdjust = async (prog: LoyaltyProgramDto) => {
+    if (busyProgramIdsRef.current.has(prog.id) || busyProgramId === prog.id) {
+      return;
+    }
     const raw = (quickAdjustDrafts[prog.id] ?? "").trim();
     const parsed = parseStrictPointsInteger(raw, { allowNegative: true });
     if (parsed === null || parsed === "INVALID") {

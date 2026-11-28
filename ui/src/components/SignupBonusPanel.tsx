@@ -484,6 +484,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   const prevLockEpochRef = useRef(lockEpoch);
   const lockEpochRef = useRef(lockEpoch);
   const mountedRef = useRef(true);
+  const busyRef = useRef(false);
 
   lockEpochRef.current = lockEpoch;
 
@@ -499,6 +500,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    busyRef.current = false;
     setStatusFilter("all");
     setModalOpen(false);
     setModalError(null);
@@ -909,7 +911,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     reqCurr: string,
     reqScale: number,
   ) => {
-    if (busy) {
+    if (busyRef.current || busy) {
       return;
     }
     const nextMinor = computeAddedSpendMinor(req.current_amount_minor, deltaMinor);
@@ -921,6 +923,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     }
 
     const epochAtStart = lockEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setQuickSpendErrors((prev) => {
       if (!(req.id in prev)) return prev;
@@ -957,7 +960,8 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         handleError(err);
       }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyRef.current = false;
         setBusy(false);
       }
     }
@@ -968,6 +972,9 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     reqCurr: string,
     reqScale: number,
   ) => {
+    if (busyRef.current || busy) {
+      return;
+    }
     const raw = (quickSpendDrafts[req.id] ?? "").trim();
     const parsed = parseBalanceExpressionToMinor(raw, reqScale, locale);
     if (!parsed.ok) {

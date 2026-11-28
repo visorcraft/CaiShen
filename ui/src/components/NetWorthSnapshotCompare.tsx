@@ -301,6 +301,7 @@ export const NetWorthSnapshotCompare = memo(function NetWorthSnapshotCompare({
   const [selectedFromId, setSelectedFromId] = useState<number | null>(null);
   const [selectedToId, setSelectedToId] = useState<number | null>(null);
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  const [prevLatestId, setPrevLatestId] = useState<number | null>(null);
 
   const isControlled = controlledOpen !== undefined;
   const isOpen = isControlled ? controlledOpen : uncontrolledOpen;
@@ -362,6 +363,32 @@ export const NetWorthSnapshotCompare = memo(function NetWorthSnapshotCompare({
     chronological.length >= 2 ? chronological[chronological.length - 2]! : null;
   const defaultTo =
     chronological.length >= 2 ? chronological[chronological.length - 1]! : null;
+  const latestId = defaultTo?.id ?? null;
+
+  // Keep selections coherent when snapshots are added, revised, or deleted:
+  // - If a new latest snapshot arrives while `selectedToId` was pinned to the
+  //   previous latest snapshot, advance `selectedToId` to track the new latest.
+  // - If either selected ID no longer exists in the current snapshot list,
+  //   clear it back to default so the picker never holds a stale/nonexistent ID.
+  if (prevLatestId !== latestId) {
+    setPrevLatestId(latestId);
+    if (
+      selectedToId !== null &&
+      ((prevLatestId !== null && selectedToId === prevLatestId) || !byId.has(selectedToId))
+    ) {
+      setSelectedToId(null);
+    }
+    if (selectedFromId !== null && !byId.has(selectedFromId)) {
+      setSelectedFromId(null);
+    }
+  } else {
+    if (selectedFromId !== null && !byId.has(selectedFromId)) {
+      setSelectedFromId(null);
+    }
+    if (selectedToId !== null && !byId.has(selectedToId)) {
+      setSelectedToId(null);
+    }
+  }
 
   const fromSnap =
     (selectedFromId !== null ? byId.get(selectedFromId) : undefined) ??

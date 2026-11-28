@@ -344,12 +344,25 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const [polNotes, setPolNotes] = useState("");
   const [polFormBusy, setPolFormBusy] = useState(false);
   const [userPolicyFormExpanded, setUserPolicyFormExpanded] = useState<boolean | null>(null);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const busyPolicyBeneficiaryIdsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Synchronously reset transient filters and form inputs when lockEpoch increments
   // so no partial secret/input or open edit form lingers across locks.
   const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
   if (lockEpoch !== seenLockEpoch) {
     setSeenLockEpoch(lockEpoch);
+    busyPolicyBeneficiaryIdsRef.current.clear();
+    setBusyPolicyId(null);
     setSelectedPersonId(null);
     setSelectedPolicyType(null);
     setBanner(null);
@@ -615,6 +628,9 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   };
 
   const handleSavePolicyBeneficiaries = async (p: PolicyRowDto) => {
+    if (busyPolicyBeneficiaryIdsRef.current.has(p.id) || busyPolicyId === p.id) {
+      return;
+    }
     const rows = beneficiaryDrafts[p.id] ?? [];
     const parsed = [];
     for (const b of rows) {
@@ -625,10 +641,15 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       }
       parsed.push({ person_id: b.person_id, percent_bps: bps });
     }
+    const epochAtStart = lockEpochRef.current;
+    busyPolicyBeneficiaryIdsRef.current.add(p.id);
     setBusyPolicyId(p.id);
     setBanner(null);
     try {
       await client.setPolicyBeneficiaries({ policy_id: p.id, beneficiaries: parsed });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBeneficiaryDrafts((prev) => {
         const next = { ...prev };
         delete next[p.id];
@@ -640,9 +661,14 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
     } finally {
-      setBusyPolicyId(null);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyPolicyBeneficiaryIdsRef.current.delete(p.id);
+        setBusyPolicyId((current) => (current === p.id ? null : current));
+      }
     }
   };
 
@@ -1206,6 +1232,15 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         setBeneficiaryDrafts((prev) => ({
                           ...prev,
                           [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
+                        }))
+                      }
+                      onResetDrafts={() =>
+                        setBeneficiaryDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: p.beneficiaries.map((b) => ({
+                            person_id: b.person_id,
+                            percent: bpsToEditablePercent(b.percent_bps),
+                          })),
                         }))
                       }
                       onSave={() => void handleSavePolicyBeneficiaries(p)}

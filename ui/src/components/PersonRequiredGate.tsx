@@ -53,10 +53,12 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const submittingRef = useRef(false);
 
   // Synchronous reset of all draft state whenever the book locks or switches.
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
+    submittingRef.current = false;
     setName("");
     setColor(DEFAULT_SWATCH);
     setValidationError(null);
@@ -79,7 +81,7 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
 
   const handleQuickSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!client || !onPersonCreated || readOnly || submitting) {
+    if (!client || !onPersonCreated || readOnly || submittingRef.current || submitting) {
       return;
     }
     const trimmed = name.trim();
@@ -91,8 +93,9 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
 
     setValidationError(null);
     setSubmitError(null);
+    submittingRef.current = true;
     setSubmitting(true);
-    const requestEpoch = lockEpoch;
+    const requestEpoch = lockEpochRef.current;
 
     try {
       const created = await client.createPerson({
@@ -128,6 +131,7 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
       }
     } finally {
       if (mountedRef.current && lockEpochRef.current === requestEpoch) {
+        submittingRef.current = false;
         setSubmitting(false);
       }
     }

@@ -128,6 +128,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const busyPersonRef = useRef<number | null>(null);
   const swatchContainersRef = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const { handleError } = useScreenActions({
@@ -144,6 +145,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
   }, []);
 
   useEffect(() => {
+    busyPersonRef.current = null;
     setEditingColorPersonId(null);
     setBusyPersonId(null);
     setBanner(null);
@@ -224,11 +226,12 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
 
   const handleSelectColor = useCallback(
     async (person: PersonDto, nextColor: string) => {
-      if (isReadOnlyMismatch || busyPersonId !== null) return;
+      if (isReadOnlyMismatch || busyPersonRef.current !== null || busyPersonId !== null) return;
       if (person.color === nextColor) return;
 
       const epochAtStart = lockEpochRef.current;
       const previousColor = person.color;
+      busyPersonRef.current = person.id;
       setBusyPersonId(person.id);
       setBanner(null);
       setPeopleList((prev) =>
@@ -266,6 +269,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
         handleError(err);
       } finally {
         if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          busyPersonRef.current = null;
           setBusyPersonId(null);
         }
       }
@@ -303,11 +307,12 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
 
   const handleArchiveToggle = useCallback(
     async (person: PersonDto, nextArchived: boolean) => {
-      if (isReadOnlyMismatch || busyPersonId !== null) return;
+      if (isReadOnlyMismatch || busyPersonRef.current !== null || busyPersonId !== null) return;
       const usage = usageByPersonId[person.id];
       if (nextArchived && usage?.isOnlyActivePerson) return;
 
       const epochAtStart = lockEpochRef.current;
+      busyPersonRef.current = person.id;
       setBusyPersonId(person.id);
       setBanner(null);
 
@@ -343,6 +348,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
         handleError(err);
       } finally {
         if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          busyPersonRef.current = null;
           setBusyPersonId(null);
         }
       }

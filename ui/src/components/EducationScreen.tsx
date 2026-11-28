@@ -172,9 +172,21 @@ export const EducationScreen = memo(function EducationScreen({
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const busyBeneficiaryIdsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
+    busyBeneficiaryIdsRef.current.clear();
     if (fundingKindFilter !== "all") {
       setFundingKindFilter("all");
     }
@@ -353,6 +365,9 @@ export const EducationScreen = memo(function EducationScreen({
   };
 
   const handleSaveBeneficiaries = async (row: RetirementEducationRowDto) => {
+    if (busyBeneficiaryIdsRef.current.has(row.account.id) || busyAccountId === row.account.id) {
+      return;
+    }
     const rows = beneficiaryDrafts[row.account.id] ?? [];
     const parsed = [];
     for (const item of rows) {
@@ -363,6 +378,8 @@ export const EducationScreen = memo(function EducationScreen({
       }
       parsed.push({ person_id: item.person_id, percent_bps: bps });
     }
+    const epochAtStart = lockEpochRef.current;
+    busyBeneficiaryIdsRef.current.add(row.account.id);
     setBusyAccountId(row.account.id);
     setBanner(null);
     try {
@@ -370,6 +387,9 @@ export const EducationScreen = memo(function EducationScreen({
         account_id: row.account.id,
         beneficiaries: parsed,
       });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBeneficiaryDrafts((prev) => {
         const next = { ...prev };
         delete next[row.account.id];
@@ -381,9 +401,14 @@ export const EducationScreen = memo(function EducationScreen({
       });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
     } finally {
-      setBusyAccountId(null);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        busyBeneficiaryIdsRef.current.delete(row.account.id);
+        setBusyAccountId((current) => (current === row.account.id ? null : current));
+      }
     }
   };
 
@@ -880,6 +905,15 @@ export const EducationScreen = memo(function EducationScreen({
                           setBeneficiaryDrafts((prev) => ({
                             ...prev,
                             [acct.id]: (prev[acct.id] ?? []).filter((_, i) => i !== idx),
+                          }))
+                        }
+                        onResetDrafts={() =>
+                          setBeneficiaryDrafts((prev) => ({
+                            ...prev,
+                            [acct.id]: row.beneficiaries.map((b) => ({
+                              person_id: b.person_id,
+                              percent: bpsToEditablePercent(b.percent_bps),
+                            })),
                           }))
                         }
                         onSave={() => void handleSaveBeneficiaries(row)}
