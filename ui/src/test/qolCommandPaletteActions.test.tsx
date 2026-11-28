@@ -1,0 +1,257 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { App } from "@/App";
+import { CommandPalette } from "@/components/CommandPalette";
+import { I18nProvider } from "@/i18n/I18nProvider";
+import type { DeviceSettingsDto } from "@/ipc/types";
+import { createMockBackend, makeQaRow } from "./mockTransport";
+
+function renderStandalonePalette(
+  overrides: Partial<React.ComponentProps<typeof CommandPalette>> = {},
+) {
+  const onClose = overrides.onClose ?? vi.fn();
+  render(
+    <I18nProvider initialLocale="en">
+      <CommandPalette
+        open={true}
+        lockEpoch={0}
+        activeScreen="needs-review"
+        readOnly={false}
+        onClose={onClose}
+        onNavigateScreen={vi.fn()}
+        onToggleMaskAmounts={vi.fn()}
+        onAddAccount={vi.fn()}
+        onAddPerson={vi.fn()}
+        onOpenSettingsBlade={vi.fn()}
+        onOpenShortcuts={vi.fn()}
+        onLockLedger={vi.fn()}
+        {...overrides}
+      />
+    </I18nProvider>,
+  );
+  return { onClose };
+}
+
+describe("CommandPalette Power-User Quick Actions", () => {
+  it("omits optional quick actions when their callback props are not provided", () => {
+    renderStandalonePalette();
+
+    expect(
+      screen.queryByTestId("command-palette-item-action-toggle-view-mode"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("palette-item-action-hide-zero")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("command-palette-item-action-toggle-sidebar"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("palette-item-action-contrast")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("palette-item-action-density")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("palette-item-action-locale")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("palette-item-action-refresh")).not.toBeInTheDocument();
+  });
+
+  it("renders all wired quick actions, filters by keywords, closes palette, and invokes exact callbacks", () => {
+    const onClose = vi.fn();
+    const onToggleViewMode = vi.fn();
+    const onToggleShowZeroBalances = vi.fn();
+    const onToggleSidebar = vi.fn();
+    const onToggleHighContrast = vi.fn();
+    const onCycleDensity = vi.fn();
+    const onToggleLocale = vi.fn();
+    const onRefresh = vi.fn();
+
+    renderStandalonePalette({
+      viewMode: "boxes",
+      showZeroBalances: true,
+      sidebarCollapsed: false,
+      highContrast: false,
+      density: "normal",
+      locale: "en",
+      onClose,
+      onToggleViewMode,
+      onToggleShowZeroBalances,
+      onToggleSidebar,
+      onToggleHighContrast,
+      onCycleDensity,
+      onToggleLocale,
+      onRefresh,
+    });
+
+    const input = screen.getByTestId("command-palette-input");
+
+    // 1. View mode
+    fireEvent.change(input, { target: { value: "spreadsheet" } });
+    const viewItem = screen.getByTestId("command-palette-item-action-toggle-view-mode");
+    expect(viewItem).toHaveTextContent("Switch to Spreadsheet view");
+    fireEvent.click(viewItem);
+    expect(onToggleViewMode).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 2. Hide $0 balances
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "$0" } });
+    const zeroItem = screen.getByTestId("palette-item-action-hide-zero");
+    expect(zeroItem).toHaveTextContent("Hide $0 balances");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onToggleShowZeroBalances).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 3. Sidebar rail with Ctrl+B shortcut badge
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "sidebar" } });
+    const sidebarItem = screen.getByTestId("command-palette-item-action-toggle-sidebar");
+    expect(sidebarItem).toHaveTextContent("Ctrl+B");
+    fireEvent.click(sidebarItem);
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 4. High contrast
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "contrast" } });
+    const contrastItem = screen.getByTestId("palette-item-action-contrast");
+    expect(contrastItem).toHaveTextContent("Enable high contrast");
+    fireEvent.click(contrastItem);
+    expect(onToggleHighContrast).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 5. Cycle row density with current -> next subtitle
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "density" } });
+    const densityItem = screen.getByTestId("palette-item-action-density");
+    expect(densityItem).toHaveTextContent("Cycle row density");
+    expect(densityItem).toHaveTextContent("Current: Normal -> Next: Spacious");
+    fireEvent.click(densityItem);
+    expect(onCycleDensity).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 6. Switch language to Thai
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "thai" } });
+    const localeItem = screen.getByTestId("palette-item-action-locale");
+    expect(localeItem).toHaveTextContent("Switch language to Thai (ไทย)");
+    fireEvent.click(localeItem);
+    expect(onToggleLocale).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 7. Refresh ledger data
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "refresh" } });
+    const refreshItem = screen.getByTestId("palette-item-action-refresh");
+    expect(refreshItem).toHaveTextContent("Refresh ledger data");
+    fireEvent.click(refreshItem);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("reflects toggled state labels (Boxes, Show $0, Disable high contrast, Switch to English)", () => {
+    renderStandalonePalette({
+      viewMode: "spreadsheet",
+      showZeroBalances: false,
+      sidebarCollapsed: true,
+      highContrast: true,
+      density: "spacious",
+      locale: "th",
+      onToggleViewMode: vi.fn(),
+      onToggleShowZeroBalances: vi.fn(),
+      onToggleSidebar: vi.fn(),
+      onToggleHighContrast: vi.fn(),
+      onCycleDensity: vi.fn(),
+      onToggleLocale: vi.fn(),
+      onRefresh: vi.fn(),
+    });
+
+    expect(
+      screen.getByTestId("command-palette-item-action-toggle-view-mode"),
+    ).toHaveTextContent("Switch to Boxes view");
+    expect(screen.getByTestId("palette-item-action-hide-zero")).toHaveTextContent(
+      "Show $0 balances",
+    );
+    expect(screen.getByTestId("palette-item-action-contrast")).toHaveTextContent(
+      "Disable high contrast",
+    );
+    expect(screen.getByTestId("palette-item-action-density")).toHaveTextContent(
+      "Current: Spacious -> Next: Compact",
+    );
+    expect(screen.getByTestId("palette-item-action-locale")).toHaveTextContent(
+      "Switch language to English",
+    );
+  });
+
+  it("persists Hide $0, High contrast, and Spreadsheet via save_device_settings from full App Ctrl+J", async () => {
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-28",
+      accounts: [
+        makeQaRow({ id: 1, name: "QA Checking", kind: "checking", bucket: "cash", balance_minor: "150000" }),
+        makeQaRow({ id: 2, name: "QA Zero Savings", kind: "savings", bucket: "cash", balance_minor: "0" }),
+      ],
+    });
+
+    const lastSavedSettings = (): DeviceSettingsDto | undefined => {
+      const saveCalls = backend.calls.filter((c) => c.command === "save_device_settings");
+      const last = saveCalls[saveCalls.length - 1];
+      return (last?.args as { settings?: DeviceSettingsDto } | undefined)?.settings;
+    };
+
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // 1. Ctrl+J -> "Hide $0" -> Enter persists show_zero_balances: false
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    let palette = await screen.findByTestId("command-palette");
+    let input = within(palette).getByTestId("command-palette-input");
+    fireEvent.change(input, { target: { value: "Hide $0" } });
+    expect(within(palette).getByTestId("palette-item-action-hide-zero")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("command-palette")).not.toBeInTheDocument();
+      expect(lastSavedSettings()?.show_zero_balances).toBe(false);
+    });
+    expect(await screen.findByText("Hiding $0 balances")).toBeInTheDocument();
+
+    // 2. Ctrl+J -> "High contrast" -> Enter persists high_contrast: true and updates live DOM
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    palette = await screen.findByTestId("command-palette");
+    input = within(palette).getByTestId("command-palette-input");
+    fireEvent.change(input, { target: { value: "High contrast" } });
+    expect(within(palette).getByTestId("palette-item-action-contrast")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("command-palette")).not.toBeInTheDocument();
+      expect(lastSavedSettings()?.high_contrast).toBe(true);
+      expect(document.documentElement.dataset.contrast).toBe("high");
+    });
+    expect(await screen.findByText("High contrast enabled")).toBeInTheDocument();
+
+    // 3. Ctrl+J -> "Spreadsheet" -> Enter persists view_mode: "spreadsheet" and updates live UI
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    palette = await screen.findByTestId("command-palette");
+    input = within(palette).getByTestId("command-palette-input");
+    fireEvent.change(input, { target: { value: "Spreadsheet" } });
+    expect(
+      within(palette).getByTestId("command-palette-item-action-toggle-view-mode"),
+    ).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("command-palette")).not.toBeInTheDocument();
+      expect(lastSavedSettings()?.view_mode).toBe("spreadsheet");
+      expect(document.documentElement.dataset.viewMode).toBe("spreadsheet");
+    });
+    expect(screen.getByRole("button", { name: "Spreadsheet" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(await screen.findByText("Switched to Spreadsheet view")).toBeInTheDocument();
+  });
+});

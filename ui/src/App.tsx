@@ -15,6 +15,7 @@ import type {
   RegisterLayoutDto,
   ViewMode,
 } from "@/ipc/types";
+import type { DensityMode } from "@/themes/themes";
 import { AddAccountDialog, defaultAccountKindForScreen } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
@@ -130,9 +131,9 @@ function AppInner({
   onRecordRecentBook,
   onFlushSettingsSave,
 }: AppInnerProps) {
-  const { t, formatInt } = useI18n();
+  const { t, formatInt, locale } = useI18n();
   const { closeContextMenu } = useContextMenu();
-  const { clearToasts } = useToast();
+  const { pushToast, clearToasts } = useToast();
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -181,11 +182,19 @@ function AppInner({
     [onUpdateSettings, settings],
   );
   const handleToggleViewMode = useCallback(() => {
+    const nextMode: ViewMode = viewMode === "spreadsheet" ? "boxes" : "spreadsheet";
     onUpdateSettings({
       ...settings,
-      view_mode: viewMode === "spreadsheet" ? "boxes" : "spreadsheet",
+      view_mode: nextMode,
     });
-  }, [onUpdateSettings, settings, viewMode]);
+    pushToast({
+      kind: "info",
+      text:
+        nextMode === "spreadsheet"
+          ? t("palette-toast-view-spreadsheet")
+          : t("palette-toast-view-boxes"),
+    });
+  }, [onUpdateSettings, pushToast, settings, t, viewMode]);
   const handleToggleMaskAmounts = useCallback(() => {
     onUpdateSettings({
       ...settings,
@@ -201,6 +210,58 @@ function AppInner({
     },
     [onUpdateSettings, settings],
   );
+  const handlePaletteToggleShowZeroBalances = useCallback(() => {
+    const nextShowZero = !showZeroBalances;
+    handleToggleShowZeroBalances(nextShowZero);
+    pushToast({
+      kind: "info",
+      text: nextShowZero ? t("palette-toast-hide-zero-off") : t("palette-toast-hide-zero-on"),
+    });
+  }, [handleToggleShowZeroBalances, pushToast, showZeroBalances, t]);
+  const handlePaletteToggleHighContrast = useCallback(() => {
+    const nextContrast = !settings.high_contrast;
+    onUpdateSettings({
+      ...settings,
+      high_contrast: nextContrast,
+    });
+    pushToast({
+      kind: "info",
+      text: nextContrast ? t("palette-toast-contrast-on") : t("palette-toast-contrast-off"),
+    });
+  }, [onUpdateSettings, pushToast, settings, t]);
+  const handlePaletteCycleDensity = useCallback(() => {
+    const nextDensity: DensityMode =
+      settings.density === "compact"
+        ? "normal"
+        : settings.density === "normal"
+          ? "spacious"
+          : "compact";
+    onUpdateSettings({
+      ...settings,
+      density: nextDensity,
+    });
+    const densityLabel =
+      nextDensity === "compact"
+        ? t("settings-density-compact")
+        : nextDensity === "spacious"
+          ? t("settings-density-spacious")
+          : t("settings-density-normal");
+    pushToast({
+      kind: "info",
+      text: t("palette-toast-density", { density: densityLabel }),
+    });
+  }, [onUpdateSettings, pushToast, settings, t]);
+  const handlePaletteToggleLocale = useCallback(() => {
+    const nextLang = locale.toLowerCase().startsWith("th") ? "en" : "th";
+    onUpdateSettings({
+      ...settings,
+      language: nextLang,
+    });
+    pushToast({
+      kind: "info",
+      text: nextLang === "th" ? t("palette-toast-locale-th") : t("palette-toast-locale-en"),
+    });
+  }, [locale, onUpdateSettings, pushToast, settings, t]);
   const handleBookUnlocked = useCallback(
     (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
       if (status.path && status.mode !== "hosted") {
@@ -296,6 +357,13 @@ function AppInner({
   const handleManualRefreshClick = useCallback(() => {
     void session.handleManualRefresh();
   }, [session.handleManualRefresh]);
+  const handlePaletteRefresh = useCallback(() => {
+    handleManualRefreshClick();
+    pushToast({
+      kind: "info",
+      text: t("palette-toast-refresh"),
+    });
+  }, [handleManualRefreshClick, pushToast, t]);
 
   const handleLaunchWizardFromSettings = useCallback(() => {
     setSettingsBlade(null);
@@ -350,6 +418,16 @@ function AppInner({
       return next;
     });
   }, [session.setupWizardOpen, settingsBlade]);
+  const handlePaletteToggleSidebar = useCallback(() => {
+    const nextCollapsed = !sidebarCollapsed;
+    toggleSidebarCollapsed();
+    pushToast({
+      kind: "info",
+      text: nextCollapsed
+        ? t("palette-toast-sidebar-collapsed")
+        : t("palette-toast-sidebar-expanded"),
+    });
+  }, [pushToast, sidebarCollapsed, t, toggleSidebarCollapsed]);
 
   const navigateFromShortcut = useCallback(
     (target: ActiveScreen) => {
@@ -1656,7 +1734,11 @@ function AppInner({
           activeScreen={screen}
           viewMode={viewMode}
           maskAmounts={maskAmounts}
+          showZeroBalances={showZeroBalances}
           sidebarCollapsed={sidebarCollapsed}
+          highContrast={settings.high_contrast}
+          density={settings.density}
+          locale={locale}
           readOnly={isReadOnlyMismatch}
           accounts={paletteAccounts}
           onClose={closeCommandPalette}
@@ -1664,8 +1746,12 @@ function AppInner({
           onSelectAccount={session.handleSelectRow}
           onToggleViewMode={handleToggleViewMode}
           onToggleMaskAmounts={handleToggleMaskAmounts}
-          onToggleSidebar={toggleSidebarCollapsed}
-          onRefresh={handleManualRefreshClick}
+          onToggleShowZeroBalances={handlePaletteToggleShowZeroBalances}
+          onToggleSidebar={isMobile ? undefined : handlePaletteToggleSidebar}
+          onToggleHighContrast={handlePaletteToggleHighContrast}
+          onCycleDensity={handlePaletteCycleDensity}
+          onToggleLocale={handlePaletteToggleLocale}
+          onRefresh={handlePaletteRefresh}
           onAddAccount={openAddAccount}
           onAddPerson={openAddPerson}
           onOpenSettingsBlade={openSettingsBlade}

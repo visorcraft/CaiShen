@@ -15,28 +15,47 @@ import type { ActiveScreen } from "@/hooks/appDefaults";
 import { SCREEN_NAV_SPECS } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { AccountRowDto, ViewMode } from "@/ipc/types";
+import type { DensityMode } from "@/themes/themes";
 import type { SettingsBladeId } from "./SettingsPage";
 import { localizeKind } from "./StalenessBadge";
 import { useDialogA11y } from "./useDialogA11y";
 
 export const MAX_PALETTE_ACCOUNT_RESULTS = 8;
 
+function nextDensityMode(current: DensityMode): DensityMode {
+  if (current === "compact") {
+    return "normal";
+  }
+  if (current === "normal") {
+    return "spacious";
+  }
+  return "compact";
+}
+
 export interface CommandPaletteProps {
   open: boolean;
   lockEpoch: number;
   activeScreen: ActiveScreen;
-  viewMode: ViewMode;
+  viewMode?: ViewMode;
   maskAmounts?: boolean;
-  sidebarCollapsed: boolean;
+  showZeroBalances?: boolean;
+  sidebarCollapsed?: boolean;
+  highContrast?: boolean;
+  density?: DensityMode;
+  locale?: string;
   readOnly: boolean;
   accounts?: readonly AccountRowDto[];
   onClose: () => void;
   onNavigateScreen: (screen: ActiveScreen) => void;
   onSelectAccount?: (account: AccountRowDto) => void;
-  onToggleViewMode: () => void;
+  onToggleViewMode?: () => void;
   onToggleMaskAmounts: () => void;
-  onToggleSidebar: () => void;
-  onRefresh: () => void;
+  onToggleShowZeroBalances?: () => void;
+  onToggleSidebar?: () => void;
+  onToggleHighContrast?: () => void;
+  onCycleDensity?: () => void;
+  onToggleLocale?: () => void;
+  onRefresh?: () => void;
   onAddAccount: () => void;
   onAddPerson: () => void;
   onOpenSettingsBlade: (blade: SettingsBladeId) => void;
@@ -98,9 +117,13 @@ export const CommandPalette = memo(function CommandPalette({
   open,
   lockEpoch,
   activeScreen,
-  viewMode,
+  viewMode = "boxes",
   maskAmounts = false,
-  sidebarCollapsed,
+  showZeroBalances = true,
+  sidebarCollapsed = false,
+  highContrast = false,
+  density = "normal",
+  locale,
   readOnly,
   accounts,
   onClose,
@@ -108,7 +131,11 @@ export const CommandPalette = memo(function CommandPalette({
   onSelectAccount,
   onToggleViewMode,
   onToggleMaskAmounts,
+  onToggleShowZeroBalances,
   onToggleSidebar,
+  onToggleHighContrast,
+  onCycleDensity,
+  onToggleLocale,
   onRefresh,
   onAddAccount,
   onAddPerson,
@@ -116,7 +143,7 @@ export const CommandPalette = memo(function CommandPalette({
   onOpenShortcuts,
   onLockLedger,
 }: CommandPaletteProps) {
-  const { t, formatMoney } = useI18n();
+  const { t, formatMoney, locale: i18nLocale } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -162,27 +189,100 @@ export const CommandPalette = memo(function CommandPalette({
       });
     }
 
-    const viewToggleLabel =
-      viewMode === "spreadsheet" ? t("ctx-switch-boxes") : t("ctx-switch-spreadsheet");
-    items.push({
-      id: "action-toggle-view-mode",
-      group: "actions",
-      label: viewToggleLabel,
-      searchText: `${viewToggleLabel} boxes spreadsheet view mode toggle`,
-      run: onToggleViewMode,
-    });
+    if (onToggleViewMode) {
+      const viewToggleLabel =
+        viewMode === "spreadsheet" ? t("ctx-switch-boxes") : t("ctx-switch-spreadsheet");
+      items.push({
+        id: "action-toggle-view-mode",
+        group: "actions",
+        label: viewToggleLabel,
+        searchText: `${viewToggleLabel} boxes spreadsheet view mode toggle`,
+        run: onToggleViewMode,
+      });
+    }
 
-    const sidebarToggleLabel = sidebarCollapsed
-      ? t("palette-action-sidebar-expand")
-      : t("palette-action-sidebar-collapse");
-    items.push({
-      id: "action-toggle-sidebar",
-      group: "actions",
-      label: sidebarToggleLabel,
-      searchText: `${sidebarToggleLabel} toggle sidebar collapse expand rail navigation`,
-      shortcut: "Ctrl+B",
-      run: onToggleSidebar,
-    });
+    if (onToggleShowZeroBalances) {
+      const hideZeroLabel = showZeroBalances
+        ? t("palette-action-hide-zero-on")
+        : t("palette-action-hide-zero-off");
+      items.push({
+        id: "action-hide-zero",
+        testId: "palette-item-action-hide-zero",
+        group: "actions",
+        label: hideZeroLabel,
+        searchText: `${hideZeroLabel} zero $0 balances hide show filter toggle`,
+        run: onToggleShowZeroBalances,
+      });
+    }
+
+    if (onToggleSidebar) {
+      const sidebarToggleLabel = sidebarCollapsed
+        ? t("palette-action-sidebar-expand")
+        : t("palette-action-sidebar-collapse");
+      items.push({
+        id: "action-toggle-sidebar",
+        group: "actions",
+        label: sidebarToggleLabel,
+        searchText: `${sidebarToggleLabel} toggle sidebar collapse expand rail navigation`,
+        shortcut: "Ctrl+B",
+        run: onToggleSidebar,
+      });
+    }
+
+    if (onToggleHighContrast) {
+      const contrastLabel = highContrast
+        ? t("palette-action-contrast-off")
+        : t("palette-action-contrast-on");
+      items.push({
+        id: "action-contrast",
+        testId: "palette-item-action-contrast",
+        group: "actions",
+        label: contrastLabel,
+        searchText: `${contrastLabel} high contrast accessibility borders wcag toggle`,
+        run: onToggleHighContrast,
+      });
+    }
+
+    if (onCycleDensity) {
+      const densityLabelKey = (mode: DensityMode) =>
+        mode === "compact"
+          ? "settings-density-compact"
+          : mode === "spacious"
+            ? "settings-density-spacious"
+            : "settings-density-normal";
+      const currentDensityLabel = t(densityLabelKey(density));
+      const nextDensityLabel = t(densityLabelKey(nextDensityMode(density)));
+      const densityLabel = t("palette-action-density-cycle");
+      const densitySubtitle = t("palette-action-density-subtitle", {
+        current: currentDensityLabel,
+        next: nextDensityLabel,
+      });
+      items.push({
+        id: "action-density",
+        testId: "palette-item-action-density",
+        group: "actions",
+        label: densityLabel,
+        subtitle: densitySubtitle,
+        searchText: `${densityLabel} ${densitySubtitle} density compact normal spacious row spacing`,
+        run: onCycleDensity,
+      });
+    }
+
+    if (onToggleLocale) {
+      const effectiveLocale = (locale ?? i18nLocale).toLowerCase();
+      const isThai = effectiveLocale.startsWith("th");
+      const localeLabel = isThai
+        ? t("palette-action-locale-en")
+        : t("palette-action-locale-th");
+      items.push({
+        id: "action-locale",
+        testId: "palette-item-action-locale",
+        group: "actions",
+        label: localeLabel,
+        searchText: `${localeLabel} language locale thai ไทย english en th switch translate`,
+        run: onToggleLocale,
+      });
+    }
 
     const maskLabel = maskAmounts
       ? t("palette-action-toggle-mask-off")
@@ -195,14 +295,17 @@ export const CommandPalette = memo(function CommandPalette({
       run: onToggleMaskAmounts,
     });
 
-    const refreshLabel = t("ctx-refresh");
-    items.push({
-      id: "action-refresh",
-      group: "actions",
-      label: refreshLabel,
-      searchText: `${refreshLabel} reload sync refresh view`,
-      run: onRefresh,
-    });
+    if (onRefresh) {
+      const refreshLabel = t("palette-action-refresh");
+      items.push({
+        id: "action-refresh",
+        testId: "palette-item-action-refresh",
+        group: "actions",
+        label: refreshLabel,
+        searchText: `${refreshLabel} reload sync refresh ledger data view`,
+        run: onRefresh,
+      });
+    }
 
     if (!readOnly) {
       const addAccountLabel = t("ctx-add-account");
@@ -295,18 +398,27 @@ export const CommandPalette = memo(function CommandPalette({
     return items;
   }, [
     activeScreen,
+    density,
+    highContrast,
+    i18nLocale,
+    locale,
     maskAmounts,
     onAddAccount,
     onAddPerson,
+    onCycleDensity,
     onLockLedger,
     onNavigateScreen,
     onOpenSettingsBlade,
     onOpenShortcuts,
     onRefresh,
+    onToggleHighContrast,
+    onToggleLocale,
     onToggleMaskAmounts,
+    onToggleShowZeroBalances,
     onToggleSidebar,
     onToggleViewMode,
     readOnly,
+    showZeroBalances,
     sidebarCollapsed,
     t,
     viewMode,
