@@ -13527,6 +13527,97 @@ input[type="checkbox"] {
     break-inside: avoid;
     page-break-inside: avoid;
   }
+
+
+  /* Consolidated Round 2 print rules */
+  .nw-bucket-bar {
+    break-inside: avoid;
+  }
+
+  .nw-bucket-seg,
+  .nw-bucket-dot {
+    print-color-adjust: exact;
+  }
+
+  .nw-compare-panel {
+    break-inside: avoid;
+  }
+
+  .nw-compare-dot {
+    print-color-adjust: exact;
+  }
+
+  .inv-currency-strip {
+    break-inside: avoid;
+  }
+
+  .inv-currency-seg,
+  .inv-currency-dot {
+    print-color-adjust: exact;
+  }
+
+  .ret-tax-mix-bar {
+    break-inside: avoid;
+  }
+
+  .ret-tax-mix-seg,
+  .ret-tax-mix-dot {
+    print-color-adjust: exact;
+  }
+
+  .prop-equity-bar {
+    break-inside: avoid;
+  }
+
+  .prop-equity-seg,
+  .prop-equity-dot {
+    print-color-adjust: exact;
+  }
+
+  .budget-bills-timeline-strip {
+    break-inside: avoid;
+  }
+
+  .budget-timeline-card {
+    box-shadow: none;
+    border-color: var(--separator-strong);
+  }
+
+  .edu-degree-progress {
+    break-inside: avoid;
+  }
+
+  .edu-degree-progress-seg,
+  .edu-degree-progress-dot {
+    print-color-adjust: exact;
+  }
+
+  .edu-funding-mix-bar {
+    break-inside: avoid;
+  }
+
+  .edu-funding-mix-seg,
+  .edu-funding-mix-dot {
+    print-color-adjust: exact;
+  }
+
+  .tax-jurisdiction-strip {
+    break-inside: avoid;
+  }
+
+  .tax-jurisdiction-chip {
+    box-shadow: none;
+    border-color: var(--separator-strong);
+  }
+
+  .credit-score-sparkline-strip,
+  .credit-sparkline-card {
+    break-inside: avoid;
+  }
+
+  .ag-urgency-group-header {
+    break-after: avoid;
+  }
 }
 
 /* ============================================================================
@@ -14758,17 +14849,6 @@ input[type="checkbox"] {
   }
 }
 
-@media print {
-  .nw-bucket-bar {
-    break-inside: avoid;
-  }
-
-  .nw-bucket-seg,
-  .nw-bucket-dot {
-    print-color-adjust: exact;
-  }
-}
-
 /* ============================================================================
  * Net Worth Snapshot Comparison Panel
  * ============================================================================ */
@@ -14922,16 +15002,6 @@ input[type="checkbox"] {
 
   .nw-compare-dot {
     forced-color-adjust: none;
-  }
-}
-
-@media print {
-  .nw-compare-panel {
-    break-inside: avoid;
-  }
-
-  .nw-compare-dot {
-    print-color-adjust: exact;
   }
 }
 
@@ -15175,17 +15245,6 @@ input[type="checkbox"] {
   }
 }
 
-@media print {
-  .inv-currency-strip {
-    break-inside: avoid;
-  }
-
-  .inv-currency-seg,
-  .inv-currency-dot {
-    print-color-adjust: exact;
-  }
-}
-
 /* ============================================================================
  * Retirement Tax-Treatment Proportional Mix Bar
  * ============================================================================ */
@@ -15363,17 +15422,6 @@ input[type="checkbox"] {
   .ret-tax-mix-seg,
   .ret-tax-mix-dot {
     forced-color-adjust: none;
-  }
-}
-
-@media print {
-  .ret-tax-mix-bar {
-    break-inside: avoid;
-  }
-
-  .ret-tax-mix-seg,
-  .ret-tax-mix-dot {
-    print-color-adjust: exact;
   }
 }
 
@@ -15601,17 +15649,6 @@ input[type="checkbox"] {
   .prop-equity-seg,
   .prop-equity-dot {
     forced-color-adjust: none;
-  }
-}
-
-@media print {
-  .prop-equity-bar {
-    break-inside: avoid;
-  }
-
-  .prop-equity-seg,
-  .prop-equity-dot {
-    print-color-adjust: exact;
   }
 }
 
@@ -16005,17 +16042,6 @@ input[type="checkbox"] {
   }
 }
 
-@media print {
-  .budget-bills-timeline-strip {
-    break-inside: avoid;
-  }
-
-  .budget-timeline-card {
-    box-shadow: none;
-    border-color: var(--separator-strong);
-  }
-}
-
 /* ============================================================================
  * Education Degree Completion Progress Bar
  * ============================================================================ */
@@ -16155,17 +16181,6 @@ input[type="checkbox"] {
   .edu-degree-progress-seg,
   .edu-degree-progress-dot {
     forced-color-adjust: none;
-  }
-}
-
-@media print {
-  .edu-degree-progress {
-    break-inside: avoid;
-  }
-
-  .edu-degree-progress-seg,
-  .edu-degree-progress-dot {
-    print-color-adjust: exact;
   }
 }
 
@@ -16544,35 +16559,6 @@ input[type="checkbox"] {
 
   .credit-sparkline-dot {
     fill: CanvasText;
-  }
-}
-
-@media print {
-  .edu-funding-mix-bar {
-    break-inside: avoid;
-  }
-
-  .edu-funding-mix-seg,
-  .edu-funding-mix-dot {
-    print-color-adjust: exact;
-  }
-
-  .tax-jurisdiction-strip {
-    break-inside: avoid;
-  }
-
-  .tax-jurisdiction-chip {
-    box-shadow: none;
-    border-color: var(--separator-strong);
-  }
-
-  .credit-score-sparkline-strip,
-  .credit-sparkline-card {
-    break-inside: avoid;
-  }
-
-  .ag-urgency-group-header {
-    break-after: avoid;
   }
 }
 

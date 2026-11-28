@@ -267,7 +267,7 @@ describe("Round 2 EN + TH Fluent localization audit (Waves 11-19)", () => {
     expect(varMismatches).toEqual([]);
   });
 
-  it("keeps locales, keys.ts, and all UI components free of U+2014 em-dashes and spaced 'Cai Shen'", () => {
+  it("keeps locales, keys.ts, and all UI components free of U+2014 em-dashes and spaced brand name", () => {
     const spacedBrandRe = new RegExp("Cai\\s+Shen");
     const violations: string[] = [];
 
@@ -276,7 +276,7 @@ describe("Round 2 EN + TH Fluent localization audit (Waves 11-19)", () => {
         violations.push(`${relPath}: contains U+2014 em-dash`);
       }
       if (spacedBrandRe.test(content)) {
-        violations.push(`${relPath}: contains spaced 'Cai Shen'`);
+        violations.push(`${relPath}: contains spaced brand name`);
       }
     };
 
