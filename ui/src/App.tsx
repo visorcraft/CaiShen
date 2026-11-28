@@ -9,7 +9,7 @@ import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
 import type { BookStatusDto, DeviceSettingsDto, RegisterLayoutDto, ViewMode } from "@/ipc/types";
-import { AddAccountDialog } from "./components/AddAccountDialog";
+import { AddAccountDialog, defaultAccountKindForScreen } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
 import { AttachmentsDrawer } from "./components/AttachmentsDrawer";
@@ -1532,6 +1532,12 @@ function AppInner({
           currencies={session.currencies}
           subtypes={session.subtypes}
           defaultCurrency={reportingCurrency}
+          defaultKind={defaultAccountKindForScreen(screen)}
+          defaultPersonId={
+            screen === "net-worth"
+              ? (session.netWorthFilter.person_id ?? null)
+              : (session.filter.person_id ?? null)
+          }
           onClose={closeAddAccount}
           onCreated={handleCoreCreated}
           onLockedError={session.handleLockedError}

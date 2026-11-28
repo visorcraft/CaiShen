@@ -1,4 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import type { ActiveScreen } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
@@ -43,6 +53,27 @@ const BUCKETS: readonly BucketCode[] = [
   "liability",
 ];
 
+export function defaultAccountKindForScreen(screen: ActiveScreen): AccountKind {
+  switch (screen) {
+    case "credit-cards":
+      return "credit_card";
+    case "bank-accounts":
+      return "checking";
+    case "investments":
+      return "brokerage";
+    case "retirement":
+      return "retirement";
+    case "education":
+      return "education";
+    case "assets-property":
+      return "loan";
+    case "benefits":
+      return "checking";
+    default:
+      return "checking";
+  }
+}
+
 function defaultBucketForKind(kind: AccountKind): BucketCode {
   if (kind === "credit_card" || kind === "loan") {
     return "liability";
@@ -59,6 +90,16 @@ function defaultBucketForKind(kind: AccountKind): BucketCode {
   return "invested";
 }
 
+function resolveDefaultOwnerId(
+  activePeople: readonly PersonDto[],
+  defaultPersonId?: number | null,
+): number {
+  if (defaultPersonId != null && activePeople.some((p) => p.id === defaultPersonId)) {
+    return defaultPersonId;
+  }
+  return activePeople[0]?.id ?? 0;
+}
+
 export interface AddAccountDialogProps {
   open: boolean;
   client: CaiShenClient;
@@ -66,6 +107,8 @@ export interface AddAccountDialogProps {
   currencies?: CurrencyDto[];
   subtypes?: AccountSubtypeDto[];
   defaultCurrency: string;
+  defaultKind?: AccountKind;
+  defaultPersonId?: number | null;
   onClose: () => void;
   onCreated: (row: AccountRowDto) => void;
   onLockedError: () => void;
@@ -78,21 +121,27 @@ export const AddAccountDialog = memo(function AddAccountDialog({
   currencies = [],
   subtypes = [],
   defaultCurrency,
+  defaultKind,
+  defaultPersonId = null,
   onClose,
   onCreated,
   onLockedError,
 }: AddAccountDialogProps) {
   const { locale, t, sanitizeMoneyInput, formatError } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const resolvedDefaultKind: AccountKind = defaultKind ?? "checking";
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
 
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<AccountKind>("credit_card");
+  const [kind, setKind] = useState<AccountKind>(resolvedDefaultKind);
   const [subtype, setSubtype] = useState("");
-  const [bucket, setBucket] = useState<BucketCode>("liability");
-  const [primaryOwnerId, setPrimaryOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
+  const [bucket, setBucket] = useState<BucketCode>(() => defaultBucketForKind(resolvedDefaultKind));
+  const [primaryOwnerId, setPrimaryOwnerId] = useState<number>(() =>
+    resolveDefaultOwnerId(activePeople, defaultPersonId),
+  );
   const [additionalOwnerIds, setAdditionalOwnerIds] = useState<number[]>([]);
   const [currency, setCurrency] = useState(defaultCurrency || "USD");
   const [creditLimitInput, setCreditLimitInput] = useState("");
@@ -115,32 +164,38 @@ export const AddAccountDialog = memo(function AddAccountDialog({
   });
 
   useEffect(() => {
-    if (open) {
-      setName("");
-      setKind("credit_card");
-      setSubtype("");
-      setBucket("liability");
-      setAdditionalOwnerIds([]);
-      setCurrency(defaultCurrency || "USD");
-      setCreditLimitInput("");
-      setAnnualFeeInput("");
-      setDueDay("");
-      setCloseDay("");
-      setLast4("");
-      setLoginUrl("");
-      setLoginUsername("");
-      setNotes("");
-      setSecretNote("");
-      setBusinessTouched(false);
-      setErrorText(null);
+    setName("");
+    setKind(resolvedDefaultKind);
+    setSubtype("");
+    setBucket(defaultBucketForKind(resolvedDefaultKind));
+    setPrimaryOwnerId(resolveDefaultOwnerId(activePeople, defaultPersonId));
+    setAdditionalOwnerIds([]);
+    setCurrency(defaultCurrency || "USD");
+    setCreditLimitInput("");
+    setAnnualFeeInput("");
+    setDueDay("");
+    setCloseDay("");
+    setLast4("");
+    setLoginUrl("");
+    setLoginUsername("");
+    setNotes("");
+    setSecretNote("");
+    setBusiness(false);
+    setBusinessTouched(false);
+    setErrorText(null);
+  }, [open, defaultCurrency, resolvedDefaultKind, defaultPersonId]);
+
+  useLayoutEffect(() => {
+    if (open && activePeople.length > 0) {
+      nameInputRef.current?.focus();
     }
-  }, [open, defaultCurrency]);
+  }, [open, activePeople.length]);
 
   useEffect(() => {
     if (open && activePeople.length > 0 && !activePeople.some((p) => p.id === primaryOwnerId)) {
-      setPrimaryOwnerId(activePeople[0]!.id);
+      setPrimaryOwnerId(resolveDefaultOwnerId(activePeople, defaultPersonId));
     }
-  }, [open, activePeople, primaryOwnerId]);
+  }, [open, activePeople, primaryOwnerId, defaultPersonId]);
 
   // SPEC.md section 8: Business defaults ON when any selected owner is an entity, unless manually overridden.
   useEffect(() => {
@@ -164,9 +219,8 @@ export const AddAccountDialog = memo(function AddAccountDialog({
     );
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !primaryOwnerId) {
+  const submitAccount = async () => {
+    if (submitting || !name.trim() || !primaryOwnerId) {
       return;
     }
     const parsedDueDay = parseOptionalInt(dueDay, 1, 31);
@@ -241,6 +295,18 @@ export const AddAccountDialog = memo(function AddAccountDialog({
     }
   };
 
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submitAccount();
+  };
+
+  const handleFormKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      void submitAccount();
+    }
+  };
+
   return (
     <div
       ref={dialogRef}
@@ -271,13 +337,15 @@ export const AddAccountDialog = memo(function AddAccountDialog({
           <form
             className="form-grid"
             aria-busy={submitting || undefined}
-            onSubmit={(e) => void handleSubmit(e)}
+            onSubmit={handleSubmit}
+            onKeyDown={handleFormKeyDown}
           >
             <div className="field">
               <label className="field-label" htmlFor="acct-name">
                 {t("dialog-account-name")}
               </label>
               <input
+                ref={nameInputRef}
                 id="acct-name"
                 type="text"
                 required
