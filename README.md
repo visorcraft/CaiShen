@@ -31,7 +31,7 @@ Click any screenshot to view full size (captured from a synthetic demo ledger):
 | :---: | :---: | :---: |
 | [![Net Worth & Stacked History](docs/screenshots/01-net-worth.png)](docs/screenshots/01-net-worth.png)<br>**Net Worth & Stacked History** | [![Unified Register (Spreadsheet Mode)](docs/screenshots/02-register-spreadsheet.png)](docs/screenshots/02-register-spreadsheet.png)<br>**Unified Register (Spreadsheet Mode)** | [![Credit Cards & Sign-Up Bonuses](docs/screenshots/03-credit-cards.png)](docs/screenshots/03-credit-cards.png)<br>**Credit Cards & Sign-Up Bonuses** |
 | [![Retirement & Tax-Treatment Mix](docs/screenshots/04-retirement.png)](docs/screenshots/04-retirement.png)<br>**Retirement & Tax-Treatment Mix** | [![Assets, Property & Equity](docs/screenshots/05-property-loans.png)](docs/screenshots/05-property-loans.png)<br>**Assets, Property & Equity** | [![Budget & Upcoming Bills Timeline](docs/screenshots/06-budget.png)](docs/screenshots/06-budget.png)<br>**Budget & Upcoming Bills Timeline** |
-| [![Identity & Credit Score Trends](docs/screenshots/07-identity-scores.png)](docs/screenshots/07-identity-scores.png)<br>**Identity & Credit Score Trends** | [![Reminders & Upcoming Deadlines](docs/screenshots/08-reminders.png)](docs/screenshots/08-reminders.png)<br>**Reminders & Upcoming Deadlines** | [![Settings & 13 Grexa Themes](docs/screenshots/09-appearance-themes.png)](docs/screenshots/09-appearance-themes.png)<br>**Settings & 13 Grexa Themes (Light Mode)** |
+| [![Identity & Credit Score Trends](docs/screenshots/07-identity-scores.png)](docs/screenshots/07-identity-scores.png)<br>**Identity & Credit Score Trends** | [![Reminders & Upcoming Deadlines](docs/screenshots/08-reminders.png)](docs/screenshots/08-reminders.png)<br>**Reminders & Upcoming Deadlines** | [![Settings & 13 Themes](docs/screenshots/09-appearance-themes.png)](docs/screenshots/09-appearance-themes.png)<br>**Settings & 13 Themes (Light Mode)** |
 
 ## Why CaiShen?
 
@@ -71,7 +71,7 @@ Click any screenshot to view full size (captured from a synthetic demo ledger):
   inputs, and backgrounds; collapsible add/edit form cards; an Account Details
   drawer (Quick Balance, Notes, sparkline, drag-and-drop encrypted attachments);
   and print-to-PDF stylesheets.
-- **13 Grexa themes, accessibility & mobile UX**: Follow system, Light, Dark,
+- **13 themes, accessibility & mobile UX**: Follow system, Light, Dark,
   OLED Black, Gentle Gecko, Black Knight, Diamond, Dreams, Paranoid, Red Velvet,
   Subspace, Tiefling, and Vibes with High Contrast and Reduced Motion modes,
   WCAG 2.1 AA skip links, a Live ARIA Announcer, and a responsive mobile
@@ -215,7 +215,7 @@ Useful desktop surfaces:
   filter input directly.
 - **Topbar quick controls**: toggle Privacy Mask (`Ctrl+Shift+M`), switch
   English / Thai (`EN` / `ไทย`), inspect or open Auto-lock settings, pick any
-  of the 13 Grexa themes, and lock immediately (`Ctrl+Shift+L`).
+  of the 13 themes, and lock immediately (`Ctrl+Shift+L`).
 - **Settings blades**:
   - **Preferences**: Appearance (themes, contrast, motion, density), Workflow
     (default view mode, start screen, status filter, date format, amount
@@ -362,7 +362,7 @@ and security-relevant reads and mutations are recorded in the encrypted
 | ---- | -------- |
 | Engineering invariants, crate boundaries, and checks | [AGENTS.md](AGENTS.md) |
 | Self-hosted container, TLS, OAuth 2.1, and benchmarks | [container/README.md](container/README.md) |
-| UI shell ADR, 13 Grexa themes, and i18n architecture | [specs/adr/0001-ui-shell.md](specs/adr/0001-ui-shell.md) |
+| UI shell ADR, 13 themes, and i18n architecture | [specs/adr/0001-ui-shell.md](specs/adr/0001-ui-shell.md) |
 | Three-host desktop encryption proof | [specs/proof/encryption.md](specs/proof/encryption.md) |
 | Original product specification (historical baseline) | [specs/SPEC.md](specs/SPEC.md) |
 | Original implementation plan and milestones (historical baseline) | [specs/PLAN.md](specs/PLAN.md) |
