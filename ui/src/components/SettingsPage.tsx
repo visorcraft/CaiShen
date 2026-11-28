@@ -57,6 +57,76 @@ import { useToast } from "./ToastProvider";
 import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
+export type AuditActionCategory = "create" | "update" | "delete" | "security" | "other";
+
+const AUDIT_DELETE_TOKENS = ["delete", "remove", "purge", "close", "archive"] as const;
+const AUDIT_SECURITY_TOKENS = [
+  "unlock",
+  "lock",
+  "rekey",
+  "passphrase",
+  "backup",
+  "export",
+  "secret",
+  "oauth",
+  "token",
+  "health",
+  "compact",
+  "mcp",
+] as const;
+const AUDIT_CREATE_TOKENS = ["create", "add", "insert", "log", "import", "init"] as const;
+const AUDIT_UPDATE_TOKENS = [
+  "update",
+  "save",
+  "set",
+  "edit",
+  "confirm",
+  "reopen",
+  "undo",
+  "rename",
+] as const;
+
+export function classifyAuditAction(action: string): AuditActionCategory {
+  const normalized = action.trim().toLowerCase();
+  if (!normalized) return "other";
+  if (AUDIT_DELETE_TOKENS.some((tok) => normalized.includes(tok))) return "delete";
+  if (AUDIT_SECURITY_TOKENS.some((tok) => normalized.includes(tok))) return "security";
+  if (AUDIT_CREATE_TOKENS.some((tok) => normalized.includes(tok))) return "create";
+  if (AUDIT_UPDATE_TOKENS.some((tok) => normalized.includes(tok))) return "update";
+  return "other";
+}
+
+export function auditActionBadgeClass(category: AuditActionCategory): string {
+  switch (category) {
+    case "create":
+      return "badge badge--fresh";
+    case "update":
+      return "badge badge--info";
+    case "delete":
+      return "badge badge--stale";
+    case "security":
+      return "badge badge--aging";
+    case "other":
+    default:
+      return "badge";
+  }
+}
+
+function matchesAuditSearch(entry: AuditLogEntryDto, normalizedQuery: string): boolean {
+  if (!normalizedQuery) return true;
+  const entityTarget = entry.record_id
+    ? `${entry.entity_table}#${entry.record_id}`
+    : entry.entity_table;
+  const haystacks = [
+    entry.action,
+    entry.actor_token_id ?? "",
+    entry.tool_name,
+    entityTarget,
+    entry.summary,
+  ];
+  return haystacks.some((value) => value.toLowerCase().includes(normalizedQuery));
+}
+
 export type SettingsBladeId =
   | "appearance"
   | "workflow"
@@ -504,6 +574,9 @@ export const SettingsPage = memo(function SettingsPage({
   const [auditEntries, setAuditEntries] = useState<AuditLogEntryDto[]>([]);
   const [auditBusy, setAuditBusy] = useState(false);
   const [auditLoaded, setAuditLoaded] = useState(false);
+  const [auditCategoryFilter, setAuditCategoryFilter] = useState<"all" | AuditActionCategory>("all");
+  const [auditSearchQuery, setAuditSearchQuery] = useState("");
+  const auditSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Live editable Reminders & Alerts (AgendaSettings) state
   const [loadedAgendaSettings, setLoadedAgendaSettings] = useState<AgendaSettingsDto>(
@@ -559,6 +632,8 @@ export const SettingsPage = memo(function SettingsPage({
     setHealthTablesExpanded(false);
     setHealthShowEmptyTables(false);
     setHealthBusy(false);
+    setAuditCategoryFilter("all");
+    setAuditSearchQuery("");
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -613,6 +688,33 @@ export const SettingsPage = memo(function SettingsPage({
       setActiveBlade("appearance");
     }
   }, [unlocked, activeBlade]);
+
+  const auditCategoryCounts = useMemo(() => {
+    const counts: Record<AuditActionCategory, number> = {
+      create: 0,
+      update: 0,
+      delete: 0,
+      security: 0,
+      other: 0,
+    };
+    for (const entry of auditEntries) {
+      counts[classifyAuditAction(entry.action)] += 1;
+    }
+    return counts;
+  }, [auditEntries]);
+
+  const filteredAuditEntries = useMemo(() => {
+    const query = auditSearchQuery.trim().toLowerCase();
+    return auditEntries.filter((entry) => {
+      if (auditCategoryFilter !== "all" && classifyAuditAction(entry.action) !== auditCategoryFilter) {
+        return false;
+      }
+      return matchesAuditSearch(entry, query);
+    });
+  }, [auditEntries, auditCategoryFilter, auditSearchQuery]);
+
+  const hasActiveAuditFilter =
+    auditCategoryFilter !== "all" || auditSearchQuery.trim().length > 0;
 
   // Load recent audit log when opening Ledger & Security blade.
   const loadAuditLog = useCallback(async () => {
@@ -2465,29 +2567,178 @@ export const SettingsPage = memo(function SettingsPage({
                     {t("settings-audit-empty")}
                   </div>
                 ) : (
-                  <table className="audit-log-table" data-testid="settings-audit-table">
-                    <thead>
-                      <tr>
-                        <th>{t("settings-audit-time")}</th>
-                        <th>{t("settings-audit-action")}</th>
-                        <th>{t("settings-audit-entity")}</th>
-                        <th>{t("settings-audit-summary")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {auditEntries.map((entry) => (
-                        <tr key={entry.id} data-testid={`audit-row-${entry.id}`}>
-                          <td className="mono-num">{entry.recorded_at}</td>
-                          <td>{entry.action}</td>
-                          <td className="mono-num">
-                            {entry.entity_table}
-                            {entry.record_id ? `#${entry.record_id}` : ""}
-                          </td>
-                          <td>{entry.summary}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <>
+                    <div className="audit-filter-bar" data-testid="audit-filter-bar">
+                      <div
+                        className="audit-category-chips"
+                        role="group"
+                        aria-label={t("settings-audit-filter-aria")}
+                        data-testid="audit-category-filter"
+                      >
+                        {(
+                          [
+                            {
+                              id: "all" as const,
+                              label: t("settings-audit-filter-all"),
+                              count: auditEntries.length,
+                            },
+                            {
+                              id: "create" as const,
+                              label: t("settings-audit-filter-create"),
+                              count: auditCategoryCounts.create,
+                            },
+                            {
+                              id: "update" as const,
+                              label: t("settings-audit-filter-update"),
+                              count: auditCategoryCounts.update,
+                            },
+                            {
+                              id: "delete" as const,
+                              label: t("settings-audit-filter-delete"),
+                              count: auditCategoryCounts.delete,
+                            },
+                            {
+                              id: "security" as const,
+                              label: t("settings-audit-filter-security"),
+                              count: auditCategoryCounts.security,
+                            },
+                            ...(auditCategoryCounts.other > 0
+                              ? [
+                                  {
+                                    id: "other" as const,
+                                    label: t("settings-audit-filter-other"),
+                                    count: auditCategoryCounts.other,
+                                  },
+                                ]
+                              : []),
+                          ]
+                        ).map((chip) => {
+                          const active = auditCategoryFilter === chip.id;
+                          return (
+                            <button
+                              key={chip.id}
+                              type="button"
+                              className={
+                                active
+                                  ? "audit-filter-chip audit-filter-chip--active"
+                                  : "audit-filter-chip"
+                              }
+                              aria-pressed={active}
+                              data-testid={`audit-filter-chip-${chip.id}`}
+                              onClick={() => setAuditCategoryFilter(chip.id)}
+                            >
+                              <span>{chip.label}</span>
+                              <span className="audit-filter-chip-count mono-num">
+                                {chip.count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="audit-filter-search-row">
+                        <div className="audit-search-wrap">
+                          <input
+                            ref={auditSearchInputRef}
+                            type="text"
+                            className="audit-search-input"
+                            data-testid="audit-search-input"
+                            value={auditSearchQuery}
+                            placeholder={t("settings-audit-filter-search-placeholder")}
+                            aria-label={t("settings-audit-filter-search-placeholder")}
+                            onChange={(e) => setAuditSearchQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape" && auditSearchQuery.length > 0) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setAuditSearchQuery("");
+                              }
+                            }}
+                          />
+                          {auditSearchQuery.length > 0 && (
+                            <button
+                              type="button"
+                              className="audit-search-clear"
+                              data-testid="audit-search-clear"
+                              aria-label={t("settings-audit-filter-search-clear")}
+                              onClick={() => {
+                                setAuditSearchQuery("");
+                                auditSearchInputRef.current?.focus();
+                              }}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="audit-filter-meta">
+                          <span
+                            className="field-hint mono-num"
+                            data-testid="audit-filter-count"
+                          >
+                            {t("settings-audit-filter-showing", {
+                              shown: filteredAuditEntries.length,
+                              total: auditEntries.length,
+                            })}
+                          </span>
+                          {(hasActiveAuditFilter || filteredAuditEntries.length === 0) && (
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              data-testid="audit-clear-filters-btn"
+                              onClick={() => {
+                                setAuditCategoryFilter("all");
+                                setAuditSearchQuery("");
+                              }}
+                            >
+                              {t("settings-audit-filter-clear")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {filteredAuditEntries.length === 0 ? (
+                      <div className="field-hint" data-testid="settings-audit-no-matches">
+                        {t("settings-audit-filter-no-matches")}
+                      </div>
+                    ) : (
+                      <table className="audit-log-table" data-testid="settings-audit-table">
+                        <thead>
+                          <tr>
+                            <th>{t("settings-audit-time")}</th>
+                            <th>{t("settings-audit-action")}</th>
+                            <th>{t("settings-audit-entity")}</th>
+                            <th>{t("settings-audit-summary")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredAuditEntries.map((entry) => {
+                            const category = classifyAuditAction(entry.action);
+                            return (
+                              <tr key={entry.id} data-testid={`audit-row-${entry.id}`}>
+                                <td className="mono-num">{entry.recorded_at}</td>
+                                <td>
+                                  <span
+                                    className={`${auditActionBadgeClass(category)} audit-action-badge`}
+                                    data-testid={`audit-action-badge-${entry.id}`}
+                                    data-audit-category={category}
+                                  >
+                                    {entry.action}
+                                  </span>
+                                </td>
+                                <td className="mono-num">
+                                  {entry.entity_table}
+                                  {entry.record_id ? `#${entry.record_id}` : ""}
+                                </td>
+                                <td>{entry.summary}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </>
                 )}
               </section>
 

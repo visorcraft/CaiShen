@@ -1895,6 +1895,18 @@ export interface MessageVariableMap {
   "settings-audit-action": undefined;
   "settings-audit-entity": undefined;
   "settings-audit-summary": undefined;
+  "settings-audit-filter-aria": undefined;
+  "settings-audit-filter-all": undefined;
+  "settings-audit-filter-create": undefined;
+  "settings-audit-filter-update": undefined;
+  "settings-audit-filter-delete": undefined;
+  "settings-audit-filter-security": undefined;
+  "settings-audit-filter-other": undefined;
+  "settings-audit-filter-search-placeholder": undefined;
+  "settings-audit-filter-search-clear": undefined;
+  "settings-audit-filter-showing": { shown: number | string; total: number | string };
+  "settings-audit-filter-clear": undefined;
+  "settings-audit-filter-no-matches": undefined;
   "confirm-delete-prompt": undefined;
   "view-mode-label": undefined;
   "view-mode-boxes": undefined;
