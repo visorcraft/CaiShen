@@ -1649,6 +1649,7 @@ function AppInner({
               <NeedsReviewScreen
                 client={client}
                 data={session.reviewData}
+                people={session.people}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 viewMode={viewMode}

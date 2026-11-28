@@ -172,6 +172,11 @@ review-progress-summary = { $reviewed } reviewed · { $remaining } remaining
 review-progress-complete = { $reviewed } reviewed · All caught up!
 review-progress-aria = Review session progress
 review-kbd-triage-hint = Tip: Enter saves & advances · Shift+Enter confirms unchanged · Up/Down jumps rows
+review-staleness-filter-aria = Filter by balance staleness
+review-kind-filter-aria = Filter by account type
+review-filter-all = All
+review-filter-empty = No accounts match the active review filters.
+review-clear-filters = Clear filters
 
 ## Register Grid & Controls
 register-title = Accounts register

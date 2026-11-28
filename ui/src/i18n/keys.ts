@@ -157,6 +157,11 @@ export interface MessageVariableMap {
   "review-progress-complete": { reviewed: number };
   "review-progress-aria": undefined;
   "review-kbd-triage-hint": undefined;
+  "review-staleness-filter-aria": undefined;
+  "review-kind-filter-aria": undefined;
+  "review-filter-all": undefined;
+  "review-filter-empty": undefined;
+  "review-clear-filters": undefined;
 
   "register-title": undefined;
   "register-all-accounts": undefined;

@@ -8901,6 +8901,23 @@ input[type="checkbox"] {
   cursor: not-allowed;
 }
 
+.review-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: 8px 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-input);
+  background: var(--surface-1);
+}
+
+.review-filter-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s);
+}
+
 .review-bulk-bar {
   display: flex;
   flex-wrap: wrap;
@@ -12794,6 +12811,7 @@ input[type="checkbox"] {
   .grid-keyboard-bar,
   .spreadsheet-toolbar,
   .screen-filter-bar,
+  .review-filter-bar,
   .person-filter-bar,
   .status-filter-bar,
   .nw-timeframe-bar,

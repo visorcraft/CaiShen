@@ -168,6 +168,11 @@ review-progress-summary = ตรวจสอบแล้ว { $reviewed } · เ
 review-progress-complete = ตรวจสอบแล้ว { $reviewed } · ครบทั้งหมดแล้ว!
 review-progress-aria = ความคืบหน้าการตรวจสอบในรอบนี้
 review-kbd-triage-hint = เคล็ดลับ: กด Enter เพื่อบันทึกและไปแถวถัดไป · กด Shift+Enter เพื่อยืนยันยอดไม่เปลี่ยนแปลง · กดลูกศรขึ้น/ลงเพื่อสลับแถว
+review-staleness-filter-aria = กรองตามสถานะความเก่าของยอดคงเหลือ
+review-kind-filter-aria = กรองตามประเภทบัญชี
+review-filter-all = ทั้งหมด
+review-filter-empty = ไม่มีบัญชีที่ตรงกับตัวกรองรายการที่ต้องตรวจสอบ
+review-clear-filters = ล้างตัวกรอง
 
 ## Register Grid & Controls
 register-title = ทะเบียนบัญชี

@@ -24,6 +24,7 @@ import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/i
 import type {
   AccountRowDto,
   NeedsReviewDto,
+  PersonDto,
   SaveBalanceResponseDto,
   ViewMode,
 } from "@/ipc/types";
@@ -31,6 +32,7 @@ import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ownerAccentColor } from "./formHelpers";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
@@ -312,10 +314,14 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
 });
 
 type ReviewSortCol = "account" | "type" | "owner" | "status" | "checked" | "balance";
+type ReviewStalenessFilter = "all" | "stale" | "unknown";
+
+const EMPTY_PEOPLE: readonly PersonDto[] = [];
 
 export interface NeedsReviewScreenProps {
   client: CaiShenClient;
   data: NeedsReviewDto;
+  people?: readonly PersonDto[];
   reportingCurrency: string;
   reportingScale: number;
   viewMode?: ViewMode;
@@ -332,6 +338,7 @@ export interface NeedsReviewScreenProps {
 export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   client,
   data,
+  people = EMPTY_PEOPLE,
   reportingCurrency,
   reportingScale,
   viewMode = "boxes",
@@ -347,9 +354,13 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   const { locale, t, formatDate, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const { pushToast } = useToast();
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [stalenessFilter, setStalenessFilter] = useState<ReviewStalenessFilter>("all");
+  const [kindFilter, setKindFilter] = useState<string>("all");
   const [sheetQuery, setSheetQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<ReviewSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const dash = t("balance-unknown-dash");
   const sheetTableRef = useRef<HTMLTableElement | null>(null);
   const [drafts, setDrafts] = useState<Record<number, ReviewDraft>>(() =>
@@ -398,6 +409,9 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     }
     prevLockEpochRef.current = lockEpoch;
     pendingFocusAccountIdRef.current = null;
+    setSelectedPersonId(null);
+    setStalenessFilter("all");
+    setKindFilter("all");
     setSheetQuery("");
     setReviewedCount(0);
     setSelectedIds(new Set());
@@ -407,6 +421,12 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     lastToggledRowIdRef.current = null;
     setDrafts(buildReviewDrafts(data.rows));
   }, [data.rows, lockEpoch]);
+
+  useEffect(() => {
+    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
+      setSelectedPersonId(null);
+    }
+  }, [activePeople, selectedPersonId]);
 
   const registerBalanceInputRef = useCallback(
     (accountId: number, el: HTMLInputElement | null) => {
@@ -460,28 +480,6 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   });
 
   useEffect(() => {
-    if (data.rows.length === 0) {
-      setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
-      lastToggledRowIdRef.current = null;
-    } else {
-      const validIds = new Set(data.rows.map((r) => r.id));
-      setSelectedIds((prev) => {
-        if (prev.size === 0) return prev;
-        let changed = false;
-        const next = new Set<number>();
-        for (const id of prev) {
-          if (validIds.has(id)) {
-            next.add(id);
-          } else {
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-      if (lastToggledRowIdRef.current !== null && !validIds.has(lastToggledRowIdRef.current)) {
-        lastToggledRowIdRef.current = null;
-      }
-    }
     if (prevRowsRef.current === data.rows) {
       return;
     }
@@ -951,9 +949,100 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     [buildRowMenuEntries, openMenuAtElement],
   );
 
+  const countsByPersonId = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const row of data.rows) {
+      for (const ownerId of row.owner_ids) {
+        map.set(ownerId, (map.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [data.rows]);
+
+  const stalenessCounts = useMemo(() => {
+    let stale = 0;
+    let unknown = 0;
+    for (const row of data.rows) {
+      const code = normalizeStaleness(row.staleness);
+      if (code === "stale") {
+        stale += 1;
+      } else if (code === "unknown") {
+        unknown += 1;
+      }
+    }
+    return { stale, unknown };
+  }, [data.rows]);
+
+  const kindCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of data.rows) {
+      const normalized = row.kind.toLowerCase();
+      counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([kind, count]) => ({
+        kind,
+        label: localizeKind(kind, t),
+        count,
+      }))
+      .sort((a, b) => compareStrings(a.label, b.label, collator));
+  }, [collator, data.rows, t]);
+
+  useEffect(() => {
+    if (kindFilter !== "all" && !kindCounts.some((k) => k.kind === kindFilter)) {
+      setKindFilter("all");
+    }
+  }, [kindCounts, kindFilter]);
+
+  const filteredRows = useMemo(() => {
+    return data.rows.filter((row) => {
+      if (selectedPersonId !== null && !row.owner_ids.includes(selectedPersonId)) {
+        return false;
+      }
+      if (stalenessFilter !== "all" && normalizeStaleness(row.staleness) !== stalenessFilter) {
+        return false;
+      }
+      if (kindFilter !== "all" && row.kind.toLowerCase() !== kindFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [data.rows, kindFilter, selectedPersonId, stalenessFilter]);
+
+  useEffect(() => {
+    if (filteredRows.length === 0) {
+      setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
+      lastToggledRowIdRef.current = null;
+      return;
+    }
+    const validIds = new Set(filteredRows.map((r) => r.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    if (lastToggledRowIdRef.current !== null && !validIds.has(lastToggledRowIdRef.current)) {
+      lastToggledRowIdRef.current = null;
+    }
+  }, [filteredRows]);
+
+  const handleClearFilters = useCallback(() => {
+    setSelectedPersonId(null);
+    setStalenessFilter("all");
+    setKindFilter("all");
+  }, []);
+
   const visibleSheetRows = useMemo(() => {
     const q = sheetQuery.trim().toLowerCase();
-    const filtered = data.rows.filter((row) => {
+    const filtered = filteredRows.filter((row) => {
       if (!q) return true;
       const hay = [
         row.name,
@@ -994,9 +1083,9 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, data.rows, sheetQuery, sortCol, sortDir, t]);
+  }, [collator, filteredRows, sheetQuery, sortCol, sortDir, t]);
 
-  const visibleRows = viewMode === "spreadsheet" ? visibleSheetRows : data.rows;
+  const visibleRows = viewMode === "spreadsheet" ? visibleSheetRows : filteredRows;
 
   useLayoutEffect(() => {
     visibleRowsRef.current = visibleRows;
@@ -1390,6 +1479,142 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 
+      {data.rows.length > 0 && (
+        <div className="review-filter-bar" data-testid="review-filter-bar">
+          {activePeople.length > 0 && (
+            <div className="review-filter-bar-row">
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("register-person-all")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="person"
+                testId="review-person-filter"
+                totalCount={data.rows.length}
+                countsByPersonId={countsByPersonId}
+                onSelectPerson={setSelectedPersonId}
+              />
+            </div>
+          )}
+          <div className="review-filter-bar-row">
+            <div
+              className="chip-group"
+              role="group"
+              aria-label={t("review-staleness-filter-aria")}
+              data-testid="review-staleness-filter"
+            >
+              <button
+                type="button"
+                className={
+                  stalenessFilter === "all"
+                    ? "chip person-chip chip--active person-chip--active"
+                    : "chip person-chip"
+                }
+                aria-pressed={stalenessFilter === "all"}
+                data-testid="review-filter-all"
+                onClick={() => setStalenessFilter("all")}
+              >
+                <span>{t("review-filter-all")}</span>
+                <span className="person-chip-count mono-num" aria-hidden="true">
+                  {data.rows.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={
+                  stalenessFilter === "stale"
+                    ? "chip person-chip chip--active person-chip--active"
+                    : stalenessCounts.stale === 0
+                      ? "chip person-chip person-chip--zero"
+                      : "chip person-chip"
+                }
+                aria-pressed={stalenessFilter === "stale"}
+                data-testid="review-filter-stale"
+                onClick={() =>
+                  setStalenessFilter((prev) => (prev === "stale" ? "all" : "stale"))
+                }
+              >
+                <span>{t("staleness-stale")}</span>
+                <span className="person-chip-count mono-num" aria-hidden="true">
+                  {stalenessCounts.stale}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={
+                  stalenessFilter === "unknown"
+                    ? "chip person-chip chip--active person-chip--active"
+                    : stalenessCounts.unknown === 0
+                      ? "chip person-chip person-chip--zero"
+                      : "chip person-chip"
+                }
+                aria-pressed={stalenessFilter === "unknown"}
+                data-testid="review-filter-unknown"
+                onClick={() =>
+                  setStalenessFilter((prev) => (prev === "unknown" ? "all" : "unknown"))
+                }
+              >
+                <span>{t("staleness-unknown")}</span>
+                <span className="person-chip-count mono-num" aria-hidden="true">
+                  {stalenessCounts.unknown}
+                </span>
+              </button>
+            </div>
+
+            {kindCounts.length >= 2 && (
+              <div
+                className="chip-group"
+                role="group"
+                aria-label={t("review-kind-filter-aria")}
+                data-testid="review-kind-filter"
+              >
+                <button
+                  type="button"
+                  className={
+                    kindFilter === "all"
+                      ? "chip person-chip chip--active person-chip--active"
+                      : "chip person-chip"
+                  }
+                  aria-pressed={kindFilter === "all"}
+                  data-testid="review-kind-filter-all"
+                  onClick={() => setKindFilter("all")}
+                >
+                  <span>{t("review-filter-all")}</span>
+                  <span className="person-chip-count mono-num" aria-hidden="true">
+                    {data.rows.length}
+                  </span>
+                </button>
+                {kindCounts.map((entry) => {
+                  const isActive = kindFilter === entry.kind;
+                  return (
+                    <button
+                      key={entry.kind}
+                      type="button"
+                      className={
+                        isActive
+                          ? "chip person-chip chip--active person-chip--active"
+                          : "chip person-chip"
+                      }
+                      aria-pressed={isActive}
+                      data-testid={`review-kind-filter-${entry.kind}`}
+                      onClick={() =>
+                        setKindFilter((prev) => (prev === entry.kind ? "all" : entry.kind))
+                      }
+                    >
+                      <span>{entry.label}</span>
+                      <span className="person-chip-count mono-num" aria-hidden="true">
+                        {entry.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {visibleRows.length > 0 && (
         <div className="review-kbd-hint" data-testid="review-kbd-hint">
           {t("review-kbd-triage-hint")}
@@ -1402,6 +1627,15 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
             variant="success"
             testId="review-empty"
             message={t("review-empty")}
+          />
+        ) : filteredRows.length === 0 ? (
+          <EmptyState
+            variant="filtered"
+            testId="review-filter-empty"
+            message={t("review-filter-empty")}
+            actionLabel={t("review-clear-filters")}
+            actionTestId="review-clear-filters-btn"
+            onAction={handleClearFilters}
           />
         ) : viewMode === "spreadsheet" ? (
           <div className="spreadsheet-section" data-testid="needs-review-spreadsheet">
@@ -1765,7 +1999,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
             </SpreadsheetScrollFrame>
           </div>
         ) : (
-          data.rows.map((row) => {
+          filteredRows.map((row) => {
             const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
             const draftValue =
               drafts[row.id]?.value ?? minorUnitsToEditableString(row.balance_minor, scale);
