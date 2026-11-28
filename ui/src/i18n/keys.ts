@@ -200,6 +200,10 @@ export interface MessageVariableMap {
   "register-undo-success": { name: string };
   "register-undo-empty": undefined;
   "register-undo-mismatch": { name: string };
+  "register-undo-btn": undefined;
+  "register-undo-tooltip": { label: string };
+  "register-undo-tooltip-generic": undefined;
+  "register-undo-empty-tooltip": undefined;
 
   "col-name": undefined;
   "col-owners": undefined;

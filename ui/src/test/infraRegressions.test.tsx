@@ -699,9 +699,13 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    // Clicking Undo on an empty undo stack MUST NOT trigger a redundant list_accounts IPC.
+    // Undo button is disabled when the session undo stack is empty, and triggering Ctrl+Z
+    // on an empty undo stack MUST NOT trigger a redundant list_accounts IPC.
     listAccountsFilters.length = 0;
-    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByTestId("register-undo-btn")).toBeDisabled();
+    const grid = screen.getByTestId("register-grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "z", ctrlKey: true });
     expect(await screen.findByText("Nothing to undo in this session.")).toBeInTheDocument();
     expect(listAccountsFilters).toHaveLength(0);
 

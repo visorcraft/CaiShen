@@ -219,6 +219,10 @@ register-conflict-banner = Conflict on { $name }: row changed to version { $vers
 register-undo-success = Undid last edit on { $name }.
 register-undo-empty = Nothing to undo in this session.
 register-undo-mismatch = Undo refused: { $name } changed since your edit. Row refreshed.
+register-undo-btn = Undo
+register-undo-tooltip = Undo: { $label } (Ctrl+Z)
+register-undo-tooltip-generic = Undo last edit (Ctrl+Z)
+register-undo-empty-tooltip = Nothing to undo (Ctrl+Z)
 
 ## Register Column Headers
 col-name = Account

@@ -207,6 +207,8 @@ export interface UseBookSessionResult {
     saved: CustomColumnValueDto | null,
     nextRowVersion: number,
   ) => void;
+  undoCount: number;
+  undoTopLabel: string | null;
   navigateToScreen: (nextScreen: ActiveScreen) => void;
   handleSelectRow: (row: AccountRowDto) => void;
   handleOpenCustomColumns: () => void;
@@ -303,6 +305,7 @@ export function useBookSession({
   const [lockCurtain, setLockCurtain] = useState<{ reason: LockReason } | null>(null);
   const [lockEpoch, setLockEpoch] = useState(0);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [undoStack, setUndoStack] = useState<string[]>([]);
 
   const idleTimerRef = useRef<number | null>(null);
   const sessionGenRef = useRef(0);
@@ -311,6 +314,8 @@ export function useBookSession({
   bookUnlockedRef.current = bookStatus.unlocked;
   const hasCustomColumnsRef = useRef(data.customColumnDefs.length > 0);
   hasCustomColumnsRef.current = data.customColumnDefs.length > 0;
+  const customColumnDefsRef = useRef(data.customColumnDefs);
+  customColumnDefsRef.current = data.customColumnDefs;
   const accountsViewRef = useRef(data.accountsView);
   accountsViewRef.current = data.accountsView;
 
@@ -495,6 +500,7 @@ export function useBookSession({
     setAttachmentTarget(null);
     setSetupWizardOpen(false);
     setGlobalError(null);
+    setUndoStack([]);
     setLockEpoch((n) => n + 1);
   }, []);
 
@@ -688,9 +694,21 @@ export function useBookSession({
     await refreshRegisterMeta();
   }, [refreshRegisterMeta]);
 
+  const pushUndoLabel = useCallback((label: string) => {
+    const MAX_UNDO_HISTORY = 50;
+    setUndoStack((prev) =>
+      prev.length >= MAX_UNDO_HISTORY
+        ? [...prev.slice(prev.length - (MAX_UNDO_HISTORY - 1)), label]
+        : [...prev, label],
+    );
+  }, []);
+
   // Instant RegisterGrid local patches.
   const handleRegisterBalanceSaved = useCallback(
     (res: SaveBalanceResponseDto) => {
+      if (res.outcome === "applied" || res.outcome === "confirmed") {
+        pushUndoLabel(res.row.name);
+      }
       const prevView = accountsViewRef.current;
       const prevRow = prevView.rows.find((r) => r.id === res.row.id);
       const needsReviewMayChange =
@@ -710,14 +728,16 @@ export function useBookSession({
         void refreshNavCounts();
       }
     },
-    [markDirtyExcept, refreshAccounts, refreshNavCounts],
+    [markDirtyExcept, pushUndoLabel, refreshAccounts, refreshNavCounts],
   );
 
   const handleRegisterUndoApplied = useCallback(
     (res: UndoResponseDto) => {
       if (res.status === "refused" && res.reason === "empty") {
+        setUndoStack([]);
         return;
       }
+      setUndoStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
       if (res.row) {
         dispatchData({ type: "PATCH_UNDO_APPLIED", res });
       }
@@ -740,6 +760,13 @@ export function useBookSession({
       saved: CustomColumnValueDto | null,
       nextRowVersion: number,
     ) => {
+      const rowName = accountsViewRef.current.rows.find((r) => r.id === recordId)?.name;
+      const colName = customColumnDefsRef.current.find((d) => d.id === defId)?.name;
+      if (rowName) {
+        pushUndoLabel(colName ? `${rowName} (${colName})` : rowName);
+      } else if (colName) {
+        pushUndoLabel(colName);
+      }
       dispatchData({
         type: "PATCH_CUSTOM_VALUE_SAVED",
         defId,
@@ -749,7 +776,7 @@ export function useBookSession({
       });
       markDirtyExcept("core", "accounts", "register-meta");
     },
-    [markDirtyExcept],
+    [markDirtyExcept, pushUndoLabel],
   );
 
   const applyBookSettingsSummary = useCallback(
@@ -1343,6 +1370,8 @@ export function useBookSession({
     handleRegisterBalanceSaved,
     handleRegisterUndoApplied,
     handleRegisterCustomValueSaved,
+    undoCount: undoStack.length,
+    undoTopLabel: undoStack.length > 0 ? (undoStack[undoStack.length - 1] ?? null) : null,
     navigateToScreen,
     handleSelectRow,
     handleOpenCustomColumns,

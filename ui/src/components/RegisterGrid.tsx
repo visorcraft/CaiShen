@@ -60,6 +60,7 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
+import { useToast } from "./ToastProvider";
 import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
@@ -999,6 +1000,8 @@ export interface RegisterGridProps {
     saved: CustomColumnValueDto | null,
     nextRowVersion: number,
   ) => void;
+  undoCount?: number;
+  undoTopLabel?: string | null;
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
   highlightedRowId?: number | null;
@@ -1042,6 +1045,8 @@ export const RegisterGrid = memo(function RegisterGrid({
   onBalanceSaved,
   onUndoApplied,
   onCustomValueSaved,
+  undoCount,
+  undoTopLabel,
   onLockedError,
   onSelectRow,
   highlightedRowId,
@@ -1057,6 +1062,7 @@ export const RegisterGrid = memo(function RegisterGrid({
 }: RegisterGridProps) {
   const { locale, t, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const { pushToast } = useToast();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -1092,14 +1098,33 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
   const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
   const [quickSearch, setQuickSearch] = useState<string>("");
+  const [localUndoStack, setLocalUndoStack] = useState<string[]>([]);
+  const [undoBusy, setUndoBusy] = useState(false);
   const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
   const filterRef = useRef(filter);
   const filterDebounceTimerRef = useRef<number | null>(null);
   const lastPropFilterValueRef = useRef<string>(filter.filter_value ?? "");
 
-  // Clear local quick-search cleanly whenever the book lock epoch changes.
+  const pushLocalUndoLabel = useCallback(
+    (label: string) => {
+      if (undoCount !== undefined) {
+        return;
+      }
+      const MAX_UNDO_HISTORY = 50;
+      setLocalUndoStack((prev) =>
+        prev.length >= MAX_UNDO_HISTORY
+          ? [...prev.slice(prev.length - (MAX_UNDO_HISTORY - 1)), label]
+          : [...prev, label],
+      );
+    },
+    [undoCount],
+  );
+
+  // Clear local quick-search and local undo state cleanly whenever the book lock epoch changes.
   useEffect(() => {
     setQuickSearch("");
+    setLocalUndoStack([]);
+    setUndoBusy(false);
   }, [lockEpoch]);
 
   // Sync local filter input when filter_value is changed externally (e.g. Clear filters).
@@ -1913,6 +1938,7 @@ export const RegisterGrid = memo(function RegisterGrid({
         });
         clearInvalidDraft(key);
         setCustomEditing(null);
+        pushLocalUndoLabel(`${row.name} (${def.name})`);
         setBanner({
           kind: "success",
           text:
@@ -1973,6 +1999,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       onCustomValueSaved,
       onDataUpdated,
       onLockedError,
+      pushLocalUndoLabel,
       reportingScale,
       setInvalidDraft,
       t,
@@ -2100,6 +2127,9 @@ export const RegisterGrid = memo(function RegisterGrid({
         }
         clearInvalidDraft(key);
         setEditing(null);
+        if (res.outcome === "applied" || res.outcome === "confirmed") {
+          pushLocalUndoLabel(res.row.name);
+        }
         if (amountMinor === null) {
           setBanner({ kind: "success", text: t("review-saved-cleared", { name: row.name }) });
         } else {
@@ -2128,6 +2158,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       locale,
       onBalanceSaved,
       onDataUpdated,
+      pushLocalUndoLabel,
       setInvalidDraft,
       t,
       today,
@@ -2156,6 +2187,9 @@ export const RegisterGrid = memo(function RegisterGrid({
             }),
           });
         } else {
+          if (res.outcome === "applied" || res.outcome === "confirmed") {
+            pushLocalUndoLabel(res.row.name);
+          }
           setBanner({ kind: "success", text: t("review-saved-confirmed", { name: row.name }) });
         }
         if (onBalanceSaved) {
@@ -2169,7 +2203,7 @@ export const RegisterGrid = memo(function RegisterGrid({
         confirmInFlightRef.current = false;
       }
     },
-    [client, handleError, onBalanceSaved, onDataUpdated, t],
+    [client, handleError, onBalanceSaved, onDataUpdated, pushLocalUndoLabel, t],
   );
 
   const handleCloseAccountFromMenu = useCallback(
@@ -2254,31 +2288,49 @@ export const RegisterGrid = memo(function RegisterGrid({
       return;
     }
     undoInFlightRef.current = true;
+    setUndoBusy(true);
     try {
       const res: UndoResponseDto = await client.undoLast();
       if (res.status === "undone" && res.row) {
-        setBanner({ kind: "success", text: t("register-undo-success", { name: res.row.name }) });
+        if (undoCount === undefined) {
+          setLocalUndoStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+        }
+        const msg = t("register-undo-success", { name: res.row.name });
+        setBanner({ kind: "success", text: msg });
+        pushToast({ kind: "success", text: msg });
         if (onUndoApplied) {
           onUndoApplied(res);
         } else {
           await onDataUpdated();
         }
       } else if (res.reason === "version_mismatch" && res.row) {
-        setBanner({ kind: "warning", text: t("register-undo-mismatch", { name: res.row.name }) });
+        if (undoCount === undefined) {
+          setLocalUndoStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+        }
+        const msg = t("register-undo-mismatch", { name: res.row.name });
+        setBanner({ kind: "warning", text: msg });
+        pushToast({ kind: "warning", text: msg });
         if (onUndoApplied) {
           onUndoApplied(res);
         } else {
           await onDataUpdated();
         }
       } else {
+        if (undoCount === undefined) {
+          setLocalUndoStack([]);
+        }
         setBanner({ kind: "warning", text: t("register-undo-empty") });
+        if (onUndoApplied) {
+          onUndoApplied(res);
+        }
       }
     } catch (err) {
       handleError(err);
     } finally {
       undoInFlightRef.current = false;
+      setUndoBusy(false);
     }
-  }, [client, handleError, onDataUpdated, onUndoApplied, t]);
+  }, [client, handleError, onDataUpdated, onUndoApplied, pushToast, t, undoCount]);
 
   const handleOpenLoginSync = useCallback(
     (url: string) => {
@@ -2890,6 +2942,21 @@ export const RegisterGrid = memo(function RegisterGrid({
     trimmedQuickSearch,
   ]);
 
+  const effectiveUndoCount = undoCount ?? localUndoStack.length;
+  const effectiveUndoTopLabel =
+    undoCount !== undefined
+      ? (undoTopLabel ?? null)
+      : localUndoStack.length > 0
+        ? (localUndoStack[localUndoStack.length - 1] ?? null)
+        : null;
+  const isUndoDisabled = readOnly || undoBusy || effectiveUndoCount === 0;
+  const undoTooltip =
+    effectiveUndoCount > 0 && effectiveUndoTopLabel
+      ? t("register-undo-tooltip", { label: effectiveUndoTopLabel })
+      : effectiveUndoCount > 0
+        ? t("register-undo-tooltip-generic")
+        : t("register-undo-empty-tooltip");
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
       <div className="register-toolbar">
@@ -2915,11 +2982,27 @@ export const RegisterGrid = memo(function RegisterGrid({
             </span>
             <button
               type="button"
-              className="btn-sm"
-              disabled={readOnly}
+              className="btn-sm register-undo-btn"
+              data-testid="register-undo-btn"
+              disabled={isUndoDisabled}
+              title={undoTooltip}
+              aria-label={
+                effectiveUndoCount > 0
+                  ? `${t("register-undo-btn")} (${effectiveUndoCount})`
+                  : t("register-undo-btn")
+              }
               onClick={() => void handleUndo()}
             >
-              {t("nav-undo")}
+              <span>{t("register-undo-btn")}</span>
+              {effectiveUndoCount > 0 && (
+                <span
+                  className="register-undo-count"
+                  data-testid="register-undo-count"
+                  aria-hidden="true"
+                >
+                  {effectiveUndoCount}
+                </span>
+              )}
             </button>
             {activeRow && (
               <button

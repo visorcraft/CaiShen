@@ -214,6 +214,10 @@ register-conflict-banner = ข้อมูลขัดแย้งใน { $name
 register-undo-success = เลิกทำการแก้ไขล่าสุดของ { $name } แล้ว
 register-undo-empty = ไม่มีรายการให้เลิกทำในเซสชันนี้
 register-undo-mismatch = ไม่สามารถเลิกทำได้: { $name } มีการเปลี่ยนแปลงหลังจากที่คุณแก้ไข โหลดแถวล่าสุดแล้ว
+register-undo-btn = เลิกทำ
+register-undo-tooltip = เลิกทำ: { $label } (Ctrl+Z)
+register-undo-tooltip-generic = เลิกทำการแก้ไขล่าสุด (Ctrl+Z)
+register-undo-empty-tooltip = ไม่มีรายการให้เลิกทำ (Ctrl+Z)
 
 ## Register Column Headers
 col-name = บัญชี

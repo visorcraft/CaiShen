@@ -1456,6 +1456,8 @@ function AppInner({
                 onBalanceSaved={session.handleRegisterBalanceSaved}
                 onUndoApplied={session.handleRegisterUndoApplied}
                 onCustomValueSaved={session.handleRegisterCustomValueSaved}
+                undoCount={session.undoCount}
+                undoTopLabel={session.undoTopLabel}
                 onLockedError={session.handleLockedError}
                 onSelectRow={session.handleSelectRow}
                 highlightedRowId={session.highlightedRowId}
