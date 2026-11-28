@@ -2219,3 +2219,14 @@ inv-kpi-mix-inflows = Expected inflows
 inv-kpi-mix-other = Other assets
 inv-kpi-accounts-counted = { $count } accounts
 inv-kpi-excluded = { $count } excluded
+
+## Retirement KPI Strip & Person Filter
+ret-kpi-aria = Retirement summary
+ret-kpi-total = Total retirement
+ret-kpi-tax-deferred = Tax-deferred (401k / Trad.)
+ret-kpi-tax-free = Tax-free (Roth)
+ret-kpi-hsa-other = HSA / Other
+ret-kpi-accounts-counted = { $count } accounts
+ret-kpi-excluded = { $count } excluded
+ret-no-person-matches = No retirement accounts for { $person }.
+ret-show-everyone = Show everyone

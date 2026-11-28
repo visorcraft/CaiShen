@@ -2207,3 +2207,14 @@ inv-kpi-mix-inflows = รายรับรอรับ
 inv-kpi-mix-other = สินทรัพย์อื่น
 inv-kpi-accounts-counted = { $count } บัญชี
 inv-kpi-excluded = ไม่รวม { $count } บัญชี
+
+## แถบตัวชี้วัดบัญชีเกษียณและตัวกรองบุคคล
+ret-kpi-aria = สรุปบัญชีเกษียณ
+ret-kpi-total = ยอดเกษียณรวม
+ret-kpi-tax-deferred = รอเสียภาษี (401k / แบบดั้งเดิม)
+ret-kpi-tax-free = ปลอดภาษี (Roth)
+ret-kpi-hsa-other = HSA / อื่นๆ
+ret-kpi-accounts-counted = { $count } บัญชี
+ret-kpi-excluded = ไม่รวม { $count } บัญชี
+ret-no-person-matches = ไม่พบบัญชีเกษียณสำหรับ { $person }
+ret-show-everyone = แสดงทุกคน

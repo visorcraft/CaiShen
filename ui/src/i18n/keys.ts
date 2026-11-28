@@ -2117,6 +2117,15 @@ export interface MessageVariableMap {
   "inv-kpi-mix-other": undefined;
   "inv-kpi-accounts-counted": { count: number };
   "inv-kpi-excluded": { count: number };
+  "ret-kpi-aria": undefined;
+  "ret-kpi-total": undefined;
+  "ret-kpi-tax-deferred": undefined;
+  "ret-kpi-tax-free": undefined;
+  "ret-kpi-hsa-other": undefined;
+  "ret-kpi-accounts-counted": { count: number };
+  "ret-kpi-excluded": { count: number };
+  "ret-no-person-matches": { person: string };
+  "ret-show-everyone": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

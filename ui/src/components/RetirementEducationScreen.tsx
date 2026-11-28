@@ -17,7 +17,9 @@ import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
+import { RetirementKpiStrip } from "./RetirementKpiStrip";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
@@ -58,7 +60,7 @@ interface DetailDraft {
 export interface RetirementEducationScreenProps {
   client: CaiShenClient;
   view: RetirementEducationViewDto;
-  people: PersonDto[];
+  people?: PersonDto[];
   allAccounts?: AccountRowDto[];
   subtypes: AccountSubtypeDto[];
   benefits?: BenefitsRecordDto[];
@@ -72,7 +74,7 @@ export interface RetirementEducationScreenProps {
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   today?: string;
-  lockEpoch: number;
+  lockEpoch?: number;
   reportingCurrency: string;
   reportingScale: number;
   onDataUpdated: () => Promise<void>;
@@ -121,7 +123,7 @@ function buildRetirementBeneficiaryDrafts(
 export const RetirementEducationScreen = memo(function RetirementEducationScreen({
   client,
   view,
-  people,
+  people = [],
   subtypes,
   signupBonuses = [],
   statusFilter,
@@ -132,7 +134,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   enterAdvancesRow = true,
   showZeroBalances = true,
   today = "",
-  lockEpoch,
+  lockEpoch = 0,
   reportingCurrency,
   reportingScale,
   onDataUpdated,
@@ -142,6 +144,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
@@ -278,7 +281,24 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     }
   };
 
-  const displayedRows = useMemo(
+  useEffect(() => {
+    setSelectedPersonId(null);
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
+      setSelectedPersonId(null);
+    }
+  }, [activePeople, selectedPersonId]);
+
+  const selectedPersonName = useMemo(() => {
+    if (selectedPersonId === null) {
+      return "";
+    }
+    return activePeople.find((p) => p.id === selectedPersonId)?.preferred_name ?? "";
+  }, [activePeople, selectedPersonId]);
+
+  const rowsBeforePersonFilter = useMemo(
     () =>
       view.rows.filter(
         (row) =>
@@ -288,10 +308,17 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       ),
     [view.rows, effectiveStatusFilter, showZeroBalances, today],
   );
+  const displayedRows = useMemo(
+    () =>
+      selectedPersonId === null
+        ? rowsBeforePersonFilter
+        : rowsBeforePersonFilter.filter((row) => row.account.owner_ids.includes(selectedPersonId)),
+    [rowsBeforePersonFilter, selectedPersonId],
+  );
   const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
   const effectiveFooter = useMemo(
-    () => computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today),
-    [accountRows, reportingCurrency, today, view.footer],
+    () => computeFilteredFooter(accountRows, view.footer, selectedPersonId, reportingCurrency, today),
+    [accountRows, reportingCurrency, selectedPersonId, today, view.footer],
   );
 
   return (
@@ -323,10 +350,45 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
           onChange={handleStatusFilterChange}
           testId="retirement-status-filter"
         />
+        {activePeople.length > 0 && (
+          <PersonFilterBar
+            people={activePeople}
+            selectedPersonId={selectedPersonId}
+            allLabel={t("register-person-all")}
+            ariaLabel={t("nav-people")}
+            toggleOffOnReselect={true}
+            chipDataAttr="person"
+            testId="retirement-person-filter"
+            onSelectPerson={setSelectedPersonId}
+          />
+        )}
         <div className="field-hint">{t("ret-room-rule-note")}</div>
       </div>
 
-      {viewMode === "spreadsheet" ? (
+      <RetirementKpiStrip
+        rows={displayedRows}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
+      />
+
+      {selectedPersonId !== null &&
+      displayedRows.length === 0 &&
+      rowsBeforePersonFilter.length > 0 ? (
+        <div className="empty-state" data-testid="ret-person-empty">
+          <p style={{ margin: "0 0 10px" }}>
+            {t("ret-no-person-matches", { person: selectedPersonName })}
+          </p>
+          <button
+            type="button"
+            className="btn-sm"
+            data-testid="ret-clear-person-filter"
+            onClick={() => setSelectedPersonId(null)}
+          >
+            {t("ret-show-everyone")}
+          </button>
+        </div>
+      ) : viewMode === "spreadsheet" ? (
         <div className="nw-scroll" data-testid="retirement-spreadsheet-wrap">
           <RetirementSpreadsheet
             client={client}
