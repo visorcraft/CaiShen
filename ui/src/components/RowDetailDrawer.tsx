@@ -16,6 +16,7 @@ import type {
   SecretFieldReq,
 } from "@/ipc/types";
 import { copyPlainText } from "./ContextMenu";
+import { ScreenLoadingSkeleton } from "./LoadingSkeleton";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -1100,9 +1101,11 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           </div>
 
           {historyLoading && historyRows.length === 0 && !historyError && (
-            <div className="field-hint" data-testid="drawer-history-loading">
-              {t("drawer-history-loading")}
-            </div>
+            <ScreenLoadingSkeleton
+              variant="drawer"
+              label={t("drawer-history-loading")}
+              testId="drawer-history-skeleton"
+            />
           )}
 
           {historyError && (

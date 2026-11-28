@@ -10122,6 +10122,189 @@ input[type="checkbox"] {
   transition: none;
 }
 
+/* ---- Theme-Matched Loading Skeletons (Reduced-Motion Safe) ---- */
+@keyframes caishen-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.skeleton-screen--table,
+.skeleton-screen--cards {
+  padding: var(--space-l);
+  gap: var(--space-l);
+}
+
+.skeleton-screen--drawer {
+  padding: var(--space-s) 0;
+}
+
+.skeleton-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-l);
+}
+
+.skeleton-block {
+  display: block;
+  border-radius: var(--radius-button);
+  background: linear-gradient(
+    90deg,
+    var(--surface-1) 0%,
+    var(--surface-2) 50%,
+    var(--surface-1) 100%
+  );
+  background-size: 200% 100%;
+  animation: caishen-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.skeleton-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-m);
+}
+
+.skeleton-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border, var(--separator));
+  background: var(--surface-card, var(--surface-1));
+}
+
+.skeleton-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+}
+
+.skeleton-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.skeleton-table {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border, var(--separator));
+  background: var(--surface-card, var(--surface-1));
+  overflow: hidden;
+}
+
+.skeleton-table-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+  padding: var(--space-m) var(--space-l);
+  border-bottom: 1px solid var(--border, var(--separator));
+}
+
+.skeleton-table-row:last-child {
+  border-bottom: none;
+}
+
+.skeleton-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-m);
+}
+
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-l);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border, var(--separator));
+  background: var(--surface-card, var(--surface-1));
+}
+
+.skeleton-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  margin-top: var(--space-s);
+}
+
+.skeleton-drawer-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.skeleton-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border, var(--separator));
+  background: var(--surface-1);
+}
+
+:root[data-motion="reduced"] .skeleton-block {
+  animation: none;
+  background: var(--surface-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-block {
+    animation: none;
+    background: var(--surface-2);
+  }
+}
+
+:root[data-contrast="high"] .skeleton-block {
+  border: 1px solid var(--separator-strong);
+}
+
+:root[data-contrast="high"] .skeleton-kpi-card,
+:root[data-contrast="high"] .skeleton-card,
+:root[data-contrast="high"] .skeleton-table,
+:root[data-contrast="high"] .skeleton-drawer-row {
+  border-width: 2px;
+  border-color: var(--separator-strong);
+}
+
+@media (forced-colors: active) {
+  .skeleton-block {
+    animation: none;
+    background: Canvas;
+    border: 1px solid GrayText;
+  }
+
+  .skeleton-kpi-card,
+  .skeleton-card,
+  .skeleton-table,
+  .skeleton-drawer-row {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (max-width: 760px) {
+  .skeleton-kpi-row,
+  .skeleton-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---- Clean Statement Printing ---- */
 @media print {
   html,
@@ -10167,7 +10350,8 @@ input[type="checkbox"] {
   .drawer-backdrop,
   .lock-curtain,
   .context-menu,
-  .toast-stack {
+  .toast-stack,
+  .skeleton-screen {
     display: none !important;
   }
 }

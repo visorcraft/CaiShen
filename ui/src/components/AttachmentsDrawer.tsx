@@ -14,6 +14,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AttachmentMetaDto } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import { ScreenLoadingSkeleton } from "./LoadingSkeleton";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { formatByteSize } from "./formHelpers";
@@ -274,6 +275,7 @@ export interface AttachmentsDrawerProps {
 interface ScopedAttachmentState {
   lockEpoch: number;
   targetKey: string | null;
+  loading: boolean;
   items: AttachmentMetaDto[];
   selectedFile: File | null;
   notesInput: string;
@@ -287,6 +289,7 @@ function emptyAttachmentState(
   return {
     lockEpoch,
     targetKey,
+    loading: targetKey !== null,
     items: [],
     selectedFile: null,
     notesInput: "",
@@ -408,7 +411,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
       if (!isSessionTokenValid(token)) {
         return;
       }
-      patchScoped({ items: metaList });
+      patchScoped({ items: metaList, loading: false });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -418,7 +421,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
         onLockedError();
         return;
       }
-      patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
+      patchScoped({ loading: false, banner: { kind: "error", text: formatError(ipcErr.code) } });
     }
   }, [
     captureSessionToken,
@@ -751,7 +754,13 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
         </form>
 
         <section className="secret-box" data-testid="att-list">
-          {viewState.items.length === 0 ? (
+          {viewState.loading && viewState.items.length === 0 ? (
+            <ScreenLoadingSkeleton
+              variant="drawer"
+              label={t("att-loading")}
+              testId="att-loading-skeleton"
+            />
+          ) : viewState.items.length === 0 ? (
             <EmptyState compact={true} testId="att-empty" message={t("att-empty")} />
           ) : (
             <div className="table-wrap">

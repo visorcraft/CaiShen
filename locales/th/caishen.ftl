@@ -2592,3 +2592,7 @@ settings-mcp-copy-url = คัดลอก URL
 settings-mcp-copy-command = คัดลอกคำสั่ง
 settings-mcp-copy-toast = คัดลอก { $target } ไปยังคลิปบอร์ดแล้ว
 settings-mcp-copy-error-toast = ไม่สามารถคัดลอกไปยังคลิปบอร์ดได้
+
+# Loading skeleton accessible status labels
+loading-screen = กำลังโหลด...
+att-loading = กำลังโหลดไฟล์แนบ...

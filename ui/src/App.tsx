@@ -32,6 +32,7 @@ import { IdentityScoresScreen } from "./components/IdentityScoresScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
+import { ScreenLoadingSkeleton } from "./components/LoadingSkeleton";
 import { LockCurtain } from "./components/LockCurtain";
 import { LoyaltyScreen } from "./components/LoyaltyScreen";
 import { NavScreenIcon, SidebarActionIcon, SidebarToggleIcon } from "./components/NavIcons";
@@ -1097,7 +1098,12 @@ function AppInner({
             resetKey={`${screen}:${lockEpoch}`}
             onRetry={handleManualRefreshClick}
           >
-            {shouldGateForMissingPerson ? (
+            {!session.coreLoaded && !session.globalError ? (
+              <ScreenLoadingSkeleton
+                variant="table"
+                testId="app-loading-skeleton"
+              />
+            ) : shouldGateForMissingPerson ? (
               <PersonRequiredGate
                 screenTitle={t(SCREEN_NAV_LABEL_KEY[screen])}
                 readOnly={isReadOnlyMismatch}

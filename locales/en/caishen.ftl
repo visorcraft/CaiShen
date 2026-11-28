@@ -2604,3 +2604,7 @@ settings-mcp-copy-url = Copy URL
 settings-mcp-copy-command = Copy command
 settings-mcp-copy-toast = Copied { $target } to clipboard.
 settings-mcp-copy-error-toast = Could not copy to clipboard.
+
+# Loading skeleton accessible status labels
+loading-screen = Loading...
+att-loading = Loading attachments...

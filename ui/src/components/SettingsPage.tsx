@@ -1721,7 +1721,6 @@ export const SettingsPage = memo(function SettingsPage({
                     <div
                       className="density-segmented"
                       role="group"
-                      aria-label={t("settings-density")}
                     >
                       {(
                         [

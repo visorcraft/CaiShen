@@ -2462,6 +2462,8 @@ export interface MessageVariableMap {
   "settings-mcp-copy-command": undefined;
   "settings-mcp-copy-toast": { target: string };
   "settings-mcp-copy-error-toast": undefined;
+  "loading-screen": undefined;
+  "att-loading": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
