@@ -372,6 +372,54 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     };
   }, [visibleRows]);
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-name"),
+        t("sheet-col-kind"),
+        t("sheet-col-category"),
+        t("sheet-col-amount"),
+        t("sheet-col-cadence"),
+        t("sheet-col-monthly"),
+        t("sheet-col-due-prepaid"),
+        t("sheet-col-autopay"),
+        t("sheet-col-included"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((item) => {
+        if (item.kind === "bill") {
+          const { line } = item;
+          return [
+            line.name,
+            t("sheet-kind-bill"),
+            line.category || dash,
+            formatMoney(line.amount_minor, reportingCurrency, reportingScale),
+            localizeSheetCadence(line.cadence, t),
+            formatMoney(line.effective_monthly_minor, reportingCurrency, reportingScale),
+            formatDueOrPrepaid(item),
+            line.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
+            line.included ? t("ccol-bool-true") : t("ccol-bool-false"),
+            (line.notes ?? "").trim() || dash,
+          ];
+        }
+        const { service } = item;
+        return [
+          service.name,
+          t("sheet-kind-service"),
+          service.provider_name || dash,
+          service.rate_text?.trim() || dash,
+          dash,
+          dash,
+          formatDueOrPrepaid(item),
+          service.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
+          dash,
+          (service.notes ?? "").trim() || dash,
+        ];
+      }),
+    }),
+    [dash, formatDueOrPrepaid, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="budget-spreadsheet">
       <SpreadsheetToolbar
@@ -379,6 +427,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
         totalCount={totalRowCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="budget-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

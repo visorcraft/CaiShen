@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -160,6 +160,30 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
     [visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-date"),
+        t("sheet-col-installment"),
+        t("sheet-col-tax-paid"),
+        t("sheet-col-processor-fee"),
+        t("sheet-col-total-charged"),
+        t("sheet-col-method-processor"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((row) => [
+        formatDate(row.paid_on),
+        row.installment_label || t("tax-pay-installment-unlinked"),
+        formatMoney(row.amount_minor, reportingCurrency, reportingScale),
+        formatMoney(row.processor_fee_minor, reportingCurrency, reportingScale),
+        formatMoney(paymentTotalChargedMinor(row), reportingCurrency, reportingScale),
+        methodProcessorLabel(row) || dash,
+        (row.notes ?? "").trim() || dash,
+      ]),
+    }),
+    [dash, formatDate, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="tax-payments-spreadsheet">
       <SpreadsheetToolbar
@@ -167,6 +191,8 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
         totalCount={rows.length}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="tax-payments-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>
