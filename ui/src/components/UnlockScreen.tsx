@@ -855,6 +855,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   browseTestId="create-browse-btn"
                   browseTitle={t("auth-browse-folder-aria")}
                   browseLabel={t("auth-browse-folder")}
+                  mode="create"
                   disabled={submitting || browsing}
                   onChange={handleCreatePathChange}
                   onBrowse={() => void handleBrowseDirectory("create")}

@@ -3316,3 +3316,13 @@ mobile-more-sheet-title = More screens
 mobile-more-sheet-subtitle = Jump to any ledger register or planning screen.
 mobile-more-sheet-close = Close screens menu
 mobile-nav-overdue-aria = { $count } overdue
+
+# FolderPathInput preview, validation, and 1-click copy (Wave 18)
+folder-path-copy-aria = Copy folder path
+folder-path-copy-title = Copy folder path to clipboard
+folder-path-copied-toast = Copied folder path to clipboard.
+folder-path-copy-failed = Could not copy folder path to clipboard.
+folder-path-status-absolute = Absolute path
+folder-path-status-relative = Relative path - full path recommended
+folder-path-status-invalid = Invalid control characters in path
+folder-path-status-create-ready = Absolute path - CaiShen book folder

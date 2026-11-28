@@ -3055,6 +3055,14 @@ export interface MessageVariableMap {
   "mobile-more-sheet-subtitle": undefined;
   "mobile-more-sheet-close": undefined;
   "mobile-nav-overdue-aria": { count: number };
+  "folder-path-copy-aria": undefined;
+  "folder-path-copy-title": undefined;
+  "folder-path-copied-toast": undefined;
+  "folder-path-copy-failed": undefined;
+  "folder-path-status-absolute": undefined;
+  "folder-path-status-relative": undefined;
+  "folder-path-status-invalid": undefined;
+  "folder-path-status-create-ready": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

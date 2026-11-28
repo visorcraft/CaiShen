@@ -3265,3 +3265,13 @@ mobile-more-sheet-title = หน้าจอเพิ่มเติม
 mobile-more-sheet-subtitle = ข้ามไปยังทะเบียนบัญชีหรือหน้าจอการวางแผนทั้งหมด
 mobile-more-sheet-close = ปิดเมนูหน้าจอเพิ่มเติม
 mobile-nav-overdue-aria = เกินกำหนด { $count } รายการ
+
+# ตัวอย่างเส้นทาง การตรวจสอบ และปุ่มคัดลอกของ FolderPathInput (Wave 18)
+folder-path-copy-aria = คัดลอกเส้นทางโฟลเดอร์
+folder-path-copy-title = คัดลอกเส้นทางโฟลเดอร์ไปยังคลิปบอร์ด
+folder-path-copied-toast = คัดลอกเส้นทางโฟลเดอร์ไปยังคลิปบอร์ดแล้ว
+folder-path-copy-failed = ไม่สามารถคัดลอกเส้นทางโฟลเดอร์ไปยังคลิปบอร์ดได้
+folder-path-status-absolute = เส้นทางแบบเต็ม
+folder-path-status-relative = เส้นทางแบบสัมพัทธ์ - แนะนำให้ใช้เส้นทางแบบเต็ม
+folder-path-status-invalid = พบอักขระควบคุมที่ไม่ถูกต้องในเส้นทาง
+folder-path-status-create-ready = เส้นทางแบบเต็ม - โฟลเดอร์สมุดบัญชี CaiShen
