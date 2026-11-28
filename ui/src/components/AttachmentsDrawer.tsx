@@ -28,7 +28,26 @@ export type AttachmentMimeKind =
   | "archive"
   | "generic";
 
-export function formatHumanFileSize(bytes: number): string {
+export type AttachmentSortMode = "newest" | "name" | "size";
+
+export function formatHumanFileSize(bytes: number | bigint): string {
+  if (typeof bytes === "bigint") {
+    if (bytes <= 0n) {
+      return "0 B";
+    }
+    if (bytes < 1024n) {
+      return `${bytes.toString()} B`;
+    }
+    if (bytes < 1024n * 1024n) {
+      const kib = (Number(bytes) / 1024).toFixed(1).replace(/\.0$/, "");
+      return `${kib} KiB`;
+    }
+    if (bytes < 1024n * 1024n * 1024n) {
+      return `${(Number(bytes) / (1024 * 1024)).toFixed(2)} MiB`;
+    }
+    const gib = Number(bytes / (1024n * 1024n)) / 1024;
+    return `${gib.toFixed(2)} GiB`;
+  }
   if (!Number.isFinite(bytes) || bytes <= 0) {
     return "0 B";
   }
@@ -40,7 +59,69 @@ export function formatHumanFileSize(bytes: number): string {
     const kib = (safeBytes / 1024).toFixed(1).replace(/\.0$/, "");
     return `${kib} KiB`;
   }
-  return `${(safeBytes / (1024 * 1024)).toFixed(2)} MiB`;
+  if (safeBytes < 1024 * 1024 * 1024) {
+    return `${(safeBytes / (1024 * 1024)).toFixed(2)} MiB`;
+  }
+  return `${(safeBytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
+/**
+ * Exact metadata-only byte sum across attachment metadata rows using BigInt
+ * accumulation (ZERO attachment blob reads).
+ */
+export function computeTotalAttachmentBytes(
+  items: readonly Pick<AttachmentMetaDto, "byte_len">[],
+): number {
+  let total = 0n;
+  for (const item of items) {
+    if (Number.isFinite(item.byte_len) && item.byte_len > 0) {
+      total += BigInt(Math.floor(item.byte_len));
+    }
+  }
+  return total > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(total);
+}
+
+export function filterAndSortAttachments(
+  items: readonly AttachmentMetaDto[],
+  query: string,
+  sortMode: AttachmentSortMode,
+): AttachmentMetaDto[] {
+  const trimmed = query.trim().toLowerCase();
+  const filtered =
+    trimmed.length === 0
+      ? items.slice()
+      : items.filter((item) => {
+          const filename = item.filename.toLowerCase();
+          const mime = item.mime_type.toLowerCase();
+          const notes = (item.notes ?? "").toLowerCase();
+          return filename.includes(trimmed) || mime.includes(trimmed) || notes.includes(trimmed);
+        });
+
+  filtered.sort((a, b) => {
+    if (sortMode === "name") {
+      const cmp = a.filename.localeCompare(b.filename, undefined, {
+        sensitivity: "base",
+        numeric: true,
+      });
+      return cmp !== 0 ? cmp : a.id - b.id;
+    }
+    if (sortMode === "size") {
+      const sizeDiff = b.byte_len - a.byte_len;
+      if (sizeDiff !== 0) {
+        return sizeDiff;
+      }
+      const nameCmp = a.filename.localeCompare(b.filename, undefined, {
+        sensitivity: "base",
+        numeric: true,
+      });
+      return nameCmp !== 0 ? nameCmp : b.id - a.id;
+    }
+    // Default: "newest" -> created_at desc, fallback id desc
+    const timeDiff = b.created_at - a.created_at;
+    return timeDiff !== 0 ? timeDiff : b.id - a.id;
+  });
+
+  return filtered;
 }
 
 export function classifyAttachmentMime(
@@ -279,6 +360,8 @@ interface ScopedAttachmentState {
   items: AttachmentMetaDto[];
   selectedFile: File | null;
   notesInput: string;
+  searchQuery: string;
+  sortMode: AttachmentSortMode;
   banner: BannerMessage | null;
 }
 
@@ -293,6 +376,8 @@ function emptyAttachmentState(
     items: [],
     selectedFile: null,
     notesInput: "",
+    searchQuery: "",
+    sortMode: "newest",
     banner: null,
   };
 }
@@ -325,6 +410,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
   );
   const [busy, setBusy] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const searchQueryRef = useRef("");
 
   // Pure render-time derivation: idempotent across StrictMode double-renders.
   const viewState =
@@ -352,6 +438,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
       latestScopeRef.current = { lockEpoch, targetKey: activeTargetKey };
       localGenRef.current += 1;
       dragDepthRef.current = 0;
+      searchQueryRef.current = "";
       setIsDragging(false);
       setScoped(emptyAttachmentState(lockEpoch, activeTargetKey));
       if (fileInputRef.current) {
@@ -359,6 +446,10 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
       }
     }
   }, [lockEpoch, activeTargetKey]);
+
+  useLayoutEffect(() => {
+    searchQueryRef.current = viewState.searchQuery;
+  }, [viewState.searchQuery]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -369,11 +460,30 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     };
   }, []);
 
+  const handleDialogEscape = useCallback(() => {
+    if (searchQueryRef.current.length > 0) {
+      searchQueryRef.current = "";
+      patchScoped({ searchQuery: "" });
+      return;
+    }
+    onClose();
+  }, [onClose, patchScoped]);
+
   useDialogA11y({
     open: Boolean(target),
     containerRef: dialogRef,
-    onClose,
+    onClose: handleDialogEscape,
   });
+
+  const totalBytes = useMemo(
+    () => computeTotalAttachmentBytes(viewState.items),
+    [viewState.items],
+  );
+  const visibleItems = useMemo(
+    () => filterAndSortAttachments(viewState.items, viewState.searchQuery, viewState.sortMode),
+    [viewState.items, viewState.searchQuery, viewState.sortMode],
+  );
+  const hasActiveSearch = viewState.searchQuery.trim().length > 0;
 
   const captureSessionToken = useCallback(
     () => ({
@@ -763,73 +873,171 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
           ) : viewState.items.length === 0 ? (
             <EmptyState compact={true} testId="att-empty" message={t("att-empty")} />
           ) : (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>{t("att-col-filename")}</th>
-                    <th>{t("att-col-type")}</th>
-                    <th className="num">{t("att-col-size")}</th>
-                    <th>{t("att-col-actions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {viewState.items.map((att) => {
-                    const mimeKind = classifyAttachmentMime(att.mime_type, att.filename);
-                    const exactBytesTitle = t("att-size-exact-bytes", {
-                      bytes: numFmt.format(att.byte_len),
-                    });
+            <>
+              <div className="att-storage-summary" data-testid="att-storage-summary">
+                <span
+                  className="att-storage-summary-total"
+                  title={t("att-size-exact-bytes", { bytes: numFmt.format(totalBytes) })}
+                >
+                  {t("att-storage-summary", {
+                    count: viewState.items.length,
+                    size: formatHumanFileSize(totalBytes),
+                  })}
+                </span>
+                {hasActiveSearch && (
+                  <span className="att-filter-showing" data-testid="att-filter-showing">
+                    {t("att-filter-showing", {
+                      shown: visibleItems.length,
+                      total: viewState.items.length,
+                    })}
+                  </span>
+                )}
+              </div>
+
+              <div className="att-filter-toolbar" data-testid="att-filter-toolbar">
+                <div className="att-search-wrap">
+                  <input
+                    type="text"
+                    className="att-search-input"
+                    data-testid="att-search-input"
+                    aria-label={t("att-search-aria")}
+                    placeholder={t("att-search-placeholder")}
+                    value={viewState.searchQuery}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      searchQueryRef.current = next;
+                      patchScoped({ searchQuery: next });
+                    }}
+                  />
+                  {viewState.searchQuery.length > 0 && (
+                    <button
+                      type="button"
+                      className="att-search-clear-inline"
+                      data-testid="att-search-clear-inline"
+                      aria-label={t("att-search-clear")}
+                      onClick={() => {
+                        searchQueryRef.current = "";
+                        patchScoped({ searchQuery: "" });
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div
+                  className="att-sort-group"
+                  role="group"
+                  aria-label={t("att-sort-aria")}
+                >
+                  {(
+                    [
+                      ["newest", "att-sort-newest"],
+                      ["name", "att-sort-name"],
+                      ["size", "att-sort-size"],
+                    ] as const
+                  ).map(([mode, labelKey]) => {
+                    const active = viewState.sortMode === mode;
                     return (
-                      <tr key={att.id} data-testid={`att-row-${att.id}`}>
-                        <td>
-                          <div className="att-file-cell">
-                            <AttachmentMimeIcon
-                              attId={att.id}
-                              kind={mimeKind}
-                              title={t(mimeKindLabelKey(mimeKind))}
-                            />
-                            <div className="att-file-meta">
-                              <strong>{att.filename}</strong>
-                              {att.notes && <div className="muted-text">{att.notes}</div>}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="mono">{att.mime_type}</td>
-                        <td
-                          className="num mono-num"
-                          title={exactBytesTitle}
-                          data-testid={`att-size-${att.id}`}
-                        >
-                          {formatHumanFileSize(att.byte_len)}
-                        </td>
-                        <td>
-                          <div className="inline-meta">
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              disabled={busy}
-                              data-testid={`att-download-${att.id}`}
-                              onClick={() => void handleDownload(att)}
-                            >
-                              {t("att-download")}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-sm btn-danger"
-                              disabled={busy}
-                              data-testid={`att-delete-${att.id}`}
-                              onClick={() => void handleDelete(att)}
-                            >
-                              {t("att-delete")}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                      <button
+                        key={mode}
+                        type="button"
+                        className={`att-sort-btn${active ? " att-sort-btn--active" : ""}`}
+                        data-testid={`att-sort-${mode}`}
+                        aria-pressed={active}
+                        onClick={() => patchScoped({ sortMode: mode })}
+                      >
+                        {t(labelKey)}
+                      </button>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              </div>
+
+              {visibleItems.length === 0 ? (
+                <div className="att-search-empty" data-testid="att-search-empty">
+                  <span>{t("att-search-no-matches", { query: viewState.searchQuery.trim() })}</span>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="att-search-clear-btn"
+                    onClick={() => {
+                      searchQueryRef.current = "";
+                      patchScoped({ searchQuery: "" });
+                    }}
+                  >
+                    {t("att-search-clear")}
+                  </button>
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>{t("att-col-filename")}</th>
+                        <th>{t("att-col-type")}</th>
+                        <th className="num">{t("att-col-size")}</th>
+                        <th>{t("att-col-actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleItems.map((att) => {
+                        const mimeKind = classifyAttachmentMime(att.mime_type, att.filename);
+                        const exactBytesTitle = t("att-size-exact-bytes", {
+                          bytes: numFmt.format(att.byte_len),
+                        });
+                        return (
+                          <tr key={att.id} data-testid={`att-row-${att.id}`}>
+                            <td>
+                              <div className="att-file-cell">
+                                <AttachmentMimeIcon
+                                  attId={att.id}
+                                  kind={mimeKind}
+                                  title={t(mimeKindLabelKey(mimeKind))}
+                                />
+                                <div className="att-file-meta">
+                                  <strong>{att.filename}</strong>
+                                  {att.notes && <div className="muted-text">{att.notes}</div>}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="mono">{att.mime_type}</td>
+                            <td
+                              className="num mono-num"
+                              title={exactBytesTitle}
+                              data-testid={`att-size-${att.id}`}
+                            >
+                              {formatHumanFileSize(att.byte_len)}
+                            </td>
+                            <td>
+                              <div className="inline-meta">
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  disabled={busy}
+                                  data-testid={`att-download-${att.id}`}
+                                  onClick={() => void handleDownload(att)}
+                                >
+                                  {t("att-download")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-sm btn-danger"
+                                  disabled={busy}
+                                  data-testid={`att-delete-${att.id}`}
+                                  onClick={() => void handleDelete(att)}
+                                >
+                                  {t("att-delete")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
           )}
         </section>
       </aside>

@@ -1385,6 +1385,16 @@ export interface MessageVariableMap {
   "att-mime-generic": undefined;
   "att-toast-uploaded": { filename: string };
   "att-toast-deleted": { filename: string };
+  "att-storage-summary": { count: number; size: string };
+  "att-filter-showing": { shown: number; total: number };
+  "att-search-placeholder": undefined;
+  "att-search-aria": undefined;
+  "att-search-clear": undefined;
+  "att-search-no-matches": { query: string };
+  "att-sort-aria": undefined;
+  "att-sort-newest": undefined;
+  "att-sort-name": undefined;
+  "att-sort-size": undefined;
 
   "error-secrets-export-confirmation-required": undefined;
   "about-title": undefined;

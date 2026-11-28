@@ -16518,3 +16518,166 @@ input[type="checkbox"] {
     border-left-width: 4px;
   }
 }
+
+/* ---- AttachmentsDrawer Storage Summary, Search & Sort Toolbar ---- */
+.att-storage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: 6px 10px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.att-storage-summary-total {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.att-filter-showing {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.att-filter-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.att-search-wrap {
+  position: relative;
+  flex: 1 1 180px;
+  min-width: 140px;
+  display: flex;
+  align-items: center;
+}
+
+.att-search-input {
+  width: 100%;
+  padding-right: 28px;
+}
+
+.att-search-clear-inline {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-button);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.att-search-clear-inline:hover {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+}
+
+.att-search-clear-inline:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+.att-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+  flex-shrink: 0;
+}
+
+.att-sort-btn {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-snap) var(--easing-standard),
+    color var(--duration-snap) var(--easing-standard),
+    border-color var(--duration-snap) var(--easing-standard);
+}
+
+.att-sort-btn:hover {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+}
+
+.att-sort-btn:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+.att-sort-btn--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--color-on-accent);
+  font-weight: 600;
+}
+
+.att-sort-btn--active:hover {
+  background: var(--accent);
+  color: var(--color-on-accent);
+}
+
+.att-search-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: 12px;
+  border-radius: var(--radius-button);
+  border: 1px dashed var(--separator-strong);
+  background: var(--surface-0);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+:root[data-contrast="high"] .att-storage-summary,
+:root[data-contrast="high"] .att-sort-group,
+:root[data-contrast="high"] .att-search-empty {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-motion="reduced"] .att-sort-btn {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .att-storage-summary,
+  .att-sort-group,
+  .att-sort-btn,
+  .att-search-empty {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .att-sort-btn--active {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+}

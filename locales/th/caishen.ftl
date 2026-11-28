@@ -1423,6 +1423,18 @@ att-mime-archive = ไฟล์บีบอัด
 att-mime-generic = ไฟล์
 att-toast-uploaded = เข้ารหัสและแนบไฟล์ "{ $filename }" แล้ว
 att-toast-deleted = ลบไฟล์แนบ "{ $filename }" แล้ว
+att-storage-summary = { $count ->
+   *[other] { $count } ไฟล์ · เข้ารหัสแล้ว { $size }
+  }
+att-filter-showing = แสดง { $shown } จาก { $total }
+att-search-placeholder = กรองตามชื่อไฟล์ ชนิดไฟล์ หรือบันทึก...
+att-search-aria = กรองไฟล์แนบ
+att-search-clear = ล้างการค้นหา
+att-search-no-matches = ไม่พบไฟล์แนบที่ตรงกับ "{ $query }"
+att-sort-aria = เรียงลำดับไฟล์แนบ
+att-sort-newest = ใหม่สุด
+att-sort-name = ชื่อ
+att-sort-size = ขนาด
 
 ## About, Backup & CSV Export
 error-secrets-export-confirmation-required = การรวมข้อมูลลับต้องพิมพ์ชื่อสมุดบัญชีให้ตรงกันและยืนยันว่าไฟล์ CSV นี้ไม่ถูกเข้ารหัส

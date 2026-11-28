@@ -1440,6 +1440,19 @@ att-mime-archive = Archive
 att-mime-generic = File
 att-toast-uploaded = Encrypted and attached "{ $filename }".
 att-toast-deleted = Deleted attachment "{ $filename }".
+att-storage-summary = { $count ->
+    [one] { $count } file · { $size } encrypted
+   *[other] { $count } files · { $size } encrypted
+  }
+att-filter-showing = Showing { $shown } of { $total }
+att-search-placeholder = Filter by filename, type, or note...
+att-search-aria = Filter attachments
+att-search-clear = Clear search
+att-search-no-matches = No attachments match "{ $query }".
+att-sort-aria = Sort attachments
+att-sort-newest = Newest
+att-sort-name = Name
+att-sort-size = Size
 
 ## About, Backup & CSV Export
 error-secrets-export-confirmation-required = Including secrets requires typing the exact book name and confirming that the CSV file is plaintext.
