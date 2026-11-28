@@ -5965,7 +5965,14 @@ input[type="checkbox"] {
 @media (pointer: coarse) {
   .chip,
   .tab-btn,
-  .btn-sm {
+  .btn-sm,
+  .sub-filter-pill,
+  .tax-quarter-pill,
+  .nw-timeframe-btn,
+  .ag-horizon-pill,
+  .audit-filter-chip,
+  .month-stepper-btn,
+  .month-stepper-current {
     min-height: 36px;
     padding-inline: 12px;
   }
@@ -8067,6 +8074,59 @@ input[type="checkbox"] {
   box-shadow:
     var(--sticky-shadow-x),
     var(--sticky-shadow-y);
+}
+
+/* ---- Spreadsheet Right-Edge Horizontal Scroll Cue ---- */
+.spreadsheet-scroll-frame {
+  position: relative;
+  transition: box-shadow var(--duration-snap) var(--easing-standard);
+}
+
+.spreadsheet-scroll-frame[data-has-more-x="true"] {
+  box-shadow:
+    inset -18px 0 16px -12px rgba(0, 0, 0, 0.38),
+    inset -2px 0 0 0 color-mix(in srgb, var(--accent) 26%, var(--separator-strong));
+}
+
+:root[data-theme="light"] .spreadsheet-scroll-frame[data-has-more-x="true"] {
+  box-shadow:
+    inset -18px 0 14px -12px rgba(0, 0, 0, 0.16),
+    inset -2px 0 0 0 color-mix(in srgb, var(--accent) 28%, var(--separator-strong));
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .spreadsheet-scroll-frame[data-has-more-x="true"] {
+    box-shadow:
+      inset -18px 0 14px -12px rgba(0, 0, 0, 0.16),
+      inset -2px 0 0 0 color-mix(in srgb, var(--accent) 28%, var(--separator-strong));
+  }
+}
+
+:root[data-theme="oled-black"] .spreadsheet-scroll-frame[data-has-more-x="true"] {
+  box-shadow:
+    inset -14px 0 14px -10px color-mix(in srgb, var(--accent) 30%, transparent),
+    inset -2px 0 0 0 var(--separator-strong);
+}
+
+:root[data-contrast="high"] .spreadsheet-scroll-frame[data-has-more-x="true"] {
+  box-shadow: inset -3px 0 0 0 var(--text-primary);
+}
+
+:root[data-motion="reduced"] .spreadsheet-scroll-frame {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spreadsheet-scroll-frame {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .spreadsheet-scroll-frame[data-has-more-x="true"] {
+    box-shadow: none;
+    border-right: 3px solid Highlight;
+  }
 }
 
 .spreadsheet-td--num {
@@ -10925,6 +10985,136 @@ input[type="checkbox"] {
   .skeleton-kpi-row,
   .skeleton-cards-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- Narrow, Tablet & Mobile Responsive Layout Polish ---- */
+@media (max-width: 1024px) {
+  .topbar {
+    gap: var(--space-s);
+    padding: var(--space-s) var(--space-m);
+  }
+
+  .topbar .search-box {
+    min-width: 0;
+    flex: 1 1 200px;
+    max-width: 340px;
+  }
+
+  .topbar-actions {
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .topbar-book-pill {
+    max-width: 140px;
+  }
+
+  .content-area {
+    padding: var(--space-m);
+  }
+}
+
+@media (max-width: 960px) {
+  .kpi-strip,
+  .nw-delta-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .backup-guided-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    padding: var(--space-s) var(--space-m);
+    gap: var(--space-s);
+  }
+
+  .topbar .search-box {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: var(--space-xs);
+  }
+
+  .month-stepper,
+  .nw-timeframe-bar,
+  .tax-quarter-pills,
+  .ag-horizon-bar,
+  .budget-bills-filter-bar,
+  .sub-filter-bar,
+  .audit-filter-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .month-stepper,
+  .nw-timeframe-bar,
+  .sub-filter-bar {
+    border-radius: var(--radius-input);
+  }
+
+  .budget-bills-filter-bar .search-box,
+  .budget-bills-filter-bar input[type="search"],
+  .audit-search-wrap,
+  .spreadsheet-filter-wrap,
+  .spreadsheet-search-input {
+    flex: 1 1 100%;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .budget-bills-filter-meta {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .drawer-quick-balance-header {
+    flex-wrap: wrap;
+  }
+
+  .drawer-quick-balance-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .drawer-quick-balance-controls input {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .drawer-quick-balance-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .quotes-converter-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-strip,
+  .nw-delta-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs);
+  }
+
+  .kpi-card {
+    padding: 8px 10px;
   }
 }
 

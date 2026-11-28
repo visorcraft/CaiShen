@@ -1452,12 +1452,15 @@ export interface SpreadsheetScrollShadowState<T extends HTMLElement = HTMLDivEle
   ref: RefObject<T | null>;
   scrolledX: boolean;
   scrolledY: boolean;
+  hasMoreX: boolean;
 }
 
 /**
- * Passively tracks horizontal (`scrollLeft > 1`) and vertical (`scrollTop > 1`)
- * scroll offsets on a spreadsheet scroll container so sticky columns and headers
- * can elevate cleanly via `data-scrolled-x` and `data-scrolled-y`.
+ * Passively tracks horizontal (`scrollLeft > 1`), vertical (`scrollTop > 1`),
+ * and right-edge horizontal overflow (`scrollWidth - clientWidth - scrollLeft > 2`)
+ * on a spreadsheet scroll container so sticky columns, sticky headers, and
+ * right-edge scroll cues update cleanly via `data-scrolled-x`, `data-scrolled-y`,
+ * and `data-has-more-x`.
  */
 export function useSpreadsheetScrollShadow<
   T extends HTMLElement = HTMLDivElement,
@@ -1465,6 +1468,7 @@ export function useSpreadsheetScrollShadow<
   const ref = useRef<T | null>(null);
   const [scrolledX, setScrolledX] = useState(false);
   const [scrolledY, setScrolledY] = useState(false);
+  const [hasMoreX, setHasMoreX] = useState(false);
 
   useEffect(() => {
     const el = ref.current;
@@ -1475,33 +1479,51 @@ export function useSpreadsheetScrollShadow<
     const sync = () => {
       const nextX = el.scrollLeft > 1;
       const nextY = el.scrollTop > 1;
+      const nextHasMoreX = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
       setScrolledX((prev) => (prev === nextX ? prev : nextX));
       setScrolledY((prev) => (prev === nextY ? prev : nextY));
+      setHasMoreX((prev) => (prev === nextHasMoreX ? prev : nextHasMoreX));
     };
 
     sync();
     el.addEventListener("scroll", sync, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(sync);
+      resizeObserver.observe(el);
+      if (el.firstElementChild) {
+        resizeObserver.observe(el.firstElementChild);
+      }
+    }
+
     return () => {
       el.removeEventListener("scroll", sync);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
     };
   }, []);
 
-  return { ref, scrolledX, scrolledY };
+  return { ref, scrolledX, scrolledY, hasMoreX };
 }
 
 export type SpreadsheetScrollFrameProps = ComponentPropsWithoutRef<"div">;
 
 /**
- * Reusable `.spreadsheet-wrap` scroll container that exposes `data-scrolled-x`
- * and `data-scrolled-y` for sticky column/header scroll shadows.
+ * Reusable `.spreadsheet-wrap.spreadsheet-scroll-frame` scroll container that
+ * exposes `data-scrolled-x`, `data-scrolled-y`, and `data-has-more-x` for
+ * sticky column/header shadows and right-edge horizontal scroll cues.
  */
 export function SpreadsheetScrollFrame({
   className,
   children,
   ...rest
 }: SpreadsheetScrollFrameProps) {
-  const { ref, scrolledX, scrolledY } = useSpreadsheetScrollShadow<HTMLDivElement>();
-  const combinedClass = className ? `spreadsheet-wrap ${className}` : "spreadsheet-wrap";
+  const { ref, scrolledX, scrolledY, hasMoreX } = useSpreadsheetScrollShadow<HTMLDivElement>();
+  const combinedClass = className
+    ? `spreadsheet-wrap spreadsheet-scroll-frame ${className}`
+    : "spreadsheet-wrap spreadsheet-scroll-frame";
 
   return (
     <div
@@ -1509,6 +1531,7 @@ export function SpreadsheetScrollFrame({
       className={combinedClass}
       data-scrolled-x={scrolledX ? "true" : "false"}
       data-scrolled-y={scrolledY ? "true" : "false"}
+      data-has-more-x={hasMoreX ? "true" : "false"}
       {...rest}
     >
       {children}
