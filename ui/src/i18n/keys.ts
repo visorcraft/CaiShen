@@ -2270,6 +2270,11 @@ export interface MessageVariableMap {
   "bank-kpi-accounts-counted": { count: number };
   "bank-kpi-unknown-excluded": { count: number };
   "bank-kpi-no-apy": undefined;
+  "bank-kpi-est-interest": undefined;
+  "bank-kpi-est-interest-monthly": { amount: string };
+  "bank-kpi-est-interest-earning": { count: number };
+  "bank-kpi-no-est-interest": undefined;
+  "bank-est-interest-per-year": { amount: string };
   "bank-filter-kind-aria": undefined;
   "bank-filter-yield-aria": undefined;
   "bank-filter-all": undefined;

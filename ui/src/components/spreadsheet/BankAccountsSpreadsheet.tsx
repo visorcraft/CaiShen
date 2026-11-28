@@ -8,6 +8,7 @@ import type {
   SignupBonusViewDto,
 } from "@/ipc/types";
 import { localizeKind } from "../StalenessBadge";
+import { computeAccountEstimatedAnnualInterestMinor } from "../BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "../BankPromoCountdownBadge";
 import { Last4CopyPill } from "../Last4CopyPill";
 import type { BannerMessage } from "../StatusBanner";
@@ -337,6 +338,13 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     : row.apy_bps !== null && row.apy_bps !== undefined && row.apy_bps > 0
                       ? "standard"
                       : null;
+                const estAnnualMinor = computeAccountEstimatedAnnualInterestMinor(row, today);
+                const estAnnualFormatted =
+                  estAnnualMinor > 0n
+                    ? maskAmounts
+                      ? "••••"
+                      : formatMoney(estAnnualMinor.toString(), account.currency, scale)
+                    : null;
 
                 return (
                   <tr
@@ -394,6 +402,19 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                           </span>
                         ) : (
                           <span>{apyDisplay}</span>
+                        )}
+                        {estAnnualFormatted !== null && (
+                          <span
+                            className={
+                              maskAmounts
+                                ? "bank-est-interest-pill bank-est-interest-pill--compact mono-num amount-masked"
+                                : "bank-est-interest-pill bank-est-interest-pill--compact mono-num"
+                            }
+                            data-mask-dots={maskAmounts ? "true" : undefined}
+                            data-testid={`sheet-bank-est-interest-${account.id}`}
+                          >
+                            {t("bank-est-interest-per-year", { amount: estAnnualFormatted })}
+                          </span>
                         )}
                         <BankPromoCountdownBadge
                           promoEndsOn={row.promo_ends_on}

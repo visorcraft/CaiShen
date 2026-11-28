@@ -2358,6 +2358,11 @@ bank-kpi-high-yield = ดอกเบี้ยสูง
 bank-kpi-accounts-counted = { $count } บัญชี
 bank-kpi-unknown-excluded = ไม่รวม { $count } บัญชี
 bank-kpi-no-apy = ยังไม่ระบุ APY
+bank-kpi-est-interest = ดอกเบี้ยประมาณการต่อปี
+bank-kpi-est-interest-monthly = ~{ $amount }/เดือน
+bank-kpi-est-interest-earning = { $count } บัญชีที่ได้รับดอกเบี้ย
+bank-kpi-no-est-interest = ไม่มีบัญชีที่ได้รับดอกเบี้ย
+bank-est-interest-per-year = ~{ $amount }/ปี
 
 ## ตัวกรองประเภทและดอกเบี้ยบัญชีธนาคาร
 bank-filter-kind-aria = กรองบัญชีธนาคารตามประเภท

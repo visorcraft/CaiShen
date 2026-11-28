@@ -5,8 +5,119 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { CashAccountRowDto, MinorUnitsString } from "@/ipc/types";
+import { isClosedOnDate } from "./StatusFilterBar";
 import { formatBpsPercent } from "./formHelpers";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+
+export interface BankEstimatedInterestSummary {
+  /** Exact BigInt sum of estimated annual interest in reportingCurrency minor units. */
+  annualMinor: bigint;
+  /** Exact BigInt half-away-from-zero monthly equivalent: (annualMinor + 6n) / 12n. */
+  monthlyMinor: bigint;
+  /** Count of open accounts contributing positive estimated annual interest. */
+  earningCount: number;
+  /** Count of open accounts with positive APY skipped due to missing FX or unknown balance. */
+  excludedCount: number;
+}
+
+/**
+ * Returns the effective integer APY in basis points for a bank/cash account,
+ * or 0 when absent, non-integer, or non-positive.
+ */
+export function getEffectiveBankApyBps(row: CashAccountRowDto): number {
+  if (row.apy_bps == null || !Number.isInteger(row.apy_bps) || row.apy_bps <= 0) {
+    return 0;
+  }
+  return row.apy_bps;
+}
+
+/**
+ * Exact BigInt estimated annual interest in minor units with half-away-from-zero
+ * rounding: `(balanceMinor * BigInt(effectiveApyBps) + 5000n) / 10000n`.
+ * Returns `0n` for non-positive balances or non-positive/non-integer APY.
+ * Zero JavaScript floating-point arithmetic.
+ */
+export function computeEstimatedAnnualInterestMinor(
+  balanceMinor: bigint,
+  effectiveApyBps: number,
+): bigint {
+  if (balanceMinor <= 0n || !Number.isInteger(effectiveApyBps) || effectiveApyBps <= 0) {
+    return 0n;
+  }
+  return (balanceMinor * BigInt(effectiveApyBps) + 5000n) / 10000n;
+}
+
+/**
+ * Computes exact BigInt estimated annual interest for a single open bank account
+ * in its native currency minor units. Returns `0n` for closed accounts, unknown or
+ * non-positive balances, or accounts without positive APY.
+ */
+export function computeAccountEstimatedAnnualInterestMinor(
+  row: CashAccountRowDto,
+  today: string,
+): bigint {
+  if (isClosedOnDate(row.account.closed_on, today)) {
+    return 0n;
+  }
+  const apyBps = getEffectiveBankApyBps(row);
+  if (apyBps <= 0 || row.account.balance_minor == null) {
+    return 0n;
+  }
+  const balanceMinor = parseStrictBigInt(row.account.balance_minor);
+  if (balanceMinor === null || balanceMinor <= 0n) {
+    return 0n;
+  }
+  return computeEstimatedAnnualInterestMinor(balanceMinor, apyBps);
+}
+
+/**
+ * Sums exact BigInt estimated annual interest across visible open bank accounts
+ * with known positive balance (in `baseCurrency`, skipping accounts missing FX
+ * conversion just like Total Cash) and positive effective APY.
+ * Also computes exact half-away-from-zero monthly equivalent `(annualMinor + 6n) / 12n`.
+ */
+export function computeBankEstimatedInterestSummary(
+  rows: readonly CashAccountRowDto[],
+  baseCurrency: string,
+  today: string,
+): BankEstimatedInterestSummary {
+  let annualMinor = 0n;
+  let earningCount = 0;
+  let excludedCount = 0;
+
+  for (const row of rows) {
+    if (isClosedOnDate(row.account.closed_on, today)) {
+      continue;
+    }
+    const apyBps = getEffectiveBankApyBps(row);
+    if (apyBps <= 0) {
+      continue;
+    }
+    const reportingBalStr = reportingAmountForAccount(row.account, baseCurrency);
+    if (reportingBalStr === null) {
+      excludedCount += 1;
+      continue;
+    }
+    const balanceMinor = parseStrictBigInt(reportingBalStr);
+    if (balanceMinor === null || balanceMinor <= 0n) {
+      continue;
+    }
+    const estAnnual = computeEstimatedAnnualInterestMinor(balanceMinor, apyBps);
+    if (estAnnual > 0n) {
+      annualMinor += estAnnual;
+      earningCount += 1;
+    }
+  }
+
+  const monthlyMinor = annualMinor > 0n ? (annualMinor + 6n) / 12n : 0n;
+
+  return {
+    annualMinor,
+    monthlyMinor,
+    earningCount,
+    excludedCount,
+  };
+}
 
 export interface BankAccountsKpiMetrics {
   /** Exact BigInt sum of known bank/cash balances in reportingCurrency (null when none known). */
@@ -134,6 +245,7 @@ export interface BankAccountsKpiStripProps {
   rows: readonly CashAccountRowDto[];
   reportingCurrency: string;
   reportingScale: number;
+  today?: string;
   maskAmounts?: boolean;
 }
 
@@ -141,6 +253,7 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
   rows,
   reportingCurrency,
   reportingScale,
+  today = "",
   maskAmounts = false,
 }: BankAccountsKpiStripProps) {
   const { t, formatMoney } = useI18n();
@@ -149,6 +262,11 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
   const metrics = useMemo(
     () => computeBankAccountsKpiMetrics(rows, reportingCurrency, reportingScale),
     [reportingCurrency, reportingScale, rows],
+  );
+
+  const interestSummary = useMemo(
+    () => computeBankEstimatedInterestSummary(rows, reportingCurrency, today),
+    [reportingCurrency, rows, today],
   );
 
   const formattedTotal =
@@ -169,6 +287,17 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
       : dash;
   const formattedTopApy =
     metrics.topApyBps !== null ? formatBpsPercent(metrics.topApyBps) || dash : dash;
+  const hasEstInterest = interestSummary.earningCount > 0 && interestSummary.annualMinor > 0n;
+  const formattedEstAnnual = hasEstInterest
+    ? maskAmounts
+      ? "••••"
+      : formatMoney(interestSummary.annualMinor.toString(), reportingCurrency, reportingScale)
+    : dash;
+  const formattedEstMonthly = hasEstInterest
+    ? maskAmounts
+      ? "••••"
+      : formatMoney(interestSummary.monthlyMinor.toString(), reportingCurrency, reportingScale)
+    : null;
 
   const valueMoneyClass = maskAmounts
     ? "kpi-card-value mono-num amount-masked"
@@ -271,6 +400,41 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
           <span data-testid="bank-kpi-top-apy-sub">
             {metrics.topApyAccountName ?? t("bank-kpi-no-apy")}
           </span>
+        </div>
+      </div>
+
+      <div
+        className={hasEstInterest ? "kpi-card kpi-card--fresh" : "kpi-card"}
+        data-testid="bank-kpi-est-interest"
+      >
+        <div className="kpi-card-header">
+          <span className="kpi-card-label">{t("bank-kpi-est-interest")}</span>
+        </div>
+        <div
+          className={valueMoneyClass}
+          data-mask-dots={maskAmounts && hasEstInterest ? "true" : undefined}
+          data-testid="bank-kpi-est-interest-value"
+        >
+          {formattedEstAnnual}
+        </div>
+        <div className="kpi-card-sub" data-testid="bank-kpi-est-interest-sub">
+          {hasEstInterest && formattedEstMonthly !== null ? (
+            <>
+              <span
+                className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
+                data-mask-dots={maskAmounts ? "true" : undefined}
+                data-testid="bank-kpi-est-interest-monthly"
+              >
+                {t("bank-kpi-est-interest-monthly", { amount: formattedEstMonthly })}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span data-testid="bank-kpi-est-interest-earning">
+                {t("bank-kpi-est-interest-earning", { count: interestSummary.earningCount })}
+              </span>
+            </>
+          ) : (
+            <span>{t("bank-kpi-no-est-interest")}</span>
+          )}
         </div>
       </div>
     </section>

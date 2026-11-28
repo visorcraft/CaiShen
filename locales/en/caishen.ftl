@@ -2381,6 +2381,11 @@ bank-kpi-high-yield = High yield
 bank-kpi-accounts-counted = { $count } accounts
 bank-kpi-unknown-excluded = { $count } excluded
 bank-kpi-no-apy = No APY set
+bank-kpi-est-interest = Est. annual interest
+bank-kpi-est-interest-monthly = ~{ $amount }/mo
+bank-kpi-est-interest-earning = { $count } earning
+bank-kpi-no-est-interest = No earning accounts
+bank-est-interest-per-year = ~{ $amount }/yr
 
 ## Bank Accounts Kind & Yield Filters
 bank-filter-kind-aria = Filter bank accounts by type

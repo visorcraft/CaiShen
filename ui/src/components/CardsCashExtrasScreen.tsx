@@ -37,7 +37,10 @@ import {
   type BankKindFilter,
   type BankYieldFilter,
 } from "./BankAccountsFilterBar";
-import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
+import {
+  BankAccountsKpiStrip,
+  computeAccountEstimatedAnnualInterestMinor,
+} from "./BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
 import {
   CardAutopayBadge,
@@ -2471,6 +2474,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             rows={displayedCash}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
+            today={today}
             maskAmounts={maskAmounts}
           />
 
@@ -2650,8 +2654,39 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       </div>
                       <div>
                         <div className="metric-label">{t("cc-cash-apy")}</div>
-                        <div className="mono-num" data-testid={`cash-apy-${acc.id}`}>
-                          {row.apy_bps != null ? formatBpsPercent(row.apy_bps) : t("balance-unknown-dash")}
+                        <div className="due-day-metric-value">
+                          <span className="mono-num" data-testid={`cash-apy-${acc.id}`}>
+                            {row.apy_bps != null ? formatBpsPercent(row.apy_bps) : t("balance-unknown-dash")}
+                          </span>
+                          {(() => {
+                            const estAnnualMinor = computeAccountEstimatedAnnualInterestMinor(
+                              row,
+                              today,
+                            );
+                            if (estAnnualMinor <= 0n) {
+                              return null;
+                            }
+                            const amount = maskAmounts
+                              ? "••••"
+                              : formatMoney(
+                                  estAnnualMinor.toString(),
+                                  acc.currency,
+                                  acc.currency_scale,
+                                );
+                            return (
+                              <span
+                                className={
+                                  maskAmounts
+                                    ? "bank-est-interest-pill mono-num amount-masked"
+                                    : "bank-est-interest-pill mono-num"
+                                }
+                                data-mask-dots={maskAmounts ? "true" : undefined}
+                                data-testid={`cash-est-interest-${acc.id}`}
+                              >
+                                {t("bank-est-interest-per-year", { amount })}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
                       <div>
