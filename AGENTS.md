@@ -154,7 +154,8 @@ crates/
                                 (mongreldb-kit 0.67.1), Book session, backup/rekey/health, audit log
   caishen-mcp/                  Consolidated 38-tool MCP JSON-RPC 2.0 server, 3 toolset profiles,
                                 5-scope permission engine, 12 resources, 12 templates, 12 prompts
-  caishen-remote/               Engine-free HTTPS client, shared gateway DTOs, atomic DeviceSettings
+  caishen-remote/               Engine-free HTTPS client, shared gateway DTOs, atomic DeviceSettings,
+                                persistent salted-SHA-256 AgendaNotificationStore (`notifications.rs`)
 apps/
   desktop/                      Tauri 2 desktop app (`caishen-desktop`), 185 IPC commands,
                                 embedded Book + hosted mode, dedicated clipboard worker thread
@@ -164,8 +165,10 @@ apps/
                                 OS keychain token store, screen privacy curtain (FLAG_SECURE)
 ui/                             Shared React 19 + TypeScript + Vite frontend (`ui/dist` consumed by
                                 both apps/desktop and apps/mobile)
-  src/components/               Screens, Settings blades, 8-step SetupWizard, About/Licenses/Credits
+  src/components/               Screens (17 registers), ContextMenu, RowDetailDrawer, Settings blades,
+                                8-step SetupWizard, About/Licenses/Credits
   src/components/spreadsheet/   Boxes vs. Spreadsheet toggle + Excel-style inline register sheets
+                                (including NetWorthSpreadsheet and compact single-line row actions)
   src/hooks/                    appNav (17 screens), global shortcuts, data store, scoped refresh
   src/i18n/                     Fluent I18nProvider, exact BigInt money/date formatters, typed keys.ts
   src/ipc/                      Typed CaiShenClient transport and DTO definitions
@@ -246,8 +249,14 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
 - **Civil dates**: `YYYY-MM-DD` civil dates use the book's configured IANA time
   zone (`today_in_time_zone`) and format in the UI with `timeZone: "UTC"` so
   device timezone offsets never shift a civil date by one day.
+- **Auto-lock timeout (`idle_minutes`)**: `caishen-core` (`book.rs`,
+  `composite.rs`, `schema.rs` `CHECK (idle_minutes >= 0)`) accepts `0..=1440`,
+  where **`0` = Never auto-lock**. Always use `?? 5` (never `|| 5`) in the
+  frontend (`useIdleLock.ts`, `App.tsx`, `SettingsPage.tsx`) so `0` is never
+  coerced back to `5`. When `idleMinutes <= 0`, disable idle timers cleanly
+  while keeping manual lock (`Ctrl+Shift+L`) and mobile background lock intact.
 
-### 4. Desktop/Mobile IPC parity, async execution, and clipboard safety
+### 4. Desktop/Mobile IPC parity, async execution, notifications, and clipboard safety
 
 - **185/185 IPC parity**: `apps/desktop/src/lib.rs` and `apps/mobile/src/lib.rs`
   expose the exact same 185 Tauri IPC commands so the shared `ui/` frontend runs
@@ -264,6 +273,19 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
   `session_gen`. Locking or switching sessions immediately clears the clipboard
   and fences any in-flight older copy so stale secrets can never re-arm the
   timer or touch the clipboard.
+- **Persistent OS notification dedup & anti-storm coalescing**:
+  `AgendaNotificationStore` (`crates/caishen-remote/src/notifications.rs`,
+  shared by desktop and mobile) persists salted SHA-256 fingerprints over
+  `(book_scope, item_key, due_on, overdue, percent_used_bps, mileage_cap)` to
+  sibling `agenda_notifications.json` via `write_file_atomic_0600` (512 KiB
+  read cap, FIFO 2,048-entry cap, zero plaintext book paths, titles, dates,
+  amounts, or secrets). Never wipe notified state on lock, unlock, restart, or
+  unrelated edits; exclude `days_remaining` and `current_odometer_miles` from
+  fingerprints; release service state and store mutexes BEFORE OS
+  `send_notification` calls or disk writes; roll back claimed fingerprints on
+  send failure or concurrent lock; coalesce bursts of `> 3` un-notified items
+  (`MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC = 3`) into a single summary toast;
+  and never pass stale balances to OS notifications.
 - **Atomic settings writes**: `DeviceSettings` (`crates/caishen-remote/src/settings.rs`)
   writes `settings.json` via `write_file_atomic_0600` (exclusive sibling temp
   file with Unix mode `0600` + atomic rename, refusing symlinks/directories).
@@ -278,6 +300,11 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
   `$variable` parity. `ui/src/i18n/keys.ts` mirrors every English key and
   variable signature for compile-time TypeScript safety. Always run
   `python3 -B scripts/check_locale_sync.py` after any locale edit.
+- **Reminders naming convention**: user-visible labels in Fluent catalogs and UI
+  call the page **`Reminders`** (matching Settings -> **Reminders & Alerts**),
+  while internal route ID (`"agenda"`), IPC commands (`get_agenda`,
+  `sync_agenda_notifications`, etc.), and test IDs (`agenda-screen`, `ag-*`)
+  remain stable for backwards compatibility.
 - **13 Grexa themes (WCAG 2.1 AA)**: defined in `ui/src/themes/themes.ts` and
   CSS tokens in exact Grexa selector order (`system`, `light`, `dark`,
   `oled-black`, `gentle-gecko`, `black-knight`, `diamond`, `dreams`, `paranoid`,
@@ -285,13 +312,29 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
   `--color-on-accent` (`>= 4.5:1` contrast), translucent grid row washes on
   `surface0`, `[data-contrast="high"]`, `[data-motion="reduced"]`, and
   color+text pairing for owner accents, staleness, and deadlines.
-- **Boxes vs. Spreadsheet architecture**: register screens support a persisted
-  `viewMode` (`"boxes"` | `"spreadsheet"`) via `ViewModeToggle` and dedicated
-  components under `ui/src/components/spreadsheet/` built on
-  `SpreadsheetPrimitives.tsx` (keyboard cell navigation, inline validation,
-  optimistic concurrency `expected_version`, Open/Closed/All status filters).
-  Keep the main unified register virtualized via `@tanstack/react-virtual` (no
-  third-party spreadsheet engine, no custom formula language).
+- **Boxes vs. Spreadsheet architecture (all 17 screens)**: every register screen
+  (including Net worth, Needs review, Contributions, Benefits, Identity & credit
+  scores, and Reminders) supports persisted `viewMode` (`"boxes"` |
+  `"spreadsheet"`) via `ViewModeToggle` and components under
+  `ui/src/components/spreadsheet/` built on `SpreadsheetPrimitives.tsx`
+  (keyboard cell navigation, inline validation, optimistic concurrency
+  `expected_version`, Open/Closed/All status filters). Spreadsheet action cells
+  MUST use `td.spreadsheet-td--actions` + `.spreadsheet-action-group`
+  (`flex-wrap: nowrap`) + `.spreadsheet-action-btn` (never wrapping `.btn-row`
+  inside `<td>`). Preserve `maskAmounts` (`amount-masked`) parity across both
+  Boxes and Spreadsheet modes, and keep the main unified register virtualized
+  via `@tanstack/react-virtual` (no third-party spreadsheet engine, no custom
+  formula language).
+- **Custom Context Menu & lock-purge safety**: `ContextMenuProvider`
+  (`ui/src/components/ContextMenu.tsx`) intercepts `contextmenu` globally to
+  suppress default WebView menus (`Back`/`Forward`/`Stop`/`Reload`), guards
+  password inputs from Copy/Cut/selection capture, supports anchor-positioned
+  `⋯` menus (`openMenuAtElement`), and MUST be dismissed synchronously
+  (`closeContextMenu()`) inside `purgeBookMemory()` and on lock, disconnect, or
+  navigation so an open menu never lingers above `LockCurtain`. Likewise, async
+  mutations in drawers (`RowDetailDrawer.tsx` Close/Reopen) MUST fence
+  post-`await` state updates against unmount, `lockEpoch`, and row changes
+  (`selectedRowIdRef` + `bookUnlockedRef`).
 
 ## Headless MCP, OAuth 2.1, and audit log architecture
 

@@ -32,9 +32,15 @@ over TLS.
 - **Exact integer money math**: all balances, limits, and valuations are stored
   as exact `i64` minor units with `i128` / `BigInt` arithmetic and multi-currency
   FX conversion (zero floating-point rounding). Blank means unknown, never zero.
-- **Boxes and Spreadsheet view modes**: switch seamlessly between structured
-  card/box layouts and rapid Excel-style inline spreadsheet entry with sticky
-  totals footers, keyboard cell navigation, and Open / Closed / All filtering.
+- **Boxes and Spreadsheet view modes across all 17 screens**: switch seamlessly
+  between structured card/box layouts and rapid Excel-style inline spreadsheet
+  entry (including Net worth, Needs review, Contributions, Benefits, Identity &
+  credit scores, and Reminders) with sticky totals footers, compact single-line
+  row actions, 1-click Confirm unchanged and Mark closed / Reopen controls,
+  keyboard cell navigation, and Open / Closed / All filtering.
+- **Native-style right-click context menus**: custom Grexa-themed context menus
+  across every register row, spreadsheet table, text input, and page background
+  (replacing default WebView menus and clearing synchronously on lock).
 - **17 dedicated registers**: Needs review, Net worth (with historical snapshots
   and entity toggle), unified Register, Credit cards (including multi-requirement
   Sign-Up Bonuses, reward rules, prior products, and authorized users), Bank
@@ -44,7 +50,7 @@ over TLS.
   odometer/values/warranties, and loans), Insurance, unified Budget (monthly
   bills, multi-job salaries with payroll splits, and services), Contributions
   household dashboard, Tax payments (with processor-fee-on-top tracking), Loyalty
-  programs & sold points, Identity & credit scores, and Agenda.
+  programs & sold points, Identity & credit scores, and Reminders.
 - **13 Grexa themes + accessibility**: Follow system, Light, Dark, OLED Black,
   Gentle Gecko, Black Knight, Diamond, Dreams, Paranoid, Red Velvet, Subspace,
   Tiefling, and Vibes, paired with High Contrast and Reduced Motion modes.
@@ -120,19 +126,24 @@ cargo tree -p caishen-mobile -i mongreldb-query --target aarch64-linux-android
 5. Complete the optional first-run **8-step Setup Wizard** (First Person
    [required], Property, Vehicles, Loyalty programs, Retirement accounts,
    Investment accounts, Checking accounts, and Credit cards).
-6. Switch between **Boxes** and **Spreadsheet** view modes on ledger screens,
-   and filter registers by **Open**, **Closed**, or **All** status.
+6. Switch between **Boxes** and **Spreadsheet** view modes on any register
+   screen, filter registers by **Open**, **Closed**, or **All** status, and use
+   right-click context menus, inline `⋯` row menus, or the Account Details
+   drawer to confirm, update, close, or reopen accounts.
 7. Open **Settings** for dedicated blades:
    - **Preferences**: Appearance (13 Grexa themes, contrast, motion, density),
-     Workflow (default view mode, start screen, date format, clipboard
-     auto-clear timer), and Language (`en` / `th`).
-   - **Ledger** (when unlocked): Ledger & Security (book settings, idle timeout,
-     audit log, health check), Reminders (Agenda lead times and desktop
-     notifications), Backup & Export (encrypted book copies and CSV register
-     exports), and AI & MCP (stdio/HTTPS endpoints and scopes).
+     Workflow (default view mode, start screen, default account status filter,
+     date format, amount masking, clipboard auto-clear timer), and Language
+     (`en` / `th`).
+   - **Ledger** (when unlocked): Ledger & Security (reporting currency, time
+     zone, staleness windows, idle auto-lock timeout from `1-1440` minutes or
+     **Never**, audit log, health check), Reminders & Alerts (lead times and
+     deduplicated OS desktop notifications), Backup & Export (encrypted book
+     copies and CSV register exports), and AI & MCP (stdio/HTTPS endpoints and
+     scopes).
    - **Info**: About, offline Licenses, and Credits.
 
-Keyboard shortcuts:
+Keyboard shortcuts and context controls:
 
 - `Ctrl+K` / `Cmd+K`: focus global search across the unlocked book.
 - `Ctrl+Shift+L` / `Cmd+Shift+L`: lock the book immediately.
@@ -141,6 +152,9 @@ Keyboard shortcuts:
   system browser.
 - `Arrow keys`, `Tab` / `Shift+Tab`, `Enter`, `Esc`, or typing directly into a
   selected balance cell for rapid inline editing.
+- **Right-click** any row, spreadsheet cell, text field, or page background (or
+  click `⋯` on a row) for contextual actions (`Confirm unchanged`, `Mark closed`
+  / `Reopen`, `Clear to unknown`, `Details`, `Attachments`, `Copy`, `Delete`).
 
 ## CLI and MCP quick start
 
@@ -224,7 +238,8 @@ bank WebViews.
 
 | Data | Default location | Notes |
 | ---- | ---------------- | ----- |
-| Desktop per-device settings | `~/.config/org.visorcraft.caishen/settings.json` (Linux) / Tauri `app_config_dir()` | Atomic `0600` temp-file write; stores theme, language, column layouts, and up to 16 recent book paths. Zero passphrases, secrets, or balances. |
+| Desktop per-device settings | `~/.config/org.visorcraft.caishen/settings.json` (Linux) / Tauri `app_config_dir()` | Atomic `0600` temp-file write; stores theme, language, view mode, column layouts, and up to 16 recent book paths. Zero passphrases, secrets, or balances. |
+| OS notification dedup cache | `~/.config/org.visorcraft.caishen/agenda_notifications.json` (Linux) / Tauri `app_config_dir()` | Atomic `0600` temp-file write; stores only a random per-device salt and bounded SHA-256 hashes (zero plaintext paths, titles, dates, amounts, or secrets) so unlocking/restarting never re-shows already-seen OS toasts and bursts of >3 reminders coalesce into one summary notification. |
 | Encrypted ledger book | User-chosen folder (e.g., `~/Documents/CaiShen`) | Argon2id + AES-256-GCM sealed `mongreldb-kit` directory (`CATALOG`, `_meta`, `tables`). Passphrase is never stored inside the book. |
 | Mobile connection token | OS Keychain (`org.visorcraft.caishen.mobile`) | Gated behind OS unlock; dropped on idle/background with `FLAG_SECURE` / privacy curtain. |
 | Hosted container book & backups | Named volume `caishen_book` and `container/backups` | Container image contains no book, no passphrase, no tokens, and no TLS keys. |
@@ -247,8 +262,8 @@ Additional security controls:
 
 | Need | Document |
 | ---- | -------- |
-| Functional product specification | [specs/SPEC.md](specs/SPEC.md) |
-| Implementation plan and architecture milestones | [specs/PLAN.md](specs/PLAN.md) |
+| Original product specification (historical baseline) | [specs/SPEC.md](specs/SPEC.md) |
+| Original implementation plan and milestones (historical baseline) | [specs/PLAN.md](specs/PLAN.md) |
 | UI shell ADR, 13 Grexa themes, and i18n architecture | [specs/adr/0001-ui-shell.md](specs/adr/0001-ui-shell.md) |
 | Three-host desktop encryption proof | [specs/proof/encryption.md](specs/proof/encryption.md) |
 | Self-hosted container, TLS, OAuth 2.1, and benchmarks | [container/README.md](container/README.md) |

@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 VisorCraft LLC -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 # CaiShen Household Server Container
 
 Runs `caishen host` inside a container with a hardened TLS reverse proxy listening on `0.0.0.0:8443` and forwarding to `caishen host` on loopback (`127.0.0.1:8080`).
@@ -150,37 +153,35 @@ Available scopes:
 | `ledger:secrets` | Plaintext secret reveal (`reveal_secret`) | **Off by default** (opt-in) |
 | `ledger:admin` | Backups, compaction, book settings, audit log inspection | **Off by default** (opt-in) |
 
-Example `container/secrets/tokens.json` (generate SHA-256 hex digests with `printf '%s' "$RAW_TOKEN" | sha256sum`; never store plaintext tokens in the file):
+Example `container/secrets/tokens.json` (JSON array; generate SHA-256 hex digests with `printf '%s' "$RAW_TOKEN" | sha256sum`; never store plaintext tokens in the file):
 
 ```json
-{
-  "tokens": [
-    {
-      "id": "ai-assistant-daily",
-      "sha256": "<64-hex-sha256-of-ai-token>",
-      "scopes": ["ledger:read", "ledger:write"],
-      "allowed_toolsets": ["core", "daily", "readonly"]
-    },
-    {
-      "id": "ai-readonly-auditor",
-      "sha256": "<64-hex-sha256-of-readonly-token>",
-      "scopes": ["ledger:read"],
-      "allowed_toolsets": ["readonly"]
-    },
-    {
-      "id": "household-admin-device",
-      "sha256": "<64-hex-sha256-of-admin-token>",
-      "scopes": [
-        "ledger:read",
-        "ledger:write",
-        "ledger:delete",
-        "ledger:secrets",
-        "ledger:admin"
-      ],
-      "allowed_toolsets": ["core", "daily", "readonly", "full"]
-    }
-  ]
-}
+[
+  {
+    "id": "ai-assistant-daily",
+    "sha256_hex": "<64-hex-sha256-of-ai-token>",
+    "scopes": ["ledger:read", "ledger:write"],
+    "allowed_toolsets": ["core", "daily", "readonly"]
+  },
+  {
+    "id": "ai-readonly-auditor",
+    "sha256_hex": "<64-hex-sha256-of-readonly-token>",
+    "scopes": ["ledger:read"],
+    "allowed_toolsets": ["readonly"]
+  },
+  {
+    "id": "household-admin-device",
+    "sha256_hex": "<64-hex-sha256-of-admin-token>",
+    "scopes": [
+      "ledger:read",
+      "ledger:write",
+      "ledger:delete",
+      "ledger:secrets",
+      "ledger:admin"
+    ],
+    "allowed_toolsets": ["core", "daily", "readonly"]
+  }
+]
 ```
 
 Mount `container/secrets/tokens.json` read-only (`chmod 600`) at `/run/secrets/tokens.json` and set `CAISHEN_TOKENS_FILE=/run/secrets/tokens.json`. Scopes and `allowed_toolsets` are enforced at both `tools/list` and `tools/call` so unauthorized tools are neither advertised nor callable.
@@ -238,29 +239,28 @@ Remote MCP client configuration (Streamable HTTP over HTTPS):
 
 ### Multi-book routing (`--books-config`)
 
-To serve multiple separate encrypted books from one host (for example personal household vs business entity), define a `books.json` config and pass `--books-config /etc/caishen/books.json` (each passphrase stays in its own mounted `0600` file, never inline in JSON or CLI flags):
+To serve multiple separate encrypted books from one host (for example personal household vs business entity), define a `books.json` array and pass `--books-config /etc/caishen/books.json` (each passphrase stays in its own mounted `0600` file, never inline in JSON or CLI flags):
 
 ```json
-{
-  "default": "household",
-  "books": {
-    "household": {
-      "book_dir": "/data/books/household",
-      "backup_dir": "/data/backups/household",
-      "passphrase_file": "/run/secrets/passphrase_household",
-      "time_zone": "America/New_York"
-    },
-    "business": {
-      "book_dir": "/data/books/business",
-      "backup_dir": "/data/backups/business",
-      "passphrase_file": "/run/secrets/passphrase_business",
-      "time_zone": "America/New_York"
-    }
+[
+  {
+    "alias": "household",
+    "book_dir": "/data/books/household",
+    "backup_dir": "/data/backups/household",
+    "passphrase_file": "/run/secrets/passphrase_household",
+    "time_zone": "America/New_York"
+  },
+  {
+    "alias": "business",
+    "book_dir": "/data/books/business",
+    "backup_dir": "/data/backups/business",
+    "passphrase_file": "/run/secrets/passphrase_business",
+    "time_zone": "America/New_York"
   }
-}
+]
 ```
 
-Each alias is routed by `container/nginx.conf` and `container/Caddyfile` to `/books/{alias}/mcp` (for example `/books/household/mcp` and `/books/business/mcp`), while `/mcp` targets the configured `"default"` book.
+Each alias is routed by `container/nginx.conf` and `container/Caddyfile` to `/books/{alias}/mcp` (for example `/books/household/mcp` and `/books/business/mcp`), while `/mcp` targets the primary `--book-dir` book.
 
 ### Local stdio MCP (`caishen mcp`)
 
