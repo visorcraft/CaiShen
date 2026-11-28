@@ -2350,6 +2350,21 @@ export interface MessageVariableMap {
   "ag-open-in-screen": { screen: string };
   "ag-open-action": undefined;
   "ag-open-in-screen-aria": { title: string; screen: string };
+  "backup-guide-encrypted-badge": undefined;
+  "backup-guide-encrypted-summary": undefined;
+  "backup-guide-encrypted-item-tables": undefined;
+  "backup-guide-encrypted-item-attachments": undefined;
+  "backup-guide-encrypted-item-passphrase": undefined;
+  "backup-guide-hosted-item-server": undefined;
+  "backup-guide-hosted-item-encrypted": undefined;
+  "backup-guide-csv-badge": undefined;
+  "backup-guide-csv-warning-title": undefined;
+  "backup-guide-csv-warning-body": undefined;
+  "backup-guide-csv-danger-title": undefined;
+  "backup-guide-csv-danger-body": undefined;
+  "backup-guide-toast-backup-ok": { files: number; size: string };
+  "backup-guide-toast-hosted-backup-ok": undefined;
+  "backup-guide-toast-csv-ok": { register: string; rows: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

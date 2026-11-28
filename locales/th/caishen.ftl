@@ -2472,3 +2472,20 @@ ag-urgent-none = ไม่มีกำหนดการเร่งด่วน
 ag-open-in-screen = เปิดใน { $screen }
 ag-open-action = เปิดดู
 ag-open-in-screen-aria = เปิด { $title } ใน { $screen }
+
+## การ์ดแนะนำการสำรองข้อมูลและคำเตือนข้อมูลลับ
+backup-guide-encrypted-badge = เข้ารหัส · Argon2id + AES-256-GCM
+backup-guide-encrypted-summary = สำเนาโฟลเดอร์สมุดบัญชี CaiShen แบบเข้ารหัสทั้งชุด ปลดล็อกด้วยรหัสผ่านเดิมของคุณ
+backup-guide-encrypted-item-tables = ทะเบียนการเงิน ยอดคงเหลือ งบประมาณ และประวัติทั้งหมด
+backup-guide-encrypted-item-attachments = ไฟล์แนบที่เข้ารหัสและบันทึกการตรวจสอบ (audit log) ทั้งหมด
+backup-guide-encrypted-item-passphrase = ระบบจะไม่เขียนรหัสผ่านลงในโฟลเดอร์สำรองข้อมูล
+backup-guide-hosted-item-server = ทำงานโดยตรงบนโฮสต์ของครัวเรือนไปยังโฟลเดอร์สำรองข้อมูลที่ตั้งค่าไว้
+backup-guide-hosted-item-encrypted = สมุดบัญชียังคงเข้ารหัสด้วย Argon2id + AES-256-GCM และไม่ถูกดาวน์โหลดมายังอุปกรณ์นี้
+backup-guide-csv-badge = ไฟล์ CSV ข้อความธรรมดา (ไม่เข้ารหัส)
+backup-guide-csv-warning-title = แจ้งเตือนไฟล์ข้อความธรรมดา
+backup-guide-csv-warning-body = ไฟล์ CSV ที่ส่งออกจะไม่ถูกเข้ารหัสเมื่อบันทึกลงดิสก์ เมื่อปิด "รวมข้อมูลลับใน CSV" ระบบจะไม่ส่งออกรหัสผ่าน PIN หมายเลขเต็ม และบันทึกความลับ
+backup-guide-csv-danger-title = เปิดใช้งานการส่งออกข้อมูลลับแบบไม่เข้ารหัส
+backup-guide-csv-danger-body = ข้อมูลลับ (รหัสผ่าน PIN หมายเลขเต็ม และบันทึกความลับ) จะถูกเขียนเป็นข้อความธรรมดาที่ไม่เข้ารหัส โปรดเก็บไฟล์ CSV นี้ในพื้นที่ที่เข้ารหัสหรือลบทำลายอย่างปลอดภัยทันทีหลังใช้งาน
+backup-guide-toast-backup-ok = บันทึกไฟล์สำรองแบบเข้ารหัสแล้ว ({ $files } ไฟล์, { $size })
+backup-guide-toast-hosted-backup-ok = สำรองข้อมูลแบบเข้ารหัสบนเซิร์ฟเวอร์สำเร็จแล้ว
+backup-guide-toast-csv-ok = ส่งออก CSV "{ $register }" แล้ว ({ $rows } แถว)

@@ -8770,6 +8770,133 @@ input[type="checkbox"] {
   transform: none;
 }
 
+/* ---- Backup & Export Guided Security Cards ---- */
+.backup-guided-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.backup-guided-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 3px solid var(--separator-strong);
+}
+
+.backup-guided-card--encrypted {
+  border-top-color: var(--status-fresh-border);
+}
+
+.backup-guided-card--plaintext {
+  border-top-color: var(--status-aging-border);
+}
+
+.backup-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.backup-card-header h3 {
+  margin: 0;
+}
+
+.backup-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--separator);
+  background: var(--surface-subtle, var(--surface-card));
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.backup-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+}
+
+.backup-checklist-mark {
+  color: var(--status-fresh-text);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.backup-warning-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--status-aging-border);
+  border-left: 4px solid var(--status-aging-border);
+  background: var(--status-aging-bg);
+  color: var(--status-aging-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.backup-warning-callout--danger {
+  border-color: var(--status-stale-border);
+  border-left-color: var(--status-stale-border);
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+}
+
+.backup-warning-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.backup-warning-callout-body {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+:root[data-contrast="high"] .backup-guided-card {
+  border-width: 2px;
+  border-top-width: 4px;
+}
+
+:root[data-contrast="high"] .backup-checklist {
+  border-width: 2px;
+}
+
+:root[data-contrast="high"] .backup-warning-callout,
+:root[data-contrast="high"] .backup-warning-callout--danger {
+  border-width: 2px;
+  border-left-width: 5px;
+}
+
+@media (forced-colors: active) {
+  .backup-guided-card,
+  .backup-checklist,
+  .backup-warning-callout {
+    border: 2px solid CanvasText;
+  }
+
+  .backup-warning-callout {
+    border-left-width: 4px;
+  }
+
+  .backup-card-header .badge {
+    border: 1px solid CanvasText;
+  }
+}
+
 /* ---- Clean Statement Printing ---- */
 @media print {
   html,

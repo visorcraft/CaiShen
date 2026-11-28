@@ -18,6 +18,7 @@ import type {
 } from "@/ipc/types";
 import { FolderPathInput } from "./FolderPathInput";
 import { ScreenHeader } from "./ScreenHeader";
+import { useToast } from "./ToastProvider";
 import { formatByteSize } from "./formHelpers";
 
 const REGISTER_LABEL_KEYS: Record<string, StaticMessageId> = {
@@ -147,6 +148,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   onLockedError,
 }: BackupExportScreenProps) {
   const { locale, t, formatError } = useI18n();
+  const { pushToast } = useToast();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const isHosted = mode === "hosted";
   const localGenRef = useRef(0);
@@ -282,6 +284,13 @@ export const BackupExportScreen = memo(function BackupExportScreen({
         return;
       }
       patchScoped({ backupResult: res });
+      pushToast({
+        kind: "success",
+        text: t("backup-guide-toast-backup-ok", {
+          files: res.files_copied,
+          size: formatByteSize(res.bytes_copied, t, numFmt),
+        }),
+      });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -313,6 +322,10 @@ export const BackupExportScreen = memo(function BackupExportScreen({
       }
       if (res.backup_completed) {
         patchScoped({ hostedBackupDone: true });
+        pushToast({
+          kind: "success",
+          text: t("backup-guide-toast-hosted-backup-ok"),
+        });
       } else {
         patchScoped({ backupError: t("bk-hosted-backup-failed") });
       }
@@ -370,6 +383,13 @@ export const BackupExportScreen = memo(function BackupExportScreen({
         return;
       }
       patchScoped({ csvResult: res });
+      pushToast({
+        kind: viewState.includeSecrets ? "warning" : "success",
+        text: t("backup-guide-toast-csv-ok", {
+          register: localizeRegister(res.register),
+          rows: countCsvDataRows(res.csv),
+        }),
+      });
 
       // Browser/WebView download fallback when no desktop file path was specified.
       if (
@@ -420,246 +440,342 @@ export const BackupExportScreen = memo(function BackupExportScreen({
         <span>{t("bk-policy-note")}</span>
       </div>
 
-      {/* Section 1: Encrypted Backup (embedded picks local path; hosted requests server backup without path) */}
-      {isHosted ? (
-        <section className="panel" data-testid="bk-hosted-backup-section">
-          <h3>{t("bk-hosted-backup-title")}</h3>
-          <p className="muted-text" data-testid="bk-hosted-backup-note">
-            {t("bk-hosted-backup-note")}
-          </p>
-
-          {viewState.backupError && (
-            <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-              <span>{viewState.backupError}</span>
-            </div>
-          )}
-
-          {viewState.hostedBackupDone && (
-            <div
-              className="banner banner--success"
-              role="status"
-              data-testid="bk-hosted-backup-result"
-            >
-              <span>{t("bk-hosted-backup-success")}</span>
-            </div>
-          )}
-
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={backupBusy || readOnly}
-              aria-busy={backupBusy || undefined}
-              data-testid="bk-hosted-backup-btn"
-              onClick={() => void handleHostedRequestBackup()}
-            >
-              {t("bk-hosted-backup-action")}
-            </button>
-          </div>
-        </section>
-      ) : (
-        <form
-          className="panel"
-          data-testid="bk-backup-form"
-          aria-busy={backupBusy || undefined}
-          onSubmit={(e) => void handleRunBackup(e)}
-        >
-          <h3>{t("bk-backup-title")}</h3>
-          <p className="muted-text" data-testid="bk-backup-security-note">
-            {t("bk-backup-security-note")}
-          </p>
-
-          {viewState.backupError && (
-            <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-              <span>{viewState.backupError}</span>
-            </div>
-          )}
-
-          {viewState.backupResult && (
-            <div className="banner banner--success" role="status" data-testid="bk-backup-result">
-              <span>
-                {t("bk-backup-success", {
-                  path: viewState.backupResult.dest_path,
-                  files: viewState.backupResult.files_copied,
-                  size: formatByteSize(viewState.backupResult.bytes_copied, t, numFmt),
-                })}
+      <div className="backup-guided-grid">
+        {/* Section 1: Encrypted Backup (embedded picks local path; hosted requests server backup without path) */}
+        {isHosted ? (
+          <section
+            className="panel backup-guided-card backup-guided-card--encrypted"
+            data-testid="bk-hosted-backup-section"
+          >
+            <div className="backup-card-header">
+              <h3>{t("bk-hosted-backup-title")}</h3>
+              <span
+                className="badge badge--fresh"
+                data-testid="backup-encrypted-badge"
+              >
+                {t("backup-guide-encrypted-badge")}
               </span>
+            </div>
+            <p className="muted-text" data-testid="bk-hosted-backup-note">
+              {t("bk-hosted-backup-note")}
+            </p>
+            <ul className="backup-checklist">
+              <li>
+                <span className="backup-checklist-mark" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{t("backup-guide-hosted-item-server")}</span>
+              </li>
+              <li>
+                <span className="backup-checklist-mark" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{t("backup-guide-hosted-item-encrypted")}</span>
+              </li>
+              <li>
+                <span className="backup-checklist-mark" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{t("backup-guide-encrypted-item-passphrase")}</span>
+              </li>
+            </ul>
+
+            {viewState.backupError && (
+              <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
+                <span>{viewState.backupError}</span>
+              </div>
+            )}
+
+            {viewState.hostedBackupDone && (
+              <div
+                className="banner banner--success"
+                role="status"
+                data-testid="bk-hosted-backup-result"
+              >
+                <span>{t("bk-hosted-backup-success")}</span>
+              </div>
+            )}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={backupBusy || readOnly}
+                aria-busy={backupBusy || undefined}
+                data-testid="bk-hosted-backup-btn"
+                onClick={() => void handleHostedRequestBackup()}
+              >
+                {t("bk-hosted-backup-action")}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <form
+            className="panel backup-guided-card backup-guided-card--encrypted"
+            data-testid="bk-backup-form"
+            aria-busy={backupBusy || undefined}
+            onSubmit={(e) => void handleRunBackup(e)}
+          >
+            <div className="backup-card-header">
+              <h3>{t("bk-backup-title")}</h3>
+              <span
+                className="badge badge--fresh"
+                data-testid="backup-encrypted-badge"
+              >
+                {t("backup-guide-encrypted-badge")}
+              </span>
+            </div>
+            <p className="muted-text">{t("backup-guide-encrypted-summary")}</p>
+            <ul className="backup-checklist">
+              <li>
+                <span className="backup-checklist-mark" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{t("backup-guide-encrypted-item-tables")}</span>
+              </li>
+              <li>
+                <span className="backup-checklist-mark" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{t("backup-guide-encrypted-item-attachments")}</span>
+              </li>
+              <li>
+                <span className="backup-checklist-mark" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{t("backup-guide-encrypted-item-passphrase")}</span>
+              </li>
+            </ul>
+            <p className="muted-text" data-testid="bk-backup-security-note">
+              {t("bk-backup-security-note")}
+            </p>
+
+            {viewState.backupError && (
+              <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
+                <span>{viewState.backupError}</span>
+              </div>
+            )}
+
+            {viewState.backupResult && (
+              <div className="banner banner--success" role="status" data-testid="bk-backup-result">
+                <span>
+                  {t("bk-backup-success", {
+                    path: viewState.backupResult.dest_path,
+                    files: viewState.backupResult.files_copied,
+                    size: formatByteSize(viewState.backupResult.bytes_copied, t, numFmt),
+                  })}
+                </span>
+              </div>
+            )}
+
+            <div className="form-grid">
+              <div className="field">
+                <label className="field-label" htmlFor="bk-dest-path">
+                  {t("bk-dest-path-label")}
+                </label>
+                <FolderPathInput
+                  id="bk-dest-path"
+                  inputRef={destPathInputRef}
+                  value={viewState.destPath}
+                  placeholder={t("bk-dest-path-placeholder")}
+                  inputTestId="bk-dest-path-input"
+                  browseTestId="bk-dest-browse-btn"
+                  browseTitle={t("bk-browse-folder-aria")}
+                  browseLabel={t("auth-browse-folder")}
+                  disabled={backupBusy || browsingDest || readOnly}
+                  onChange={(nextValue) => patchScoped({ destPath: nextValue })}
+                  onBrowse={() => void handleBrowseBackupDest()}
+                />
+              </div>
+            </div>
+
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={backupBusy || readOnly || viewState.destPath.trim().length === 0}
+                data-testid="bk-run-backup-btn"
+              >
+                {t("bk-run-backup")}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Section 2: Per-register CSV Export */}
+        <form
+          className="panel backup-guided-card backup-guided-card--plaintext"
+          data-testid="bk-csv-form"
+          aria-busy={csvBusy || undefined}
+          onSubmit={(e) => void handleExportCsv(e)}
+        >
+          <div className="backup-card-header">
+            <h3>{t("bk-csv-title")}</h3>
+            <span
+              className="badge badge--aging"
+              data-testid="csv-plaintext-badge"
+            >
+              {t("backup-guide-csv-badge")}
+            </span>
+          </div>
+
+          <div
+            className={
+              viewState.includeSecrets
+                ? "backup-warning-callout backup-warning-callout--danger"
+                : "backup-warning-callout"
+            }
+            role={viewState.includeSecrets ? "alert" : "note"}
+            data-testid="csv-secrets-warning"
+          >
+            <div className="backup-warning-callout-title">
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 1.5L15 14H1L8 1.5Z" fill="currentColor" />
+              </svg>
+              <span>
+                {viewState.includeSecrets
+                  ? t("backup-guide-csv-danger-title")
+                  : t("backup-guide-csv-warning-title")}
+              </span>
+            </div>
+            <p className="backup-warning-callout-body">
+              {viewState.includeSecrets
+                ? t("backup-guide-csv-danger-body")
+                : t("backup-guide-csv-warning-body")}
+            </p>
+          </div>
+
+          {viewState.csvError && (
+            <div className="banner banner--error" role="alert" data-testid="bk-csv-error">
+              <span>{viewState.csvError}</span>
             </div>
           )}
 
           <div className="form-grid">
-            <div className="field">
-              <label className="field-label" htmlFor="bk-dest-path">
-                {t("bk-dest-path-label")}
+            <label className="field">
+              <span>{t("bk-register-label")}</span>
+              <select
+                data-testid="bk-register-select"
+                value={selectedRegister}
+                onChange={(e) => setSelectedRegister(e.target.value)}
+              >
+                {safeRegisters.map((reg) => (
+                  <option key={reg} value={reg}>
+                    {localizeRegister(reg)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {!isHosted && (
+              <label className="field">
+                <span>{t("bk-output-path-label")}</span>
+                <input
+                  type="text"
+                  data-testid="bk-output-path-input"
+                  placeholder={t("bk-output-path-placeholder")}
+                  value={viewState.outputPath}
+                  onChange={(e) => patchScoped({ outputPath: e.target.value })}
+                />
               </label>
-              <FolderPathInput
-                id="bk-dest-path"
-                inputRef={destPathInputRef}
-                value={viewState.destPath}
-                placeholder={t("bk-dest-path-placeholder")}
-                inputTestId="bk-dest-path-input"
-                browseTestId="bk-dest-browse-btn"
-                browseTitle={t("bk-browse-folder-aria")}
-                browseLabel={t("auth-browse-folder")}
-                disabled={backupBusy || browsingDest || readOnly}
-                onChange={(nextValue) => patchScoped({ destPath: nextValue })}
-                onBrowse={() => void handleBrowseBackupDest()}
-              />
-            </div>
+            )}
           </div>
+
+          <div className="field">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                data-testid="bk-include-secrets-toggle"
+                checked={viewState.includeSecrets}
+                onChange={(e) => handleToggleIncludeSecrets(e.target.checked)}
+              />
+              <span>{t("bk-include-secrets")}</span>
+            </label>
+            {!viewState.includeSecrets && (
+              <p className="muted-text" data-testid="bk-secrets-omitted-note">
+                {t("bk-secrets-omitted-note")}
+              </p>
+            )}
+          </div>
+
+          {viewState.includeSecrets && (
+            <div className="secret-box" data-testid="bk-secrets-guard">
+              <div className="banner banner--error" role="alert" data-testid="bk-plaintext-warning">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 1.5L15 14H1L8 1.5Z" fill="currentColor" />
+                </svg>
+                <span>{t("bk-plaintext-warning")}</span>
+              </div>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="bk-plaintext-confirm-checkbox"
+                  checked={viewState.plaintextConfirmed}
+                  onChange={(e) => patchScoped({ plaintextConfirmed: e.target.checked })}
+                />
+                <span>{t("bk-plaintext-confirm")}</span>
+              </label>
+
+              <label className="field">
+                <span>{t("bk-type-book-name", { bookName: exportable.book_name })}</span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  data-testid="bk-typed-book-name-input"
+                  placeholder={t("bk-type-book-name-placeholder", {
+                    bookName: exportable.book_name,
+                  })}
+                  value={viewState.typedBookName}
+                  onChange={(e) => patchScoped({ typedBookName: e.target.value })}
+                />
+              </label>
+            </div>
+          )}
 
           <div className="form-actions">
             <button
               type="submit"
-              className="btn-primary"
-              disabled={backupBusy || readOnly || viewState.destPath.trim().length === 0}
-              data-testid="bk-run-backup-btn"
+              className={viewState.includeSecrets ? "btn-danger" : "btn-primary"}
+              disabled={!canExportCsv}
+              data-testid="bk-export-csv-btn"
             >
-              {t("bk-run-backup")}
+              {viewState.includeSecrets ? t("bk-export-csv-with-secrets") : t("bk-export-csv")}
             </button>
           </div>
-        </form>
-      )}
 
-      {/* Section 2: Per-register CSV Export */}
-      <form
-        className="panel"
-        data-testid="bk-csv-form"
-        aria-busy={csvBusy || undefined}
-        onSubmit={(e) => void handleExportCsv(e)}
-      >
-        <h3>{t("bk-csv-title")}</h3>
-
-        {viewState.csvError && (
-          <div className="banner banner--error" role="alert" data-testid="bk-csv-error">
-            <span>{viewState.csvError}</span>
-          </div>
-        )}
-
-        <div className="form-grid">
-          <label className="field">
-            <span>{t("bk-register-label")}</span>
-            <select
-              data-testid="bk-register-select"
-              value={selectedRegister}
-              onChange={(e) => setSelectedRegister(e.target.value)}
-            >
-              {safeRegisters.map((reg) => (
-                <option key={reg} value={reg}>
-                  {localizeRegister(reg)}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {!isHosted && (
-            <label className="field">
-              <span>{t("bk-output-path-label")}</span>
-              <input
-                type="text"
-                data-testid="bk-output-path-input"
-                placeholder={t("bk-output-path-placeholder")}
-                value={viewState.outputPath}
-                onChange={(e) => patchScoped({ outputPath: e.target.value })}
-              />
-            </label>
-          )}
-        </div>
-
-        <div className="field">
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="bk-include-secrets-toggle"
-              checked={viewState.includeSecrets}
-              onChange={(e) => handleToggleIncludeSecrets(e.target.checked)}
-            />
-            <span>{t("bk-include-secrets")}</span>
-          </label>
-          {!viewState.includeSecrets && (
-            <p className="muted-text" data-testid="bk-secrets-omitted-note">
-              {t("bk-secrets-omitted-note")}
-            </p>
-          )}
-        </div>
-
-        {viewState.includeSecrets && (
-          <div className="secret-box" data-testid="bk-secrets-guard">
-            <div className="banner banner--error" role="alert" data-testid="bk-plaintext-warning">
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 1.5L15 14H1L8 1.5Z" fill="currentColor" />
-              </svg>
-              <span>{t("bk-plaintext-warning")}</span>
-            </div>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                data-testid="bk-plaintext-confirm-checkbox"
-                checked={viewState.plaintextConfirmed}
-                onChange={(e) => patchScoped({ plaintextConfirmed: e.target.checked })}
-              />
-              <span>{t("bk-plaintext-confirm")}</span>
-            </label>
-
-            <label className="field">
-              <span>{t("bk-type-book-name", { bookName: exportable.book_name })}</span>
-              <input
-                type="text"
-                autoComplete="off"
-                data-testid="bk-typed-book-name-input"
-                placeholder={t("bk-type-book-name-placeholder", {
-                  bookName: exportable.book_name,
+          {viewState.csvResult && (
+            <div className="secret-box" data-testid="bk-csv-result">
+              <div className="banner banner--success" role="status">
+                <span>
+                  {viewState.csvResult.saved_path
+                    ? t("bk-csv-saved", {
+                        register: localizeRegister(viewState.csvResult.register),
+                        path: viewState.csvResult.saved_path,
+                        rows: countCsvDataRows(viewState.csvResult.csv),
+                      })
+                    : t("bk-csv-downloaded", {
+                        register: localizeRegister(viewState.csvResult.register),
+                        rows: countCsvDataRows(viewState.csvResult.csv),
+                      })}
+                </span>
+              </div>
+              <div className="field-label">
+                {t("bk-csv-preview-label", {
+                  register: localizeRegister(viewState.csvResult.register),
                 })}
-                value={viewState.typedBookName}
-                onChange={(e) => patchScoped({ typedBookName: e.target.value })}
-              />
-            </label>
-          </div>
-        )}
-
-        <div className="form-actions">
-          <button
-            type="submit"
-            className={viewState.includeSecrets ? "btn-danger" : "btn-primary"}
-            disabled={!canExportCsv}
-            data-testid="bk-export-csv-btn"
-          >
-            {viewState.includeSecrets ? t("bk-export-csv-with-secrets") : t("bk-export-csv")}
-          </button>
-        </div>
-
-        {viewState.csvResult && (
-          <div className="secret-box" data-testid="bk-csv-result">
-            <div className="banner banner--success" role="status">
-              <span>
-                {viewState.csvResult.saved_path
-                  ? t("bk-csv-saved", {
-                      register: localizeRegister(viewState.csvResult.register),
-                      path: viewState.csvResult.saved_path,
-                      rows: countCsvDataRows(viewState.csvResult.csv),
-                    })
-                  : t("bk-csv-downloaded", {
-                      register: localizeRegister(viewState.csvResult.register),
-                      rows: countCsvDataRows(viewState.csvResult.csv),
-                    })}
-              </span>
+              </div>
+              <pre
+                className="mono"
+                style={{ overflowX: "auto", maxHeight: "220px" }}
+                data-testid="bk-csv-preview"
+              >
+                {viewState.csvResult.csv}
+              </pre>
             </div>
-            <div className="field-label">
-              {t("bk-csv-preview-label", {
-                register: localizeRegister(viewState.csvResult.register),
-              })}
-            </div>
-            <pre
-              className="mono"
-              style={{ overflowX: "auto", maxHeight: "220px" }}
-              data-testid="bk-csv-preview"
-            >
-              {viewState.csvResult.csv}
-            </pre>
-          </div>
-        )}
-      </form>
+          )}
+        </form>
+      </div>
     </section>
   );
 });

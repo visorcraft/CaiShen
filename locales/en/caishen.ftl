@@ -2484,3 +2484,20 @@ ag-urgent-none = No urgent deadlines
 ag-open-in-screen = Open in { $screen }
 ag-open-action = Open
 ag-open-in-screen-aria = Open { $title } in { $screen }
+
+## Backup & Export Guided Cards & Secrets Warning
+backup-guide-encrypted-badge = Encrypted · Argon2id + AES-256-GCM
+backup-guide-encrypted-summary = Full encrypted copy of your CaiShen book directory, unlocked with your existing passphrase.
+backup-guide-encrypted-item-tables = All financial registers, balances, budgets, and history
+backup-guide-encrypted-item-attachments = All encrypted file attachments and audit log entries
+backup-guide-encrypted-item-passphrase = Passphrase is never written to the backup folder
+backup-guide-hosted-item-server = Runs directly on your household host into its configured backup directory
+backup-guide-hosted-item-encrypted = Book remains encrypted with Argon2id + AES-256-GCM; never downloaded to this device
+backup-guide-csv-badge = Unencrypted plaintext CSV
+backup-guide-csv-warning-title = Plaintext file notice
+backup-guide-csv-warning-body = Exported CSV files are not encrypted once written to disk. With "Include secrets" off, passwords, PINs, full numbers, and secret notes stay excluded.
+backup-guide-csv-danger-title = Plaintext secrets export enabled
+backup-guide-csv-danger-body = Secrets (passwords, PINs, full numbers, and secret notes) will be written in unencrypted plaintext. Store this CSV in an encrypted location or securely shred it immediately after use.
+backup-guide-toast-backup-ok = Encrypted backup saved ({ $files } files, { $size }).
+backup-guide-toast-hosted-backup-ok = Encrypted server backup completed.
+backup-guide-toast-csv-ok = Exported "{ $register }" CSV ({ $rows } rows).
