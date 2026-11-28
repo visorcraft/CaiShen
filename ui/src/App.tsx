@@ -1114,6 +1114,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 readOnly={isReadOnlyMismatch}
+                lockEpoch={lockEpoch}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
                 onSelectRow={session.handleSelectRow}

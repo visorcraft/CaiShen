@@ -168,6 +168,9 @@ review-bulk-closed-result = { $count ->
    *[other] Marked { $count } accounts as closed.
   }
 review-bulk-partial-error = Completed { $succeeded }; { $failed } failed.
+review-progress-summary = { $reviewed } reviewed · { $remaining } remaining
+review-progress-complete = { $reviewed } reviewed · All caught up!
+review-progress-aria = Review session progress
 
 ## Register Grid & Controls
 register-title = Accounts register

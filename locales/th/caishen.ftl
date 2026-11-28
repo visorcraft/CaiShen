@@ -164,6 +164,9 @@ review-bulk-closed-result = { $count ->
    *[other] ทำเครื่องหมายว่าปิดบัญชีแล้ว { $count } บัญชี
   }
 review-bulk-partial-error = ดำเนินการสำเร็จ { $succeeded } รายการ ล้มเหลว { $failed } รายการ
+review-progress-summary = ตรวจสอบแล้ว { $reviewed } · เหลืออีก { $remaining }
+review-progress-complete = ตรวจสอบแล้ว { $reviewed } · ครบทั้งหมดแล้ว!
+review-progress-aria = ความคืบหน้าการตรวจสอบในรอบนี้
 
 ## Register Grid & Controls
 register-title = ทะเบียนบัญชี

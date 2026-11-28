@@ -278,6 +278,7 @@ export interface NeedsReviewScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   readOnly?: boolean;
+  lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
@@ -293,6 +294,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   maskAmounts = false,
   enterAdvancesRow = true,
   readOnly = false,
+  lockEpoch = 0,
   onDataUpdated,
   onLockedError,
   onSelectRow,
@@ -312,6 +314,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState<"confirm" | "close" | null>(null);
+  const [reviewedCount, setReviewedCount] = useState<number>(0);
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
@@ -336,6 +339,10 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    setReviewedCount(0);
+  }, [lockEpoch]);
 
   useLayoutEffect(() => {
     draftsRef.current = drafts;
@@ -432,6 +439,9 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
           text: msg,
         });
         pushToast({ kind: "success", text: msg });
+      }
+      if (res.outcome !== "replay") {
+        setReviewedCount((prev) => prev + 1);
       }
       setRowErrors((prev) => {
         if (!(row.id in prev)) return prev;
@@ -693,6 +703,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
           version: row.version + 1,
         };
         const msg = t("review-closed-success", { name: row.name });
+        setReviewedCount((prev) => prev + 1);
         setBanner({
           kind: "success",
           text: msg,
@@ -970,6 +981,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       }
 
       if (succeededIds.length > 0) {
+        setReviewedCount((prev) => prev + succeededIds.length);
         const doneSet = new Set(succeededIds);
         setDrafts((prev) => {
           const next = { ...prev };
@@ -1057,6 +1069,10 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         return;
       }
 
+      if (succeeded > 0) {
+        setReviewedCount((prev) => prev + succeeded);
+      }
+
       setSelectedIds(new Set());
       lastToggledRowIdRef.current = null;
       await onDataUpdated();
@@ -1082,6 +1098,20 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     }
   }, [bulkBusy, client, data.rows, data.today, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
 
+  const remainingCount = data.rows.length;
+  const sessionTotalCount = reviewedCount + remainingCount;
+  const progressPct =
+    sessionTotalCount > 0
+      ? Math.min(100, Math.round((reviewedCount / sessionTotalCount) * 100))
+      : 0;
+  const isSessionComplete = reviewedCount > 0 && remainingCount === 0;
+  const progressSummaryText = isSessionComplete
+    ? t("review-progress-complete", { reviewed: reviewedCount })
+    : t("review-progress-summary", {
+        reviewed: reviewedCount,
+        remaining: remainingCount,
+      });
+
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
@@ -1102,6 +1132,42 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
           </div>
         }
       />
+
+      {reviewedCount > 0 && (
+        <div
+          className={
+            isSessionComplete
+              ? "review-progress-card review-progress-card--complete"
+              : "review-progress-card"
+          }
+          role="progressbar"
+          aria-label={t("review-progress-aria")}
+          aria-valuenow={progressPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuetext={progressSummaryText}
+          data-testid="review-progress-bar"
+        >
+          <div className="review-progress-header">
+            <span className="review-progress-summary" data-testid="review-progress-summary">
+              {progressSummaryText}
+            </span>
+            <span className="review-progress-pct mono-num" data-testid="review-progress-pct">
+              {progressPct}%
+            </span>
+          </div>
+          <div className="review-progress-track">
+            <div
+              className={
+                isSessionComplete
+                  ? "review-progress-fill review-progress-fill--complete"
+                  : "review-progress-fill"
+              }
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 

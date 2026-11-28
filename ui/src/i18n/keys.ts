@@ -153,6 +153,9 @@ export interface MessageVariableMap {
   "review-bulk-confirmed-result": { count: number };
   "review-bulk-closed-result": { count: number };
   "review-bulk-partial-error": { succeeded: number; failed: number };
+  "review-progress-summary": { reviewed: number; remaining: number };
+  "review-progress-complete": { reviewed: number };
+  "review-progress-aria": undefined;
 
   "register-title": undefined;
   "register-all-accounts": undefined;
