@@ -2178,6 +2178,11 @@ export interface MessageVariableMap {
   "budget-month-next": undefined;
   "budget-month-current": undefined;
   "budget-month-stepper-aria": undefined;
+  "budget-cat-breakdown-title": undefined;
+  "budget-cat-other": undefined;
+  "budget-cat-uncategorized": undefined;
+  "budget-cat-breakdown-masked": undefined;
+  "budget-cat-breakdown-aria": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

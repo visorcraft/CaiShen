@@ -2280,3 +2280,10 @@ budget-month-prev = ก่อนหน้า
 budget-month-next = ถัดไป
 budget-month-current = เดือนนี้
 budget-month-stepper-aria = การนำทางเดือนงบประมาณ
+
+## สัดส่วนหมวดหมู่รายจ่ายหลักของงบประมาณ
+budget-cat-breakdown-title = หมวดหมู่รายจ่ายหลัก
+budget-cat-other = อื่นๆ
+budget-cat-uncategorized = ไม่ระบุหมวดหมู่
+budget-cat-breakdown-masked = ซ่อนสัดส่วนรายจ่ายตามหมวดหมู่
+budget-cat-breakdown-aria = สัดส่วนหมวดหมู่รายจ่ายหลักรายเดือน

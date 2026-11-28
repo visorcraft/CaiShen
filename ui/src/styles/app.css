@@ -2170,6 +2170,84 @@ input[type="checkbox"] {
   transition: none;
 }
 
+/* ---- Budget Top Spending Categories Breakdown Bar ---- */
+.budget-cat-breakdown {
+  gap: 10px;
+}
+
+.budget-cat-seg--0 {
+  background: var(--accent);
+}
+
+.budget-cat-seg--1 {
+  background: var(--status-fresh-text);
+}
+
+.budget-cat-seg--2 {
+  background: var(--status-aging-text);
+}
+
+.budget-cat-seg--3 {
+  background: color-mix(in srgb, var(--accent) 55%, var(--status-fresh-text));
+}
+
+.budget-cat-seg--4 {
+  background: var(--status-stale-text);
+}
+
+.budget-cat-seg--5 {
+  background: var(--text-secondary);
+}
+
+.budget-cat-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.budget-cat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.budget-cat-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.budget-cat-item-amount {
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.budget-cat-item-pct {
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 40px;
+  text-align: right;
+}
+
+:root[data-contrast="high"] .budget-cat-breakdown {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .budget-cat-item-pct {
+  color: var(--text-primary);
+}
+
+:root[data-motion="reduced"] .budget-cat-breakdown .asset-mix-seg {
+  transition: none;
+}
+
 /* ---- Net Worth Period-over-Period Delta KPI Strip ---- */
 .nw-delta-kpi-strip {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));

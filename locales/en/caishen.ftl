@@ -2292,3 +2292,10 @@ budget-month-prev = Prev
 budget-month-next = Next
 budget-month-current = Current
 budget-month-stepper-aria = Budget month navigation
+
+## Budget Top Spending Categories Breakdown
+budget-cat-breakdown-title = Top spending categories
+budget-cat-other = Other
+budget-cat-uncategorized = Uncategorized
+budget-cat-breakdown-masked = Category spend breakdown hidden
+budget-cat-breakdown-aria = Top monthly spending categories breakdown

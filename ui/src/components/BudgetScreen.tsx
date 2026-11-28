@@ -24,6 +24,7 @@ import type {
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { BudgetCashflowKpiStrip } from "./BudgetCashflowKpiStrip";
+import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -1168,6 +1169,13 @@ export const BudgetScreen = memo(function BudgetScreen({
 
       <BudgetCashflowKpiStrip
         summary={view}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
+      />
+
+      <BudgetCategoryBreakdown
+        lines={view.lines}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
