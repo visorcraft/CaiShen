@@ -260,6 +260,12 @@ export interface MessageVariableMap {
   "detail-login-password": undefined;
   "detail-notes-section": undefined;
   "detail-notes-empty": undefined;
+  "drawer-notes-edit": undefined;
+  "drawer-notes-add": undefined;
+  "drawer-notes-placeholder": undefined;
+  "drawer-notes-unsaved": undefined;
+  "drawer-notes-saved": { name: string };
+  "drawer-notes-shortcut-hint": undefined;
   "detail-secret-note-section": undefined;
   "detail-secret-note-present": undefined;
   "detail-secret-note-empty": undefined;

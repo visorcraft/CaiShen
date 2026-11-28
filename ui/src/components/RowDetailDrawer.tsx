@@ -54,6 +54,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const notesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mountedRef = useRef(true);
   const nextRowId = row?.id ?? null;
   const scopeRef = useRef<{ lockEpoch: number; rowId: number | null }>({
@@ -64,6 +65,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const lifecycleReqGenRef = useRef(0);
   const balanceInFlightRef = useRef(false);
   const balanceReqGenRef = useRef(0);
+  const notesInFlightRef = useRef(false);
+  const notesReqGenRef = useRef(0);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -82,6 +85,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const effectiveRowId = effectiveRow?.id ?? null;
   const effectiveRowVersion = effectiveRow?.version ?? null;
   const effectiveRowBalanceMinor = effectiveRow?.balance_minor ?? null;
+  const effectiveRowNotes = effectiveRow?.notes ?? "";
   const effectiveRowScale = effectiveRow
     ? (effectiveRow.currency_scale ?? defaultCurrencyScale(effectiveRow.currency))
     : 2;
@@ -90,6 +94,10 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     effectiveRowScale,
   );
   const [balanceDraft, setBalanceDraft] = useState<string>(currentEditableBalance);
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [notesDraft, setNotesDraft] = useState<string>(effectiveRowNotes);
+  const [notesBusy, setNotesBusy] = useState(false);
+  const [notesError, setNotesError] = useState<string | null>(null);
 
   const { handleError, openExternalUrl } = useScreenActions({
     client,
@@ -106,7 +114,17 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     onError: setErrorText,
   });
 
+  const handleCancelNotesEdit = () => {
+    setEditingNotes(false);
+    setNotesDraft(effectiveRowNotes);
+    setNotesError(null);
+  };
+
   const handleDialogEscape = () => {
+    if (editingNotes) {
+      handleCancelNotesEdit();
+      return;
+    }
     if (
       typeof document !== "undefined" &&
       quickInputRef.current &&
@@ -134,11 +152,21 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       lifecycleReqGenRef.current += 1;
       balanceInFlightRef.current = false;
       balanceReqGenRef.current += 1;
+      notesInFlightRef.current = false;
+      notesReqGenRef.current += 1;
     };
   }, []);
 
-  // Immediately clear transient notices and fence in-flight lifecycle and balance
-  // mutations whenever the active row changes or the book locks.
+  useEffect(() => {
+    if (editingNotes && notesTextareaRef.current) {
+      notesTextareaRef.current.focus();
+      const len = notesTextareaRef.current.value.length;
+      notesTextareaRef.current.setSelectionRange(len, len);
+    }
+  }, [editingNotes]);
+
+  // Immediately clear transient notices and fence in-flight lifecycle, balance,
+  // and notes mutations whenever the active row changes or the book locks.
   useLayoutEffect(() => {
     const prevScope = scopeRef.current;
     if (prevScope.lockEpoch !== lockEpoch || prevScope.rowId !== nextRowId) {
@@ -147,12 +175,17 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       lifecycleInFlightRef.current = false;
       balanceReqGenRef.current += 1;
       balanceInFlightRef.current = false;
+      notesReqGenRef.current += 1;
+      notesInFlightRef.current = false;
       setClipboardNotice(null);
       setLifecycleNotice(null);
       setErrorText(null);
       setLifecycleBusy(false);
       setBalanceBusy(false);
       setQuickBalanceError(null);
+      setEditingNotes(false);
+      setNotesBusy(false);
+      setNotesError(null);
       setLocalRowOverride(null);
     }
   }, [nextRowId, lockEpoch]);
@@ -169,6 +202,16 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     effectiveRowBalanceMinor,
     currentEditableBalance,
   ]);
+
+  // Reset inline ordinary notes editor whenever row, version, notes, or lockEpoch changes.
+  useLayoutEffect(() => {
+    notesReqGenRef.current += 1;
+    notesInFlightRef.current = false;
+    setEditingNotes(false);
+    setNotesDraft(effectiveRowNotes);
+    setNotesBusy(false);
+    setNotesError(null);
+  }, [lockEpoch, effectiveRowId, effectiveRowVersion, effectiveRowNotes]);
 
   if (!row || !effectiveRow) {
     return null;
@@ -211,6 +254,77 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     scopeRef.current.lockEpoch === targetEpoch &&
     scopeRef.current.rowId === targetRowId &&
     balanceReqGenRef.current === reqGen;
+
+  const isNotesScopeActive = (
+    targetEpoch: number,
+    targetRowId: number,
+    reqGen: number,
+  ): boolean =>
+    mountedRef.current &&
+    scopeRef.current.lockEpoch === targetEpoch &&
+    scopeRef.current.rowId === targetRowId &&
+    notesReqGenRef.current === reqGen;
+
+  const hasOrdinaryNotes = effectiveRowNotes.trim().length > 0;
+  const isNotesDirty = notesDraft !== effectiveRowNotes;
+
+  const handleStartNotesEdit = () => {
+    if (readOnly || notesBusy || lifecycleBusy) {
+      return;
+    }
+    setNotesDraft(effectiveRowNotes);
+    setNotesError(null);
+    setEditingNotes(true);
+  };
+
+  const handleSaveNotes = async () => {
+    if (readOnly || !isNotesDirty || notesInFlightRef.current || lifecycleInFlightRef.current) {
+      return;
+    }
+    const activeRow = effectiveRow;
+    const cleaned = notesDraft.trim() || null;
+    const targetEpoch = lockEpoch;
+    const targetRowId = activeRow.id;
+    const reqGen = notesReqGenRef.current + 1;
+    notesReqGenRef.current = reqGen;
+    notesInFlightRef.current = true;
+    setNotesBusy(true);
+    setNotesError(null);
+    setErrorText(null);
+    try {
+      const updated = await client.updateAccountNotes(activeRow.id, cleaned, activeRow.version);
+      if (!isNotesScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      setLocalRowOverride(updated);
+      setEditingNotes(false);
+      setNotesDraft(updated.notes ?? "");
+      onRowUpdated?.(updated);
+      pushToast({
+        kind: "success",
+        text: t("drawer-notes-saved", { name: updated.name }),
+      });
+      if (onDataUpdated) {
+        await onDataUpdated();
+      }
+    } catch (err) {
+      if (!isNotesScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      handleError(err);
+    } finally {
+      if (
+        notesReqGenRef.current === reqGen &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.rowId === targetRowId
+      ) {
+        notesInFlightRef.current = false;
+        if (mountedRef.current) {
+          setNotesBusy(false);
+        }
+      }
+    }
+  };
 
   const handleQuickBalanceSave = async () => {
     if (readOnly || isClosed || balanceInFlightRef.current || lifecycleInFlightRef.current) {
@@ -730,13 +844,92 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         </section>
 
         {/* Ordinary Notes */}
-        <section className="secret-box">
-          <strong>{t("detail-notes-section")}</strong>
-          <div style={{ whiteSpace: "pre-wrap" }}>
-            {effectiveRow.notes && effectiveRow.notes.trim().length > 0
-              ? effectiveRow.notes
-              : t("detail-notes-empty")}
+        <section className="secret-box" data-testid="drawer-notes-section">
+          <div className="drawer-notes-header">
+            <div className="drawer-notes-header-meta">
+              <strong>{t("detail-notes-section")}</strong>
+              {editingNotes && isNotesDirty && (
+                <span className="drawer-notes-dirty-pill" data-testid="drawer-notes-dirty">
+                  {t("drawer-notes-unsaved")}
+                </span>
+              )}
+            </div>
+            {!editingNotes && (
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="drawer-notes-edit-btn"
+                disabled={readOnly || notesBusy || lifecycleBusy}
+                onClick={handleStartNotesEdit}
+              >
+                {hasOrdinaryNotes ? t("drawer-notes-edit") : t("drawer-notes-add")}
+              </button>
+            )}
           </div>
+          {editingNotes ? (
+            <div className="drawer-notes-editor">
+              <textarea
+                ref={notesTextareaRef}
+                rows={3}
+                className="drawer-notes-textarea"
+                data-testid="drawer-notes-textarea"
+                aria-label={t("detail-notes-section")}
+                placeholder={t("drawer-notes-placeholder")}
+                value={notesDraft}
+                disabled={notesBusy || readOnly}
+                onChange={(e) => {
+                  setNotesDraft(e.target.value);
+                  if (notesError) {
+                    setNotesError(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    if (isNotesDirty && !notesBusy && !readOnly) {
+                      void handleSaveNotes();
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleCancelNotesEdit();
+                  }
+                }}
+              />
+              {notesError && (
+                <div className="field-error" role="alert" data-testid="drawer-notes-error">
+                  {notesError}
+                </div>
+              )}
+              <div className="drawer-notes-actions">
+                <span className="field-hint">{t("drawer-notes-shortcut-hint")}</span>
+                <div className="drawer-notes-action-buttons">
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="drawer-notes-cancel-btn"
+                    disabled={notesBusy}
+                    onClick={handleCancelNotesEdit}
+                  >
+                    {t("dialog-cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-sm btn-primary"
+                    data-testid="drawer-notes-save-btn"
+                    disabled={!isNotesDirty || notesBusy || readOnly}
+                    onClick={() => void handleSaveNotes()}
+                  >
+                    {t("dialog-save")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ whiteSpace: "pre-wrap" }} data-testid="drawer-notes-display">
+              {hasOrdinaryNotes ? effectiveRow.notes : t("detail-notes-empty")}
+            </div>
+          )}
         </section>
 
         {/* Secret Note */}
