@@ -2671,3 +2671,12 @@ disconnected-copy-host = คัดลอก URL เซิร์ฟเวอร�
 disconnected-retry-failed = ยังไม่สามารถติดต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง
 disconnected-retry-count = ลองเชื่อมต่อครั้งที่ { $count }
 screen-error-go-register = ไปที่ทะเบียนบัญชี
+
+# Passphrase strength meter
+passphrase-strength-aria = ความแข็งแรงของรหัสผ่าน
+passphrase-strength-too-short = สั้นเกินไป ({ $count }/{ $min })
+passphrase-strength-fair = พอใช้
+passphrase-strength-good = ดี
+passphrase-strength-strong = แข็งแรง
+passphrase-check-min-chars = อย่างน้อย { $min } ตัวอักษร
+passphrase-check-match = รหัสผ่านตรงกัน

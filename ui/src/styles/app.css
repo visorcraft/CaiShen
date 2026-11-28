@@ -12845,3 +12845,150 @@ input[type="checkbox"] {
     color: CanvasText;
   }
 }
+
+/* ---- Passphrase Strength Meter ---- */
+.passphrase-meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+
+.passphrase-meter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.passphrase-meter-bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-xs);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.passphrase-meter-seg {
+  display: block;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.passphrase-meter-seg--empty {
+  background: var(--surface-2);
+  border-color: var(--separator);
+}
+
+.passphrase-meter-seg--too-short {
+  background: var(--status-stale-border);
+  border-color: var(--status-stale-border);
+}
+
+.passphrase-meter-seg--fair {
+  background: var(--status-aging-border);
+  border-color: var(--status-aging-border);
+}
+
+.passphrase-meter-seg--good {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.passphrase-meter-seg--strong {
+  background: var(--status-fresh-border);
+  border-color: var(--status-fresh-border);
+}
+
+.passphrase-meter-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.passphrase-meter-label--too-short {
+  color: var(--status-stale-text);
+}
+
+.passphrase-meter-label--fair {
+  color: var(--status-aging-text);
+}
+
+.passphrase-meter-label--good {
+  color: var(--accent);
+}
+
+.passphrase-meter-label--strong {
+  color: var(--status-fresh-text);
+}
+
+.passphrase-meter-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-s);
+}
+
+.passphrase-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-caption);
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
+  font-variant-numeric: tabular-nums;
+}
+
+.passphrase-check--ok {
+  color: var(--status-fresh-text);
+  background: var(--status-fresh-bg);
+  border-color: var(--status-fresh-border);
+}
+
+.passphrase-check-icon {
+  font-weight: 700;
+  line-height: 1;
+}
+
+:root[data-contrast="high"] .passphrase-meter-seg,
+:root[data-contrast="high"] .passphrase-check {
+  border-width: 2px;
+}
+
+:root[data-contrast="high"] .passphrase-meter-seg--empty {
+  border-color: var(--text-primary);
+}
+
+:root[data-motion="reduced"] .passphrase-meter-seg {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .passphrase-meter-seg {
+    forced-color-adjust: none;
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .passphrase-meter-seg--too-short,
+  .passphrase-meter-seg--fair,
+  .passphrase-meter-seg--good,
+  .passphrase-meter-seg--strong {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .passphrase-check,
+  .passphrase-check--ok {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}

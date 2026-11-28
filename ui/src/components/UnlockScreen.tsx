@@ -5,6 +5,7 @@ import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
 import type { BookStatusDto, DeviceSettingsDto, PassphraseValidationDto } from "@/ipc/types";
 import { FolderPathInput } from "./FolderPathInput";
+import { PassphraseStrengthMeter } from "./PassphraseStrengthMeter";
 import { PasswordInput } from "./PasswordInput";
 import { QuickAppearanceBar } from "./SettingsModal";
 import { StatusBanner } from "./StatusBanner";
@@ -796,6 +797,12 @@ export const UnlockScreen = memo(function UnlockScreen({
                   toggleTestId="create-passphrase-toggle-btn"
                 />
                 <div className="field-hint">{t("auth-passphrase-hint")}</div>
+                <PassphraseStrengthMeter
+                  passphrase={passphrase}
+                  confirmPassphrase={confirmed}
+                  showMatchCheck
+                  testId="create-passphrase-strength-meter"
+                />
               </div>
 
               <div className="field">

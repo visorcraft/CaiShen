@@ -2685,3 +2685,12 @@ disconnected-copy-host = Copy host URL
 disconnected-retry-failed = Still unable to reach the server. Check your connection and try again.
 disconnected-retry-count = Retry attempt #{ $count }
 screen-error-go-register = Go to Register
+
+# Passphrase strength meter
+passphrase-strength-aria = Passphrase strength
+passphrase-strength-too-short = Too short ({ $count }/{ $min })
+passphrase-strength-fair = Fair
+passphrase-strength-good = Good
+passphrase-strength-strong = Strong
+passphrase-check-min-chars = At least { $min } characters
+passphrase-check-match = Passphrases match

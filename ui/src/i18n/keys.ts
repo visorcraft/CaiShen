@@ -2531,6 +2531,13 @@ export interface MessageVariableMap {
   "disconnected-retry-failed": undefined;
   "disconnected-retry-count": { count: number };
   "screen-error-go-register": undefined;
+  "passphrase-strength-aria": undefined;
+  "passphrase-strength-too-short": { count: number; min: number };
+  "passphrase-strength-fair": undefined;
+  "passphrase-strength-good": undefined;
+  "passphrase-strength-strong": undefined;
+  "passphrase-check-min-chars": { min: number };
+  "passphrase-check-match": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
