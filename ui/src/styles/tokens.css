@@ -467,6 +467,9 @@
   --surface-input: #090A10;
   --surface-disabled: #161926;
   --focus-ring: #66BFFF;
+  --match-tint: rgba(255, 214, 70, 0.42);
+  --match-tint-strong: #FFD646;
+  --match-underline: #FFD646;
   --separator: rgba(255, 255, 255, 0.36);
   --separator-strong: rgba(255, 255, 255, 0.62);
   --scrollbar-size: 12px;
@@ -492,6 +495,9 @@
   --surface-input: #FFFFFF;
   --surface-disabled: #EAECEF;
   --focus-ring: #0052CC;
+  --match-tint: rgba(255, 212, 0, 0.45);
+  --match-tint-strong: #FFD400;
+  --match-underline: #000000;
   --separator: rgba(0, 0, 0, 0.32);
   --separator-strong: rgba(0, 0, 0, 0.56);
 }
@@ -510,6 +516,9 @@
     --surface-input: #FFFFFF;
     --surface-disabled: #EAECEF;
     --focus-ring: #0052CC;
+    --match-tint: rgba(255, 212, 0, 0.45);
+    --match-tint-strong: #FFD400;
+    --match-underline: #000000;
     --separator: rgba(0, 0, 0, 0.32);
     --separator-strong: rgba(0, 0, 0, 0.56);
   }

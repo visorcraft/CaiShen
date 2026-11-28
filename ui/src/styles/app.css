@@ -1061,7 +1061,8 @@ input[type="checkbox"] {
   font-weight: 600;
 }
 
-[data-contrast="high"] .topbar-book-pill {
+:root[data-contrast="high"] .topbar-book-pill {
+  border-width: 2px;
   border-color: var(--text-primary);
   color: var(--text-primary);
 }
@@ -5076,7 +5077,7 @@ input[type="checkbox"] {
 .drawer-copy-btn:hover {
   background: var(--surface-1);
   border-color: var(--accent);
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .drawer-copy-btn:focus-visible {
@@ -5093,7 +5094,8 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .drawer-copy-btn {
   border-width: 2px;
-  color: var(--text);
+  border-color: var(--text-primary);
+  color: var(--text-primary);
 }
 
 :root[data-contrast="high"] .drawer-copy-btn--copied {
@@ -5133,7 +5135,7 @@ input[type="checkbox"] {
 .last4-copy-pill:hover {
   background: var(--surface-1);
   border-color: var(--accent);
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .last4-copy-pill:focus-visible {
@@ -5150,7 +5152,8 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .last4-copy-pill {
   border-width: 2px;
-  color: var(--text);
+  border-color: var(--text-primary);
+  color: var(--text-primary);
 }
 
 :root[data-contrast="high"] .last4-copy-pill--copied {
@@ -5190,7 +5193,7 @@ input[type="checkbox"] {
 .tax-ref-copy-pill:hover {
   background: var(--surface-1);
   border-color: var(--accent);
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .tax-ref-copy-pill:focus-visible {
@@ -5207,7 +5210,8 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .tax-ref-copy-pill {
   border-width: 2px;
-  color: var(--text);
+  border-color: var(--text-primary);
+  color: var(--text-primary);
 }
 
 :root[data-contrast="high"] .tax-ref-copy-pill--copied {
@@ -9396,8 +9400,10 @@ input[type="checkbox"] {
 }
 
 :root[data-contrast="high"] .search-highlight {
-  background: var(--accent-mute-strong);
-  outline: 1px solid var(--focus-ring, var(--accent));
+  background: var(--accent);
+  color: var(--color-on-accent);
+  outline: 2px solid var(--text-primary);
+  border-radius: 2px;
   font-weight: 700;
 }
 
@@ -9724,6 +9730,138 @@ input[type="checkbox"] {
   }
 }
 
+/* ---- Wave 1-8 High-Contrast ([data-contrast="high"]) Comprehensive Polish ---- */
+:root[data-contrast="high"] .command-palette,
+:root[data-contrast="high"] .modal-panel--shortcuts,
+:root[data-contrast="high"] .shortcuts-section,
+:root[data-contrast="high"] .context-menu,
+:root[data-contrast="high"] .toast-card {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .command-palette-item--active {
+  border-width: 2px;
+  border-color: var(--focus-ring, var(--accent));
+  background: var(--accent);
+  color: var(--color-on-accent);
+  font-weight: 700;
+}
+
+:root[data-contrast="high"] .command-palette-item--active .command-palette-meta,
+:root[data-contrast="high"] .command-palette-item--active .command-palette-badge {
+  color: var(--color-on-accent);
+  border-color: var(--color-on-accent);
+}
+
+:root[data-contrast="high"] .toast-action-btn,
+:root[data-contrast="high"] .toast-dismiss-btn {
+  border-width: 2px;
+  border-color: currentColor;
+  opacity: 1;
+}
+
+:root[data-contrast="high"] .app-shell--sidebar-collapsed .sidebar {
+  border-right: 2px solid var(--separator-strong);
+}
+
+:root[data-contrast="high"] .app-shell--sidebar-collapsed .nav-item:hover,
+:root[data-contrast="high"] .app-shell--sidebar-collapsed .sidebar-action-btn:hover {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .search-group-header {
+  border-bottom: 2px solid var(--separator-strong);
+}
+
+:root[data-contrast="high"] .search-group-count {
+  border: 1.5px solid var(--text-primary);
+}
+
+:root[data-contrast="high"] .spreadsheet-scroll-frame {
+  border: 2px solid var(--separator-strong);
+}
+
+:root[data-contrast="high"] .register-quick-search-wrap .register-quick-search-input,
+:root[data-contrast="high"] .register-undo-btn,
+:root[data-contrast="high"] .filter-chip-removable,
+:root[data-contrast="high"] .review-bulk-bar,
+:root[data-contrast="high"] .review-progress-card,
+:root[data-contrast="high"] .drawer-notes-editor .drawer-notes-textarea,
+:root[data-contrast="high"] .drawer-quick-balance {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .register-undo-btn {
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .review-bulk-bar {
+  border-color: var(--focus-ring, var(--accent));
+}
+
+:root[data-contrast="high"] .kpi-card,
+:root[data-contrast="high"] .kpi-tone-badge,
+:root[data-contrast="high"] .loans-summary-bar,
+:root[data-contrast="high"] .loans-summary-chip,
+:root[data-contrast="high"] .loan-payoff-meter,
+:root[data-contrast="high"] .tax-quarter-pill,
+:root[data-contrast="high"] .due-countdown-pill,
+:root[data-contrast="high"] .promo-countdown-pill,
+:root[data-contrast="high"] .loy-redemptions-summary,
+:root[data-contrast="high"] .asset-mix-bar-card,
+:root[data-contrast="high"] .budget-cat-breakdown,
+:root[data-contrast="high"] .sub-filter-bar,
+:root[data-contrast="high"] .nw-timeframe-bar,
+:root[data-contrast="high"] .ag-horizon-bar,
+:root[data-contrast="high"] .budget-bills-filter-bar {
+  border-width: 2px;
+}
+
+:root[data-contrast="high"] .tax-quarter-pill--selected,
+:root[data-contrast="high"] .sub-filter-pill--active,
+:root[data-contrast="high"] .nw-timeframe-btn--active,
+:root[data-contrast="high"] .ag-horizon-pill.sub-filter-pill--active,
+:root[data-contrast="high"] .audit-filter-chip--active,
+:root[data-contrast="high"] .density-segmented-btn--active {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-width: 2px;
+  border-color: var(--focus-ring, var(--accent));
+  font-weight: 700;
+}
+
+:root[data-contrast="high"] .util-meter-track,
+:root[data-contrast="high"] .sub-progress-track,
+:root[data-contrast="high"] .contrib-progress-track,
+:root[data-contrast="high"] .review-progress-track,
+:root[data-contrast="high"] .asset-mix-track,
+:root[data-contrast="high"] .loan-payoff-track,
+:root[data-contrast="high"] .health-table-bar-track,
+:root[data-contrast="high"] .wizard-progress-bar {
+  border: 2px solid var(--text-primary);
+}
+
+:root[data-contrast="high"] .asset-mix-seg:not(:last-child),
+:root[data-contrast="high"] .budget-cat-breakdown .asset-mix-seg:not(:last-child) {
+  border-right: 1.5px solid var(--surface-0);
+}
+
+:root[data-contrast="high"] .drawer-sparkline-dot {
+  stroke: var(--surface-0);
+  stroke-width: 2;
+}
+
+:root[data-contrast="high"] .drawer-sparkline-area {
+  fill-opacity: 0.25;
+}
+
+:root[data-contrast="high"] .skeleton-block {
+  border: 2px solid var(--separator-strong);
+}
+
 /* ---- Windows High Contrast / Forced Colors Accessibility Safeguards ---- */
 @media (forced-colors: active) {
   button,
@@ -9731,7 +9869,17 @@ input[type="checkbox"] {
   .tab-btn,
   .theme-card,
   .nav-item,
-  .settings-blade-item {
+  .settings-blade-item,
+  .register-undo-btn,
+  .drawer-copy-btn,
+  .tax-ref-copy-pill,
+  .last4-copy-pill,
+  .filter-chip-removable,
+  .sub-filter-pill,
+  .nw-timeframe-btn,
+  .ag-horizon-pill,
+  .audit-filter-chip,
+  .density-segmented-btn {
     border: 1px solid ButtonBorder;
   }
 
@@ -9747,7 +9895,8 @@ input[type="checkbox"] {
   .settings-blade-item[aria-current="page"],
   .theme-card[aria-pressed="true"],
   .utility-icon-btn--active,
-  .recent-book-item--active {
+  .recent-book-item--active,
+  .wizard-step-pill--current {
     border: 2px solid Highlight;
     forced-color-adjust: auto;
   }
@@ -9771,9 +9920,34 @@ input[type="checkbox"] {
     color: ButtonText;
   }
 
+  .person-chip--active,
+  .person-chip[aria-pressed="true"],
+  .sub-filter-pill--active,
+  .sub-filter-pill[aria-pressed="true"],
+  .nw-timeframe-btn--active,
+  .nw-timeframe-btn[aria-pressed="true"],
+  .ag-horizon-pill--active,
+  .ag-horizon-pill[aria-pressed="true"],
+  .audit-filter-chip--active,
+  .audit-filter-chip[aria-pressed="true"],
+  .density-segmented-btn--active,
+  .density-segmented-btn[aria-pressed="true"],
+  .tax-quarter-pill--selected,
+  .tax-quarter-pill[aria-pressed="true"] {
+    background-color: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+    forced-color-adjust: none;
+  }
+
   .person-chip--active .person-chip-count,
-  .person-chip[aria-pressed="true"] .person-chip-count {
-    border-color: Highlight;
+  .person-chip[aria-pressed="true"] .person-chip-count,
+  .sub-filter-pill--active .sub-filter-count,
+  .sub-filter-pill[aria-pressed="true"] .sub-filter-count {
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: HighlightText;
+    forced-color-adjust: none;
   }
 
   .theme-card-preview {
@@ -9800,11 +9974,25 @@ input[type="checkbox"] {
     outline-offset: 2px;
   }
 
+  .search-highlight,
+  mark.search-highlight {
+    background-color: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+    forced-color-adjust: none;
+  }
+
   .sub-progress-track,
   .contrib-progress-track,
   .review-progress-track,
-  .util-meter-track {
+  .util-meter-track,
+  .asset-mix-track,
+  .loan-payoff-track,
+  .wizard-progress-bar,
+  .health-table-bar-track {
     border: 1px solid CanvasText;
+    background-color: Canvas;
+    forced-color-adjust: none;
   }
 
   .sub-progress-fill,
@@ -9813,34 +10001,117 @@ input[type="checkbox"] {
   .sub-progress-fill--info,
   .sub-progress-fill--aging,
   .sub-progress-fill--stale,
+  .sub-progress-fill--masked,
   .contrib-progress-fill,
   .contrib-progress-fill--done,
   .contrib-progress-fill--warn,
   .contrib-progress-fill--over,
   .review-progress-fill,
   .review-progress-fill--complete,
+  .util-meter-fill,
   .util-meter-fill--fresh,
   .util-meter-fill--info,
   .util-meter-fill--aging,
-  .util-meter-fill--stale {
-    background: Highlight;
+  .util-meter-fill--stale,
+  .util-meter-fill--masked,
+  .loan-payoff-fill,
+  .loan-payoff-fill--masked,
+  .wizard-progress-bar-fill,
+  .health-table-bar-fill {
+    background-color: Highlight;
     forced-color-adjust: none;
+  }
+
+  .asset-mix-seg,
+  .asset-mix-seg--brokerage,
+  .asset-mix-seg--crypto,
+  .asset-mix-seg--receivable,
+  .asset-mix-seg--inflow,
+  .asset-mix-seg--other,
+  .asset-mix-seg--masked,
+  .budget-cat-seg--0,
+  .budget-cat-seg--1,
+  .budget-cat-seg--2,
+  .budget-cat-seg--3,
+  .budget-cat-seg--4,
+  .budget-cat-seg--5 {
+    background-color: Highlight;
+    border-right: 1px solid Canvas;
+    forced-color-adjust: none;
+  }
+
+  .drawer-sparkline-line,
+  .nw-chart-crosshair {
+    stroke: Highlight;
+    stroke-width: 2;
+  }
+
+  .drawer-sparkline-dot {
+    fill: Highlight;
+    stroke: Canvas;
+  }
+
+  .nw-chart-point-halo {
+    stroke: Highlight;
+    fill: none;
+  }
+
+  .toast-card,
+  .toast-card--info,
+  .toast-card--success,
+  .toast-card--warning,
+  .toast-card--error,
+  .context-menu,
+  .command-palette,
+  .modal-panel--shortcuts,
+  .shortcuts-section,
+  .drawer,
+  .modal {
+    background-color: Canvas;
+    color: CanvasText;
+    border: 2px solid CanvasText;
+  }
+
+  .toast-card {
+    border-left-width: 4px;
   }
 
   .status-filter-bar,
   .view-mode-toggle,
   .spreadsheet-wrap,
+  .spreadsheet-scroll-frame,
   .audit-log-wrap,
-  .context-menu,
-  .command-palette,
-  .caps-lock-hint {
+  .audit-filter-bar,
+  .sub-filter-bar,
+  .nw-timeframe-bar,
+  .ag-horizon-bar,
+  .budget-bills-filter-bar,
+  .review-bulk-bar,
+  .review-progress-card,
+  .drawer-quick-balance,
+  .drawer-notes-textarea,
+  .inline-edit-sticky-footer,
+  .inline-edit-form-highlight,
+  .nw-chart-readout,
+  .loans-summary-chip,
+  .loy-redemptions-summary,
+  .due-countdown-pill,
+  .promo-countdown-pill,
+  .density-preview-card,
+  .health-status-card,
+  .empty-state,
+  .wizard-step-pill,
+  .kbd-key,
+  .caps-lock-hint,
+  .register-quick-search-input,
+  .settings-search-input {
     border: 1px solid CanvasText;
   }
 
   .context-menu-item:hover:not(:disabled),
   .context-menu-item:focus-visible:not(:disabled),
   .command-palette-item--active {
-    background: Highlight;
+    background-color: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
   }
@@ -9849,7 +10120,7 @@ input[type="checkbox"] {
   .status-filter-btn--active,
   .view-mode-btn[aria-pressed="true"],
   .view-mode-btn--active {
-    background: Highlight;
+    background-color: Highlight;
     color: HighlightText;
     border-color: Highlight;
     forced-color-adjust: none;
@@ -9863,7 +10134,7 @@ input[type="checkbox"] {
 
   .status-filter-btn[aria-pressed="true"] .status-filter-count,
   .status-filter-btn--active .status-filter-count {
-    background: Highlight;
+    background-color: Highlight;
     color: HighlightText;
     border-color: HighlightText;
     forced-color-adjust: none;
@@ -9930,9 +10201,29 @@ input[type="checkbox"] {
     forced-color-adjust: none;
   }
 
+  /* Privacy invariant: keep blurred amounts solidly redacted in forced-colors mode */
   .amount-masked {
     filter: none;
+    color: transparent;
+    background-color: CanvasText;
     border: 1px dashed CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .amount-masked:hover,
+  .amount-masked:focus,
+  .amount-masked:focus-visible,
+  .amount-masked:focus-within {
+    color: CanvasText;
+    background-color: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .amount-masked[data-mask-dots="true"] {
+    color: CanvasText;
+    background-color: Canvas;
+    border: 1px dashed CanvasText;
+    forced-color-adjust: none;
   }
 
   .tag-badge--closed,
