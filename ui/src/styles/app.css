@@ -3705,6 +3705,51 @@ input[type="checkbox"] {
   border-top: none;
 }
 
+.inline-edit-form-highlight {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.inline-edit-sticky-footer {
+  flex: 1 0 100%;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  margin-top: var(--space-xs);
+  padding: var(--space-s) var(--space-m);
+  background: var(--surface-1);
+  border-top: 1px solid var(--separator-strong);
+  border-radius: 0 0 var(--radius-button) var(--radius-button);
+}
+
+.inline-edit-shortcut-hint {
+  font-size: var(--font-xs, 0.78rem);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  letter-spacing: 0.01em;
+}
+
+:root[data-contrast="high"] .inline-edit-form-highlight {
+  border-width: 2px;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+:root[data-contrast="high"] .inline-edit-sticky-footer {
+  border-top-width: 2px;
+  border-top-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .inline-edit-shortcut-hint {
+  color: var(--text-primary);
+}
+
 .quotes-form-inline {
   display: flex;
   align-items: center;
@@ -7014,7 +7059,8 @@ input[type="checkbox"] {
 :root[data-motion="reduced"] .spreadsheet-table tbody td.spreadsheet-col-sticky,
 :root[data-motion="reduced"] .spreadsheet-totals-row td.spreadsheet-col-sticky,
 :root[data-motion="reduced"] .spreadsheet-cell--saved,
-:root[data-motion="reduced"] .spreadsheet-saved-mark {
+:root[data-motion="reduced"] .spreadsheet-saved-mark,
+:root[data-motion="reduced"] .inline-edit-form-highlight {
   animation: none;
   transition: none;
 }
@@ -7026,7 +7072,8 @@ input[type="checkbox"] {
 
 @media (prefers-reduced-motion: reduce) {
   .spreadsheet-cell--saved,
-  .spreadsheet-saved-mark {
+  .spreadsheet-saved-mark,
+  .inline-edit-form-highlight {
     animation: none;
     transition: none;
   }

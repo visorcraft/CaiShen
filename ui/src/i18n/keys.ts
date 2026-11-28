@@ -710,8 +710,12 @@ export interface MessageVariableMap {
   "cc-card-autopay-day": undefined;
   "cc-card-pay-from": undefined;
   "cc-card-debit-draws-from": undefined;
+  "cc-card-edit-extras": undefined;
   "cc-card-save-extras": undefined;
   "cc-card-extras-saved": { name: string };
+  "card-extras-saved-toast": { name: string };
+  "extras-edit-cancel": undefined;
+  "extras-edit-shortcut-hint": undefined;
   "cc-prior-products-title": undefined;
   "cc-prior-products-empty": undefined;
   "cc-prior-changed-on": undefined;
@@ -748,8 +752,10 @@ export interface MessageVariableMap {
   "cc-cash-promo-text": undefined;
   "cc-cash-promo-ends": undefined;
   "cc-cash-atm-rebate": undefined;
+  "cc-cash-edit-extras": undefined;
   "cc-cash-save-extras": undefined;
   "cc-cash-extras-saved": { name: string };
+  "bank-extras-saved-toast": { name: string };
 
   "bgt-title": undefined;
   "bgt-subtitle": undefined;

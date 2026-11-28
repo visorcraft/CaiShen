@@ -745,8 +745,12 @@ cc-card-autopay-kind = รูปแบบหักชำระอัตโนม
 cc-card-autopay-day = วันที่หักชำระอัตโนมัติ (1-31)
 cc-card-pay-from = บัญชีที่หักชำระ
 cc-card-debit-draws-from = บัญชีที่บัตรเดบิตตัดเงิน
+cc-card-edit-extras = แก้ไขข้อมูลเพิ่มเติมของบัตร
 cc-card-save-extras = บันทึกข้อมูลเพิ่มเติมของบัตร
 cc-card-extras-saved = อัปเดตข้อมูลเพิ่มเติมของบัตร { $name } แล้ว
+card-extras-saved-toast = บันทึกข้อมูลเพิ่มเติมของบัตร { $name } แล้ว
+extras-edit-cancel = ยกเลิก
+extras-edit-shortcut-hint = Ctrl+Enter · Esc
 cc-prior-products-title = ประวัติการเปลี่ยนผลิตภัณฑ์บัตร
 cc-prior-products-empty = ยังไม่มีประวัติการเปลี่ยนผลิตภัณฑ์บัตร
 cc-prior-changed-on = วันที่เปลี่ยน (YYYY-MM-DD)
@@ -783,8 +787,10 @@ cc-cash-overdraft-limit = วงเงินเบิกเกินบัญช
 cc-cash-promo-text = รายละเอียดโปรโมชัน
 cc-cash-promo-ends = วันสิ้นสุดโปรโมชัน (YYYY-MM-DD)
 cc-cash-atm-rebate = การคืนค่าธรรมเนียมตู้ ATM
+cc-cash-edit-extras = แก้ไขข้อมูลเพิ่มเติมของบัญชี
 cc-cash-save-extras = บันทึกข้อมูลบัญชีเงินสด
 cc-cash-extras-saved = อัปเดตข้อมูลบัญชีเงินสด { $name } แล้ว
+bank-extras-saved-toast = บันทึกข้อมูลเพิ่มเติมของบัญชี { $name } แล้ว
 
 ## Budget
 bgt-title = งบประมาณรายเดือน

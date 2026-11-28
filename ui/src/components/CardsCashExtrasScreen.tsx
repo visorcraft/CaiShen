@@ -1,4 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
@@ -46,6 +55,7 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
+import { useToast } from "./ToastProvider";
 import {
   BankAccountsSpreadsheet,
   CreditCardsSpreadsheet,
@@ -97,6 +107,24 @@ const AUTOPAY_MODES: readonly {
 
 const parsePercentToBps = (raw: string): number | null =>
   parseSharedPercentToBps(raw, 999999);
+
+function prefersReducedMotion(): boolean {
+  if (typeof document !== "undefined" && document.documentElement.dataset.motion === "reduced") {
+    return true;
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  return false;
+}
+
+function focusFirstEditableControl(container: HTMLElement | null): void {
+  if (!container) return;
+  const firstInput = container.querySelector<HTMLElement>(
+    "input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled])",
+  );
+  firstInput?.focus();
+}
 
 interface CardExtrasDraft {
   full_number: string;
@@ -353,6 +381,9 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 }: CardsCashExtrasScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
+  const { pushToast } = useToast();
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(
     () => allAccounts.filter((a) => !isClosedOnDate(a.closed_on, today)),
@@ -361,6 +392,18 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   const [localCardsStatus, setLocalCardsStatus] = useState<AccountStatusFilter>("open");
   const [localCashStatus, setLocalCashStatus] = useState<AccountStatusFilter>("open");
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [editingCardState, setEditingCardState] = useState<{ epoch: number; id: number | null }>({
+    epoch: lockEpoch,
+    id: null,
+  });
+  const [editingCashState, setEditingCashState] = useState<{ epoch: number; id: number | null }>({
+    epoch: lockEpoch,
+    id: null,
+  });
+  const editingCardId = editingCardState.epoch === lockEpoch ? editingCardState.id : null;
+  const editingCashId = editingCashState.epoch === lockEpoch ? editingCashState.id : null;
+  const activeCardFormRef = useRef<HTMLFormElement | null>(null);
+  const activeCashFormRef = useRef<HTMLFormElement | null>(null);
   const effectiveCardsStatus = cardsStatusFilter ?? localCardsStatus;
   const effectiveCashStatus = cashStatusFilter ?? localCashStatus;
   const handleCardsStatusChange = onCardsStatusFilterChange ?? setLocalCardsStatus;
@@ -368,7 +411,43 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
   useEffect(() => {
     setSelectedPersonId(null);
+    setEditingCardState({ epoch: lockEpoch, id: null });
+    setEditingCashState({ epoch: lockEpoch, id: null });
   }, [lockEpoch]);
+
+  useEffect(() => {
+    if (editingCardId === null) {
+      return;
+    }
+    const formEl = activeCardFormRef.current;
+    if (!formEl) {
+      return;
+    }
+    if (typeof formEl.scrollIntoView === "function") {
+      formEl.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "nearest",
+      });
+    }
+    focusFirstEditableControl(formEl);
+  }, [editingCardId, lockEpoch]);
+
+  useEffect(() => {
+    if (editingCashId === null) {
+      return;
+    }
+    const formEl = activeCashFormRef.current;
+    if (!formEl) {
+      return;
+    }
+    if (typeof formEl.scrollIntoView === "function") {
+      formEl.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "nearest",
+      });
+    }
+    focusFirstEditableControl(formEl);
+  }, [editingCashId, lockEpoch]);
 
   useEffect(() => {
     if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
@@ -577,8 +656,27 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     });
   };
 
-  const handleSaveCardExtras = async (e: FormEvent, row: CardRowDto) => {
-    e.preventDefault();
+  const openCardEditor = (row: CardRowDto) => {
+    setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
+    setEditingCardState({ epoch: lockEpoch, id: row.account.id });
+  };
+
+  const cancelCardEditor = (row: CardRowDto) => {
+    setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
+    setEditingCardState({ epoch: lockEpoch, id: null });
+  };
+
+  const openCashEditor = (row: CashAccountRowDto) => {
+    setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
+    setEditingCashState({ epoch: lockEpoch, id: row.account.id });
+  };
+
+  const cancelCashEditor = (row: CashAccountRowDto) => {
+    setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
+    setEditingCashState({ epoch: lockEpoch, id: null });
+  };
+
+  const submitCardExtras = async (row: CardRowDto) => {
     const draft = cardDrafts[row.account.id];
     if (!draft) return;
 
@@ -588,6 +686,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       return;
     }
 
+    const startEpoch = lockEpochRef.current;
     setBusyCardId(row.account.id);
     setBanner(null);
     try {
@@ -636,11 +735,44 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         { entity: "card_extras", id: row.account.id, field: "pin" },
       );
       await onDataUpdated();
+      if (lockEpochRef.current !== startEpoch) {
+        return;
+      }
+      setEditingCardState({ epoch: startEpoch, id: null });
       setBanner({ kind: "success", text: t("cc-card-extras-saved", { name: row.account.name }) });
+      pushToast({
+        kind: "success",
+        text: t("card-extras-saved-toast", { name: row.account.name }),
+      });
     } catch (err) {
-      handleError(err);
+      if (lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
       setBusyCardId(null);
+    }
+  };
+
+  const handleSaveCardExtras = async (e: FormEvent, row: CardRowDto) => {
+    e.preventDefault();
+    await submitCardExtras(row);
+  };
+
+  const handleCardFormKeyDown = (e: KeyboardEvent<HTMLFormElement>, row: CardRowDto) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      cancelCardEditor(row);
+      return;
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      if (busyCardId !== row.account.id) {
+        void submitCardExtras(row);
+      }
     }
   };
 
@@ -741,8 +873,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     }
   };
 
-  const handleSaveCashExtras = async (e: FormEvent, row: CashAccountRowDto) => {
-    e.preventDefault();
+  const submitCashExtras = async (row: CashAccountRowDto) => {
     const draft = cashDrafts[row.account.id];
     if (!draft) return;
 
@@ -752,6 +883,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       return;
     }
 
+    const startEpoch = lockEpochRef.current;
     setBusyCashId(row.account.id);
     setBanner(null);
     try {
@@ -785,11 +917,44 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         { entity: "cash_account_extras", id: row.account.id, field: "member_number" },
       );
       await onDataUpdated();
+      if (lockEpochRef.current !== startEpoch) {
+        return;
+      }
+      setEditingCashState({ epoch: startEpoch, id: null });
       setBanner({ kind: "success", text: t("cc-cash-extras-saved", { name: row.account.name }) });
+      pushToast({
+        kind: "success",
+        text: t("bank-extras-saved-toast", { name: row.account.name }),
+      });
     } catch (err) {
-      handleError(err);
+      if (lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
       setBusyCashId(null);
+    }
+  };
+
+  const handleSaveCashExtras = async (e: FormEvent, row: CashAccountRowDto) => {
+    e.preventDefault();
+    await submitCashExtras(row);
+  };
+
+  const handleCashFormKeyDown = (e: KeyboardEvent<HTMLFormElement>, row: CashAccountRowDto) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      cancelCashEditor(row);
+      return;
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      if (busyCashId !== row.account.id) {
+        void submitCashExtras(row);
+      }
     }
   };
 
@@ -1011,6 +1176,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 const authIds = authUserDrafts[acc.id] ?? [];
                 const rewards = rewardDrafts[acc.id] ?? [];
                 const busy = busyCardId === acc.id;
+                const isEditingCard = editingCardId === acc.id;
                 const accent = acc.is_joint
                   ? "var(--color-joint-accent)"
                   : (acc.primary_owner_color ?? "var(--color-joint-accent)");
@@ -1020,9 +1186,15 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 return (
                   <article
                     key={acc.id}
-                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
+                    className={[
+                      isClosed ? "inv-card inv-card--closed" : "inv-card",
+                      isEditingCard ? "inline-edit-form-highlight" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     style={cardStyle}
                     data-testid={`card-row-${acc.id}`}
+                    data-editing={isEditingCard ? "true" : "false"}
                     data-signup-bonus-urgent={row.signup_bonus_urgent ? "true" : "false"}
                     onContextMenu={(e) =>
                       openContextMenu(
@@ -1098,13 +1270,26 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        onClick={() => onSelectRow(acc)}
-                      >
-                        {t("register-inspect-row")}
-                      </button>
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          aria-expanded={isEditingCard}
+                          data-testid={`card-edit-extras-btn-${acc.id}`}
+                          onClick={() =>
+                            isEditingCard ? cancelCardEditor(row) : openCardEditor(row)
+                          }
+                        >
+                          {isEditingCard ? t("extras-edit-cancel") : t("cc-card-edit-extras")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          onClick={() => onSelectRow(acc)}
+                        >
+                          {t("register-inspect-row")}
+                        </button>
+                      </div>
                     </div>
 
                     {row.signup_bonus_urgent && (
@@ -1310,9 +1495,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       )}
                     </div>
 
+                    {isEditingCard && (
                     <form
+                      ref={activeCardFormRef}
                       className="inv-detail-editor"
                       onSubmit={(e) => void handleSaveCardExtras(e, row)}
+                      onKeyDown={(e) => handleCardFormKeyDown(e, row)}
                       data-testid={`card-extras-form-${acc.id}`}
                     >
                       <div className="field-group">
@@ -1654,10 +1842,38 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         )}
                       </div>
 
-                      <button type="submit" className="btn-primary" disabled={busy}>
-                        {t("cc-card-save-extras")}
-                      </button>
+                      <div
+                        className="inline-edit-sticky-footer"
+                        data-testid={`card-extras-footer-${acc.id}`}
+                      >
+                        <span
+                          className="inline-edit-shortcut-hint"
+                          title={t("extras-edit-shortcut-hint")}
+                        >
+                          {t("extras-edit-shortcut-hint")}
+                        </span>
+                        <div className="btn-row">
+                          <button
+                            type="button"
+                            className="btn-subtle"
+                            disabled={busy}
+                            data-testid={`card-cancel-extras-btn-${acc.id}`}
+                            onClick={() => cancelCardEditor(row)}
+                          >
+                            {t("extras-edit-cancel")}
+                          </button>
+                          <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={busy}
+                            data-testid={`card-save-extras-btn-${acc.id}`}
+                          >
+                            {t("cc-card-save-extras")}
+                          </button>
+                        </div>
+                      </div>
                     </form>
+                    )}
 
                     {/* Prior products */}
                     <div className="inv-detail-editor" data-testid={`card-priors-${acc.id}`}>
@@ -2021,6 +2237,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 const isClosed = isClosedOnDate(acc.closed_on, today);
                 const draft = cashDrafts[acc.id] ?? cashRowToDraft(row);
                 const busy = busyCashId === acc.id;
+                const isEditingCash = editingCashId === acc.id;
                 const accent = acc.is_joint
                   ? "var(--color-joint-accent)"
                   : (acc.primary_owner_color ?? "var(--color-joint-accent)");
@@ -2029,9 +2246,15 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 return (
                   <article
                     key={acc.id}
-                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
+                    className={[
+                      isClosed ? "inv-card inv-card--closed" : "inv-card",
+                      isEditingCash ? "inline-edit-form-highlight" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     style={cardStyle}
                     data-testid={`cash-row-${acc.id}`}
+                    data-editing={isEditingCash ? "true" : "false"}
                     onContextMenu={(e) =>
                       openContextMenu(
                         e,
@@ -2089,13 +2312,26 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                           ) : null;
                         })()}
                       </div>
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        onClick={() => onSelectRow(acc)}
-                      >
-                        {t("register-inspect-row")}
-                      </button>
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          aria-expanded={isEditingCash}
+                          data-testid={`cash-edit-extras-btn-${acc.id}`}
+                          onClick={() =>
+                            isEditingCash ? cancelCashEditor(row) : openCashEditor(row)
+                          }
+                        >
+                          {isEditingCash ? t("extras-edit-cancel") : t("cc-cash-edit-extras")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          onClick={() => onSelectRow(acc)}
+                        >
+                          {t("register-inspect-row")}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="inv-amounts-row">
@@ -2175,9 +2411,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       )}
                     </div>
 
+                    {isEditingCash && (
                     <form
+                      ref={activeCashFormRef}
                       className="inv-detail-editor"
                       onSubmit={(e) => void handleSaveCashExtras(e, row)}
+                      onKeyDown={(e) => handleCashFormKeyDown(e, row)}
                       data-testid={`cash-extras-form-${acc.id}`}
                     >
                       <div className="field-group">
@@ -2360,10 +2599,38 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         )}
                       </div>
 
-                      <button type="submit" className="btn-primary" disabled={busy}>
-                        {t("cc-cash-save-extras")}
-                      </button>
+                      <div
+                        className="inline-edit-sticky-footer"
+                        data-testid={`cash-extras-footer-${acc.id}`}
+                      >
+                        <span
+                          className="inline-edit-shortcut-hint"
+                          title={t("extras-edit-shortcut-hint")}
+                        >
+                          {t("extras-edit-shortcut-hint")}
+                        </span>
+                        <div className="btn-row">
+                          <button
+                            type="button"
+                            className="btn-subtle"
+                            disabled={busy}
+                            data-testid={`cash-cancel-extras-btn-${acc.id}`}
+                            onClick={() => cancelCashEditor(row)}
+                          >
+                            {t("extras-edit-cancel")}
+                          </button>
+                          <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={busy}
+                            data-testid={`cash-save-extras-btn-${acc.id}`}
+                          >
+                            {t("cc-cash-save-extras")}
+                          </button>
+                        </div>
+                      </div>
                     </form>
+                    )}
                   </article>
                 );
               })

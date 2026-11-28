@@ -77,6 +77,7 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
 
     // Update travel card with urgent signup bonus (deadline 2026-12-26 = 30 days from 2026-11-26),
     // card secrets, promo APR, annual fee due date, payoff plan, and autopay
+    await user.click(within(travelCard).getByTestId("card-edit-extras-btn-2"));
     const travelForm = within(travelCard).getByTestId("card-extras-form-2");
     await user.type(within(travelForm).getByLabelText("Network"), "Visa");
     await user.type(within(travelForm).getByLabelText("Product"), "QA Reserve");
@@ -126,6 +127,7 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
     });
 
     // Long-horizon bonus (> 45 days away: 2027-02-01 = 67 days) must NOT be flagged urgent
+    await user.click(within(longBonusCard).getByTestId("card-edit-extras-btn-3"));
     const longForm = within(longBonusCard).getByTestId("card-extras-form-3");
     await user.selectOptions(within(longForm).getByLabelText("Signup bonus status"), "in_progress");
     await user.type(within(longForm).getByLabelText("Bonus deadline (YYYY-MM-DD)"), "2027-02-01");
@@ -171,6 +173,7 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
     // Switch to Bank accounts screen: save APY, non-secret routing number, secret account & member numbers, promo_ends_on
     await user.click(screen.getByRole("button", { name: /^Bank accounts/i }));
     const cashRow = await screen.findByTestId("cash-row-1");
+    await user.click(within(cashRow).getByTestId("cash-edit-extras-btn-1"));
     const cashForm = within(cashRow).getByTestId("cash-extras-form-1");
     await user.type(within(cashForm).getByLabelText("APY (%)"), "4.25");
     await user.type(within(cashForm).getByLabelText("Routing number"), "021000021");

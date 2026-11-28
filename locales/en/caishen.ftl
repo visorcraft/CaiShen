@@ -754,8 +754,12 @@ cc-card-autopay-kind = Autopay mode
 cc-card-autopay-day = Autopay day (1-31)
 cc-card-pay-from = Pay-from account
 cc-card-debit-draws-from = Debit draws from account
+cc-card-edit-extras = Edit card extras
 cc-card-save-extras = Save card extras
 cc-card-extras-saved = Updated card extras for { $name }.
+card-extras-saved-toast = Saved card extras for { $name }.
+extras-edit-cancel = Cancel
+extras-edit-shortcut-hint = Ctrl+Enter · Esc
 cc-prior-products-title = Prior product history
 cc-prior-products-empty = No product changes recorded.
 cc-prior-changed-on = Changed on (YYYY-MM-DD)
@@ -792,8 +796,10 @@ cc-cash-overdraft-limit = Overdraft limit
 cc-cash-promo-text = Promo details
 cc-cash-promo-ends = Promo ends (YYYY-MM-DD)
 cc-cash-atm-rebate = ATM fee rebate
+cc-cash-edit-extras = Edit bank extras
 cc-cash-save-extras = Save cash extras
 cc-cash-extras-saved = Updated cash account extras for { $name }.
+bank-extras-saved-toast = Saved bank extras for { $name }.
 
 ## Budget
 bgt-title = Budget
