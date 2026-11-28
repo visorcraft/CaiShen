@@ -2289,6 +2289,157 @@ input[type="checkbox"] {
   font-weight: 700;
 }
 
+/* ---- Reusable Month / Year Stepper Pill Group (Budget, Contributions) ---- */
+.month-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-input);
+  border: 1px solid var(--separator-strong);
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.month-stepper-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-snap, 120ms) var(--easing-standard, ease),
+    color var(--duration-snap, 120ms) var(--easing-standard, ease),
+    border-color var(--duration-snap, 120ms) var(--easing-standard, ease);
+}
+
+.month-stepper-btn:hover:not(:disabled) {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+}
+
+.month-stepper-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
+.month-stepper-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.month-stepper-label {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.month-stepper-pickers {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.month-stepper-year {
+  width: 68px;
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: 12px;
+  border-radius: var(--radius-input);
+}
+
+.month-stepper-month {
+  min-height: 24px;
+  padding: 2px 4px;
+  font-size: 12px;
+  border-radius: var(--radius-input);
+}
+
+.month-stepper-current {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-snap, 120ms) var(--easing-standard, ease),
+    color var(--duration-snap, 120ms) var(--easing-standard, ease),
+    border-color var(--duration-snap, 120ms) var(--easing-standard, ease);
+}
+
+.month-stepper-current:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--accent);
+}
+
+.month-stepper-current:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
+.month-stepper-current:disabled {
+  opacity: 0.5;
+  cursor: default;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+:root[data-contrast="high"] .month-stepper {
+  border-color: var(--text-primary);
+  border-width: 1.5px;
+}
+
+:root[data-contrast="high"] .month-stepper-btn {
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .month-stepper-btn:hover:not(:disabled) {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .month-stepper-current {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .month-stepper-current:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--text-primary);
+  font-weight: 700;
+}
+
+:root[data-contrast="high"] .month-stepper-current:disabled {
+  opacity: 0.65;
+  border-color: var(--separator-strong);
+}
+
 /* ---- Per-Card Visual Utilization Progress Bar ---- */
 .inv-amount-util {
   min-width: 120px;

@@ -2286,3 +2286,9 @@ budget-kpi-rate-strong = Strong
 budget-kpi-rate-modest = Modest
 budget-kpi-rate-deficit = Deficit
 budget-kpi-no-income = No income
+
+## Budget Month Stepper
+budget-month-prev = Prev
+budget-month-next = Next
+budget-month-current = Current
+budget-month-stepper-aria = Budget month navigation

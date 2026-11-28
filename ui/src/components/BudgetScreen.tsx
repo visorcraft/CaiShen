@@ -110,6 +110,56 @@ interface SplitDraft {
   value: string;
 }
 
+const MIN_BUDGET_YEAR = 1970;
+const MAX_BUDGET_YEAR = 2200;
+const MIN_BUDGET_MONTH_INDEX = MIN_BUDGET_YEAR * 12;
+const MAX_BUDGET_MONTH_INDEX = MAX_BUDGET_YEAR * 12 + 11;
+
+export function formatBudgetMonthYm(year: number, month: number): string {
+  const clampedYear = Math.min(MAX_BUDGET_YEAR, Math.max(MIN_BUDGET_YEAR, Math.trunc(year)));
+  const clampedMonth = Math.min(12, Math.max(1, Math.trunc(month)));
+  return `${String(clampedYear).padStart(4, "0")}-${String(clampedMonth).padStart(2, "0")}`;
+}
+
+export function parseBudgetMonthYm(monthYm: string): { year: number; month: number } | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthYm.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return null;
+  }
+  return { year, month };
+}
+
+/**
+ * Pure UTC `YYYY-MM` month stepper without local timezone drift.
+ * Handles Jan -> Dec (prev year) and Dec -> Jan (next year) rollovers cleanly.
+ */
+export function stepBudgetMonth(monthYm: string, deltaMonths: number): string {
+  const parsed = parseBudgetMonthYm(monthYm);
+  if (!parsed) return monthYm;
+  const total = parsed.year * 12 + (parsed.month - 1) + Math.trunc(deltaMonths);
+  const clamped = Math.min(MAX_BUDGET_MONTH_INDEX, Math.max(MIN_BUDGET_MONTH_INDEX, total));
+  const nextYear = Math.floor(clamped / 12);
+  const nextMonth = (clamped % 12) + 1;
+  return `${String(nextYear).padStart(4, "0")}-${String(nextMonth).padStart(2, "0")}`;
+}
+
+/**
+ * Formats `YYYY-MM` strictly in UTC so device timezone offsets never shift the month name.
+ */
+export function formatBudgetMonthLabel(monthYm: string, locale: string): string {
+  const parsed = parseBudgetMonthYm(monthYm);
+  if (!parsed) return monthYm;
+  const utcDate = new Date(Date.UTC(parsed.year, parsed.month - 1, 1));
+  return new Intl.DateTimeFormat(locale, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(utcDate);
+}
+
 export interface BudgetScreenProps {
   client: CaiShenClient;
   view: BudgetViewDto;
@@ -393,11 +443,22 @@ export const BudgetScreen = memo(function BudgetScreen({
   const parseOptMoney = (raw: string): string | null =>
     parseOptionalMoneyMinor(raw, reportingScale, locale);
 
+  const currentYm = formatBudgetMonthYm(year, month);
+  const todayYm = useMemo(() => {
+    const candidate = today.slice(0, 7);
+    return parseBudgetMonthYm(candidate) ? candidate : null;
+  }, [today]);
+  const isCurrentMonth = todayYm !== null && currentYm === todayYm;
+
+  const applyMonthYm = (nextYm: string) => {
+    const parsed = parseBudgetMonthYm(nextYm);
+    if (parsed) {
+      onChangeMonth(parsed.year, parsed.month);
+    }
+  };
+
   const stepMonth = (delta: number) => {
-    const total = year * 12 + (month - 1) + delta;
-    const nextYear = Math.floor(total / 12);
-    const nextMonth = ((total % 12) + 12) % 12 + 1;
-    onChangeMonth(nextYear, nextMonth);
+    applyMonthYm(stepBudgetMonth(currentYm, delta));
   };
 
   const localizeCadence = (code: string): string => {
@@ -1009,51 +1070,81 @@ export const BudgetScreen = memo(function BudgetScreen({
         subtitle={t("bgt-subtitle")}
         actions={
           <div className="row-wrap">
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => stepMonth(-1)}
-              data-testid="budget-prev-month"
+            <div
+              className="month-stepper"
+              role="group"
+              aria-label={t("budget-month-stepper-aria")}
+              data-testid="budget-month-stepper"
             >
-              {t("bgt-prev-month")}
-            </button>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-              <span className="field-hint">{t("bgt-year-label")}</span>
-              <input
-                type="number"
-                aria-label={t("bgt-year-label")}
-                style={{ width: "84px" }}
-                value={year}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
-                    onChangeMonth(next, month);
-                  }
-                }}
-              />
-            </label>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-              <span className="field-hint">{t("bgt-month-label")}</span>
-              <select
-                aria-label={t("bgt-month-label")}
-                value={month}
-                onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+              <button
+                type="button"
+                className="month-stepper-btn"
+                onClick={() => stepMonth(-1)}
+                aria-label={t("budget-month-prev")}
+                title={t("budget-month-prev")}
+                data-testid="budget-month-prev"
               >
-                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                  <option key={m} value={m}>
-                    {String(m).padStart(2, "0")}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => stepMonth(1)}
-              data-testid="budget-next-month"
-            >
-              {t("bgt-next-month")}
-            </button>
+                <span aria-hidden="true">&lsaquo;</span> {t("budget-month-prev")}
+              </button>
+              <span className="month-stepper-label" data-testid="budget-month-label">
+                {formatBudgetMonthLabel(currentYm, locale)}
+              </span>
+              <div className="month-stepper-pickers">
+                <input
+                  type="number"
+                  className="month-stepper-year"
+                  aria-label={t("bgt-year-label")}
+                  min={MIN_BUDGET_YEAR}
+                  max={MAX_BUDGET_YEAR}
+                  value={year}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (
+                      Number.isInteger(next) &&
+                      next >= MIN_BUDGET_YEAR &&
+                      next <= MAX_BUDGET_YEAR
+                    ) {
+                      onChangeMonth(next, month);
+                    }
+                  }}
+                />
+                <select
+                  className="month-stepper-month"
+                  aria-label={t("bgt-month-label")}
+                  value={month}
+                  onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+                >
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                    <option key={m} value={m}>
+                      {String(m).padStart(2, "0")}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                className="month-stepper-btn"
+                onClick={() => stepMonth(1)}
+                aria-label={t("budget-month-next")}
+                title={t("budget-month-next")}
+                data-testid="budget-month-next"
+              >
+                {t("budget-month-next")} <span aria-hidden="true">&rsaquo;</span>
+              </button>
+              <button
+                type="button"
+                className="month-stepper-current"
+                onClick={() => {
+                  if (todayYm) applyMonthYm(todayYm);
+                }}
+                disabled={isCurrentMonth || !todayYm}
+                aria-label={t("budget-month-current")}
+                title={t("budget-month-current")}
+                data-testid="budget-month-current"
+              >
+                {t("budget-month-current")}
+              </button>
+            </div>
             {view.month_start && view.month_end && (
               <span className="field-hint mono-num" data-testid="budget-period-range">
                 {t("bgt-period-range", {

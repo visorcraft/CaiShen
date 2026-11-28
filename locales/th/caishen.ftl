@@ -2274,3 +2274,9 @@ budget-kpi-rate-strong = ดีมาก
 budget-kpi-rate-modest = ปานกลาง
 budget-kpi-rate-deficit = ขาดดุล
 budget-kpi-no-income = ไม่มีรายได้
+
+## ตัวเลื่อนเดือนงบประมาณ
+budget-month-prev = ก่อนหน้า
+budget-month-next = ถัดไป
+budget-month-current = เดือนนี้
+budget-month-stepper-aria = การนำทางเดือนงบประมาณ

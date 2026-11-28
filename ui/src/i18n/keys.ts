@@ -2174,6 +2174,10 @@ export interface MessageVariableMap {
   "budget-kpi-rate-modest": undefined;
   "budget-kpi-rate-deficit": undefined;
   "budget-kpi-no-income": undefined;
+  "budget-month-prev": undefined;
+  "budget-month-next": undefined;
+  "budget-month-current": undefined;
+  "budget-month-stepper-aria": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
