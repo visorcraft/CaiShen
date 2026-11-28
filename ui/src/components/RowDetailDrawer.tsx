@@ -1,12 +1,20 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale, formatRelativeAge, localTodayIsoDate } from "@/i18n/format";
-import type { CaiShenClient } from "@/ipc/client";
-import type { AccountRowDto, SecretFieldReq } from "@/ipc/types";
+import {
+  defaultCurrencyScale,
+  formatRelativeAge,
+  localTodayIsoDate,
+  minorUnitsToEditableString,
+  parseSanitizedDecimalToMinor,
+  trySanitizeMoneyInput,
+} from "@/i18n/format";
+import { createIdempotencyKey, type CaiShenClient } from "@/ipc/client";
+import type { AccountRowDto, SaveBalanceResponseDto, SecretFieldReq } from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
+import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
@@ -16,9 +24,11 @@ export interface RowDetailDrawerProps {
   row: AccountRowDto | null;
   today?: string;
   readOnly?: boolean;
+  maskAmounts?: boolean;
   lockEpoch: number;
   attachmentCount?: number;
   onOpenAttachments?: (row: AccountRowDto) => void;
+  onBalanceSaved?: (res: SaveBalanceResponseDto) => void;
   onDataUpdated?: () => Promise<void>;
   onRowUpdated?: (row: AccountRowDto) => void;
   onClose: () => void;
@@ -30,16 +40,20 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   row,
   today,
   readOnly = false,
+  maskAmounts = false,
   lockEpoch,
   attachmentCount = 0,
   onOpenAttachments,
+  onBalanceSaved,
   onDataUpdated,
   onRowUpdated,
   onClose,
   onLockedError,
 }: RowDetailDrawerProps) {
-  const { t, formatMoney, formatDate } = useI18n();
+  const { t, locale, formatMoney, formatDate } = useI18n();
+  const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
   const nextRowId = row?.id ?? null;
   const scopeRef = useRef<{ lockEpoch: number; rowId: number | null }>({
@@ -48,11 +62,35 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   });
   const lifecycleInFlightRef = useRef(false);
   const lifecycleReqGenRef = useRef(0);
+  const balanceInFlightRef = useRef(false);
+  const balanceReqGenRef = useRef(0);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [balanceBusy, setBalanceBusy] = useState(false);
+  const [quickBalanceError, setQuickBalanceError] = useState<string | null>(null);
   const [localRowOverride, setLocalRowOverride] = useState<AccountRowDto | null>(null);
+
+  const effectiveRow =
+    row &&
+    localRowOverride &&
+    localRowOverride.id === row.id &&
+    localRowOverride.version >= row.version
+      ? localRowOverride
+      : row;
+  const effectiveRowId = effectiveRow?.id ?? null;
+  const effectiveRowVersion = effectiveRow?.version ?? null;
+  const effectiveRowBalanceMinor = effectiveRow?.balance_minor ?? null;
+  const effectiveRowScale = effectiveRow
+    ? (effectiveRow.currency_scale ?? defaultCurrencyScale(effectiveRow.currency))
+    : 2;
+  const currentEditableBalance = minorUnitsToEditableString(
+    effectiveRowBalanceMinor,
+    effectiveRowScale,
+  );
+  const [balanceDraft, setBalanceDraft] = useState<string>(currentEditableBalance);
+
   const { handleError, openExternalUrl } = useScreenActions({
     client,
     onLockedError,
@@ -68,10 +106,24 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     onError: setErrorText,
   });
 
+  const handleDialogEscape = () => {
+    if (
+      typeof document !== "undefined" &&
+      quickInputRef.current &&
+      document.activeElement === quickInputRef.current
+    ) {
+      setBalanceDraft(currentEditableBalance);
+      setQuickBalanceError(null);
+      quickInputRef.current.blur();
+      return;
+    }
+    onClose();
+  };
+
   useDialogA11y({
     open: Boolean(row),
     containerRef: dialogRef,
-    onClose,
+    onClose: handleDialogEscape,
   });
 
   useEffect(() => {
@@ -80,38 +132,51 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       mountedRef.current = false;
       lifecycleInFlightRef.current = false;
       lifecycleReqGenRef.current += 1;
+      balanceInFlightRef.current = false;
+      balanceReqGenRef.current += 1;
     };
   }, []);
 
-  // Immediately clear transient notices and fence in-flight lifecycle mutations
-  // whenever the active row changes or the book locks.
+  // Immediately clear transient notices and fence in-flight lifecycle and balance
+  // mutations whenever the active row changes or the book locks.
   useLayoutEffect(() => {
     const prevScope = scopeRef.current;
     if (prevScope.lockEpoch !== lockEpoch || prevScope.rowId !== nextRowId) {
       scopeRef.current = { lockEpoch, rowId: nextRowId };
       lifecycleReqGenRef.current += 1;
       lifecycleInFlightRef.current = false;
+      balanceReqGenRef.current += 1;
+      balanceInFlightRef.current = false;
       setClipboardNotice(null);
       setLifecycleNotice(null);
       setErrorText(null);
       setLifecycleBusy(false);
+      setBalanceBusy(false);
+      setQuickBalanceError(null);
       setLocalRowOverride(null);
     }
   }, [nextRowId, lockEpoch]);
 
-  if (!row) {
+  // Reset quick-balance draft and inline validation error whenever the row,
+  // version, balance, or lockEpoch changes.
+  useLayoutEffect(() => {
+    setBalanceDraft(currentEditableBalance);
+    setQuickBalanceError(null);
+  }, [
+    lockEpoch,
+    effectiveRowId,
+    effectiveRowVersion,
+    effectiveRowBalanceMinor,
+    currentEditableBalance,
+  ]);
+
+  if (!row || !effectiveRow) {
     return null;
   }
 
-  const effectiveRow =
-    localRowOverride &&
-    localRowOverride.id === row.id &&
-    localRowOverride.version >= row.version
-      ? localRowOverride
-      : row;
   const effectiveToday = today || localTodayIsoDate();
   const isClosed = isClosedOnDate(effectiveRow.closed_on, effectiveToday);
-  const scale = effectiveRow.currency_scale ?? defaultCurrencyScale(effectiveRow.currency);
+  const scale = effectiveRowScale;
   const lastCheckedFormatted = effectiveRow.last_checked
     ? formatDate(effectiveRow.last_checked)
     : t("sheet-never");
@@ -136,6 +201,175 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     scopeRef.current.lockEpoch === targetEpoch &&
     scopeRef.current.rowId === targetRowId &&
     lifecycleReqGenRef.current === reqGen;
+
+  const isBalanceScopeActive = (
+    targetEpoch: number,
+    targetRowId: number,
+    reqGen: number,
+  ): boolean =>
+    mountedRef.current &&
+    scopeRef.current.lockEpoch === targetEpoch &&
+    scopeRef.current.rowId === targetRowId &&
+    balanceReqGenRef.current === reqGen;
+
+  const handleQuickBalanceSave = async () => {
+    if (readOnly || isClosed || balanceInFlightRef.current || lifecycleInFlightRef.current) {
+      return;
+    }
+    const activeRow = effectiveRow;
+    const activeScale = scale;
+    const rawValue = balanceDraft;
+    const trimmed = rawValue.trim();
+    let amountMinor: string | null = null;
+
+    if (rawValue.length > 0 && trimmed.length > 0) {
+      const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
+      if (!sanitizedRes.ok) {
+        setQuickBalanceError(
+          sanitizedRes.reason === "multi_cell"
+            ? t("register-invalid-money-multicell")
+            : t("drawer-balance-invalid"),
+        );
+        return;
+      }
+      const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, activeScale);
+      if (!parsed.ok) {
+        setQuickBalanceError(t("drawer-balance-invalid"));
+        return;
+      }
+      amountMinor = parsed.minorUnits;
+    } else if (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n")) {
+      setQuickBalanceError(t("register-invalid-money-multicell"));
+      return;
+    }
+
+    const targetEpoch = lockEpoch;
+    const targetRowId = activeRow.id;
+    const reqGen = balanceReqGenRef.current + 1;
+    balanceReqGenRef.current = reqGen;
+    balanceInFlightRef.current = true;
+    setBalanceBusy(true);
+    setQuickBalanceError(null);
+    setErrorText(null);
+    try {
+      const res = await client.saveBalance({
+        account_id: activeRow.id,
+        expected_version: activeRow.version,
+        idempotency_key: createIdempotencyKey(),
+        edit: {
+          kind: "set",
+          amount_minor: amountMinor,
+          as_of: effectiveToday,
+        },
+      });
+      if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      setLocalRowOverride(res.row);
+      onRowUpdated?.(res.row);
+      onBalanceSaved?.(res);
+      if (res.outcome === "conflict") {
+        const refreshedVersion = res.current_version ?? res.row.version;
+        setErrorText(
+          t("register-conflict-banner", {
+            name: activeRow.name,
+            version: refreshedVersion,
+          }),
+        );
+      } else {
+        const nextScale = res.row.currency_scale ?? defaultCurrencyScale(res.row.currency);
+        setBalanceDraft(minorUnitsToEditableString(res.row.balance_minor, nextScale));
+        pushToast({
+          kind: "success",
+          text:
+            amountMinor === null
+              ? t("review-saved-cleared", { name: res.row.name })
+              : t("drawer-balance-updated", { name: res.row.name }),
+        });
+      }
+      if (onDataUpdated) {
+        await onDataUpdated();
+      }
+    } catch (err) {
+      if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      handleError(err);
+    } finally {
+      if (
+        balanceReqGenRef.current === reqGen &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.rowId === targetRowId
+      ) {
+        balanceInFlightRef.current = false;
+        if (mountedRef.current) {
+          setBalanceBusy(false);
+        }
+      }
+    }
+  };
+
+  const handleQuickConfirmUnchanged = async () => {
+    if (readOnly || isClosed || balanceInFlightRef.current || lifecycleInFlightRef.current) {
+      return;
+    }
+    const activeRow = effectiveRow;
+    const targetEpoch = lockEpoch;
+    const targetRowId = activeRow.id;
+    const reqGen = balanceReqGenRef.current + 1;
+    balanceReqGenRef.current = reqGen;
+    balanceInFlightRef.current = true;
+    setBalanceBusy(true);
+    setQuickBalanceError(null);
+    setErrorText(null);
+    try {
+      const res = await client.saveBalance({
+        account_id: activeRow.id,
+        expected_version: activeRow.version,
+        idempotency_key: createIdempotencyKey(),
+        edit: { kind: "confirm_unchanged" },
+      });
+      if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      setLocalRowOverride(res.row);
+      onRowUpdated?.(res.row);
+      onBalanceSaved?.(res);
+      if (res.outcome === "conflict") {
+        const refreshedVersion = res.current_version ?? res.row.version;
+        setErrorText(
+          t("register-conflict-banner", {
+            name: activeRow.name,
+            version: refreshedVersion,
+          }),
+        );
+      } else {
+        pushToast({
+          kind: "success",
+          text: t("drawer-balance-confirmed", { name: res.row.name }),
+        });
+      }
+      if (onDataUpdated) {
+        await onDataUpdated();
+      }
+    } catch (err) {
+      if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      handleError(err);
+    } finally {
+      if (
+        balanceReqGenRef.current === reqGen &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.rowId === targetRowId
+      ) {
+        balanceInFlightRef.current = false;
+        if (mountedRef.current) {
+          setBalanceBusy(false);
+        }
+      }
+    }
+  };
 
   const handleCloseAccount = async () => {
     if (readOnly || lifecycleInFlightRef.current) {
@@ -334,7 +568,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         <div className="secret-box">
           <div className="secret-row">
             <span className="field-label">{t("col-balance")}</span>
-            <strong className="mono-num">
+            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"}>
               {formatMoney(effectiveRow.balance_minor, effectiveRow.currency, scale)}
             </strong>
           </div>
@@ -368,6 +602,77 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
             <span className="mono-num">v{effectiveRow.version}</span>
           </div>
         </div>
+
+        <section className="drawer-quick-balance" data-testid="drawer-quick-balance">
+          <div className="drawer-quick-balance-header">
+            <label className="field-label" htmlFor="drawer-quick-balance-input">
+              {t("drawer-quick-balance-heading")}
+            </label>
+            <span className="field-hint mono-num">{effectiveRow.currency}</span>
+          </div>
+          <div className="drawer-quick-balance-controls">
+            <input
+              id="drawer-quick-balance-input"
+              ref={quickInputRef}
+              type="text"
+              inputMode="decimal"
+              data-testid="drawer-quick-balance-input"
+              className={maskAmounts ? "input mono-num amount-masked" : "input mono-num"}
+              aria-invalid={Boolean(quickBalanceError)}
+              placeholder={t("drawer-quick-balance-placeholder")}
+              value={balanceDraft}
+              disabled={balanceBusy || lifecycleBusy || readOnly || isClosed}
+              onChange={(e) => {
+                setBalanceDraft(e.target.value);
+                if (quickBalanceError) {
+                  setQuickBalanceError(null);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !readOnly && !isClosed && !balanceBusy && !lifecycleBusy) {
+                  e.preventDefault();
+                  void handleQuickBalanceSave();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setBalanceDraft(currentEditableBalance);
+                  setQuickBalanceError(null);
+                  quickInputRef.current?.blur();
+                }
+              }}
+            />
+            <div className="drawer-quick-balance-actions">
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                data-testid="drawer-quick-balance-save"
+                disabled={balanceBusy || lifecycleBusy || readOnly || isClosed}
+                onClick={() => void handleQuickBalanceSave()}
+              >
+                {t("review-save")}
+              </button>
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="drawer-quick-confirm-btn"
+                disabled={balanceBusy || lifecycleBusy || readOnly || isClosed}
+                onClick={() => void handleQuickConfirmUnchanged()}
+              >
+                {t("review-confirm-unchanged")}
+              </button>
+            </div>
+          </div>
+          {quickBalanceError && (
+            <div className="field-error" role="alert" data-testid="drawer-quick-balance-error">
+              {quickBalanceError}
+            </div>
+          )}
+          {isClosed && (
+            <div className="field-hint" data-testid="drawer-quick-balance-closed-hint">
+              {t("drawer-quick-balance-closed")}
+            </div>
+          )}
+        </section>
 
         {errorText && (
           <StatusBanner banner={{ kind: "error", text: errorText }} />

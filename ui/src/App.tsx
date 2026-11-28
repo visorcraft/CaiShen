@@ -1479,9 +1479,11 @@ function AppInner({
           row={selectedRow}
           today={today}
           readOnly={isReadOnlyMismatch}
+          maskAmounts={maskAmounts}
           lockEpoch={lockEpoch}
           attachmentCount={selectedRowAttachmentCount}
           onOpenAttachments={session.handleOpenRowAttachmentsFromDrawer}
+          onBalanceSaved={session.handleRegisterBalanceSaved}
           onDataUpdated={session.handleActiveScreenMutation}
           onRowUpdated={session.handleSelectedRowUpdated}
           onClose={session.clearSelectedRow}

@@ -245,6 +245,12 @@ export interface MessageVariableMap {
   "detail-reopen-account": undefined;
   "detail-closed-success": { name: string };
   "detail-reopened-success": { name: string };
+  "drawer-quick-balance-heading": undefined;
+  "drawer-quick-balance-placeholder": undefined;
+  "drawer-quick-balance-closed": undefined;
+  "drawer-balance-updated": { name: string };
+  "drawer-balance-confirmed": { name: string };
+  "drawer-balance-invalid": undefined;
   "detail-owners": undefined;
   "detail-currency": undefined;
   "detail-version": undefined;

@@ -266,6 +266,12 @@ detail-mark-closed = ทำเครื่องหมายว่าปิด�
 detail-reopen-account = เปิดบัญชีอีกครั้ง
 detail-closed-success = ทำเครื่องหมายว่าปิดบัญชี { $name } แล้ว
 detail-reopened-success = เปิดบัญชี { $name } อีกครั้งแล้ว
+drawer-quick-balance-heading = อัปเดตยอดคงเหลือด่วน
+drawer-quick-balance-placeholder = กรอกยอดคงเหลือ (เว้นว่าง = ไม่ทราบ)
+drawer-quick-balance-closed = เปิดบัญชีนี้อีกครั้งเพื่ออัปเดตยอดคงเหลือ
+drawer-balance-updated = อัปเดตยอดคงเหลือสำหรับ { $name } แล้ว
+drawer-balance-confirmed = ยืนยันยอดคงเหลือเดิมสำหรับ { $name } แล้ว
+drawer-balance-invalid = กรุณากรอกตัวเลขที่ถูกต้องสำหรับสกุลเงินนี้
 detail-owners = เจ้าของบัญชี
 detail-currency = สกุลเงิน
 detail-version = เวอร์ชัน

@@ -273,6 +273,12 @@ detail-mark-closed = Mark closed
 detail-reopen-account = Reopen account
 detail-closed-success = Marked { $name } as closed.
 detail-reopened-success = Reopened { $name }.
+drawer-quick-balance-heading = Quick balance update
+drawer-quick-balance-placeholder = Enter balance (blank = unknown)
+drawer-quick-balance-closed = Reopen this account to update its balance.
+drawer-balance-updated = Updated balance for { $name }.
+drawer-balance-confirmed = Confirmed balance unchanged for { $name }.
+drawer-balance-invalid = Enter a valid number for this currency.
 detail-owners = Owners
 detail-currency = Currency
 detail-version = Version
