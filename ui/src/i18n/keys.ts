@@ -2522,6 +2522,11 @@ export interface MessageVariableMap {
   "hide-zero-balances-chip": undefined;
   "hide-zero-balances-tooltip-on": undefined;
   "hide-zero-balances-tooltip-off": undefined;
+  "lock-curtain-enter-hint": undefined;
+  "disconnected-copy-host": undefined;
+  "disconnected-retry-failed": undefined;
+  "disconnected-retry-count": { count: number };
+  "screen-error-go-register": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

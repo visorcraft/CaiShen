@@ -2674,3 +2674,10 @@ att-loading = Loading attachments...
 hide-zero-balances-chip = Hide $0
 hide-zero-balances-tooltip-on = Zero-balance accounts are hidden (unknown balances stay visible). Click to show all.
 hide-zero-balances-tooltip-off = Hide accounts with a known $0 balance (unknown balances stay visible)
+
+# Boundary screens polish (LockCurtain, DisconnectedScreen, ScreenErrorBoundary)
+lock-curtain-enter-hint = Press Enter to unlock
+disconnected-copy-host = Copy host URL
+disconnected-retry-failed = Still unable to reach the server. Check your connection and try again.
+disconnected-retry-count = Retry attempt #{ $count }
+screen-error-go-register = Go to Register

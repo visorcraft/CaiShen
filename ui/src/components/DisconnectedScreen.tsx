@@ -1,7 +1,8 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { DeviceSettingsDto } from "@/ipc/types";
+import { copyPlainText } from "./ContextMenu";
 import { QuickAppearanceBar } from "./SettingsModal";
 
 export interface DisconnectedScreenProps {
@@ -25,13 +26,53 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
 }: DisconnectedScreenProps) {
   const { t } = useI18n();
   const [retrying, setRetrying] = useState(false);
+  const [retryAttempts, setRetryAttempts] = useState(0);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const [copiedHost, setCopiedHost] = useState(false);
+  const mountedRef = useRef(true);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopyHost = async () => {
+    if (!hostUrl) return;
+    const ok = await copyPlainText(hostUrl);
+    if (!ok || !mountedRef.current) return;
+    setCopiedHost(true);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (mountedRef.current) {
+        setCopiedHost(false);
+      }
+    }, 1500);
+  };
 
   const handleRetry = async () => {
     setRetrying(true);
+    setRetryFailed(false);
+    setRetryAttempts((prev) => prev + 1);
     try {
       await onRetry();
+    } catch {
+      if (mountedRef.current) {
+        setRetryFailed(true);
+      }
     } finally {
-      setRetrying(false);
+      if (mountedRef.current) {
+        setRetrying(false);
+      }
     }
   };
 
@@ -82,8 +123,35 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
           <p className="curtain-subtitle">{t("disconnected-subtitle")}</p>
           <p className="curtain-detail">{t("disconnected-detail")}</p>
           {hostUrl && (
-            <p className="mono-num curtain-detail">
-              {t("disconnected-host", { url: hostUrl })}
+            <div className="disconnected-host-row">
+              <p className="mono-num disconnected-host-pill">
+                {t("disconnected-host", { url: hostUrl })}
+              </p>
+              <button
+                type="button"
+                className="btn-sm btn-subtle disconnected-copy-btn"
+                data-testid="disconnected-copy-host-btn"
+                onClick={() => void handleCopyHost()}
+              >
+                {copiedHost ? t("settings-mcp-copied") : t("disconnected-copy-host")}
+              </button>
+            </div>
+          )}
+          {retryFailed && (
+            <div
+              className="banner banner--error disconnected-retry-error"
+              role="alert"
+              data-testid="disconnected-retry-error"
+            >
+              {t("disconnected-retry-failed")}
+            </div>
+          )}
+          {retryAttempts >= 2 && (
+            <p
+              className="curtain-detail disconnected-retry-count"
+              data-testid="disconnected-retry-count"
+            >
+              {t("disconnected-retry-count", { count: retryAttempts })}
             </p>
           )}
           <div className="curtain-actions">

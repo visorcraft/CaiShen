@@ -2660,3 +2660,10 @@ att-loading = กำลังโหลดไฟล์แนบ...
 hide-zero-balances-chip = ซ่อนยอด 0
 hide-zero-balances-tooltip-on = ซ่อนบัญชีที่มียอดคงเหลือ 0 อยู่ (บัญชีที่ยังไม่ทราบยอดยังคงแสดงอยู่) คลิกเพื่อแสดงทั้งหมด
 hide-zero-balances-tooltip-off = ซ่อนบัญชีที่ทราบว่ามียอดคงเหลือ 0 (บัญชีที่ยังไม่ทราบยอดยังคงแสดงอยู่)
+
+# Boundary screens polish (LockCurtain, DisconnectedScreen, ScreenErrorBoundary)
+lock-curtain-enter-hint = กด Enter เพื่อปลดล็อก
+disconnected-copy-host = คัดลอก URL เซิร์ฟเวอร์
+disconnected-retry-failed = ยังไม่สามารถติดต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง
+disconnected-retry-count = ลองเชื่อมต่อครั้งที่ { $count }
+screen-error-go-register = ไปที่ทะเบียนบัญชี

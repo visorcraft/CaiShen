@@ -6,7 +6,9 @@ interface ScreenErrorBoundaryInnerProps {
   title: string;
   body: string;
   retryLabel: string;
+  returnHomeLabel: string;
   onRetry?: () => void;
+  onReturnHome?: () => void;
   children: ReactNode;
 }
 
@@ -39,6 +41,11 @@ class ScreenErrorBoundaryInner extends Component<
     this.props.onRetry?.();
   };
 
+  private handleReturnHome = () => {
+    this.setState({ hasError: false });
+    this.props.onReturnHome?.();
+  };
+
   render(): ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
@@ -46,11 +53,28 @@ class ScreenErrorBoundaryInner extends Component<
 
     return (
       <section
-        className="panel"
+        className="panel screen-error-card"
         role="alert"
         aria-live="assertive"
         data-testid="screen-error-boundary"
       >
+        <div className="screen-error-icon" aria-hidden="true">
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </div>
         <h2>{this.props.title}</h2>
         <p className="muted-text">{this.props.body}</p>
         <div className="form-actions">
@@ -62,6 +86,16 @@ class ScreenErrorBoundaryInner extends Component<
           >
             {this.props.retryLabel}
           </button>
+          {this.props.onReturnHome && (
+            <button
+              type="button"
+              className="btn-subtle"
+              data-testid="screen-error-go-home"
+              onClick={this.handleReturnHome}
+            >
+              {this.props.returnHomeLabel}
+            </button>
+          )}
         </div>
       </section>
     );
@@ -71,6 +105,7 @@ class ScreenErrorBoundaryInner extends Component<
 export interface ScreenErrorBoundaryProps {
   resetKey: string;
   onRetry?: () => void;
+  onReturnHome?: () => void;
   children: ReactNode;
 }
 
@@ -81,6 +116,7 @@ export interface ScreenErrorBoundaryProps {
 export function ScreenErrorBoundary({
   resetKey,
   onRetry,
+  onReturnHome,
   children,
 }: ScreenErrorBoundaryProps) {
   const { t } = useI18n();
@@ -90,7 +126,9 @@ export function ScreenErrorBoundary({
       title={t("screen-error-title")}
       body={t("screen-error-body")}
       retryLabel={t("screen-error-retry")}
+      returnHomeLabel={t("screen-error-go-register")}
       onRetry={onRetry}
+      onReturnHome={onReturnHome}
     >
       {children}
     </ScreenErrorBoundaryInner>

@@ -591,6 +591,10 @@ function AppInner({
     [ensureSectionExpandedForScreen, session.navigateToScreen],
   );
 
+  const handleErrorReturnHome = useCallback(() => {
+    handleNavigateScreen("register");
+  }, [handleNavigateScreen]);
+
   const navigateFromShortcut = useCallback(
     (target: ActiveScreen) => {
       if (settingsBlade !== null || session.setupWizardOpen) {
@@ -1543,6 +1547,7 @@ function AppInner({
           <ScreenErrorBoundary
             resetKey={`${screen}:${lockEpoch}`}
             onRetry={handleManualRefreshClick}
+            onReturnHome={handleErrorReturnHome}
           >
             {!session.coreLoaded && !session.globalError ? (
               <ScreenLoadingSkeleton
