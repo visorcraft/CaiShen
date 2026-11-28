@@ -2891,6 +2891,20 @@ export interface MessageVariableMap {
   "loy-quick-adjust-negative": undefined;
   "loy-quick-adjust-saved": { name: string; delta: string; balance: string; unit: string };
   "loy-quick-adjust-saved-masked": { name: string };
+  "ag-cat-filter-aria": undefined;
+  "ag-cat-all": undefined;
+  "ag-cat-cards": undefined;
+  "ag-cat-bonuses": undefined;
+  "ag-cat-insurance": undefined;
+  "ag-cat-identity": undefined;
+  "ag-cat-vehicles": undefined;
+  "ag-cat-tax": undefined;
+  "ag-cat-budget": undefined;
+  "ag-cat-contributions": undefined;
+  "ag-cat-other": undefined;
+  "ag-filter-showing-count": { shown: number; total: number };
+  "ag-filter-clear": undefined;
+  "ag-filter-empty": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

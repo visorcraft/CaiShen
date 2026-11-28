@@ -3119,3 +3119,19 @@ loy-quick-adjust-invalid = Enter a non-zero whole number (for example +2500 or -
 loy-quick-adjust-negative = Points balance cannot drop below zero.
 loy-quick-adjust-saved = Adjusted { $name } by { $delta } (now { $balance } { $unit }).
 loy-quick-adjust-saved-masked = Adjusted points balance for { $name }.
+
+# Reminders category filter chips (Wave 17)
+ag-cat-filter-aria = Filter reminders by category
+ag-cat-all = All
+ag-cat-cards = Cards & promos
+ag-cat-bonuses = Sign-up bonuses
+ag-cat-insurance = Insurance
+ag-cat-identity = Identity
+ag-cat-vehicles = Vehicles
+ag-cat-tax = Tax
+ag-cat-budget = Budget & bills
+ag-cat-contributions = Contributions
+ag-cat-other = Other
+ag-filter-showing-count = Showing { $shown } of { $total } reminders
+ag-filter-clear = Clear filters
+ag-filter-empty = No reminders match the active filters.

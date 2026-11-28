@@ -3081,3 +3081,19 @@ loy-quick-adjust-invalid = กรุณากรอกจำนวนเต็�
 loy-quick-adjust-negative = ยอดคะแนนไม่สามารถติดลบได้
 loy-quick-adjust-saved = ปรับยอด { $name } จำนวน { $delta } แล้ว (คงเหลือ { $balance } { $unit })
 loy-quick-adjust-saved-masked = ปรับยอดคะแนนสำหรับ { $name } แล้ว
+
+# Reminders category filter chips (Wave 17)
+ag-cat-filter-aria = กรองการแจ้งเตือนตามหมวดหมู่
+ag-cat-all = ทั้งหมด
+ag-cat-cards = บัตรและโปรโมชัน
+ag-cat-bonuses = โบนัสสมัครใหม่
+ag-cat-insurance = ประกันภัย
+ag-cat-identity = เอกสารยืนยันตัวตน
+ag-cat-vehicles = ยานพาหนะ
+ag-cat-tax = ภาษี
+ag-cat-budget = งบประมาณและบิล
+ag-cat-contributions = เงินสมทบ
+ag-cat-other = อื่นๆ
+ag-filter-showing-count = แสดง { $shown } จาก { $total } รายการแจ้งเตือน
+ag-filter-clear = ล้างตัวกรอง
+ag-filter-empty = ไม่มีรายการแจ้งเตือนที่ตรงกับตัวกรองที่เลือก

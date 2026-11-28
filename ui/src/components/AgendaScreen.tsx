@@ -27,7 +27,28 @@ import type {
   SignupBonusViewDto,
   ViewMode,
 } from "@/ipc/types";
+import {
+  AGENDA_CATEGORY_GROUPS,
+  classifyAgendaCategory,
+  computeAgendaCategoryCounts,
+  filterAgendaItemsByCategory,
+  getVisibleAgendaCategoryGroups,
+  type AgendaCategoryCounts,
+  type AgendaCategoryFilter,
+  type AgendaCategoryGroup,
+} from "./agendaFilters";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
+
+export {
+  AGENDA_CATEGORY_GROUPS,
+  classifyAgendaCategory,
+  computeAgendaCategoryCounts,
+  filterAgendaItemsByCategory,
+  getVisibleAgendaCategoryGroups,
+  type AgendaCategoryCounts,
+  type AgendaCategoryFilter,
+  type AgendaCategoryGroup,
+};
 import { EmptyState } from "./EmptyState";
 import { bpsToEditablePercent } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
@@ -309,6 +330,7 @@ export const AgendaScreen = memo(function AgendaScreen({
   const [tab, setTab] = useState<"list" | "settings">("list");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
   const [filterKind, setFilterKind] = useState<string>("all");
+  const [categoryFilter, setCategoryFilter] = useState<AgendaCategoryFilter>("all");
   const [horizon, setHorizon] = useState<ReminderHorizonFilter>("all");
   const [sheetQuery, setSheetQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<AgendaSortCol>("due", "asc");
@@ -322,7 +344,17 @@ export const AgendaScreen = memo(function AgendaScreen({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [draft, setDraft] = useState<SettingsDraft>(() => settingsToDraft(view.settings));
   const prevSettingsRef = useRef(view.settings);
-  const prevLockEpochRef = useRef(lockEpoch);
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    setFilterPersonId(null);
+    setFilterKind("all");
+    setCategoryFilter("all");
+    setHorizon("all");
+    setSheetQuery("");
+    setBanner(null);
+  }
 
   useEffect(() => {
     if (prevSettingsRef.current === view.settings) {
@@ -331,18 +363,6 @@ export const AgendaScreen = memo(function AgendaScreen({
     prevSettingsRef.current = view.settings;
     setDraft(settingsToDraft(view.settings));
   }, [view.settings]);
-
-  useEffect(() => {
-    if (prevLockEpochRef.current === lockEpoch) {
-      return;
-    }
-    prevLockEpochRef.current = lockEpoch;
-    setFilterPersonId(null);
-    setFilterKind("all");
-    setHorizon("all");
-    setSheetQuery("");
-    setBanner(null);
-  }, [lockEpoch]);
 
   const { handleError } = useScreenActions({
     client,
@@ -358,7 +378,7 @@ export const AgendaScreen = memo(function AgendaScreen({
     [t],
   );
 
-  const visibleItems = useMemo(() => {
+  const personAndKindItems = useMemo(() => {
     return view.items.filter((item) => {
       if (filterPersonId !== null) {
         const matchesPerson =
@@ -373,6 +393,36 @@ export const AgendaScreen = memo(function AgendaScreen({
       return true;
     });
   }, [view.items, filterPersonId, filterKind]);
+
+  const categoryCounts = useMemo(
+    () => computeAgendaCategoryCounts(personAndKindItems),
+    [personAndKindItems],
+  );
+
+  const visibleCategoryGroups = useMemo(
+    () => getVisibleAgendaCategoryGroups(categoryCounts, categoryFilter),
+    [categoryCounts, categoryFilter],
+  );
+
+  const visibleItems = useMemo(
+    () => filterAgendaItemsByCategory(personAndKindItems, categoryFilter),
+    [personAndKindItems, categoryFilter],
+  );
+
+  const hasActiveFilters =
+    categoryFilter !== "all" ||
+    filterPersonId !== null ||
+    filterKind !== "all" ||
+    horizon !== "all" ||
+    sheetQuery.trim().length > 0;
+
+  const handleClearFilters = useCallback(() => {
+    setFilterPersonId(null);
+    setFilterKind("all");
+    setCategoryFilter("all");
+    setHorizon("all");
+    setSheetQuery("");
+  }, []);
 
   const horizonCounts = useMemo(() => {
     let overdue = 0;
@@ -911,6 +961,85 @@ export const AgendaScreen = memo(function AgendaScreen({
             </label>
           </div>
 
+          {/* Category Filter Chips (both Boxes & Spreadsheet modes) */}
+          {(personAndKindItems.length > 0 || categoryFilter !== "all") && (
+            <div className="budget-bills-filter-bar" data-testid="ag-category-filter-bar">
+              <div className="budget-bills-filter-controls">
+                <div
+                  className="budget-filter-group"
+                  role="group"
+                  aria-label={t("ag-cat-filter-aria")}
+                  data-testid="ag-category-filter"
+                >
+                  <button
+                    type="button"
+                    className={
+                      categoryFilter === "all"
+                        ? "sub-filter-pill sub-filter-pill--active"
+                        : "sub-filter-pill"
+                    }
+                    aria-pressed={categoryFilter === "all"}
+                    data-testid="ag-cat-filter-all"
+                    onClick={() => setCategoryFilter("all")}
+                  >
+                    <span>{t("ag-cat-all")}</span>
+                    <span
+                      className="sub-filter-count mono-num"
+                      data-testid="ag-cat-filter-all-count"
+                    >
+                      {formatInteger(locale, categoryCounts.all)}
+                    </span>
+                  </button>
+                  {visibleCategoryGroups.map((group) => {
+                    const active = categoryFilter === group.id;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        className={
+                          active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                        }
+                        aria-pressed={active}
+                        data-testid={`ag-cat-filter-${group.id}`}
+                        onClick={() => setCategoryFilter(group.id)}
+                      >
+                        <span>{t(group.labelKey)}</span>
+                        <span
+                          className="sub-filter-count mono-num"
+                          data-testid={`ag-cat-filter-${group.id}-count`}
+                        >
+                          {formatInteger(locale, group.count)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {hasActiveFilters && (
+                <div className="budget-bills-filter-meta" data-testid="ag-filter-meta">
+                  <span
+                    className="budget-bills-count mono-num"
+                    data-testid="ag-filter-showing-count"
+                  >
+                    {t("ag-filter-showing-count", {
+                      shown: viewMode === "spreadsheet" ? sheetItems.length : horizonItems.length,
+                      total: view.items.length,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="ag-clear-filters"
+                    onClick={handleClearFilters}
+                  >
+                    {t("ag-filter-clear")}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Urgent Summary + Horizon Filter Bar (both Boxes & Spreadsheet modes) */}
           {visibleItems.length > 0 && (
             <div className="ag-horizon-bar" data-testid="ag-horizon-bar">
@@ -967,12 +1096,22 @@ export const AgendaScreen = memo(function AgendaScreen({
 
           {/* Read-only Derived Reminders List */}
           <div className="panel" data-testid="ag-list">
-            {visibleItems.length === 0 ? (
+            {view.items.length === 0 ? (
               <EmptyState
                 compact={true}
                 variant="success"
                 testId="ag-empty"
                 message={t("ag-empty")}
+              />
+            ) : visibleItems.length === 0 ? (
+              <EmptyState
+                compact={true}
+                variant="filtered"
+                testId="ag-filter-empty"
+                message={t("ag-filter-empty")}
+                actionLabel={t("ag-filter-clear")}
+                onAction={handleClearFilters}
+                actionTestId="ag-clear-filters-empty-btn"
               />
             ) : horizonItems.length === 0 ? (
               <EmptyState
