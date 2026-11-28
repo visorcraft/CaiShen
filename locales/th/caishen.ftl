@@ -2971,3 +2971,16 @@ tax-person-filter-aria = กรองรายการชำระภาษี�
 tax-person-filter-all = ทุกคน
 tax-person-empty-filtered = ไม่มีรายการชำระภาษีสำหรับ { $person } ในปี { $year }
 tax-filter-clear = ล้างตัวกรอง
+
+# การแจกแจงและตัวกรองการชำระภาษีตามเขตอำนาจภาษี
+tax-jurisdiction-aria = การชำระภาษีตามเขตอำนาจภาษี
+tax-jurisdiction-all = ทุกเขตอำนาจภาษี
+tax-jurisdiction-federal = รัฐบาลกลาง
+tax-jurisdiction-state = ระดับรัฐ
+tax-jurisdiction-local = ท้องถิ่น
+tax-jurisdiction-other = อื่นๆ
+tax-jurisdiction-fee-on-top = +{ $fee } ค่าธรรมเนียม
+tax-jurisdiction-fee-masked = +•••• ค่าธรรมเนียม
+tax-jurisdiction-filter-active = แสดงรายการชำระภาษี{ $jurisdiction } ({ $shown } จาก { $total })
+tax-jurisdiction-empty-filtered = ไม่มีรายการชำระภาษี{ $jurisdiction }ที่ตรงกับตัวกรองปัจจุบัน
+tax-filters-clear = ล้างตัวกรอง

@@ -3009,3 +3009,16 @@ tax-person-filter-aria = Filter tax payments by person
 tax-person-filter-all = All people
 tax-person-empty-filtered = No tax payments recorded for { $person } in { $year }.
 tax-filter-clear = Clear filter
+
+# Tax payments jurisdiction breakdown & filter strip
+tax-jurisdiction-aria = Tax payments by jurisdiction
+tax-jurisdiction-all = All jurisdictions
+tax-jurisdiction-federal = Federal
+tax-jurisdiction-state = State
+tax-jurisdiction-local = Local
+tax-jurisdiction-other = Other
+tax-jurisdiction-fee-on-top = +{ $fee } fee
+tax-jurisdiction-fee-masked = +•••• fee
+tax-jurisdiction-filter-active = Showing { $jurisdiction } payments ({ $shown } of { $total })
+tax-jurisdiction-empty-filtered = No { $jurisdiction } tax payments match the current filters.
+tax-filters-clear = Clear filters

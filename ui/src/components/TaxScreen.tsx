@@ -27,6 +27,7 @@ import {
   inferTaxPaymentQuarter,
   type TaxQuarter,
 } from "./TaxPaymentsKpiStrip";
+import { TaxJurisdictionStrip, taxJurisdictionLabelKey } from "./TaxJurisdictionStrip";
 import { TaxRefCopyPill } from "./TaxRefCopyPill";
 import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
@@ -39,10 +40,20 @@ import {
 import {
   MAX_TAX_YEAR,
   MIN_TAX_YEAR,
+  TAX_JURISDICTION_BUCKETS,
   clampTaxYear,
+  classifyTaxJurisdiction,
+  computeTaxJurisdictionBreakdown,
   computeTaxPaymentPersonCounts,
+  filterTaxPaymentsByJurisdiction,
   filterTaxPaymentsByPerson,
+  type TaxJurisdictionBreakdown,
+  type TaxJurisdictionBucket,
+  type TaxJurisdictionBucketSummary,
+  type TaxJurisdictionFilter,
+  type TaxJurisdictionResolveContext,
   type TaxPaymentFilterable,
+  type TaxPaymentJurisdictionInput,
   type TaxPaymentPersonResolveContext,
 } from "./taxFilters";
 import { useScreenActions } from "./useScreenActions";
@@ -51,10 +62,20 @@ import { useSecretActions } from "./useSecretActions";
 export {
   MAX_TAX_YEAR,
   MIN_TAX_YEAR,
+  TAX_JURISDICTION_BUCKETS,
   clampTaxYear,
+  classifyTaxJurisdiction,
+  computeTaxJurisdictionBreakdown,
   computeTaxPaymentPersonCounts,
+  filterTaxPaymentsByJurisdiction,
   filterTaxPaymentsByPerson,
+  type TaxJurisdictionBreakdown,
+  type TaxJurisdictionBucket,
+  type TaxJurisdictionBucketSummary,
+  type TaxJurisdictionFilter,
+  type TaxJurisdictionResolveContext,
   type TaxPaymentFilterable,
+  type TaxPaymentJurisdictionInput,
   type TaxPaymentPersonResolveContext,
 };
 
@@ -132,18 +153,21 @@ export const TaxScreen = memo(function TaxScreen({
   const [filterState, setFilterState] = useState<{
     epoch: number;
     personId: number | null;
+    jurisdiction: TaxJurisdictionBucket | null;
     quarter: TaxQuarter | null;
     yearNum: number | null;
     yearId: number | null;
   }>(() => ({
     epoch: lockEpoch,
     personId: null,
+    jurisdiction: null,
     quarter: null,
     yearNum: null,
     yearId: null,
   }));
 
   const selectedPersonId = filterState.epoch === lockEpoch ? filterState.personId : null;
+  const selectedJurisdiction = filterState.epoch === lockEpoch ? filterState.jurisdiction : null;
   const selectedQuarter = filterState.epoch === lockEpoch ? filterState.quarter : null;
   const userYearNum = filterState.epoch === lockEpoch ? filterState.yearNum : null;
   const userYearId = filterState.epoch === lockEpoch ? filterState.yearId : null;
@@ -184,6 +208,21 @@ export const TaxScreen = memo(function TaxScreen({
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: nextPersonId,
+        jurisdiction: prev.epoch === lockEpoch ? prev.jurisdiction : null,
+        quarter: prev.epoch === lockEpoch ? prev.quarter : null,
+        yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
+        yearId: prev.epoch === lockEpoch ? prev.yearId : null,
+      }));
+    },
+    [lockEpoch],
+  );
+
+  const handleSelectJurisdiction = useCallback(
+    (nextJurisdiction: TaxJurisdictionBucket | null) => {
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        jurisdiction: nextJurisdiction,
         quarter: prev.epoch === lockEpoch ? prev.quarter : null,
         yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
         yearId: prev.epoch === lockEpoch ? prev.yearId : null,
@@ -197,6 +236,7 @@ export const TaxScreen = memo(function TaxScreen({
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: prev.epoch === lockEpoch ? prev.personId : null,
+        jurisdiction: prev.epoch === lockEpoch ? prev.jurisdiction : null,
         quarter: nextQuarter,
         yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
         yearId: prev.epoch === lockEpoch ? prev.yearId : null,
@@ -209,6 +249,7 @@ export const TaxScreen = memo(function TaxScreen({
     setFilterState((prev) => ({
       epoch: lockEpoch,
       personId: null,
+      jurisdiction: null,
       quarter: null,
       yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
       yearId: prev.epoch === lockEpoch ? prev.yearId : null,
@@ -221,6 +262,7 @@ export const TaxScreen = memo(function TaxScreen({
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: prev.epoch === lockEpoch ? prev.personId : null,
+        jurisdiction: null,
         quarter: null,
         yearNum: matched ? matched.year : (prev.epoch === lockEpoch ? prev.yearNum : null),
         yearId: matched ? matched.id : null,
@@ -242,6 +284,7 @@ export const TaxScreen = memo(function TaxScreen({
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: prev.epoch === lockEpoch ? prev.personId : null,
+        jurisdiction: null,
         quarter: null,
         yearNum: clamped,
         yearId: preferred?.id ?? null,
@@ -312,6 +355,7 @@ export const TaxScreen = memo(function TaxScreen({
       setFilterState({
         epoch: lockEpoch,
         personId: null,
+        jurisdiction: null,
         quarter: null,
         yearNum: null,
         yearId: null,
@@ -359,16 +403,38 @@ export const TaxScreen = memo(function TaxScreen({
     );
   }, [personResolveContext, selectedPersonId, selectedYear]);
 
+  const jurisdictionResolveContext = useMemo<TaxJurisdictionResolveContext>(
+    () => ({
+      taxYearLabel: selectedYear?.label ?? null,
+    }),
+    [selectedYear?.label],
+  );
+
+  const jurisdictionFilteredPayments = useMemo(
+    () =>
+      filterTaxPaymentsByJurisdiction(
+        personFilteredPayments,
+        selectedJurisdiction,
+        jurisdictionResolveContext,
+      ),
+    [jurisdictionResolveContext, personFilteredPayments, selectedJurisdiction],
+  );
+
+  const selectedJurisdictionLabel = useMemo(
+    () => (selectedJurisdiction ? t(taxJurisdictionLabelKey(selectedJurisdiction)) : ""),
+    [selectedJurisdiction, t],
+  );
+
   const filteredPayments = useMemo(() => {
-    if (selectedQuarter === null) return personFilteredPayments;
-    return personFilteredPayments.filter(
+    if (selectedQuarter === null) return jurisdictionFilteredPayments;
+    return jurisdictionFilteredPayments.filter(
       (p) => inferTaxPaymentQuarter(p) === selectedQuarter,
     );
-  }, [personFilteredPayments, selectedQuarter]);
+  }, [jurisdictionFilteredPayments, selectedQuarter]);
 
   const summaryMetrics = useMemo(() => {
     if (!selectedYear) return null;
-    if (selectedPersonId === null) {
+    if (selectedPersonId === null && selectedJurisdiction === null) {
       return {
         totalDueMinor: selectedYear.total_due_minor ?? null,
         hasUnknownInstallments: selectedYear.has_unknown_installments,
@@ -382,7 +448,7 @@ export const TaxScreen = memo(function TaxScreen({
     }
     let netPaid = 0n;
     let fees = 0n;
-    for (const p of personFilteredPayments) {
+    for (const p of jurisdictionFilteredPayments) {
       netPaid += parseStrictBigInt(p.amount_minor) ?? 0n;
       const rawFee = parseStrictBigInt(p.processor_fee_minor) ?? 0n;
       if (rawFee > 0n) {
@@ -409,7 +475,7 @@ export const TaxScreen = memo(function TaxScreen({
       remainingDueMinor: remaining !== null ? remaining.toString() : null,
       yearCreditMinor: yearCredit.toString(),
     };
-  }, [personFilteredPayments, selectedPersonId, selectedYear]);
+  }, [jurisdictionFilteredPayments, selectedJurisdiction, selectedPersonId, selectedYear]);
 
   const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
     client,
@@ -443,6 +509,7 @@ export const TaxScreen = memo(function TaxScreen({
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: prev.epoch === lockEpoch ? prev.personId : null,
+        jurisdiction: null,
         quarter: null,
         yearNum: created.year,
         yearId: created.id,
@@ -932,12 +999,22 @@ export const TaxScreen = memo(function TaxScreen({
           )}
 
           <TaxPaymentsKpiStrip
-            payments={personFilteredPayments}
+            payments={jurisdictionFilteredPayments}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
             selectedQuarter={selectedQuarter}
             onSelectQuarter={handleSelectQuarter}
+          />
+
+          <TaxJurisdictionStrip
+            payments={personFilteredPayments}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            selectedJurisdiction={selectedJurisdiction}
+            onSelectJurisdiction={handleSelectJurisdiction}
+            resolveContext={jurisdictionResolveContext}
           />
 
           {/* Year summary strip */}
@@ -1356,6 +1433,29 @@ export const TaxScreen = memo(function TaxScreen({
                   </div>
                 </form>
 
+                {selectedJurisdiction !== null && (
+                  <div
+                    className="tax-quarter-filter-bar"
+                    data-testid="tax-jurisdiction-filter-bar"
+                  >
+                    <span className="field-hint">
+                      {t("tax-jurisdiction-filter-active", {
+                        jurisdiction: selectedJurisdictionLabel,
+                        shown: filteredPayments.length,
+                        total: personFilteredPayments.length,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      data-testid="tax-jurisdiction-clear-btn"
+                      onClick={handleClearFilters}
+                    >
+                      {t("tax-filters-clear")}
+                    </button>
+                  </div>
+                )}
+
                 {selectedQuarter !== null && (
                   <div
                     className="tax-quarter-filter-bar"
@@ -1365,7 +1465,7 @@ export const TaxScreen = memo(function TaxScreen({
                       {t("tax-quarter-filter-active", {
                         quarter: selectedQuarter,
                         shown: filteredPayments.length,
-                        total: personFilteredPayments.length,
+                        total: jurisdictionFilteredPayments.length,
                       })}
                     </span>
                     <button
@@ -1396,19 +1496,25 @@ export const TaxScreen = memo(function TaxScreen({
                       onDeletePayment={handleDeletePay}
                       emptyMessage={
                         selectedYear.payments.length > 0 && filteredPayments.length === 0
-                          ? selectedPersonId !== null
-                            ? t("tax-person-empty-filtered", {
-                                person: selectedPersonName,
-                                year: String(selectedYear.year),
+                          ? selectedJurisdiction !== null
+                            ? t("tax-jurisdiction-empty-filtered", {
+                                jurisdiction: selectedJurisdictionLabel,
                               })
-                            : selectedQuarter !== null
-                              ? t("tax-quarter-empty-filtered", { quarter: selectedQuarter })
-                              : undefined
+                            : selectedPersonId !== null
+                              ? t("tax-person-empty-filtered", {
+                                  person: selectedPersonName,
+                                  year: String(selectedYear.year),
+                                })
+                              : selectedQuarter !== null
+                                ? t("tax-quarter-empty-filtered", { quarter: selectedQuarter })
+                                : undefined
                           : undefined
                       }
                       emptyActionLabel={
                         selectedYear.payments.length > 0 && filteredPayments.length === 0
-                          ? t("tax-filter-clear")
+                          ? selectedJurisdiction !== null
+                            ? t("tax-filters-clear")
+                            : t("tax-filter-clear")
                           : undefined
                       }
                       onEmptyAction={
@@ -1420,6 +1526,15 @@ export const TaxScreen = memo(function TaxScreen({
                   </div>
                 ) : selectedYear.payments.length === 0 ? (
                   <EmptyState message={t("tax-pay-empty")} />
+                ) : filteredPayments.length === 0 && selectedJurisdiction !== null ? (
+                  <EmptyState
+                    variant="filtered"
+                    message={t("tax-jurisdiction-empty-filtered", {
+                      jurisdiction: selectedJurisdictionLabel,
+                    })}
+                    actionLabel={t("tax-filters-clear")}
+                    onAction={handleClearFilters}
+                  />
                 ) : filteredPayments.length === 0 && selectedPersonId !== null ? (
                   <EmptyState
                     variant="filtered"

@@ -2787,6 +2787,17 @@ export interface MessageVariableMap {
   "tax-person-filter-all": undefined;
   "tax-person-empty-filtered": { person: string; year: string };
   "tax-filter-clear": undefined;
+  "tax-jurisdiction-aria": undefined;
+  "tax-jurisdiction-all": undefined;
+  "tax-jurisdiction-federal": undefined;
+  "tax-jurisdiction-state": undefined;
+  "tax-jurisdiction-local": undefined;
+  "tax-jurisdiction-other": undefined;
+  "tax-jurisdiction-fee-on-top": { fee: string };
+  "tax-jurisdiction-fee-masked": undefined;
+  "tax-jurisdiction-filter-active": { jurisdiction: string; shown: number; total: number };
+  "tax-jurisdiction-empty-filtered": { jurisdiction: string };
+  "tax-filters-clear": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
