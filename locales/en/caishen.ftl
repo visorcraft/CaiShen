@@ -1279,6 +1279,15 @@ id-score-sparkline-aria = { $person } { $bureau } credit score trend across { $c
 id-score-sparkline-range = Range { $min } - { $max }
 id-score-sparkline-obs-count = { $count } entries
 id-score-sparkline-masked = Score trend hidden while amounts are masked
+id-expiry-filter-aria = Filter by document expiration
+id-expiry-filter-all = All
+id-expiry-filter-expired = Expired
+id-expiry-filter-expiring-180d = Expiring <= 180d
+id-expiry-filter-valid = Valid
+id-doc-form-toggle-add = Add document
+id-doc-form-toggle-hide = Hide form
+id-score-form-toggle-add = Record score
+id-score-form-toggle-hide = Hide form
 
 ## Reminders & OS Notifications
 ag-title = Reminders

@@ -1265,6 +1265,15 @@ id-score-sparkline-aria = แนวโน้มคะแนนเครดิต
 id-score-sparkline-range = ช่วง { $min } - { $max }
 id-score-sparkline-obs-count = { $count } รายการ
 id-score-sparkline-masked = ซ่อนแนวโน้มคะแนนขณะปิดบังตัวเลข
+id-expiry-filter-aria = กรองตามวันหมดอายุของเอกสาร
+id-expiry-filter-all = ทั้งหมด
+id-expiry-filter-expired = หมดอายุแล้ว
+id-expiry-filter-expiring-180d = ใกล้หมดอายุ <= 180 วัน
+id-expiry-filter-valid = ใช้งานได้
+id-doc-form-toggle-add = เพิ่มเอกสาร
+id-doc-form-toggle-hide = ซ่อนแบบฟอร์ม
+id-score-form-toggle-add = บันทึกคะแนน
+id-score-form-toggle-hide = ซ่อนแบบฟอร์ม
 
 ## Reminders & OS Notifications
 ag-title = เตือนความจำ

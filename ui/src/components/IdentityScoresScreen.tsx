@@ -18,6 +18,7 @@ import type {
   PersonDto,
   ViewMode,
 } from "@/ipc/types";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { CreditScoreSparklineStrip } from "./CreditScoreSparkline";
 import { DateInputWithToday } from "./DateInputWithToday";
@@ -58,6 +59,103 @@ const SEEDED_DOC_TYPES: readonly {
 ];
 
 const SEEDED_BUREAUS = ["Experian", "Equifax", "TransUnion", "FICO"] as const;
+
+const ISO_CIVIL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MS_PER_UTC_DAY = 86_400_000;
+
+export const IDENTITY_EXPIRY_WINDOW_DAYS = 180;
+
+export type IdentityExpiryFilter = "all" | "expired" | "expiring-180d" | "valid";
+export type IdentityExpiryBucket = "expired" | "expiring-180d" | "valid";
+
+export interface DocumentExpiryCounts {
+  all: number;
+  expired: number;
+  "expiring-180d": number;
+  valid: number;
+}
+
+function parseStrictUtcCivilDateMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const match = ISO_CIVIL_DATE_RE.exec(iso.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month - 1, day);
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+/**
+ * Classifies an identity document expiration date (`YYYY-MM-DD`) into a filter bucket
+ * using strict `Date.UTC` civil-date math:
+ * - `days < 0` -> `"expired"`
+ * - `0 <= days <= 180` -> `"expiring-180d"`
+ * - `days > 180` or blank/missing `expiresOn` -> `"valid"`
+ */
+export function classifyDocumentExpiryBucket(
+  expiresOn: string | null | undefined,
+  today: string,
+): IdentityExpiryBucket {
+  const expiresMs = parseStrictUtcCivilDateMs(expiresOn);
+  const todayMs = parseStrictUtcCivilDateMs(today);
+  if (expiresMs === null || todayMs === null) {
+    return "valid";
+  }
+  const days = Math.round((expiresMs - todayMs) / MS_PER_UTC_DAY);
+  if (days < 0) {
+    return "expired";
+  }
+  if (days <= IDENTITY_EXPIRY_WINDOW_DAYS) {
+    return "expiring-180d";
+  }
+  return "valid";
+}
+
+export function computeDocumentExpiryCounts(
+  docs: readonly Pick<IdentityDocumentDto, "expires_on">[],
+  today: string,
+): DocumentExpiryCounts {
+  let expired = 0;
+  let expiring180d = 0;
+  let valid = 0;
+  for (const doc of docs) {
+    const bucket = classifyDocumentExpiryBucket(doc.expires_on, today);
+    if (bucket === "expired") {
+      expired += 1;
+    } else if (bucket === "expiring-180d") {
+      expiring180d += 1;
+    } else {
+      valid += 1;
+    }
+  }
+  return {
+    all: docs.length,
+    expired,
+    "expiring-180d": expiring180d,
+    valid,
+  };
+}
+
+export function filterDocumentsByExpiry<T extends Pick<IdentityDocumentDto, "expires_on">>(
+  docs: readonly T[],
+  expiryFilter: IdentityExpiryFilter,
+  today: string,
+): T[] {
+  if (expiryFilter === "all") {
+    return docs.slice();
+  }
+  return docs.filter((doc) => classifyDocumentExpiryBucket(doc.expires_on, today) === expiryFilter);
+}
 
 function normalizeDocType(raw: string): string {
   return raw.trim().toLowerCase();
@@ -110,7 +208,11 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   const [tab, setTab] = useState<"documents" | "scores">("documents");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
   const [filterDocType, setFilterDocType] = useState<string | null>(null);
+  const [expiryFilter, setExpiryFilter] = useState<IdentityExpiryFilter>("all");
+  const [userDocFormExpanded, setUserDocFormExpanded] = useState<boolean | null>(null);
+  const [userScoreFormExpanded, setUserScoreFormExpanded] = useState<boolean | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
 
   const secretActions = useSecretActions({
     client,
@@ -147,12 +249,23 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   const [scoreNotes, setScoreNotes] = useState("");
   const [scoreBusy, setScoreBusy] = useState(false);
 
-  useEffect(() => {
+  if (lockEpoch !== seenLockEpoch) {
+    setSeenLockEpoch(lockEpoch);
     setFilterPersonId(null);
     setFilterDocType(null);
+    setExpiryFilter("all");
     setDocQuery("");
     setScoreQuery("");
-  }, [lockEpoch]);
+    setBanner(null);
+    setEditingDocId(null);
+    setEditingDocVersion(1);
+    setDocNumber("");
+    setDocClearNumber(false);
+    setUserDocFormExpanded(false);
+    setEditingScoreId(null);
+    setEditingScoreVersion(1);
+    setUserScoreFormExpanded(false);
+  }
 
   useEffect(() => {
     if (filterPersonId !== null && !activePeople.some((p) => p.id === filterPersonId)) {
@@ -205,12 +318,20 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
         : documents.filter((d) => d.person_id === filterPersonId),
     [documents, filterPersonId],
   );
-  const visibleDocs = useMemo(
+  const typeFilteredDocs = useMemo(
     () =>
       filterDocType === null
         ? personFilteredDocs
         : personFilteredDocs.filter((d) => normalizeDocType(d.doc_type) === filterDocType),
     [filterDocType, personFilteredDocs],
+  );
+  const docExpiryCounts = useMemo(
+    () => computeDocumentExpiryCounts(typeFilteredDocs, today),
+    [today, typeFilteredDocs],
+  );
+  const visibleDocs = useMemo(
+    () => filterDocumentsByExpiry(typeFilteredDocs, expiryFilter, today),
+    [expiryFilter, today, typeFilteredDocs],
   );
   const docTypeOptions = useMemo(() => {
     const typeSamples = new Map<string, string>();
@@ -252,10 +373,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
       });
   }, [collator, documents, filterDocType, personFilteredDocs, t]);
 
-  const hasActiveDocFilters = filterPersonId !== null || filterDocType !== null;
+  const hasActiveDocFilters =
+    filterPersonId !== null || filterDocType !== null || expiryFilter !== "all";
   const clearDocFilters = () => {
     setFilterPersonId(null);
     setFilterDocType(null);
+    setExpiryFilter("all");
+    setDocQuery("");
   };
   const visibleLatestScores =
     filterPersonId === null
@@ -270,7 +394,21 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     [creditScores],
   );
 
-  const resetDocForm = () => {
+  const isDocFormExpanded =
+    editingDocId !== null
+      ? true
+      : userDocFormExpanded !== null
+        ? userDocFormExpanded
+        : documents.length === 0;
+
+  const isScoreFormExpanded =
+    editingScoreId !== null
+      ? true
+      : userScoreFormExpanded !== null
+        ? userScoreFormExpanded
+        : creditScores.length === 0;
+
+  const resetDocForm = useCallback(() => {
     setEditingDocId(null);
     setEditingDocVersion(1);
     setDocPersonId(activePeople[0]?.id ?? 0);
@@ -286,7 +424,17 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     setDocIssuedOn("");
     setDocExpiresOn("");
     setDocNotes("");
-  };
+  }, [activePeople]);
+
+  const handleDocFormExpandedChange = useCallback(
+    (next: boolean) => {
+      if (!next && editingDocId !== null) {
+        resetDocForm();
+      }
+      setUserDocFormExpanded(next);
+    },
+    [editingDocId, resetDocForm],
+  );
 
   const startEditDoc = (doc: IdentityDocumentDto) => {
     setEditingDocId(doc.id);
@@ -339,11 +487,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
           field: "document_number",
         });
         resetDocForm();
+        setUserDocFormExpanded(false);
         await onDataUpdated();
         setBanner({ kind: "success", text: t("id-doc-updated") });
       } else {
         await client.createIdentityDocument(payload);
         resetDocForm();
+        setUserDocFormExpanded(true);
         await onDataUpdated();
         setBanner({ kind: "success", text: t("id-doc-created") });
       }
@@ -372,7 +522,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     }
   };
 
-  const resetScoreForm = () => {
+  const resetScoreForm = useCallback(() => {
     setEditingScoreId(null);
     setEditingScoreVersion(1);
     setScorePersonId(activePeople[0]?.id ?? 0);
@@ -380,7 +530,17 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     setScoreValue("");
     setScoreRecordedOn(today || "");
     setScoreNotes("");
-  };
+  }, [activePeople, today]);
+
+  const handleScoreFormExpandedChange = useCallback(
+    (next: boolean) => {
+      if (!next && editingScoreId !== null) {
+        resetScoreForm();
+      }
+      setUserScoreFormExpanded(next);
+    },
+    [editingScoreId, resetScoreForm],
+  );
 
   const startEditScore = (s: CreditScoreDto) => {
     setEditingScoreId(s.id);
@@ -417,11 +577,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
           ...payload,
         });
         resetScoreForm();
+        setUserScoreFormExpanded(false);
         await onDataUpdated();
         setBanner({ kind: "success", text: t("id-score-updated") });
       } else {
         await client.addCreditScore(payload);
         resetScoreForm();
+        setUserScoreFormExpanded(true);
         await onDataUpdated();
         setBanner({ kind: "success", text: t("id-score-created") });
       }
@@ -733,6 +895,68 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
         </div>
       )}
 
+      {tab === "documents" && (documents.length > 0 || expiryFilter !== "all") && (
+        <div className="budget-bills-filter-bar" data-testid="id-doc-expiry-filter-bar">
+          <div className="budget-bills-filter-controls">
+            <div
+              className="budget-filter-group"
+              role="group"
+              aria-label={t("id-expiry-filter-aria")}
+              data-testid="id-doc-expiry-filter"
+            >
+              {(
+                [
+                  {
+                    key: "all" as const,
+                    label: t("id-expiry-filter-all"),
+                    count: docExpiryCounts.all,
+                  },
+                  {
+                    key: "expired" as const,
+                    label: t("id-expiry-filter-expired"),
+                    count: docExpiryCounts.expired,
+                  },
+                  {
+                    key: "expiring-180d" as const,
+                    label: t("id-expiry-filter-expiring-180d"),
+                    count: docExpiryCounts["expiring-180d"],
+                  },
+                  {
+                    key: "valid" as const,
+                    label: t("id-expiry-filter-valid"),
+                    count: docExpiryCounts.valid,
+                  },
+                ] as const
+              ).map((pill) => {
+                const active = expiryFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    className={
+                      active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                    }
+                    aria-pressed={active}
+                    data-testid={`id-expiry-pill-${pill.key}`}
+                    onClick={() =>
+                      setExpiryFilter(active && pill.key !== "all" ? "all" : pill.key)
+                    }
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className="sub-filter-count mono-num"
+                      data-testid={`id-expiry-pill-${pill.key}-count`}
+                    >
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="id-banner" />
 
       <div className="nw-scroll">
@@ -740,15 +964,23 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
           <>
             <div className="field-hint">{t("id-ssn-note")}</div>
 
-            <form
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSubmitDoc(e)}
-              data-testid="id-doc-form"
+            <CollapsibleFormCard
+              title={editingDocId !== null ? t("id-doc-edit-title") : t("id-doc-add-title")}
+              toggleLabel={
+                isDocFormExpanded ? t("id-doc-form-toggle-hide") : t("id-doc-form-toggle-add")
+              }
+              expanded={isDocFormExpanded}
+              onExpandedChange={handleDocFormExpandedChange}
+              testId="id-doc-form-card"
+              toggleTestId="id-doc-form-toggle"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
             >
-              <strong>
-                {editingDocId !== null ? t("id-doc-edit-title") : t("id-doc-add-title")}
-              </strong>
-              <div className="inv-detail-editor inv-detail-editor--flush">
+              <form
+                onSubmit={(e) => void handleSubmitDoc(e)}
+                data-testid="id-doc-form"
+              >
+                <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="id-doc-person">{t("id-doc-person")}</label>
                   <select
@@ -888,12 +1120,21 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                   {t("dialog-save")}
                 </button>
                 {editingDocId !== null && (
-                  <button type="button" onClick={resetDocForm}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDocForm();
+                      if (documents.length > 0) {
+                        setUserDocFormExpanded(false);
+                      }
+                    }}
+                  >
                     {t("dialog-cancel")}
                   </button>
                 )}
               </div>
-            </form>
+              </form>
+            </CollapsibleFormCard>
 
             {documents.length === 0 ? (
               <EmptyState message={t("id-docs-empty")} />
@@ -1191,15 +1432,23 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
           <>
             <div className="field-hint">{t("id-scores-nw-note")}</div>
 
-            <form
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSubmitScore(e)}
-              data-testid="id-score-form"
+            <CollapsibleFormCard
+              title={editingScoreId !== null ? t("id-score-edit-title") : t("id-score-add-title")}
+              toggleLabel={
+                isScoreFormExpanded ? t("id-score-form-toggle-hide") : t("id-score-form-toggle-add")
+              }
+              expanded={isScoreFormExpanded}
+              onExpandedChange={handleScoreFormExpandedChange}
+              testId="id-score-form-card"
+              toggleTestId="id-score-form-toggle"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
             >
-              <strong>
-                {editingScoreId !== null ? t("id-score-edit-title") : t("id-score-add-title")}
-              </strong>
-              <div className="inv-detail-editor inv-detail-editor--flush">
+              <form
+                onSubmit={(e) => void handleSubmitScore(e)}
+                data-testid="id-score-form"
+              >
+                <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="id-sc-person">{t("id-doc-person")}</label>
                   <select
@@ -1265,12 +1514,21 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                   {t("dialog-save")}
                 </button>
                 {editingScoreId !== null && (
-                  <button type="button" onClick={resetScoreForm}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetScoreForm();
+                      if (creditScores.length > 0) {
+                        setUserScoreFormExpanded(false);
+                      }
+                    }}
+                  >
                     {t("dialog-cancel")}
                   </button>
                 )}
               </div>
-            </form>
+              </form>
+            </CollapsibleFormCard>
 
             {/* Primary register: latest score per (person, bureau) */}
             <div className="nw-chart-card" data-testid="id-scores-latest">

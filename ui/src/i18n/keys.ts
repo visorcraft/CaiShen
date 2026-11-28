@@ -1229,6 +1229,15 @@ export interface MessageVariableMap {
   "id-score-sparkline-range": { min: number; max: number };
   "id-score-sparkline-obs-count": { count: number };
   "id-score-sparkline-masked": undefined;
+  "id-expiry-filter-aria": undefined;
+  "id-expiry-filter-all": undefined;
+  "id-expiry-filter-expired": undefined;
+  "id-expiry-filter-expiring-180d": undefined;
+  "id-expiry-filter-valid": undefined;
+  "id-doc-form-toggle-add": undefined;
+  "id-doc-form-toggle-hide": undefined;
+  "id-score-form-toggle-add": undefined;
+  "id-score-form-toggle-hide": undefined;
 
   "ag-title": undefined;
   "ag-subtitle": undefined;
