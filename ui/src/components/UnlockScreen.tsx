@@ -1,4 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
@@ -161,10 +169,12 @@ export const UnlockScreen = memo(function UnlockScreen({
   const [submitting, setSubmitting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [confirmCapsLockOn, setConfirmCapsLockOn] = useState(false);
   const unlockPathDirtyRef = useRef(false);
   const unlockPathInputRef = useRef<HTMLInputElement | null>(null);
   const unlockPassphraseInputRef = useRef<HTMLInputElement | null>(null);
   const createPathInputRef = useRef<HTMLInputElement | null>(null);
+  const recentBookButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Populate unlockPath cleanly when device settings hydrate with recent_books
   // before the user has edited the field.
@@ -256,11 +266,16 @@ export const UnlockScreen = memo(function UnlockScreen({
     hostToken.trim().length > 0 &&
     trustedCertPem.trim().length > 0;
 
+  const clearError = () => {
+    setErrorCode((prev) => (prev === null ? prev : null));
+  };
+
   const clearPassphrases = () => {
     setPassphrase("");
     setConfirmed("");
     setHostToken("");
     setShowSecretInput(false);
+    setConfirmCapsLockOn(false);
   };
 
   const handleTabSelect = (nextTab: AuthTabId) => {
@@ -272,6 +287,28 @@ export const UnlockScreen = memo(function UnlockScreen({
   const handleUnlockPathChange = (nextVal: string) => {
     unlockPathDirtyRef.current = true;
     setUnlockPath(nextVal);
+    clearError();
+  };
+
+  const handleCreatePathChange = (nextVal: string) => {
+    setCreatePath(nextVal);
+    clearError();
+  };
+
+  const handlePassphraseChange = (nextVal: string) => {
+    setPassphrase(nextVal);
+    clearError();
+  };
+
+  const handleConfirmedChange = (nextVal: string) => {
+    setConfirmed(nextVal);
+    clearError();
+  };
+
+  const handleConfirmCapsLockEvent = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setConfirmCapsLockOn(Boolean(e.getModifierState("CapsLock")));
+    }
   };
 
   const handleSelectRecentBook = (bookPath: string) => {
@@ -279,6 +316,33 @@ export const UnlockScreen = memo(function UnlockScreen({
     setUnlockPath(bookPath);
     setErrorCode(null);
     unlockPassphraseInputRef.current?.focus();
+  };
+
+  const handleRecentBookKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    idx: number,
+    bookPath: string,
+  ) => {
+    const count = recentBooks.length;
+    if (count === 0) {
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      recentBookButtonRefs.current[(idx + 1) % count]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      recentBookButtonRefs.current[(idx - 1 + count) % count]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      recentBookButtonRefs.current[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      recentBookButtonRefs.current[count - 1]?.focus();
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleSelectRecentBook(bookPath);
+    }
   };
 
   const handleRemoveRecentBook = (bookPath: string) => {
@@ -563,9 +627,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   aria-describedby={hostSchemeInsecure ? "hosted-insecure-scheme-hint" : undefined}
                   onChange={(e) => {
                     setHostUrl(e.target.value);
-                    if (errorCode === "insecure_scheme") {
-                      setErrorCode(null);
-                    }
+                    clearError();
                   }}
                   placeholder={t("auth-hosted-url-placeholder")}
                   autoComplete="url"
@@ -587,10 +649,14 @@ export const UnlockScreen = memo(function UnlockScreen({
                   {t("auth-hosted-token")}
                 </label>
                 <PasswordInput
+                  key="hosted-token"
                   id="hosted-token"
                   value={hostToken}
                   revealed={showSecretInput}
-                  onChange={setHostToken}
+                  onChange={(val) => {
+                    setHostToken(val);
+                    clearError();
+                  }}
                   onToggleReveal={() => setShowSecretInput((prev) => !prev)}
                   autoComplete="off"
                   inputTestId="hosted-token-input"
@@ -608,7 +674,10 @@ export const UnlockScreen = memo(function UnlockScreen({
                   rows={4}
                   data-testid="hosted-cert-input"
                   value={trustedCertPem}
-                  onChange={(e) => setTrustedCertPem(e.target.value)}
+                  onChange={(e) => {
+                    setTrustedCertPem(e.target.value);
+                    clearError();
+                  }}
                   placeholder={t("auth-hosted-cert-placeholder")}
                 />
               </div>
@@ -683,7 +752,11 @@ export const UnlockScreen = memo(function UnlockScreen({
                   <div id="recent-books-heading" className="recent-books-heading">
                     {t("auth-recent-books-title")}
                   </div>
-                  <ul className="recent-books-list" data-testid="recent-books-list">
+                  <ul
+                    className="recent-books-list"
+                    data-testid="recent-books-list"
+                    aria-labelledby="recent-books-heading"
+                  >
                     {recentBooks.map((bookPath, idx) => {
                       const isSelected = unlockPath.trim() === bookPath;
                       const displayName = extractBookBasename(bookPath) || bookPath;
@@ -698,12 +771,16 @@ export const UnlockScreen = memo(function UnlockScreen({
                           data-selected={isSelected ? "true" : "false"}
                         >
                           <button
+                            ref={(el) => {
+                              recentBookButtonRefs.current[idx] = el;
+                            }}
                             type="button"
                             className="recent-book-select-btn"
                             aria-pressed={isSelected}
                             data-testid={`recent-book-select-${idx}`}
                             disabled={submitting}
                             onClick={() => handleSelectRecentBook(bookPath)}
+                            onKeyDown={(e) => handleRecentBookKeyDown(e, idx, bookPath)}
                           >
                             <span className="recent-book-name">{displayName}</span>
                             <span className="recent-book-path mono" title={bookPath}>
@@ -733,14 +810,16 @@ export const UnlockScreen = memo(function UnlockScreen({
                   {t("auth-passphrase")}
                 </label>
                 <PasswordInput
+                  key="unlock-passphrase"
                   id="unlock-passphrase"
                   inputRef={unlockPassphraseInputRef}
                   value={passphrase}
                   revealed={showSecretInput}
-                  onChange={setPassphrase}
+                  onChange={handlePassphraseChange}
                   onToggleReveal={() => setShowSecretInput((prev) => !prev)}
                   autoComplete="current-password"
                   toggleTestId="unlock-passphrase-toggle-btn"
+                  capsLockTestId="unlock-capslock-warning"
                 />
               </div>
 
@@ -777,7 +856,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   browseTitle={t("auth-browse-folder-aria")}
                   browseLabel={t("auth-browse-folder")}
                   disabled={submitting || browsing}
-                  onChange={setCreatePath}
+                  onChange={handleCreatePathChange}
                   onBrowse={() => void handleBrowseDirectory("create")}
                 />
                 <div className="field-hint">{t("auth-book-create-path-hint")}</div>
@@ -788,13 +867,15 @@ export const UnlockScreen = memo(function UnlockScreen({
                   {t("auth-passphrase")}
                 </label>
                 <PasswordInput
+                  key="create-passphrase"
                   id="create-passphrase"
                   value={passphrase}
                   revealed={showSecretInput}
-                  onChange={setPassphrase}
+                  onChange={handlePassphraseChange}
                   onToggleReveal={() => setShowSecretInput((prev) => !prev)}
                   autoComplete="new-password"
                   toggleTestId="create-passphrase-toggle-btn"
+                  capsLockTestId="unlock-capslock-warning"
                 />
                 <div className="field-hint">{t("auth-passphrase-hint")}</div>
                 <PassphraseStrengthMeter
@@ -820,15 +901,39 @@ export const UnlockScreen = memo(function UnlockScreen({
                     undefined
                   }
                   aria-describedby={
-                    !validation.ok &&
-                    validation.error &&
-                    (passphrase.length > 0 || confirmed.length > 0)
-                      ? "create-passphrase-error"
-                      : undefined
+                    [
+                      !validation.ok &&
+                      validation.error &&
+                      (passphrase.length > 0 || confirmed.length > 0)
+                        ? "create-passphrase-error"
+                        : null,
+                      confirmCapsLockOn && !submitting
+                        ? "create-passphrase-confirm-caps-lock"
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
                   }
-                  onChange={(e) => setConfirmed(e.target.value)}
+                  onChange={(e) => handleConfirmedChange(e.target.value)}
+                  onKeyDown={handleConfirmCapsLockEvent}
+                  onKeyUp={handleConfirmCapsLockEvent}
+                  onBlur={() => setConfirmCapsLockOn(false)}
                   autoComplete="new-password"
                 />
+                {confirmCapsLockOn && !submitting && (
+                  <div
+                    id="create-passphrase-confirm-caps-lock"
+                    className="caps-lock-hint"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="unlock-capslock-warning"
+                  >
+                    <span className="caps-lock-hint-icon" aria-hidden="true">
+                      !
+                    </span>
+                    <span>{t("auth-caps-lock-on")}</span>
+                  </div>
+                )}
                 {!validation.ok &&
                   validation.error &&
                   (passphrase.length > 0 || confirmed.length > 0) && (

@@ -12,6 +12,7 @@ export interface PasswordInputProps {
   inputRef?: RefObject<HTMLInputElement | null>;
   inputTestId?: string;
   toggleTestId?: string;
+  capsLockTestId?: string;
   ariaInvalid?: boolean;
   ariaDescribedBy?: string;
 }
@@ -27,6 +28,7 @@ export const PasswordInput = memo(function PasswordInput({
   inputRef,
   inputTestId,
   toggleTestId,
+  capsLockTestId = "caps-lock-warning",
   ariaInvalid,
   ariaDescribedBy,
 }: PasswordInputProps) {
@@ -84,7 +86,7 @@ export const PasswordInput = memo(function PasswordInput({
           className="caps-lock-hint"
           role="status"
           aria-live="polite"
-          data-testid="caps-lock-warning"
+          data-testid={capsLockTestId}
         >
           <span className="caps-lock-hint-icon" aria-hidden="true">
             !

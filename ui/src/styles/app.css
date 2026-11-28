@@ -1751,6 +1751,11 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
+.recent-book-select-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: -2px;
+}
+
 .recent-book-name {
   font-size: var(--text-body);
   font-weight: 600;
@@ -1796,6 +1801,11 @@ input[type="checkbox"] {
   background: var(--status-stale-bg);
   border-color: var(--status-stale-border);
   color: var(--status-stale-text);
+}
+
+.recent-book-remove-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
 }
 
 .form-grid {
