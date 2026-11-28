@@ -52,6 +52,15 @@ import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import {
+  REGISTER_KIND_GROUPS,
+  RegisterKindFilterBar,
+  classifyRegisterKindGroup,
+  computeRegisterKindCounts,
+  filterRegisterRowsByKindGroup,
+  type RegisterKindCounts,
+  type RegisterKindGroup,
+} from "./RegisterKindFilterBar";
+import {
   StalenessBadge,
   localizeBucket,
   localizeKind,
@@ -148,6 +157,15 @@ const RECONCILIATION_PRESET_COLUMNS = new Set([
   "notes",
   "credit_limit",
 ]);
+
+export {
+  REGISTER_KIND_GROUPS,
+  classifyRegisterKindGroup,
+  computeRegisterKindCounts,
+  filterRegisterRowsByKindGroup,
+  type RegisterKindCounts,
+  type RegisterKindGroup,
+};
 
 export type RegisterTabId = "all" | "cards" | "cash" | "investments" | "retirement" | "loans";
 
@@ -1125,6 +1143,22 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
   const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
   const [quickSearch, setQuickSearch] = useState<string>("");
+  const [kindFilterState, setKindFilterState] = useState<{
+    epoch: number;
+    group: RegisterKindGroup;
+  }>({
+    epoch: lockEpoch,
+    group: "all",
+  });
+  const kindGroup: RegisterKindGroup =
+    kindFilterState.epoch === lockEpoch ? kindFilterState.group : "all";
+  const hasActiveKindGroup = kindGroup !== "all";
+  const handleKindGroupChange = useCallback(
+    (next: RegisterKindGroup) => {
+      setKindFilterState({ epoch: lockEpoch, group: next });
+    },
+    [lockEpoch],
+  );
   const [localUndoStack, setLocalUndoStack] = useState<string[]>([]);
   const [undoBusy, setUndoBusy] = useState(false);
   const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1476,10 +1510,16 @@ export const RegisterGrid = memo(function RegisterGrid({
     [rowsBeforeStatusFilter, today, effectiveStatusFilter, filter.include_closed],
   );
 
+  const rowsBeforeKindFilter = useMemo(
+    () =>
+      rowsBeforeStatusFilter.filter((row) =>
+        matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter),
+      ),
+    [rowsBeforeStatusFilter, today, effectiveStatusFilter],
+  );
+
   const sortedRows = useMemo(() => {
-    const rows = rowsBeforeStatusFilter.filter((row) =>
-      matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter),
-    );
+    const rows = filterRegisterRowsByKindGroup(rowsBeforeKindFilter, kindGroup);
 
     if (activeCustomSortDef && customSort) {
       return rows.sort((a, b) =>
@@ -1494,9 +1534,8 @@ export const RegisterGrid = memo(function RegisterGrid({
     const desc = Boolean(filter.sort_desc);
     return rows.sort((a, b) => compareByField(a, b, sortField, desc, collator));
   }, [
-    rowsBeforeStatusFilter,
-    today,
-    effectiveStatusFilter,
+    rowsBeforeKindFilter,
+    kindGroup,
     activeCustomSortDef,
     customSort,
     customValueMap,
@@ -1714,6 +1753,7 @@ export const RegisterGrid = memo(function RegisterGrid({
 
   const isFiltered = Boolean(
     hasActiveQuickSearch ||
+      hasActiveKindGroup ||
       filter.person_id != null ||
       hasActiveColumnFilter ||
       hasActiveCustomFilter ||
@@ -1728,6 +1768,7 @@ export const RegisterGrid = memo(function RegisterGrid({
     if (
       !hasActiveQuickSearch &&
       !hasActiveCustomFilter &&
+      !hasActiveKindGroup &&
       effectiveStatusFilter !== "closed" &&
       showZeroBalances
     ) {
@@ -1743,6 +1784,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   }, [
     hasActiveQuickSearch,
     hasActiveCustomFilter,
+    hasActiveKindGroup,
     effectiveStatusFilter,
     showZeroBalances,
     sortedRows,
@@ -2905,6 +2947,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       filterDebounceTimerRef.current = null;
     }
     setQuickSearch("");
+    setKindFilterState({ epoch: lockEpoch, group: "all" });
     setFilterValueInput("");
     lastPropFilterValueRef.current = "";
     setCustomFilter(null);
@@ -2936,6 +2979,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   }, [
     effectiveStatusFilter,
     filter,
+    lockEpoch,
     onFilterChange,
     onRegisterTabChange,
     onStatusFilterChange,
@@ -2949,6 +2993,15 @@ export const RegisterGrid = memo(function RegisterGrid({
         id: "search",
         label: t("register-filter-chip-search", { query: trimmedQuickSearch }),
         onRemove: () => setQuickSearch(""),
+      });
+    }
+    if (hasActiveKindGroup) {
+      const kindGroupDef = REGISTER_KIND_GROUPS.find((g) => g.id === kindGroup);
+      const kindLabel = kindGroupDef ? t(kindGroupDef.labelKey) : kindGroup;
+      chips.push({
+        id: "kind-group",
+        label: t("register-filter-chip-kind", { kind: kindLabel }),
+        onRemove: () => handleKindGroupChange("all"),
       });
     }
     if (filter.person_id != null) {
@@ -3026,10 +3079,13 @@ export const RegisterGrid = memo(function RegisterGrid({
     customFilter,
     effectiveStatusFilter,
     filter,
+    handleKindGroupChange,
     handleStatusFilterChange,
     hasActiveColumnFilter,
     hasActiveCustomFilter,
+    hasActiveKindGroup,
     hasActiveQuickSearch,
+    kindGroup,
     onFilterChange,
     onRegisterTabChange,
     registerTab,
@@ -3422,6 +3478,14 @@ export const RegisterGrid = memo(function RegisterGrid({
             </button>
           )}
         </div>
+
+        <RegisterKindFilterBar
+          rows={rowsBeforeKindFilter}
+          filteredCount={sortedRows.length}
+          selectedGroup={kindGroup}
+          onSelectGroup={handleKindGroupChange}
+          onClearFilters={handleResetAllFilters}
+        />
 
         {activeFilterChips.length > 0 && (
           <div

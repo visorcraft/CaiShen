@@ -2643,6 +2643,17 @@ export interface MessageVariableMap {
   "person-chip-preview-placeholder": undefined;
   "person-created-toast": { name: string };
   "additional-owners-selected-count": { count: number };
+  "register-kind-filter-aria": undefined;
+  "register-kind-group-all": undefined;
+  "register-kind-group-cards": undefined;
+  "register-kind-group-banks": undefined;
+  "register-kind-group-investments": undefined;
+  "register-kind-group-retirement": undefined;
+  "register-kind-group-loans": undefined;
+  "register-kind-group-education": undefined;
+  "register-kind-group-other": undefined;
+  "register-kind-chip-aria": { kind: string; count: number };
+  "register-filter-chip-kind": { kind: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

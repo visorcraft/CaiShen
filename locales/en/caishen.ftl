@@ -2823,3 +2823,16 @@ additional-owners-selected-count = { $count ->
     [one] { $count } additional owner selected
    *[other] { $count } additional owners selected
 }
+
+# Register quick Account Kind filter chips
+register-kind-filter-aria = Filter register by account kind
+register-kind-group-all = All
+register-kind-group-cards = Credit cards
+register-kind-group-banks = Banks & cash
+register-kind-group-investments = Investments
+register-kind-group-retirement = Retirement
+register-kind-group-loans = Loans
+register-kind-group-education = Education
+register-kind-group-other = Other
+register-kind-chip-aria = Filter by { $kind } ({ $count })
+register-filter-chip-kind = Type: { $kind }

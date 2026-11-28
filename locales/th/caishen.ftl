@@ -2797,3 +2797,16 @@ person-chip-preview-label = ตัวอย่างป้ายชื่อ
 person-chip-preview-placeholder = สมาชิกใหม่
 person-created-toast = เพิ่ม { $name } แล้ว
 additional-owners-selected-count = เลือกเจ้าของร่วม { $count } คน
+
+# Register quick Account Kind filter chips
+register-kind-filter-aria = กรองทะเบียนบัญชีตามประเภทบัญชี
+register-kind-group-all = ทั้งหมด
+register-kind-group-cards = บัตรเครดิต
+register-kind-group-banks = ธนาคารและเงินสด
+register-kind-group-investments = การลงทุน
+register-kind-group-retirement = เกษียณอายุ
+register-kind-group-loans = สินเชื่อ
+register-kind-group-education = การศึกษา
+register-kind-group-other = อื่นๆ
+register-kind-chip-aria = กรองตาม { $kind } ({ $count })
+register-filter-chip-kind = ประเภท: { $kind }
