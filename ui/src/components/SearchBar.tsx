@@ -1,12 +1,15 @@
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
@@ -20,6 +23,59 @@ export interface SearchBarProps {
   onLockedError: () => void;
 }
 
+interface SearchHitGroup {
+  table: string;
+  items: Array<{ hit: SearchHitDto; flatIndex: number }>;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderHighlightedText(text: string, rawQuery: string): ReactNode {
+  const trimmed = rawQuery.trim();
+  if (!text || !trimmed) {
+    return text;
+  }
+
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const token of trimmed.split(/\s+/)) {
+    if (!token) {
+      continue;
+    }
+    const lower = token.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      tokens.push(token);
+    }
+  }
+  if (tokens.length === 0) {
+    return text;
+  }
+
+  tokens.sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
+  const parts = text.split(pattern);
+  if (parts.length <= 1) {
+    return text;
+  }
+
+  return parts.map((part, idx) => {
+    if (!part) {
+      return null;
+    }
+    if (idx % 2 === 1) {
+      return (
+        <mark key={idx} className="search-highlight">
+          {part}
+        </mark>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
 export const SearchBar = memo(function SearchBar({
   client,
   lockEpoch,
@@ -29,6 +85,7 @@ export const SearchBar = memo(function SearchBar({
   const { t, formatError } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const optionRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const debounceTimerRef = useRef<number | null>(null);
   const searchSeqRef = useRef(0);
   const listboxId = useId();
@@ -39,6 +96,31 @@ export const SearchBar = memo(function SearchBar({
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  const { groups, orderedHits } = useMemo(() => {
+    const byTable = new Map<string, SearchHitDto[]>();
+    for (const hit of hits) {
+      const existing = byTable.get(hit.table);
+      if (existing) {
+        existing.push(hit);
+      } else {
+        byTable.set(hit.table, [hit]);
+      }
+    }
+
+    const grouped: SearchHitGroup[] = [];
+    const flat: SearchHitDto[] = [];
+    for (const [table, tableHits] of byTable.entries()) {
+      const items: Array<{ hit: SearchHitDto; flatIndex: number }> = [];
+      for (const hit of tableHits) {
+        const flatIndex = flat.length;
+        flat.push(hit);
+        items.push({ hit, flatIndex });
+      }
+      grouped.push({ table, items });
+    }
+    return { groups: grouped, orderedHits: flat };
+  }, [hits]);
 
   const cancelPendingSearch = useCallback(() => {
     searchSeqRef.current += 1;
@@ -54,7 +136,7 @@ export const SearchBar = memo(function SearchBar({
     setActiveIndex(-1);
   }, [cancelPendingSearch]);
 
-  useLayoutEffect(() => {
+  const clearSearchState = useCallback(() => {
     cancelPendingSearch();
     setQuery("");
     setHits([]);
@@ -62,7 +144,11 @@ export const SearchBar = memo(function SearchBar({
     setOpen(false);
     setActiveIndex(-1);
     setErrorText(null);
-  }, [lockEpoch, cancelPendingSearch]);
+  }, [cancelPendingSearch]);
+
+  useLayoutEffect(() => {
+    clearSearchState();
+  }, [lockEpoch, clearSearchState]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -139,19 +225,23 @@ export const SearchBar = memo(function SearchBar({
     };
   }, [open, dismissPopover]);
 
+  useEffect(() => {
+    if (!open || activeIndex < 0) {
+      return;
+    }
+    const activeEl = optionRefs.current.get(activeIndex);
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, activeIndex]);
+
   const handleSelectHit = (hit: SearchHitDto) => {
     dismissPopover();
     onSelectHit(hit);
   };
 
   const handleClear = () => {
-    cancelPendingSearch();
-    setQuery("");
-    setHits([]);
-    setSearchedQuery("");
-    setOpen(false);
-    setActiveIndex(-1);
-    setErrorText(null);
+    clearSearchState();
     inputRef.current?.focus();
   };
 
@@ -162,12 +252,15 @@ export const SearchBar = memo(function SearchBar({
         dismissPopover();
       } else if (query) {
         e.preventDefault();
-        handleClear();
+        clearSearchState();
+        inputRef.current?.blur();
+      } else {
+        inputRef.current?.blur();
       }
       return;
     }
 
-    if (hits.length === 0) {
+    if (orderedHits.length === 0) {
       return;
     }
 
@@ -177,7 +270,7 @@ export const SearchBar = memo(function SearchBar({
         setOpen(true);
         setActiveIndex(0);
       } else {
-        setActiveIndex((prev) => (prev + 1) % hits.length);
+        setActiveIndex((prev) => (prev + 1) % orderedHits.length);
       }
       return;
     }
@@ -186,9 +279,9 @@ export const SearchBar = memo(function SearchBar({
       e.preventDefault();
       if (!open) {
         setOpen(true);
-        setActiveIndex(hits.length - 1);
+        setActiveIndex(orderedHits.length - 1);
       } else {
-        setActiveIndex((prev) => (prev <= 0 ? hits.length - 1 : prev - 1));
+        setActiveIndex((prev) => (prev <= 0 ? orderedHits.length - 1 : prev - 1));
       }
       return;
     }
@@ -201,13 +294,14 @@ export const SearchBar = memo(function SearchBar({
 
     if (e.key === "End" && open) {
       e.preventDefault();
-      setActiveIndex(hits.length - 1);
+      setActiveIndex(orderedHits.length - 1);
       return;
     }
 
     if (e.key === "Enter" && open) {
-      const targetIndex = activeIndex >= 0 && activeIndex < hits.length ? activeIndex : 0;
-      const targetHit = hits[targetIndex];
+      const targetIndex =
+        activeIndex >= 0 && activeIndex < orderedHits.length ? activeIndex : 0;
+      const targetHit = orderedHits[targetIndex];
       if (targetHit) {
         e.preventDefault();
         handleSelectHit(targetHit);
@@ -216,18 +310,20 @@ export const SearchBar = memo(function SearchBar({
   };
 
   const activeHitId =
-    open && activeIndex >= 0 && activeIndex < hits.length
+    open && activeIndex >= 0 && activeIndex < orderedHits.length
       ? `${listboxId}-opt-${activeIndex}`
       : undefined;
+
+  const highlightQuery = searchedQuery || query;
 
   const liveSummary =
     !open
       ? ""
       : errorText
         ? errorText
-        : hits.length === 0
+        : orderedHits.length === 0
           ? t("search-no-results", { query: searchedQuery })
-          : t("search-result-count", { count: hits.length });
+          : t("search-result-count", { count: orderedHits.length });
 
   return (
     <div
@@ -240,6 +336,7 @@ export const SearchBar = memo(function SearchBar({
         <input
           ref={inputRef}
           type="text"
+          className={query.length > 0 ? "search-input search-input--has-clear" : "search-input"}
           aria-label={t("search-label")}
           aria-expanded={open}
           aria-controls={open ? listboxId : undefined}
@@ -252,19 +349,22 @@ export const SearchBar = memo(function SearchBar({
           onFocus={() => {
             if (searchedQuery) {
               setOpen(true);
-              if (hits.length > 0 && activeIndex < 0) {
+              if (orderedHits.length > 0 && activeIndex < 0) {
                 setActiveIndex(0);
               }
             }
           }}
         />
-        {query && (
+        {query.length > 0 && (
           <button
             type="button"
-            className="btn-sm btn-subtle"
+            className="search-clear-btn"
+            data-testid="search-clear-btn"
+            aria-label={t("search-clear-label")}
+            title={t("search-clear-label")}
             onClick={handleClear}
           >
-            {t("search-clear")}
+            ×
           </button>
         )}
       </div>
@@ -277,7 +377,7 @@ export const SearchBar = memo(function SearchBar({
         <div
           id={listboxId}
           className="search-popover"
-          role={hits.length > 0 && !errorText ? "listbox" : undefined}
+          role={orderedHits.length > 0 && !errorText ? "listbox" : undefined}
           aria-label={t("search-label")}
           aria-live="polite"
           data-testid="search-results"
@@ -286,38 +386,70 @@ export const SearchBar = memo(function SearchBar({
             <div className="banner banner--error" role="alert">
               {errorText}
             </div>
-          ) : hits.length === 0 ? (
+          ) : orderedHits.length === 0 ? (
             <div className="field-hint">{t("search-no-results", { query: searchedQuery })}</div>
           ) : (
             <>
-              <div className="field-hint">{t("search-result-count", { count: hits.length })}</div>
-              {hits.map((hit, idx) => {
-                const isActive = idx === activeIndex;
-                return (
-                  <button
-                    key={`${hit.table}-${hit.record_id}-${hit.field}-${idx}`}
-                    id={`${listboxId}-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    className={
-                      isActive ? "search-hit-item search-hit-item--active" : "search-hit-item"
-                    }
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => handleSelectHit(hit)}
+              <div className="field-hint search-total-summary">
+                {t("search-total-results", { count: orderedHits.length })}
+              </div>
+              {groups.map((group) => (
+                <div key={group.table} className="search-group" role="presentation">
+                  <div
+                    className="search-group-header"
+                    role="presentation"
+                    data-testid={`search-group-${group.table}`}
                   >
-                    <span>
-                      <strong>{hit.label}</strong>{" "}
-                      <span className="field-hint">
-                        ({localizeFieldName(hit.field, t, "search")})
-                      </span>
-                    </span>
-                    <span className="tag-badge">
-                      {localizeSearchTableName(hit.table, t)}
-                    </span>
-                  </button>
-                );
-              })}
+                    <span className="search-group-label">
+                      {localizeSearchTableName(group.table, t)}
+                    </span>{" "}
+                    <span className="search-group-count">({group.items.length})</span>
+                  </div>
+                  {group.items.map(({ hit, flatIndex }) => {
+                    const isActive = flatIndex === activeIndex;
+                    return (
+                      <button
+                        key={`${hit.table}-${hit.record_id}-${hit.field}-${flatIndex}`}
+                        ref={(el) => {
+                          if (el) {
+                            optionRefs.current.set(flatIndex, el);
+                          } else {
+                            optionRefs.current.delete(flatIndex);
+                          }
+                        }}
+                        id={`${listboxId}-opt-${flatIndex}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        className={
+                          isActive
+                            ? "search-hit-item search-hit-item--active search-hit--active"
+                            : "search-hit-item"
+                        }
+                        onMouseEnter={() => setActiveIndex(flatIndex)}
+                        onClick={() => handleSelectHit(hit)}
+                      >
+                        <span className="search-hit-main">
+                          <span className="search-hit-title-row">
+                            <strong>{renderHighlightedText(hit.label, highlightQuery)}</strong>{" "}
+                            <span className="field-hint">
+                              ({localizeFieldName(hit.field, t, "search")})
+                            </span>
+                          </span>
+                          {hit.snippet ? (
+                            <span className="search-hit-snippet">
+                              {renderHighlightedText(hit.snippet, highlightQuery)}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="tag-badge">
+                          {localizeSearchTableName(hit.table, t)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </>
           )}
         </div>

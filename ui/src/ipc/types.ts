@@ -318,6 +318,7 @@ export interface SearchHitDto {
   record_id: number;
   field: string;
   label: string;
+  snippet?: string | null;
 }
 
 export type SecretEntity =

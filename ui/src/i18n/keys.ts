@@ -244,8 +244,10 @@ export interface MessageVariableMap {
   "search-placeholder": undefined;
   "search-label": undefined;
   "search-clear": undefined;
+  "search-clear-label": undefined;
   "search-no-results": { query: string };
   "search-result-count": { count: number };
+  "search-total-results": { count: number };
   "search-table-person": undefined;
   "search-table-institution": undefined;
   "search-table-account": undefined;

@@ -262,9 +262,13 @@ secret-copy-failed = ไม่สามารถคัดลอกข้อม�
 search-placeholder = ค้นหาชื่อ สถาบันการเงิน บันทึก หรือเลข 4 หลักท้าย…
 search-label = ค้นหาสมุดบัญชี (เฉพาะข้อมูลที่ไม่เป็นความลับ)
 search-clear = ล้างคำค้นหา
+search-clear-label = ล้างคำค้นหา
 search-no-results = ไม่พบรายการที่ไม่เป็นความลับสำหรับ "{ $query }"
 search-result-count = { $count ->
    *[other] พบ { $count } รายการ
+  }
+search-total-results = { $count ->
+   *[other] { $count } ผลลัพธ์
   }
 search-table-person = สมาชิก
 search-table-institution = สถาบันการเงิน

@@ -267,10 +267,15 @@ secret-copy-failed = Could not copy secret to the clipboard.
 search-placeholder = Search names, institutions, notes, or last 4…
 search-label = Search book (non-secret fields only)
 search-clear = Clear search
+search-clear-label = Clear search
 search-no-results = No non-secret matches for "{ $query }".
 search-result-count = { $count ->
     [one] { $count } match
    *[other] { $count } matches
+  }
+search-total-results = { $count ->
+    [one] { $count } result
+   *[other] { $count } results
   }
 search-table-person = Person
 search-table-institution = Institution
