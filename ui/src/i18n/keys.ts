@@ -3049,6 +3049,12 @@ export interface MessageVariableMap {
   "settings-hosted-url-hint-credentials": undefined;
   "settings-hosted-url-hint-scheme": undefined;
   "settings-hosted-url-hint-invalid": undefined;
+  "mobile-nav-more": undefined;
+  "mobile-nav-more-aria": undefined;
+  "mobile-more-sheet-title": undefined;
+  "mobile-more-sheet-subtitle": undefined;
+  "mobile-more-sheet-close": undefined;
+  "mobile-nav-overdue-aria": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

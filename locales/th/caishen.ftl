@@ -3257,3 +3257,11 @@ settings-hosted-url-hint-http = จำเป็นต้องใช้ HTTPS (�
 settings-hosted-url-hint-credentials = ปฏิเสธข้อมูลยืนยันตัวตนแบบ user:pass@ ที่ฝังใน URL เพื่อความปลอดภัย กรุณายืนยันตัวตนด้วยโทเค็นแทน
 settings-hosted-url-hint-scheme = รองรับเฉพาะ URL แบบ https:// เท่านั้น ไม่อนุญาตโปรโตคอลอื่น
 settings-hosted-url-hint-invalid = กรุณาป้อน URL โฮสต์แบบ https:// ที่ถูกต้อง เช่น https://ledger.example.com
+
+# แถบนำทางด้านล่างบนมือถือและแผ่นหน้าจอเพิ่มเติม (Wave 18)
+mobile-nav-more = เพิ่มเติม
+mobile-nav-more-aria = หน้าจอเพิ่มเติม
+mobile-more-sheet-title = หน้าจอเพิ่มเติม
+mobile-more-sheet-subtitle = ข้ามไปยังทะเบียนบัญชีหรือหน้าจอการวางแผนทั้งหมด
+mobile-more-sheet-close = ปิดเมนูหน้าจอเพิ่มเติม
+mobile-nav-overdue-aria = เกินกำหนด { $count } รายการ

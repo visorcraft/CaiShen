@@ -7223,6 +7223,7 @@ input[type="checkbox"] {
 
 .app-shell--mobile .content-area {
   padding: var(--space-m);
+  padding-bottom: calc(var(--space-m) + 72px + env(safe-area-inset-bottom));
 }
 
 .app-shell--mobile .grid-scroll {
@@ -13276,6 +13277,7 @@ input[type="checkbox"] {
   .auth-topbar,
   .settings-topbar,
   .mobile-bottom-nav,
+  .mobile-more-backdrop,
   .toast-stack,
   .context-menu,
   .register-toolbar,
@@ -17361,5 +17363,343 @@ input[type="checkbox"] {
     background: Canvas;
     color: CanvasText;
     border: 1px solid CanvasText;
+  }
+}
+
+/* ---- Mobile Bottom Navigation Bar & More Screens Touch Sheet (Wave 18) ---- */
+
+.mobile-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 150;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px var(--space-xs) max(0.5rem, env(safe-area-inset-bottom));
+  background: var(--surface-sidebar);
+  border-top: 1px solid var(--separator-strong);
+  box-shadow: var(--shadow-near);
+}
+
+.mobile-bottom-nav-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1.15;
+  cursor: pointer;
+  transition:
+    background var(--duration-snap) ease,
+    color var(--duration-snap) ease,
+    border-color var(--duration-snap) ease;
+}
+
+.mobile-bottom-nav-tab:hover {
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+.mobile-bottom-nav-tab--active,
+.mobile-bottom-nav-tab[aria-current="page"] {
+  background: var(--accent-mute);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.mobile-bottom-nav-tab--active .mobile-bottom-nav-icon,
+.mobile-bottom-nav-tab[aria-current="page"] .mobile-bottom-nav-icon {
+  color: var(--accent);
+}
+
+.mobile-bottom-nav-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.mobile-bottom-nav-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+}
+
+.mobile-bottom-nav-icon {
+  flex-shrink: 0;
+}
+
+.mobile-bottom-nav-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-bottom-nav-badge {
+  position: absolute;
+  top: 2px;
+  right: calc(50% - 22px);
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--color-on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.mobile-bottom-nav-badge--warn {
+  background: var(--status-aging-bg);
+  color: var(--status-aging-text);
+  border: 1px solid var(--status-aging-border);
+  line-height: 15px;
+}
+
+.mobile-bottom-nav-badge--urgent {
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+  border: 1px solid var(--status-stale-border);
+  line-height: 15px;
+}
+
+.mobile-bottom-nav-active-dot {
+  position: absolute;
+  top: 5px;
+  right: calc(50% - 15px);
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* Overlay sits strictly below .toast-stack (900), .context-menu (950), and .lock-curtain (1000). */
+.mobile-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: var(--surface-overlay);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.mobile-more-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-card);
+  border-top: 1px solid var(--separator-strong);
+  border-left: 1px solid var(--separator);
+  border-right: 1px solid var(--separator);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  box-shadow: var(--shadow-far);
+  padding: var(--space-s) var(--space-m) max(0.5rem, env(safe-area-inset-bottom));
+  overflow: hidden;
+  transition: transform var(--duration-normal) ease;
+}
+
+.mobile-more-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--separator-strong);
+  margin: 2px auto var(--space-s);
+  flex-shrink: 0;
+}
+
+.mobile-more-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-s);
+  padding-bottom: var(--space-s);
+  border-bottom: 1px solid var(--separator);
+  flex-shrink: 0;
+}
+
+.mobile-more-header-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mobile-more-title {
+  margin: 0;
+  font-size: var(--text-subheading);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mobile-more-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--text-caption);
+  color: var(--text-muted);
+}
+
+.mobile-more-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-button);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mobile-more-close-btn:hover {
+  background: var(--surface-2);
+}
+
+.mobile-more-close-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mobile-more-body {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  padding: var(--space-m) 0 var(--space-s);
+}
+
+.mobile-more-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.mobile-more-section-title {
+  margin: 0;
+  padding: 0 var(--space-xs);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mobile-more-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-xs);
+}
+
+.mobile-more-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--space-s) var(--space-m);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-input);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--duration-snap) ease,
+    border-color var(--duration-snap) ease;
+}
+
+.mobile-more-item:hover {
+  background: var(--surface-2);
+  border-color: var(--separator-strong);
+}
+
+.mobile-more-item--active,
+.mobile-more-item[aria-current="page"] {
+  background: var(--accent-mute);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.mobile-more-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mobile-more-item-icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.mobile-more-item--active .mobile-more-item-icon,
+.mobile-more-item[aria-current="page"] .mobile-more-item-icon {
+  color: var(--accent);
+}
+
+.mobile-more-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-contrast="high"] .mobile-bottom-nav,
+:root[data-contrast="high"] .mobile-more-sheet {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .mobile-bottom-nav-tab--active,
+:root[data-contrast="high"] .mobile-bottom-nav-tab[aria-current="page"],
+:root[data-contrast="high"] .mobile-more-item--active,
+:root[data-contrast="high"] .mobile-more-item[aria-current="page"] {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-motion="reduced"] .mobile-bottom-nav-tab,
+:root[data-motion="reduced"] .mobile-more-sheet,
+:root[data-motion="reduced"] .mobile-more-item {
+  transition: none !important;
+}
+
+@media (forced-colors: active) {
+  .mobile-bottom-nav,
+  .mobile-more-sheet {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+
+  .mobile-bottom-nav-tab[aria-current="page"],
+  .mobile-bottom-nav-tab--active,
+  .mobile-more-item[aria-current="page"],
+  .mobile-more-item--active {
+    border: 2px solid Highlight;
+    color: Highlight;
   }
 }

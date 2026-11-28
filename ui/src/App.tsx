@@ -51,6 +51,7 @@ import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { ScreenLoadingSkeleton } from "./components/LoadingSkeleton";
 import { LockCurtain } from "./components/LockCurtain";
 import { LoyaltyScreen } from "./components/LoyaltyScreen";
+import { MobileBottomNav } from "./components/MobileBottomNav";
 import { NavScreenIcon, SidebarActionIcon, SidebarToggleIcon } from "./components/NavIcons";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { NetWorthScreen } from "./components/NetWorthScreen";
@@ -823,6 +824,10 @@ function AppInner({
   const agendaCount = session.isAreaFresh("agenda")
     ? session.agendaView.items.length
     : (nc?.agenda_count ?? session.agendaView.items.length);
+  const overdueAgendaCount = useMemo(
+    () => session.agendaView.items.filter((item) => item.overdue).length,
+    [session.agendaView.items],
+  );
   const registerCount =
     session.isAreaFresh("accounts") && !session.isRegisterFiltered
       ? session.accountsView.rows.length
@@ -1319,110 +1324,112 @@ function AppInner({
           )}
         </div>
 
-        <nav className="nav-list" aria-label={t("mobile-nav-label")}>
-          {navSections.map((section, sectionIdx) => {
-            const sectionLabel = t(NAV_GROUP_LABEL_KEY[section.id]);
-            const isSectionCollapsed =
-              !effectiveSidebarCollapsed && !isMobile && Boolean(collapsedSections[section.id]);
-            const sectionCount = section.items.reduce((sum, item) => sum + (item.count ?? 0), 0);
-            const sectionToggleAria = t(
-              isSectionCollapsed ? "nav-section-expand-aria" : "nav-section-collapse-aria",
-              { section: sectionLabel },
-            );
-            return (
-              <Fragment key={section.id}>
-                {effectiveSidebarCollapsed ? (
-                  sectionIdx > 0 ? (
-                    <div
-                      className="nav-group-divider"
-                      role="separator"
-                      aria-hidden="true"
-                      data-testid={`nav-group-divider-${section.id}`}
-                    />
-                  ) : null
-                ) : (
-                  <div
-                    className={`nav-group-header${sectionIdx === 0 ? " nav-group-header--first" : ""}`}
-                    data-testid={`nav-group-header-${section.id}`}
-                  >
-                    <button
-                      type="button"
-                      className="nav-section-toggle"
-                      aria-expanded={!isSectionCollapsed}
-                      aria-label={sectionToggleAria}
-                      title={sectionToggleAria}
-                      data-testid={`nav-section-toggle-${section.id}`}
-                      onClick={() => toggleSidebarSection(section.id)}
-                    >
-                      <span className="nav-section-toggle-label">{sectionLabel}</span>
-                      {isSectionCollapsed && showSidebarCounts && sectionCount > 0 && (
-                        <span
-                          className="nav-section-collapsed-count"
-                          data-testid={`nav-section-collapsed-count-${section.id}`}
-                        >
-                          {formatInt(sectionCount)}
-                        </span>
-                      )}
-                      <svg
-                        className={`nav-section-chevron${
-                          isSectionCollapsed ? " nav-section-chevron--collapsed" : ""
-                        }`}
-                        width="12"
-                        height="12"
-                        viewBox="0 0 12 12"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+        {!isMobile && (
+          <nav className="nav-list" aria-label={t("mobile-nav-label")}>
+            {navSections.map((section, sectionIdx) => {
+              const sectionLabel = t(NAV_GROUP_LABEL_KEY[section.id]);
+              const isSectionCollapsed =
+                !effectiveSidebarCollapsed && Boolean(collapsedSections[section.id]);
+              const sectionCount = section.items.reduce((sum, item) => sum + (item.count ?? 0), 0);
+              const sectionToggleAria = t(
+                isSectionCollapsed ? "nav-section-expand-aria" : "nav-section-collapse-aria",
+                { section: sectionLabel },
+              );
+              return (
+                <Fragment key={section.id}>
+                  {effectiveSidebarCollapsed ? (
+                    sectionIdx > 0 ? (
+                      <div
+                        className="nav-group-divider"
+                        role="separator"
                         aria-hidden="true"
-                      >
-                        <polyline points="3 4.5 6 7.5 9 4.5" />
-                      </svg>
-                    </button>
-                  </div>
-                )}
-                {!isSectionCollapsed &&
-                  section.items.map((item) => {
-                    const label = t(item.labelKey);
-                    const hasCount = showSidebarCounts && item.count !== undefined;
-                    const countText = hasCount ? formatInt(item.count!) : null;
-                    const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
-                    return (
+                        data-testid={`nav-group-divider-${section.id}`}
+                      />
+                    ) : null
+                  ) : (
+                    <div
+                      className={`nav-group-header${sectionIdx === 0 ? " nav-group-header--first" : ""}`}
+                      data-testid={`nav-group-header-${section.id}`}
+                    >
                       <button
-                        key={item.id}
                         type="button"
-                        className="nav-item"
-                        aria-current={screen === item.id ? "page" : undefined}
-                        aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                        title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                        onClick={() => handleNavigateScreen(item.id)}
+                        className="nav-section-toggle"
+                        aria-expanded={!isSectionCollapsed}
+                        aria-label={sectionToggleAria}
+                        title={sectionToggleAria}
+                        data-testid={`nav-section-toggle-${section.id}`}
+                        onClick={() => toggleSidebarSection(section.id)}
                       >
-                        <NavScreenIcon screen={item.icon} />
-                        <span
-                          className={
-                            effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
-                          }
-                        >
-                          {label}
-                        </span>
-                        {hasCount && (
+                        <span className="nav-section-toggle-label">{sectionLabel}</span>
+                        {isSectionCollapsed && showSidebarCounts && sectionCount > 0 && (
                           <span
-                            className={`nav-count-pill${
-                              item.count === 0 ? " nav-count-pill--zero" : ""
-                            }`}
-                            data-testid={`nav-count-${item.id}`}
+                            className="nav-section-collapsed-count"
+                            data-testid={`nav-section-collapsed-count-${section.id}`}
                           >
-                            {countText}
+                            {formatInt(sectionCount)}
                           </span>
                         )}
+                        <svg
+                          className={`nav-section-chevron${
+                            isSectionCollapsed ? " nav-section-chevron--collapsed" : ""
+                          }`}
+                          width="12"
+                          height="12"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="3 4.5 6 7.5 9 4.5" />
+                        </svg>
                       </button>
-                    );
-                  })}
-              </Fragment>
-            );
-          })}
-        </nav>
+                    </div>
+                  )}
+                  {!isSectionCollapsed &&
+                    section.items.map((item) => {
+                      const label = t(item.labelKey);
+                      const hasCount = showSidebarCounts && item.count !== undefined;
+                      const countText = hasCount ? formatInt(item.count!) : null;
+                      const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="nav-item"
+                          aria-current={screen === item.id ? "page" : undefined}
+                          aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                          title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                          onClick={() => handleNavigateScreen(item.id)}
+                        >
+                          <NavScreenIcon screen={item.icon} />
+                          <span
+                            className={
+                              effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
+                            }
+                          >
+                            {label}
+                          </span>
+                          {hasCount && (
+                            <span
+                              className={`nav-count-pill${
+                                item.count === 0 ? " nav-count-pill--zero" : ""
+                              }`}
+                              data-testid={`nav-count-${item.id}`}
+                            >
+                              {countText}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                </Fragment>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="sidebar-section">
           <button
@@ -2062,6 +2069,17 @@ function AppInner({
           </ScreenErrorBoundary>
         </main>
       </div>
+
+      {isMobile && (
+        <MobileBottomNav
+          activeScreen={screen}
+          navSections={navSections}
+          showCounts={showSidebarCounts}
+          overdueAgendaCount={overdueAgendaCount}
+          lockEpoch={lockEpoch}
+          onNavigate={handleNavigateScreen}
+        />
+      )}
 
       {selectedRow && (
         <RowDetailDrawer

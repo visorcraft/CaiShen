@@ -3308,3 +3308,11 @@ settings-hosted-url-hint-http = HTTPS required (HTTP blocked). CaiShen requires 
 settings-hosted-url-hint-credentials = Embedded user:pass@ credentials in URLs are rejected for security. Authenticate with a bearer token instead.
 settings-hosted-url-hint-scheme = Only https:// URLs are supported. Non-HTTPS schemes are blocked.
 settings-hosted-url-hint-invalid = Enter a valid https:// host URL such as https://ledger.example.com.
+
+# Mobile bottom navigation bar & More screens touch sheet (Wave 18)
+mobile-nav-more = More
+mobile-nav-more-aria = More screens
+mobile-more-sheet-title = More screens
+mobile-more-sheet-subtitle = Jump to any ledger register or planning screen.
+mobile-more-sheet-close = Close screens menu
+mobile-nav-overdue-aria = { $count } overdue
