@@ -12,7 +12,6 @@ import {
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
-  sumMinorUnits,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 
@@ -149,16 +148,19 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
     return filtered;
   }, [collator, query, rows, sortCol, sortDir]);
 
-  const totals = useMemo(
-    () => ({
-      taxPaidMinor: sumMinorUnits(visibleRows.map((r) => r.amount_minor)),
-      feeMinor: sumMinorUnits(visibleRows.map((r) => r.processor_fee_minor)),
-      totalChargedMinor: sumMinorUnits(
-        visibleRows.map((r) => paymentTotalChargedMinor(r)),
-      ),
-    }),
-    [visibleRows],
-  );
+  const totals = useMemo(() => {
+    let taxPaid = 0n;
+    let fee = 0n;
+    for (const r of visibleRows) {
+      taxPaid += parseStrictBigInt(r.amount_minor) ?? 0n;
+      fee += parseStrictBigInt(r.processor_fee_minor) ?? 0n;
+    }
+    return {
+      taxPaidMinor: taxPaid.toString(),
+      feeMinor: fee.toString(),
+      totalChargedMinor: (taxPaid + fee).toString(),
+    };
+  }, [visibleRows]);
 
   const buildTsv = useCallback(
     () => ({
@@ -349,12 +351,15 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="tax-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="tax-pay-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={2}>
-                  <strong>{t("sheet-totals")}</strong>
+                  <strong>{t("sheet-total-payments", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="tax-sheet-total-credited"
+                >
                   <MaskedMoneyValue
                     valueMinor={totals.taxPaidMinor}
                     currency={reportingCurrency}
@@ -362,7 +367,10 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="tax-sheet-total-fees"
+                >
                   <MaskedMoneyValue
                     valueMinor={totals.feeMinor}
                     currency={reportingCurrency}
@@ -370,7 +378,10 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="tax-sheet-total-outlay"
+                >
                   <MaskedMoneyValue
                     valueMinor={totals.totalChargedMinor}
                     currency={reportingCurrency}

@@ -2132,6 +2132,14 @@ sheet-kind-bill = Bill
 sheet-kind-service = Service
 sheet-total-monthly = Monthly total
 sheet-total-annual = Annual total
+sheet-total-rows = Total ({ $count ->
+    [one] 1 row
+   *[other] { $count } rows
+})
+sheet-total-payments = Total ({ $count ->
+    [one] 1 payment
+   *[other] { $count } payments
+})
 sheet-edit-row = Edit
 sheet-col-origin = Origin
 sheet-col-entities = Entities

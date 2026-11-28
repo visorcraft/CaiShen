@@ -657,12 +657,15 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="budget-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={5}>
-                  <strong>{t("sheet-total-monthly")}</strong>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="budget-sheet-total-monthly"
+                >
                   <MaskedMoneyValue
                     valueMinor={monthlyTotalMinor}
                     currency={reportingCurrency}
@@ -670,7 +673,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={4} className="spreadsheet-td--num">
+                <td colSpan={4} className="spreadsheet-td--num mono-num">
                   <span className="spreadsheet-total-inline">
                     <strong>{t("sheet-total-annual")}:</strong>{" "}
                     <MaskedMoneyValue

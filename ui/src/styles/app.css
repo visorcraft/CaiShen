@@ -9587,6 +9587,8 @@ input[type="checkbox"] {
   border-color: var(--status-fresh-border);
 }
 
+.spreadsheet-tfoot td,
+.spreadsheet-table tfoot td,
 .spreadsheet-totals-row td {
   position: sticky;
   bottom: 0;
@@ -9595,13 +9597,16 @@ input[type="checkbox"] {
   padding: 5px 7px;
   background: var(--surface-sidebar);
   color: var(--text-primary);
-  font-weight: 700;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   border-top: 2px solid var(--separator-strong);
   border-right: 1px solid var(--separator);
   border-bottom: none;
   white-space: nowrap;
 }
 
+.spreadsheet-tfoot td.spreadsheet-col-sticky,
+.spreadsheet-table tfoot td.spreadsheet-col-sticky,
 .spreadsheet-totals-row td.spreadsheet-col-sticky {
   left: 0;
   z-index: 5;
@@ -10315,6 +10320,13 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th,
 :root[data-contrast="high"] .spreadsheet-scroll-frame[data-scrolled-y="true"] .spreadsheet-table thead th {
   border-bottom-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .spreadsheet-tfoot td,
+:root[data-contrast="high"] .spreadsheet-table tfoot td,
+:root[data-contrast="high"] .spreadsheet-totals-row td {
+  border-top: 2px solid var(--text-primary);
+  color: var(--text-primary);
 }
 
 :root[data-contrast="high"] .data-table th,
@@ -12817,9 +12829,12 @@ input[type="checkbox"] {
   }
 
   .spreadsheet-table thead th,
+  .spreadsheet-table tfoot td,
+  .spreadsheet-tfoot td,
   .data-table thead th {
     background: #f4f4f4 !important;
     color: #111111 !important;
+    position: static !important;
   }
 
   .spreadsheet-scroll-frame[data-has-more-x="true"] {
