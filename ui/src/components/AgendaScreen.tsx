@@ -121,6 +121,39 @@ function parseNonNegativeInt(raw: string): number | null {
 
 type AgendaSortCol = "status" | "category" | "title" | "owner" | "due" | "days" | "amount";
 
+export type ReminderHorizonFilter = "all" | "overdue" | "7d" | "30d";
+
+export function matchesReminderHorizon(
+  item: AgendaItemDto,
+  horizon: ReminderHorizonFilter,
+): boolean {
+  if (horizon === "all") {
+    return true;
+  }
+  const isOverdue = item.overdue === true || (item.days_remaining != null && item.days_remaining < 0);
+  if (horizon === "overdue") {
+    return isOverdue;
+  }
+  if (isOverdue || item.days_remaining == null || item.days_remaining < 0) {
+    return false;
+  }
+  if (horizon === "7d") {
+    return item.days_remaining <= 7;
+  }
+  return item.days_remaining <= 30;
+}
+
+const REMINDER_HORIZON_OPTIONS: readonly {
+  readonly id: ReminderHorizonFilter;
+  readonly labelKey: StaticMessageId;
+  readonly testId: string;
+}[] = [
+  { id: "all", labelKey: "ag-horizon-all", testId: "ag-horizon-all" },
+  { id: "overdue", labelKey: "ag-horizon-overdue", testId: "ag-horizon-overdue" },
+  { id: "7d", labelKey: "ag-horizon-7d", testId: "ag-horizon-7d" },
+  { id: "30d", labelKey: "ag-horizon-30d", testId: "ag-horizon-30d" },
+];
+
 export interface AgendaScreenProps {
   client: CaiShenClient;
   view: AgendaViewDto;
@@ -131,6 +164,7 @@ export interface AgendaScreenProps {
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   reportingCurrency: string;
   reportingScale: number;
   onNavigateToScreen?: (screen: ActiveScreen) => void;
@@ -209,6 +243,7 @@ export const AgendaScreen = memo(function AgendaScreen({
   viewMode = "boxes",
   onChangeViewMode,
   maskAmounts = false,
+  lockEpoch,
   reportingCurrency,
   reportingScale,
   onNavigateToScreen,
@@ -223,6 +258,7 @@ export const AgendaScreen = memo(function AgendaScreen({
   const [tab, setTab] = useState<"list" | "settings">("list");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
   const [filterKind, setFilterKind] = useState<string>("all");
+  const [horizon, setHorizon] = useState<ReminderHorizonFilter>("all");
   const [sheetQuery, setSheetQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<AgendaSortCol>("due", "asc");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -235,6 +271,7 @@ export const AgendaScreen = memo(function AgendaScreen({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [draft, setDraft] = useState<SettingsDraft>(() => settingsToDraft(view.settings));
   const prevSettingsRef = useRef(view.settings);
+  const prevLockEpochRef = useRef(lockEpoch);
 
   useEffect(() => {
     if (prevSettingsRef.current === view.settings) {
@@ -243,6 +280,14 @@ export const AgendaScreen = memo(function AgendaScreen({
     prevSettingsRef.current = view.settings;
     setDraft(settingsToDraft(view.settings));
   }, [view.settings]);
+
+  useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setHorizon("all");
+  }, [lockEpoch]);
 
   const { handleError } = useScreenActions({
     client,
@@ -271,9 +316,38 @@ export const AgendaScreen = memo(function AgendaScreen({
     });
   }, [view.items, filterPersonId, filterKind]);
 
-  const overdueCount = useMemo(
-    () => visibleItems.filter((item) => item.overdue).length,
-    [visibleItems],
+  const horizonCounts = useMemo(() => {
+    let overdue = 0;
+    let due7 = 0;
+    let due30 = 0;
+    for (const item of visibleItems) {
+      if (matchesReminderHorizon(item, "overdue")) {
+        overdue += 1;
+      } else {
+        if (matchesReminderHorizon(item, "7d")) {
+          due7 += 1;
+        }
+        if (matchesReminderHorizon(item, "30d")) {
+          due30 += 1;
+        }
+      }
+    }
+    return {
+      all: visibleItems.length,
+      overdue,
+      "7d": due7,
+      "30d": due30,
+    };
+  }, [visibleItems]);
+
+  const overdueCount = horizonCounts.overdue;
+
+  const horizonItems = useMemo(
+    () =>
+      horizon === "all"
+        ? visibleItems
+        : visibleItems.filter((item) => matchesReminderHorizon(item, horizon)),
+    [visibleItems, horizon],
   );
 
   const handleSyncNotifications = async () => {
@@ -506,7 +580,7 @@ export const AgendaScreen = memo(function AgendaScreen({
 
   const sheetItems = useMemo(() => {
     const q = sheetQuery.trim().toLowerCase();
-    const filtered = visibleItems.filter((item) => {
+    const filtered = horizonItems.filter((item) => {
       if (!q) return true;
       const hay = [
         item.title,
@@ -551,7 +625,7 @@ export const AgendaScreen = memo(function AgendaScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, sheetQuery, sortCol, sortDir, visibleItems]);
+  }, [collator, horizonItems, sheetQuery, sortCol, sortDir]);
 
   return (
     <section className="screen-shell" data-testid="agenda-screen">
@@ -676,17 +750,83 @@ export const AgendaScreen = memo(function AgendaScreen({
             </label>
           </div>
 
+          {/* Urgent Summary + Horizon Filter Bar (both Boxes & Spreadsheet modes) */}
+          {visibleItems.length > 0 && (
+            <div className="ag-horizon-bar" data-testid="ag-horizon-bar">
+              <div className="ag-urgent-summary" data-testid="ag-urgent-summary">
+                {horizonCounts.overdue > 0 && (
+                  <span className="badge badge--stale" data-testid="ag-urgent-overdue">
+                    {t("ag-urgent-overdue", { count: horizonCounts.overdue })}
+                  </span>
+                )}
+                {horizonCounts["7d"] > 0 && (
+                  <span className="badge badge--aging" data-testid="ag-urgent-7d">
+                    {t("ag-urgent-7d", { count: horizonCounts["7d"] })}
+                  </span>
+                )}
+                {horizonCounts.overdue === 0 && horizonCounts["7d"] === 0 && (
+                  <span className="badge badge--fresh" data-testid="ag-urgent-none">
+                    {t("ag-urgent-none")}
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="sub-filter-bar"
+                role="group"
+                aria-label={t("ag-horizon-filter-aria")}
+                data-testid="ag-horizon-filter"
+              >
+                {REMINDER_HORIZON_OPTIONS.map((opt) => {
+                  const active = horizon === opt.id;
+                  const count = horizonCounts[opt.id];
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={
+                        active
+                          ? "sub-filter-pill ag-horizon-pill sub-filter-pill--active"
+                          : "sub-filter-pill ag-horizon-pill"
+                      }
+                      aria-pressed={active}
+                      data-testid={opt.testId}
+                      onClick={() => setHorizon(opt.id)}
+                    >
+                      <span>{t(opt.labelKey)}</span>
+                      <span className="sub-filter-count mono-num">
+                        {formatInteger(locale, count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Read-only Derived Reminders List */}
           <div className="panel" data-testid="ag-list">
             {visibleItems.length === 0 ? (
               <EmptyState compact={true} testId="ag-empty" message={t("ag-empty")} />
+            ) : horizonItems.length === 0 ? (
+              <div className="sub-filter-empty ag-horizon-empty" data-testid="ag-horizon-empty">
+                <span className="muted-text">{t("ag-horizon-empty")}</span>
+                <button
+                  type="button"
+                  className="btn-sm btn-subtle"
+                  data-testid="ag-horizon-reset-btn"
+                  onClick={() => setHorizon("all")}
+                >
+                  {t("ag-horizon-reset")}
+                </button>
+              </div>
             ) : viewMode === "spreadsheet" ? (
               <div className="spreadsheet-section" data-testid="agenda-spreadsheet">
                 <SpreadsheetToolbar
                   query={sheetQuery}
                   onQueryChange={setSheetQuery}
                   rowCount={sheetItems.length}
-                  totalCount={visibleItems.length}
+                  totalCount={horizonItems.length}
                   testId="agenda-sheet-toolbar"
                 />
                 <SpreadsheetScrollFrame>
@@ -875,7 +1015,7 @@ export const AgendaScreen = memo(function AgendaScreen({
               <div className="table-wrap">
                 <table className="data-table">
                   <tbody>
-                    {visibleItems.map((item) => {
+                    {horizonItems.map((item) => {
                       const details = renderTimingAndAmount(item);
                       const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
                       const rowStyle = {

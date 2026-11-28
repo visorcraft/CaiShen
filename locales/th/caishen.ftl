@@ -2457,3 +2457,15 @@ loy-sold-proceeds-label = มูลค่าที่ได้รับ
 loy-sold-count = { $count } รายการแลก
 loy-cpp-label = มูลค่าเฉลี่ย
 loy-cpp-value = { $cpp } cpp
+
+## ตัวกรองช่วงเวลาและสรุปเร่งด่วนของการแจ้งเตือน
+ag-horizon-filter-aria = กรองการแจ้งเตือนตามช่วงเวลาครบกำหนด
+ag-horizon-all = ทั้งหมด
+ag-horizon-overdue = เลยกำหนด
+ag-horizon-7d = 7 วันข้างหน้า
+ag-horizon-30d = 30 วันข้างหน้า
+ag-horizon-empty = ไม่มีการแจ้งเตือนในช่วงเวลานี้
+ag-horizon-reset = แสดงการแจ้งเตือนทั้งหมด
+ag-urgent-overdue = เลยกำหนด { $count } รายการ
+ag-urgent-7d = ครบกำหนดใน 7 วัน { $count } รายการ
+ag-urgent-none = ไม่มีกำหนดการเร่งด่วน

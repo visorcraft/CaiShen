@@ -1130,6 +1130,7 @@ function AppInner({
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
                 maskAmounts={maskAmounts}
+                lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onNavigateToScreen={session.navigateToScreen}

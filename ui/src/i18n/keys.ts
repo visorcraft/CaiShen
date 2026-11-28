@@ -2337,6 +2337,16 @@ export interface MessageVariableMap {
   "loy-sold-count": { count: number };
   "loy-cpp-label": undefined;
   "loy-cpp-value": { cpp: string };
+  "ag-horizon-filter-aria": undefined;
+  "ag-horizon-all": undefined;
+  "ag-horizon-overdue": undefined;
+  "ag-horizon-7d": undefined;
+  "ag-horizon-30d": undefined;
+  "ag-horizon-empty": undefined;
+  "ag-horizon-reset": undefined;
+  "ag-urgent-overdue": { count: number };
+  "ag-urgent-7d": { count: number };
+  "ag-urgent-none": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

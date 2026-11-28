@@ -2469,3 +2469,15 @@ loy-sold-proceeds-label = Realized value
 loy-sold-count = { $count } redemptions
 loy-cpp-label = Avg value
 loy-cpp-value = { $cpp } cpp
+
+## Reminders Horizon Filters & Urgent Summary
+ag-horizon-filter-aria = Filter reminders by due horizon
+ag-horizon-all = All
+ag-horizon-overdue = Overdue
+ag-horizon-7d = Next 7d
+ag-horizon-30d = Next 30d
+ag-horizon-empty = No reminders fall in this time horizon.
+ag-horizon-reset = Show all reminders
+ag-urgent-overdue = { $count } overdue
+ag-urgent-7d = { $count } due in 7d
+ag-urgent-none = No urgent deadlines

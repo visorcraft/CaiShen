@@ -8653,6 +8653,53 @@ input[type="checkbox"] {
   font-weight: 700;
 }
 
+/* ---- Reminders Horizon Filter & Urgent Summary ---- */
+.ag-horizon-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding: var(--space-xs) var(--space-m);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.ag-urgent-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.ag-horizon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.ag-horizon-pill:hover {
+  color: var(--text-primary);
+}
+
+.ag-horizon-pill.sub-filter-pill--active:hover {
+  color: var(--color-on-accent);
+}
+
+:root[data-contrast="high"] .ag-horizon-bar {
+  border-width: 1.5px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .ag-urgent-summary .badge {
+  border-width: 1.5px;
+  font-weight: 700;
+}
+
 /* ---- Clean Statement Printing ---- */
 @media print {
   html,
