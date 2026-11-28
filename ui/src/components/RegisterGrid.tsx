@@ -1167,6 +1167,45 @@ export const RegisterGrid = memo(function RegisterGrid({
   const registerKey = `register:${registerTab}`;
   const layout = useMemo(() => normalizeLayout(allColumns, savedLayout), [allColumns, savedLayout]);
   const [showColumnMenu, setShowColumnMenu] = useState(false);
+  const [scrolledX, setScrolledX] = useState(false);
+  const [scrolledY, setScrolledY] = useState(false);
+  const [dragWidth, setDragWidth] = useState<{ colId: string; width: number } | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const scrollEl = scrollRef.current;
+    const shellEl = gridRef.current;
+    if (!scrollEl && !shellEl) {
+      return;
+    }
+    const syncScroll = () => {
+      const left = Math.max(scrollEl?.scrollLeft ?? 0, shellEl?.scrollLeft ?? 0);
+      const top = Math.max(scrollEl?.scrollTop ?? 0, shellEl?.scrollTop ?? 0);
+      const nextX = left > 1;
+      const nextY = top > 1;
+      setScrolledX((prev) => (prev === nextX ? prev : nextX));
+      setScrolledY((prev) => (prev === nextY ? prev : nextY));
+    };
+    syncScroll();
+    scrollEl?.addEventListener("scroll", syncScroll, { passive: true });
+    shellEl?.addEventListener("scroll", syncScroll, { passive: true });
+    return () => {
+      scrollEl?.removeEventListener("scroll", syncScroll);
+      shellEl?.removeEventListener("scroll", syncScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
+  const effectiveWidths = useMemo(
+    () => (dragWidth ? { ...layout.widths, [dragWidth.colId]: dragWidth.width } : layout.widths),
+    [layout.widths, dragWidth],
+  );
 
   const [activeCell, setActiveCell] = useState<{ rowIndex: number; colIndex: number }>({
     rowIndex: 0,
@@ -1255,7 +1294,7 @@ export const RegisterGrid = memo(function RegisterGrid({
     const offsets: Array<{ left: number; width: number }> = [];
     let acc = 0;
     for (const col of visibleColumns) {
-      const width = layout.widths[col.id] ?? col.defaultWidth;
+      const width = effectiveWidths[col.id] ?? col.defaultWidth;
       offsets.push({ left: acc, width });
       acc += width;
     }
@@ -1264,7 +1303,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       totalWidth: acc,
       frozenWidth: offsets[0]?.width ?? 0,
     };
-  }, [visibleColumns, layout.widths]);
+  }, [visibleColumns, effectiveWidths]);
   const totalWidth = columnMetrics.totalWidth;
 
   const activeCustomSortDef = useMemo(
@@ -1668,6 +1707,61 @@ export const RegisterGrid = memo(function RegisterGrid({
       });
     },
     [layout, updateLayout],
+  );
+
+  const resetColumnWidth = useCallback(
+    (colId: string) => {
+      const nextWidths = { ...layout.widths };
+      delete nextWidths[colId];
+      updateLayout({
+        ...layout,
+        widths: nextWidths,
+      });
+    },
+    [layout, updateLayout],
+  );
+
+  const startColumnResize = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>, colId: string, startWidth: number) => {
+      if (e.button !== 0) {
+        return;
+      }
+      e.stopPropagation();
+      e.preventDefault();
+      resizeCleanupRef.current?.();
+
+      const startX = e.clientX;
+      let latestWidth = startWidth;
+      let moved = false;
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const delta = moveEvent.clientX - startX;
+        if (delta !== 0) {
+          moved = true;
+        }
+        latestWidth = Math.max(70, Math.min(600, Math.round(startWidth + delta)));
+        setDragWidth({ colId, width: latestWidth });
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", handleMouseUp);
+        resizeCleanupRef.current = null;
+      };
+
+      const handleMouseUp = () => {
+        cleanup();
+        setDragWidth(null);
+        if (moved && latestWidth !== startWidth) {
+          resizeColumn(colId, latestWidth);
+        }
+      };
+
+      resizeCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", handleMouseUp);
+    },
+    [resizeColumn],
   );
 
   const handleSortClick = (sortField?: string) => {
@@ -3101,13 +3195,15 @@ export const RegisterGrid = memo(function RegisterGrid({
         onKeyDown={handleGridKeyDown}
         data-testid="register-grid"
         data-view-mode={viewMode}
+        data-scrolled-x={scrolledX ? "true" : "false"}
+        data-scrolled-y={scrolledY ? "true" : "false"}
       >
         <div ref={scrollRef} className="grid-scroll">
           <div className="grid-canvas" style={{ width: `${totalWidth}px` }}>
             {/* Header row */}
             <div ref={headerRef} className="grid-header" role="row" aria-rowindex={1}>
               {visibleColumns.map((col, colIndex) => {
-                const width = layout.widths[col.id] ?? col.defaultWidth;
+                const width = effectiveWidths[col.id] ?? col.defaultWidth;
                 const colLabel = col.labelKey ? t(col.labelKey) : (col.customLabel ?? col.id);
                 const isSorted = activeCustomSortDef
                   ? col.id === customColumnId(activeCustomSortDef.id)
@@ -3115,6 +3211,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                 const isSortDesc = activeCustomSortDef
                   ? Boolean(customSort?.desc)
                   : Boolean(filter.sort_desc);
+                const isResizing = dragWidth?.colId === col.id;
                 return (
                   <div
                     key={col.id}
@@ -3123,7 +3220,13 @@ export const RegisterGrid = memo(function RegisterGrid({
                     aria-sort={
                       isSorted ? (isSortDesc ? "descending" : "ascending") : "none"
                     }
-                    className={`grid-header-cell ${col.frozen ? "grid-header-cell--frozen" : ""}`}
+                    className={[
+                      "grid-header-cell",
+                      col.frozen ? "grid-header-cell--frozen" : "",
+                      isSorted ? "grid-header-cell--sorted" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     style={{ width: `${width}px` }}
                   >
                     {col.sortField ? (
@@ -3136,6 +3239,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                         <span>{colLabel}</span>
                         {isSorted && (
                           <span
+                            className="grid-header-sort-arrow"
                             aria-label={
                               isSortDesc ? t("register-sort-desc") : t("register-sort-asc")
                             }
@@ -3147,6 +3251,21 @@ export const RegisterGrid = memo(function RegisterGrid({
                     ) : (
                       <span>{colLabel}</span>
                     )}
+                    <div
+                      className={
+                        isResizing
+                          ? "col-resize-handle col-resize-handle--active"
+                          : "col-resize-handle"
+                      }
+                      data-testid={`col-resize-handle-${col.id}`}
+                      title={t("register-col-resize-hint")}
+                      onMouseDown={(e) => startColumnResize(e, col.id, width)}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        resetColumnWidth(col.id);
+                      }}
+                    />
                   </div>
                 );
               })}
@@ -3186,7 +3305,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                       totalWidth={totalWidth}
                       rowHeight={rowHeight}
                       visibleColumns={visibleColumns}
-                      columnWidths={layout.widths}
+                      columnWidths={effectiveWidths}
                       isActiveRow={isActiveRow}
                       activeColIndex={isActiveRow ? safeColIndex : -1}
                       rowEditing={rowEditing}

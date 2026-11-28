@@ -202,6 +202,7 @@ register-columns-move-left = Move left
 register-columns-move-right = Move right
 register-columns-reset = Reset layout
 register-columns-width = Width (px)
+register-col-resize-hint = Drag to resize, double-click to reset
 register-empty = No accounts match the current view.
 register-row-count = { $count ->
     [one] { $count } row

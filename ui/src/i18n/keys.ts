@@ -186,6 +186,7 @@ export interface MessageVariableMap {
   "register-columns-move-right": undefined;
   "register-columns-reset": undefined;
   "register-columns-width": undefined;
+  "register-col-resize-hint": undefined;
   "register-empty": undefined;
   "register-row-count": { count: number };
   "register-sort-asc": undefined;

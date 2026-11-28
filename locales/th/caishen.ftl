@@ -198,6 +198,7 @@ register-columns-move-left = เลื่อนซ้าย
 register-columns-move-right = เลื่อนขวา
 register-columns-reset = รีเซ็ตการจัดวาง
 register-columns-width = ความกว้าง (px)
+register-col-resize-hint = ลากเพื่อปรับขนาด ดับเบิลคลิกเพื่อรีเซ็ต
 register-empty = ไม่มีบัญชีที่ตรงกับมุมมองปัจจุบัน
 register-row-count = { $count ->
    *[other] { $count } แถว
