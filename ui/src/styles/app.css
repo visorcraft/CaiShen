@@ -7365,7 +7365,7 @@ input[type="checkbox"] {
 
 .person-gate-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 500px;
   background: var(--surface-card);
   border: 1px solid var(--separator-strong);
   border-radius: var(--radius-card);
@@ -7402,13 +7402,54 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
+.person-gate-why,
 .person-gate-message {
   margin: 0;
   color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.person-gate-quick-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  margin-top: var(--space-s);
+  padding-top: var(--space-m);
+  border-top: 1px solid var(--separator);
+  text-align: left;
+}
+
+.person-gate-field {
+  margin: 0;
+}
+
+.person-gate-field-error {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--text-caption);
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.person-gate-swatches {
+  justify-content: flex-start;
 }
 
 .person-gate-actions {
   margin-top: var(--space-s);
+}
+
+.person-gate-actions--quick {
+  margin-top: var(--space-xs);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.person-gate-full-dialog-btn {
+  font-size: var(--text-caption);
 }
 
 /* ---- First-Time Account Setup Wizard ---- */

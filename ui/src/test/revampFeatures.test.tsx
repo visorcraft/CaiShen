@@ -169,10 +169,12 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       const nav = within(screen.getByTestId("main-sidebar")).getByRole("navigation");
       await user.click(within(nav).getByRole("button", { name: new RegExp(`^${label}`, "i") }));
       const gate = await screen.findByTestId("person-required-gate");
-      const gateButtons = within(gate).getAllByRole("button");
-      expect(gateButtons, `${label} gate must contain ONLY one button`).toHaveLength(1);
-      expect(gateButtons[0]).toHaveTextContent("Add Person");
-      expect(gateButtons[0]).toHaveClass("btn-primary");
+      const quickSubmit = within(gate).getByTestId("person-gate-quick-submit");
+      expect(quickSubmit, `${label} gate must render primary quick-add CTA`).toHaveClass(
+        "btn-primary",
+      );
+      const addBtn = within(gate).getByTestId("person-required-add-btn");
+      expect(addBtn).toHaveTextContent(/Add Person/i);
     }
 
     // Clicking "Add Person" opens AddPersonDialog and adding a person unlocks the screen immediately

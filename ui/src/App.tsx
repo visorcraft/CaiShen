@@ -1665,6 +1665,10 @@ function AppInner({
                 screenTitle={t(SCREEN_NAV_LABEL_KEY[screen])}
                 readOnly={isReadOnlyMismatch}
                 onAddPerson={openAddPerson}
+                client={client}
+                onPersonCreated={handleCoreCreated}
+                onLockedError={session.handleLockedError}
+                lockEpoch={lockEpoch}
               />
             ) : screen === "needs-review" ? (
               <NeedsReviewScreen

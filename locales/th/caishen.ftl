@@ -1582,8 +1582,16 @@ screen-error-retry = โหลดหน้าจอใหม่
 
 ## Empty-Person Gate
 person-gate-title = เพิ่มสมาชิกเพื่อเริ่มต้นใช้งาน
+person-gate-why = ทุกบัญชี บัตร กรมธรรม์ และเอกสารจะผูกกับสมาชิกในครัวเรือนหรือนิติบุคคล เพื่อให้คุณกรองดูข้อมูลตามรายบุคคลได้ในคลิกเดียว
 person-gate-message = หน้านี้จำเป็นต้องมีสมาชิกอย่างน้อย 1 คนในสมุดบัญชีก่อนจึงจะสามารถเพิ่มหรือจัดการรายการได้
 person-gate-add-btn = เพิ่มสมาชิก
+person-gate-name-label = ชื่อสมาชิกหรือนิติบุคคล
+person-gate-name-placeholder = ชื่อของคุณ
+person-gate-name-required = กรุณากรอกชื่อเพื่อเพิ่มสมาชิกคนแรกในครัวเรือน
+person-gate-color-label = สีประจำตัวสมาชิก
+person-gate-quick-submit = เพิ่มและดำเนินการต่อ
+person-gate-quick-submitting = กำลังเพิ่ม...
+person-gate-full-dialog-btn = ตัวเลือกเพิ่มเติม (เพิ่มสมาชิก)
 
 ## Account Setup Wizard
 wizard-title = ตัวช่วยตั้งค่าสมุดบัญชีเริ่มต้น

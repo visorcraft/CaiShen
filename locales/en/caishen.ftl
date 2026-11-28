@@ -1600,8 +1600,16 @@ screen-error-retry = Reload screen
 
 ## Empty-Person Gate
 person-gate-title = Add a person to get started
+person-gate-why = Every account, card, policy, and document belongs to a household member or entity so you can filter by person in one click.
 person-gate-message = This section requires at least one person in your ledger before you can add or manage records.
 person-gate-add-btn = Add Person
+person-gate-name-label = Member or entity name
+person-gate-name-placeholder = Your name
+person-gate-name-required = Enter a name to add your first household member.
+person-gate-color-label = Owner color
+person-gate-quick-submit = Add & continue
+person-gate-quick-submitting = Adding...
+person-gate-full-dialog-btn = More options (Add Person)
 
 ## Account Setup Wizard
 wizard-title = Account Setup Wizard

@@ -1537,8 +1537,16 @@ export interface MessageVariableMap {
   "screen-error-retry": undefined;
 
   "person-gate-title": undefined;
+  "person-gate-why": undefined;
   "person-gate-message": undefined;
   "person-gate-add-btn": undefined;
+  "person-gate-name-label": undefined;
+  "person-gate-name-placeholder": undefined;
+  "person-gate-name-required": undefined;
+  "person-gate-color-label": undefined;
+  "person-gate-quick-submit": undefined;
+  "person-gate-quick-submitting": undefined;
+  "person-gate-full-dialog-btn": undefined;
 
   "wizard-title": undefined;
   "wizard-subtitle": undefined;
