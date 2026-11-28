@@ -5394,6 +5394,80 @@ input[type="checkbox"] {
   user-select: none;
 }
 
+.drawer-meta-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drawer-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.drawer-meta-chip--action {
+  cursor: pointer;
+  color: var(--text-primary);
+  background: var(--surface-card);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.drawer-meta-chip--action:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-card));
+  color: var(--text-primary);
+}
+
+.drawer-meta-chip--action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.drawer-meta-chip-icon {
+  flex-shrink: 0;
+}
+
+:root[data-contrast="high"] .drawer-meta-chip {
+  border-width: 2px;
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .drawer-meta-chip--action:focus-visible {
+  outline-width: 3px;
+}
+
+@media (forced-colors: active) {
+  .drawer-meta-chip {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .drawer-meta-chip--action {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .drawer-meta-chip--action:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 .modal-footer {
   display: flex;
   justify-content: flex-end;

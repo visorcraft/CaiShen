@@ -898,6 +898,12 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const last4Value = effectiveRow.last4?.trim() ?? "";
   const loginUrlValue = effectiveRow.login_url?.trim() ?? "";
   const loginUsernameValue = effectiveRow.login_username?.trim() ?? "";
+  const kindLabel = localizeKind(effectiveRow.kind, t);
+  const subtypeLabel = effectiveRow.subtype?.trim() ?? "";
+  const kindChipLabel = subtypeLabel ? `${kindLabel} · ${subtypeLabel}` : kindLabel;
+  const ownerDotColor = effectiveRow.is_joint
+    ? "var(--color-joint-accent)"
+    : (effectiveRow.primary_owner_color?.trim() || null);
 
   return (
     <div
@@ -968,6 +974,73 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               {t("detail-close")}
             </button>
           </div>
+        </div>
+
+        <div className="drawer-meta-strip" data-testid="drawer-meta-strip">
+          <span
+            className={
+              isClosed
+                ? "drawer-meta-chip badge badge--aging"
+                : "drawer-meta-chip badge badge--fresh"
+            }
+            data-testid="drawer-status-chip"
+          >
+            {isClosed
+              ? effectiveRow.closed_on
+                ? t("drawer-status-closed-on", { date: formatDate(effectiveRow.closed_on) })
+                : t("badge-closed")
+              : t("drawer-status-open")}
+          </span>
+          <span className="drawer-meta-chip" data-testid="drawer-kind-chip">
+            {kindChipLabel}
+          </span>
+          <span className="drawer-meta-chip mono-num" data-testid="drawer-currency-chip">
+            {effectiveRow.currency}
+          </span>
+          {effectiveRow.owner_names.length > 0 && (
+            <span className="drawer-meta-chip" data-testid="drawer-owners-chip">
+              {ownerDotColor && (
+                <span
+                  className="owner-dot"
+                  style={{ backgroundColor: ownerDotColor }}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{effectiveRow.owner_names.join(", ")}</span>
+            </span>
+          )}
+          {effectiveRow.counts_toward_net_worth === false && (
+            <span
+              className="drawer-meta-chip badge badge--aging"
+              data-testid="drawer-excluded-chip"
+            >
+              {t("drawer-excluded-nw-badge")}
+            </span>
+          )}
+          {onOpenAttachments && (
+            <button
+              type="button"
+              className="drawer-meta-chip drawer-meta-chip--action mono-num"
+              data-testid="drawer-attachments-shortcut"
+              onClick={() => onOpenAttachments(effectiveRow)}
+            >
+              <svg
+                className="drawer-meta-chip-icon"
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M13.5 7.5 7.8 13.2a3.2 3.2 0 0 1-4.5-4.5L9.5 2.5a2.1 2.1 0 0 1 3 3L6.3 11.7a1 1 0 0 1-1.4-1.4l5.2-5.2" />
+              </svg>
+              <span>{t("drawer-files-chip", { count: attachmentCount })}</span>
+            </button>
+          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>

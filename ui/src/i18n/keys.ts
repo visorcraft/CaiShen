@@ -310,6 +310,10 @@ export interface MessageVariableMap {
   "drawer-copied-username": undefined;
   "drawer-copied-url": undefined;
   "drawer-copy-failed": undefined;
+  "drawer-status-open": undefined;
+  "drawer-status-closed-on": { date: string };
+  "drawer-excluded-nw-badge": undefined;
+  "drawer-files-chip": { count: number };
   "detail-secret-note-section": undefined;
   "detail-secret-note-present": undefined;
   "detail-secret-note-empty": undefined;
