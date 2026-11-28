@@ -78,6 +78,53 @@ for TLS-fronted hosting and Model Context Protocol (MCP) automation.
   links only `caishen-remote` and engine-free `caishen-core` with zero database
   engine dependencies.
 
+## Install
+
+### Arch Linux / CachyOS (AUR)
+
+CaiShen is published to the AUR in three flavors (all install `caishen-desktop`,
+the headless `caishen` host/MCP CLI, desktop entry, AppStream metadata, and
+icons):
+
+| AUR package | Source | Install example |
+| ----------- | ------ | --------------- |
+| [`caishen`](https://aur.archlinux.org/packages/caishen) | Builds from GPG-signed release tag | `yay -S caishen` |
+| [`caishen-bin`](https://aur.archlinux.org/packages/caishen-bin) | Prebuilt `x86_64` release tarball | `yay -S caishen-bin` |
+| [`caishen-git`](https://aur.archlinux.org/packages/caishen-git) | Builds latest GPG-signed `master` commit | `yay -S caishen-git` |
+
+### GitHub Releases
+
+[GitHub Releases](https://github.com/visorcraft/CaiShen/releases) publish Linux
+`x86_64` desktop/CLI packages and Android `arm64-v8a` companion APKs alongside
+`sha256sums.txt`:
+
+| Artifact | Best for | Install or run |
+| -------- | -------- | -------------- |
+| `.pkg.tar.zst` | Arch / CachyOS (`x86_64`) | `sudo pacman -U caishen-*.pkg.tar.zst` |
+| `.tar.gz` | Unpackaged Linux (`x86_64`) tree | unpack and run `bin/caishen-desktop` or `bin/caishen` |
+| `.apk` | Android (`arm64-v8a`) zero-engine companion | sideload and connect to your self-hosted `caishen host` |
+
+Release tarballs are built on Arch (`x86_64`, GTK 3 + WebKitGTK 4.1) and are not
+a universal static Linux binary:
+
+```bash
+tar -xzf caishen-<version>-linux-x86_64.tar.gz
+cd caishen-<version>-linux-x86_64
+./bin/caishen-desktop
+./bin/caishen --help
+```
+
+To install that tarball under `/usr/local`:
+
+```bash
+sudo install -Dm755 bin/caishen-desktop /usr/local/bin/caishen-desktop
+sudo install -Dm755 bin/caishen /usr/local/bin/caishen
+sudo cp -a share/. /usr/local/share/
+```
+
+To build an Arch package directly from a local checkout, run `makepkg -si` inside
+`packaging/arch/`.
+
 ## Build from source
 
 The repository pins Rust `1.95+` (edition 2021) and requires Node.js 22+ for
