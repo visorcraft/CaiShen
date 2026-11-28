@@ -1848,6 +1848,104 @@ input[type="checkbox"] {
   width: 92vw;
 }
 
+.modal-panel--shortcuts {
+  max-width: 620px;
+  width: 92vw;
+}
+
+.shortcuts-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.shortcuts-section {
+  background: var(--surface-0);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-input);
+  padding: var(--space-m) var(--space-l);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.shortcuts-section-title {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+  flex-wrap: wrap;
+  padding: 6px 0;
+  border-top: 1px solid var(--separator);
+}
+
+.shortcuts-row:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.shortcuts-row:last-child {
+  padding-bottom: 2px;
+}
+
+.shortcuts-desc {
+  font-size: var(--text-body);
+  color: var(--text-primary);
+}
+
+.shortcuts-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-button);
+  box-shadow: inset 0 -1px 0 var(--separator);
+  white-space: nowrap;
+}
+
+.shortcuts-key-sep {
+  font-size: var(--text-caption);
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+.shortcuts-footer-hint {
+  margin: 0;
+}
+
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -4574,8 +4672,21 @@ input[type="checkbox"] {
   border-color: var(--focus-ring, var(--accent));
 }
 
-:root[data-motion="reduced"] .context-menu {
+:root[data-contrast="high"] .kbd-key {
+  border-width: 1.5px;
+  border-bottom-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .shortcuts-section {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-motion="reduced"] .context-menu,
+:root[data-motion="reduced"] .modal-panel--shortcuts {
   animation: none;
+  transition: none;
 }
 
 @media (max-width: 820px) {

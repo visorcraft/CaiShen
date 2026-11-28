@@ -43,6 +43,7 @@ import { SearchBar } from "./components/SearchBar";
 import { QuickAppearanceBar } from "./components/SettingsModal";
 import { SettingsPage, type SettingsBladeId } from "./components/SettingsPage";
 import { SetupWizard } from "./components/SetupWizard";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TaxScreen } from "./components/TaxScreen";
 import { UnlockScreen } from "./components/UnlockScreen";
 
@@ -83,17 +84,24 @@ function AppInner({
   const { t, formatInt } = useI18n();
   const { closeContextMenu } = useContextMenu();
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const topbarRef = useRef<HTMLElement | null>(null);
 
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
   const openAbout = useCallback(() => setSettingsBlade("about"), []);
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
+  const handleBeforeLockOrPurge = useCallback(() => {
+    closeContextMenu();
+    setShortcutsOpen(false);
+  }, [closeContextMenu]);
 
   const session = useBookSession({
     client,
     settings,
     onFlushSettingsSave,
-    onBeforeLockOrPurge: closeContextMenu,
+    onBeforeLockOrPurge: handleBeforeLockOrPurge,
   });
   const viewMode: ViewMode = settings.view_mode ?? "boxes";
   const maskAmounts = settings.mask_amounts ?? false;
@@ -131,10 +139,20 @@ function AppInner({
     }
   }, [session.lockCurtain]);
 
-  // Synchronously dismiss any open context menu on lock, disconnect, screen change,
-  // Setup Wizard toggle, or Settings toggle so unlocked closures never persist above LockCurtain.
+  // Synchronously dismiss any open context menu or shortcuts modal on lock, disconnect,
+  // screen change, Setup Wizard toggle, or Settings toggle so unlocked overlays never
+  // persist above LockCurtain.
   useLayoutEffect(() => {
     closeContextMenu();
+    if (
+      !session.bookStatus.unlocked ||
+      session.lockCurtain !== null ||
+      session.bookStatus.disconnected ||
+      settingsBlade !== null ||
+      session.setupWizardOpen
+    ) {
+      setShortcutsOpen(false);
+    }
   }, [
     closeContextMenu,
     session.lockEpoch,
@@ -185,14 +203,23 @@ function AppInner({
 
   const triggerManualLock = useCallback(() => {
     closeContextMenu();
+    setShortcutsOpen(false);
     setSettingsBlade(null);
     void session.performLock("manual");
   }, [closeContextMenu, session.performLock]);
+
+  const toggleShortcuts = useCallback(() => {
+    if (settingsBlade !== null || session.setupWizardOpen) {
+      return;
+    }
+    setShortcutsOpen((prev) => !prev);
+  }, [session.setupWizardOpen, settingsBlade]);
 
   useGlobalShortcuts({
     enabled: isInteractiveUnlocked,
     onFocusSearch: focusGlobalSearch,
     onLockBook: triggerManualLock,
+    onToggleShortcuts: toggleShortcuts,
   });
 
   const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
@@ -219,6 +246,11 @@ function AppInner({
         onSelect: openAddAccount,
       });
       entries.push({ id: "page-div-1", kind: "divider" });
+      entries.push({
+        id: "page-shortcuts",
+        label: t("ctx-shortcuts"),
+        onSelect: openShortcuts,
+      });
       entries.push({
         id: "page-settings",
         label: t("ctx-settings"),
@@ -291,6 +323,7 @@ function AppInner({
     isInteractiveUnlocked,
     openAddAccount,
     openSettings,
+    openShortcuts,
     session.bookStatus.unlocked,
     session.dismissLockCurtain,
     session.isMobile,
@@ -696,6 +729,7 @@ function AppInner({
               settings={settings}
               onUpdateSettings={onUpdateSettings}
               onOpenFullSettings={openSettings}
+              onOpenShortcuts={openShortcuts}
               onOpenAbout={openAbout}
               leadingAction={
                 <button
@@ -1197,6 +1231,14 @@ function AppInner({
           onClose={closeAddAccount}
           onCreated={handleCoreCreated}
           onLockedError={session.handleLockedError}
+        />
+      )}
+
+      {shortcutsOpen && (
+        <ShortcutsModal
+          open={shortcutsOpen}
+          lockEpoch={lockEpoch}
+          onClose={closeShortcuts}
         />
       )}
     </div>

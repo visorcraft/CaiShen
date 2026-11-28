@@ -1924,3 +1924,26 @@ ctx-open-linked-screen = เปิดหน้าที่เกี่ยวข�
 ctx-edit = แก้ไข
 ctx-delete = ลบ
 ctx-revise = คำนวณใหม่
+ctx-shortcuts = แป้นพิมพ์ลัด
+
+## หน้าต่างแป้นพิมพ์ลัด
+nav-shortcuts = แป้นพิมพ์ลัด
+shortcuts-title = แป้นพิมพ์ลัด
+shortcuts-subtitle = คู่มืออ้างอิงด่วนสำหรับการนำทางและแก้ไขข้อมูลใน CaiShen
+shortcuts-section-global = ทั่วไป
+shortcuts-section-register = ทะเบียนบัญชีและสเปรดชีต
+shortcuts-section-menus = เมนูบริบทและเมนูเพิ่มเติม
+shortcuts-global-search = ค้นหาทั้งสมุดบัญชี
+shortcuts-global-lock = ล็อกสมุดบัญชี
+shortcuts-global-help = แป้นพิมพ์ลัด
+shortcuts-register-arrows = เลื่อนระหว่างเซลล์และแถว
+shortcuts-register-enter = แก้ไข หรือบันทึกและเลื่อนไปแถวถัดไป
+shortcuts-register-tab = เซลล์ถัดไปหรือก่อนหน้า
+shortcuts-register-esc = ยกเลิกการแก้ไขหรือปิดเมนู
+shortcuts-register-undo = เลิกทำการแก้ไขล่าสุด
+shortcuts-register-login = เปิดลิงก์เข้าสู่ระบบ
+shortcuts-menus-context = เมนูบริบทของแถวและหน้า
+shortcuts-key-arrows = ปุ่มลูกศร
+shortcuts-key-right-click = คลิกขวา
+shortcuts-key-or = หรือ
+shortcuts-footer-hint = กด ? หรือ Ctrl+/ ได้ทุกเมื่อขณะปลดล็อกเพื่อเปิดหรือปิดหน้าต่างนี้

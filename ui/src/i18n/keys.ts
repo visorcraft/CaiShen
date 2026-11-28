@@ -1872,6 +1872,27 @@ export interface MessageVariableMap {
   "ctx-edit": undefined;
   "ctx-delete": undefined;
   "ctx-revise": undefined;
+  "ctx-shortcuts": undefined;
+  "nav-shortcuts": undefined;
+  "shortcuts-title": undefined;
+  "shortcuts-subtitle": undefined;
+  "shortcuts-section-global": undefined;
+  "shortcuts-section-register": undefined;
+  "shortcuts-section-menus": undefined;
+  "shortcuts-global-search": undefined;
+  "shortcuts-global-lock": undefined;
+  "shortcuts-global-help": undefined;
+  "shortcuts-register-arrows": undefined;
+  "shortcuts-register-enter": undefined;
+  "shortcuts-register-tab": undefined;
+  "shortcuts-register-esc": undefined;
+  "shortcuts-register-undo": undefined;
+  "shortcuts-register-login": undefined;
+  "shortcuts-menus-context": undefined;
+  "shortcuts-key-arrows": undefined;
+  "shortcuts-key-right-click": undefined;
+  "shortcuts-key-or": undefined;
+  "shortcuts-footer-hint": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

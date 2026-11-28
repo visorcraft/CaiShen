@@ -1930,3 +1930,26 @@ ctx-open-linked-screen = Open linked screen
 ctx-edit = Edit
 ctx-delete = Delete
 ctx-revise = Revise
+ctx-shortcuts = Keyboard shortcuts
+
+## Keyboard Shortcuts Modal
+nav-shortcuts = Keyboard shortcuts
+shortcuts-title = Keyboard shortcuts
+shortcuts-subtitle = Quick reference for navigating and editing CaiShen.
+shortcuts-section-global = Global
+shortcuts-section-register = Register & spreadsheets
+shortcuts-section-menus = Context & menus
+shortcuts-global-search = Global search
+shortcuts-global-lock = Lock ledger
+shortcuts-global-help = Keyboard shortcuts
+shortcuts-register-arrows = Navigate cells and rows
+shortcuts-register-enter = Edit, or save and advance
+shortcuts-register-tab = Next or previous cell
+shortcuts-register-esc = Cancel edit or close menu
+shortcuts-register-undo = Undo last edit
+shortcuts-register-login = Open login URL
+shortcuts-menus-context = Row and page context menu
+shortcuts-key-arrows = Arrow keys
+shortcuts-key-right-click = Right-click
+shortcuts-key-or = or
+shortcuts-footer-hint = Press ? or Ctrl+/ at any time while unlocked to toggle this reference.
