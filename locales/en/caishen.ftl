@@ -2228,6 +2228,12 @@ topbar-book-local = Local book
 topbar-book-context-aria = Active book: { $name }. Open Ledger & Security settings
 topbar-add-account-label = Account
 topbar-add-account-aria = Quick add account
+topbar-autolock-minutes = Auto-lock: { $minutes }m
+topbar-autolock-hours = Auto-lock: { $hours }h
+topbar-autolock-hours-minutes = Auto-lock: { $hours }h { $minutes }m
+topbar-autolock-off = Auto-lock: Off
+topbar-autolock-tooltip-on = Auto-locks after { $minutes } min idle. Click to change in Settings -> Ledger & Security.
+topbar-autolock-tooltip-off = Auto-lock is disabled (Never). Press Ctrl+Shift+L to lock manually. Click to configure.
 
 ## Relative Age Labels
 age-today = Today

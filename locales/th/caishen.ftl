@@ -2214,6 +2214,12 @@ topbar-book-local = สมุดบัญชีในเครื่อง
 topbar-book-context-aria = สมุดบัญชีที่ใช้งาน: { $name } เปิดการตั้งค่าสมุดบัญชีและความปลอดภัย
 topbar-add-account-label = บัญชี
 topbar-add-account-aria = เพิ่มบัญชีด่วน
+topbar-autolock-minutes = ล็อกอัตโนมัติ: { $minutes } น.
+topbar-autolock-hours = ล็อกอัตโนมัติ: { $hours } ชม.
+topbar-autolock-hours-minutes = ล็อกอัตโนมัติ: { $hours } ชม. { $minutes } น.
+topbar-autolock-off = ล็อกอัตโนมัติ: ปิด
+topbar-autolock-tooltip-on = ล็อกอัตโนมัติเมื่อไม่ใช้งาน { $minutes } นาที คลิกเพื่อเปลี่ยนในการตั้งค่า -> สมุดบัญชีและความปลอดภัย
+topbar-autolock-tooltip-off = ปิดการล็อกอัตโนมัติแล้ว (ไม่ล็อก) กด Ctrl+Shift+L เพื่อล็อกด้วยตนเอง คลิกเพื่อตั้งค่า
 
 ## ป้ายอายุสัมพัทธ์
 age-today = วันนี้

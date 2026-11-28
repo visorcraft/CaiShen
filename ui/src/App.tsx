@@ -1159,6 +1159,21 @@ function AppInner({
     ? (session.bookStatus.host_url ?? t("topbar-book-hosted"))
     : (session.bookStatus.path ?? t("topbar-book-local"));
   const canQuickAddAccount = !isReadOnlyMismatch && activePeopleCount > 0;
+  const effectiveIdleMinutes = session.bookStatus.idle_minutes ?? 5;
+  const isAutoLockOff = effectiveIdleMinutes <= 0;
+  const autoLockLabel = isAutoLockOff
+    ? t("topbar-autolock-off")
+    : effectiveIdleMinutes < 60
+      ? t("topbar-autolock-minutes", { minutes: effectiveIdleMinutes })
+      : effectiveIdleMinutes % 60 === 0
+        ? t("topbar-autolock-hours", { hours: Math.floor(effectiveIdleMinutes / 60) })
+        : t("topbar-autolock-hours-minutes", {
+            hours: Math.floor(effectiveIdleMinutes / 60),
+            minutes: effectiveIdleMinutes % 60,
+          });
+  const autoLockTooltip = isAutoLockOff
+    ? t("topbar-autolock-tooltip-off")
+    : t("topbar-autolock-tooltip-on", { minutes: effectiveIdleMinutes });
 
   return (
     <div
@@ -1386,6 +1401,44 @@ function AppInner({
             >
               <span className="topbar-book-pill-dot" aria-hidden="true" />
               <span className="topbar-book-pill-label">{bookContextLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={
+                isAutoLockOff
+                  ? "topbar-autolock-pill topbar-autolock-pill--off"
+                  : "topbar-autolock-pill"
+              }
+              data-testid="topbar-autolock-pill"
+              title={autoLockTooltip}
+              aria-label={autoLockTooltip}
+              onClick={openLedgerSecuritySettings}
+            >
+              <svg
+                className="topbar-autolock-pill-icon"
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {isAutoLockOff ? (
+                  <>
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <line x1="4" y1="4" x2="20" y2="20" />
+                  </>
+                ) : (
+                  <>
+                    <circle cx="12" cy="12" r="9" />
+                    <polyline points="12 7 12 12 15 14" />
+                  </>
+                )}
+              </svg>
+              <span className="topbar-autolock-pill-label">{autoLockLabel}</span>
             </button>
             <QuickAppearanceBar
               settings={settings}

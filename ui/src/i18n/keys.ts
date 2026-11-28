@@ -2146,6 +2146,12 @@ export interface MessageVariableMap {
   "topbar-book-context-aria": { name: string };
   "topbar-add-account-label": undefined;
   "topbar-add-account-aria": undefined;
+  "topbar-autolock-minutes": { minutes: number };
+  "topbar-autolock-hours": { hours: number };
+  "topbar-autolock-hours-minutes": { hours: number; minutes: number };
+  "topbar-autolock-off": undefined;
+  "topbar-autolock-tooltip-on": { minutes: number };
+  "topbar-autolock-tooltip-off": undefined;
   "age-today": undefined;
   "age-yesterday": undefined;
   "age-days-ago": { count: number };
