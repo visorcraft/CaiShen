@@ -12,6 +12,12 @@ import type {
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
+import {
+  buildAccountContextMenuEntries,
+  copyPlainText,
+  useContextMenu,
+  type ContextMenuEntry,
+} from "../ContextMenu";
 import { formatBpsPercent, ownerAccentColor } from "../formHelpers";
 import {
   InlineIntegerCell,
@@ -29,8 +35,11 @@ import {
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import {
+  closeInlineAccount,
   confirmInlineAccountUnchanged,
   localizeSheetCadence,
+  openInlineLoginUrl,
+  reopenInlineAccount,
   reportingAmountForAccount,
   saveInlineAccountBalance,
   saveInlineAccountNotes,
@@ -66,6 +75,7 @@ export interface PropertiesSpreadsheetProps {
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
   onEditProperty?: (row: PropertyRowDto) => void;
+  onDeleteProperty?: (row: PropertyRowDto) => void | Promise<void>;
 }
 
 export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
@@ -81,8 +91,10 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   onLockedError,
   onBanner,
   onEditProperty,
+  onDeleteProperty,
 }: PropertiesSpreadsheetProps) {
-  const { locale, t, formatError } = useI18n();
+  const { locale, t, formatError, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<PropSortCol>("property");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -286,6 +298,35 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`prop-sheet-row-${row.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditProperty) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditProperty(row),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      });
+                      if (onDeleteProperty) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeleteProperty(row),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -431,6 +472,7 @@ export interface VehiclesSpreadsheetProps {
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
   onEditVehicle?: (row: VehicleRowDto) => void;
+  onDeleteVehicle?: (row: VehicleRowDto) => void | Promise<void>;
 }
 
 export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
@@ -446,8 +488,10 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
   onLockedError,
   onBanner,
   onEditVehicle,
+  onDeleteVehicle,
 }: VehiclesSpreadsheetProps) {
-  const { locale, t, formatDate, formatError } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<VehSortCol>("vehicle");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -649,6 +693,35 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                     className="spreadsheet-row row-owner-bar"
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`veh-sheet-row-${row.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditVehicle) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditVehicle(row),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      });
+                      if (onDeleteVehicle) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeleteVehicle(row),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -783,7 +856,8 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
   onBanner,
   onSelectLoanRow,
 }: LoansSpreadsheetProps) {
-  const { locale, t, formatError } = useI18n();
+  const { locale, t, formatError, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<LoanSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -955,6 +1029,27 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`loan-sheet-row-${account.id}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(
+                        e,
+                        buildAccountContextMenuEntries({
+                          account,
+                          today,
+                          formatMoney,
+                          t,
+                          onConfirmUnchanged: () =>
+                            confirmInlineAccountUnchanged(mutationCtx, account),
+                          onClearBalance: () =>
+                            saveInlineAccountBalance(mutationCtx, account, null),
+                          onOpenDetails: onSelectLoanRow
+                            ? () => onSelectLoanRow(account)
+                            : undefined,
+                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+                        }),
+                      )
+                    }
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -1091,7 +1186,9 @@ export interface AssetsPropertySpreadsheetProps {
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
   onEditProperty?: (row: PropertyRowDto) => void;
+  onDeleteProperty?: (row: PropertyRowDto) => void | Promise<void>;
   onEditVehicle?: (row: VehicleRowDto) => void;
+  onDeleteVehicle?: (row: VehicleRowDto) => void | Promise<void>;
   onSelectLoanRow?: (row: AccountRowDto) => void;
 }
 
@@ -1111,7 +1208,9 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
   onLockedError,
   onBanner,
   onEditProperty,
+  onDeleteProperty,
   onEditVehicle,
+  onDeleteVehicle,
   onSelectLoanRow,
 }: AssetsPropertySpreadsheetProps) {
   if (tab === "vehicles") {
@@ -1129,6 +1228,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
         onLockedError={onLockedError}
         onBanner={onBanner}
         onEditVehicle={onEditVehicle}
+        onDeleteVehicle={onDeleteVehicle}
       />
     );
   }
@@ -1165,6 +1265,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
       onLockedError={onLockedError}
       onBanner={onBanner}
       onEditProperty={onEditProperty}
+      onDeleteProperty={onDeleteProperty}
     />
   );
 });

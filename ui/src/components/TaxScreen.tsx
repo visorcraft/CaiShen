@@ -21,6 +21,7 @@ import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
   confirmDeleteAction,
   parseOptionalInt,
@@ -84,6 +85,7 @@ export const TaxScreen = memo(function TaxScreen({
   onLockedError,
 }: TaxScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
@@ -1014,6 +1016,7 @@ export const TaxScreen = memo(function TaxScreen({
                         startEditPay(p);
                         onChangeViewMode?.("boxes");
                       }}
+                      onDeletePayment={handleDeletePay}
                     />
                   </div>
                 ) : selectedYear.payments.length === 0 ? (
@@ -1036,6 +1039,32 @@ export const TaxScreen = memo(function TaxScreen({
                         key={p.id}
                         className="inv-card"
                         data-testid={`tax-pay-row-${p.id}`}
+                        onContextMenu={(e) => {
+                          const entries: ContextMenuEntry[] = [
+                            {
+                              id: "edit",
+                              label: t("ctx-edit"),
+                              onSelect: () => startEditPay(p),
+                            },
+                            {
+                              id: "copy",
+                              label: t("ctx-copy"),
+                              onSelect: () => {
+                                void copyPlainText(
+                                  `${formatDate(p.paid_on)}: ${formatMoney(p.amount_minor, reportingCurrency, reportingScale)}`,
+                                );
+                              },
+                            },
+                            { id: "div-del", kind: "divider" },
+                            {
+                              id: "delete",
+                              label: t("ctx-delete"),
+                              danger: true,
+                              onSelect: () => handleDeletePay(p.id),
+                            },
+                          ];
+                          openContextMenu(e, entries);
+                        }}
                       >
                         <div className="inv-card-header">
                           <div className="row-wrap">

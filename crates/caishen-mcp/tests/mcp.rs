@@ -1147,6 +1147,29 @@ fn composite_ops_native_attachments_local_paths_lifecycle_and_stateful_import() 
         assert_eq!(listed_bkps["backups"].as_array().unwrap().len(), 1);
         let health = call_tool(&server, 18, "manage_book", json!({ "action": "health_check" }));
         assert_eq!(health["healthy"], json!(true));
+        let never_lock = call_tool(
+            &server,
+            19,
+            "manage_book",
+            json!({ "action": "update_settings", "idle_minutes": 0 }),
+        );
+        assert_eq!(never_lock["idle_minutes"], json!(0));
+        let status_never = call_tool(&server, 20, "manage_book", json!({ "action": "status" }));
+        assert_eq!(status_never["book_status"]["idle_minutes"], json!(0));
+        let (bad_neg, _) = call_tool_err(
+            &server,
+            21,
+            "manage_book",
+            json!({ "action": "update_settings", "idle_minutes": -1 }),
+        );
+        assert!(!bad_neg.is_empty());
+        let (bad_high, _) = call_tool_err(
+            &server,
+            22,
+            "manage_book",
+            json!({ "action": "update_settings", "idle_minutes": 1441 }),
+        );
+        assert!(!bad_high.is_empty());
         let _ = Path::new(bkp_name);
     }
     drop(server);

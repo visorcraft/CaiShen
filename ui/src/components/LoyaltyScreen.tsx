@@ -19,6 +19,7 @@ import { StalenessBadge } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { LoyaltySpreadsheet, ViewModeToggle } from "./spreadsheet";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
 
 const PROGRAM_KINDS: readonly {
@@ -94,6 +95,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   onLockedError,
 }: LoyaltyScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const amountClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const displayedPrograms = useMemo(
     () =>
@@ -640,6 +642,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                     startEditProg(prog);
                     onChangeViewMode?.("boxes");
                   }}
+                  onDeleteProgram={handleDeleteProg}
                 />
               </div>
             ) : displayedPrograms.length === 0 ? (
@@ -658,6 +661,42 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                     className="inv-card"
                     style={cardStyle}
                     data-testid={`loy-prog-row-${prog.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [
+                        {
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditProg(prog),
+                        },
+                      ];
+                      if (prog.login_url) {
+                        const url = prog.login_url;
+                        entries.push({
+                          id: "open-login",
+                          label: t("ctx-open-login"),
+                          onSelect: () => handleOpenExternalUrl(url),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          const bal = prog.balance
+                            ? `${formatInteger(locale, prog.balance)} ${prog.unit}`
+                            : t("balance-unknown-dash");
+                          void copyPlainText(`${prog.name}: ${bal}`);
+                        },
+                      });
+                      entries.push({ id: "div-del", kind: "divider" });
+                      entries.push({
+                        id: "delete",
+                        label: t("ctx-delete"),
+                        danger: true,
+                        disabled: busy,
+                        onSelect: () => handleDeleteProg(prog.id),
+                      });
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <div className="inv-card-header">
                       <div className="row-wrap">

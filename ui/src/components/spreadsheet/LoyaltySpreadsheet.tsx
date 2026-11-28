@@ -5,6 +5,7 @@ import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { LoyaltyProgramDto } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineIntegerCell,
@@ -45,6 +46,7 @@ export interface LoyaltySpreadsheetProps {
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
   onEditProgram?: (program: LoyaltyProgramDto) => void;
+  onDeleteProgram?: (id: number) => void | Promise<void>;
 }
 
 export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
@@ -58,8 +60,10 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
   onLockedError,
   onBanner,
   onEditProgram,
+  onDeleteProgram,
 }: LoyaltySpreadsheetProps) {
   const { locale, t, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<LoyaltySortCol>("program");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -242,6 +246,36 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                     className="spreadsheet-row row-owner-bar"
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`loy-sheet-row-${row.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditProgram) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditProgram(row),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          const pts = row.balance
+                            ? `${formatInteger(locale, row.balance)} ${row.unit}`
+                            : dash;
+                          void copyPlainText(`${row.name}: ${pts}`);
+                        },
+                      });
+                      if (onDeleteProgram) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeleteProgram(row.id),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button

@@ -28,6 +28,7 @@ import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { BudgetSpreadsheet, ViewModeToggle } from "./spreadsheet";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
   bpsToEditablePercent,
   confirmDeleteAction,
@@ -177,6 +178,7 @@ export const BudgetScreen = memo(function BudgetScreen({
   onLockedError,
 }: BudgetScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const amountStrongClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
@@ -1280,10 +1282,12 @@ export const BudgetScreen = memo(function BudgetScreen({
                     startEditLine(line);
                     onChangeViewMode?.("boxes");
                   }}
+                  onDeleteLine={handleDeleteLine}
                   onEditService={(svc) => {
                     startEditSvc(svc);
                     onChangeViewMode?.("boxes");
                   }}
+                  onDeleteService={handleDeleteSvc}
                 />
               </div>
             ) : (
@@ -1800,6 +1804,32 @@ export const BudgetScreen = memo(function BudgetScreen({
                   key={line.id}
                   className="inv-card"
                   data-testid={`budget-line-row-${line.id}`}
+                  onContextMenu={(e) => {
+                    const entries: ContextMenuEntry[] = [
+                      {
+                        id: "edit",
+                        label: t("ctx-edit"),
+                        onSelect: () => startEditLine(line),
+                      },
+                      {
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      },
+                      { id: "div-del", kind: "divider" },
+                      {
+                        id: "delete",
+                        label: t("ctx-delete"),
+                        danger: true,
+                        onSelect: () => handleDeleteLine(line.id),
+                      },
+                    ];
+                    openContextMenu(e, entries);
+                  }}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -2007,6 +2037,38 @@ export const BudgetScreen = memo(function BudgetScreen({
                     key={svc.id}
                     className="inv-card"
                     data-testid={`budget-svc-row-${svc.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [
+                        {
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditSvc(svc),
+                        },
+                      ];
+                      if (svc.url || svc.login_url) {
+                        const url = (svc.url || svc.login_url)!;
+                        entries.push({
+                          id: "open-login",
+                          label: t("ctx-open-login"),
+                          onSelect: () => handleOpenExternalUrl(url),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(`${svc.name} (${svc.provider_name})`);
+                        },
+                      });
+                      entries.push({ id: "div-del", kind: "divider" });
+                      entries.push({
+                        id: "delete",
+                        label: t("ctx-delete"),
+                        danger: true,
+                        onSelect: () => handleDeleteSvc(svc.id),
+                      });
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <div className="inv-card-header">
                       <div className="row-wrap">

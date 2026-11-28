@@ -963,12 +963,42 @@ fn book_settings_and_smaller_domain_crud_gaps() {
     );
     assert_eq!(
         book.update_book_settings(UpdateBookSettings {
-            idle_minutes: Some(0),
+            idle_minutes: Some(-1),
             ..Default::default()
         })
         .err(),
         Some(BookError::InvalidConstraint(ConstraintKind::Validation))
     );
+    assert_eq!(
+        book.update_book_settings(UpdateBookSettings {
+            idle_minutes: Some(1441),
+            ..Default::default()
+        })
+        .err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+
+    // `idle_minutes = 0` disables idle auto-lock ("never"), preserves across partial updates
+    // and book close/reopen without coercing back to default `5`.
+    let never_lock = book
+        .update_book_settings(UpdateBookSettings {
+            idle_minutes: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(never_lock.idle_minutes, 0);
+    assert_eq!(book.settings().unwrap().idle_minutes, 0);
+    let partial_keep_zero = book
+        .update_book_settings(UpdateBookSettings {
+            fresh_days: Some(10),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(partial_keep_zero.idle_minutes, 0);
+    book.close().unwrap();
+    let mut book = Book::open(&dir, "settings-pass-1234").unwrap();
+    book.set_today_override(Some(today));
+    assert_eq!(book.settings().unwrap().idle_minutes, 0);
 
     let s = book
         .update_book_settings(UpdateBookSettings {
@@ -1771,7 +1801,22 @@ fn composite_briefing_batch_onboard_and_reconciliation() {
         assert!(book.list_people().unwrap().is_empty());
     }
 
-    // 2. Full atomic onboard_household.
+    // Verify onboard_household rejects out-of-range idle_minutes (-1 and 1441).
+    for bad_idle in [-1, 1441] {
+        let bad_idle_req = OnboardHouseholdRequest {
+            settings: Some(UpdateBookSettings {
+                idle_minutes: Some(bad_idle),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            book.onboard_household(bad_idle_req).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+        );
+    }
+
+    // 2. Full atomic onboard_household (including `idle_minutes = 0` for never auto-lock).
     let onboard = book
         .onboard_household(OnboardHouseholdRequest {
             currencies: vec![CurrencyRecord {
@@ -1781,6 +1826,7 @@ fn composite_briefing_batch_onboard_and_reconciliation() {
             settings: Some(UpdateBookSettings {
                 fresh_days: Some(14),
                 aging_days: Some(30),
+                idle_minutes: Some(0),
                 ..Default::default()
             }),
             people: vec![
@@ -1941,6 +1987,7 @@ fn composite_briefing_batch_onboard_and_reconciliation() {
         .unwrap();
 
     assert_eq!(onboard.people.len(), 2);
+    assert_eq!(book.settings().unwrap().idle_minutes, 0);
     assert_eq!(onboard.properties.len(), 1);
     assert_eq!(onboard.vehicles.len(), 1);
     assert_eq!(onboard.loyalty_programs.len(), 1);

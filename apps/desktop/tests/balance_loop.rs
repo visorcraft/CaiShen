@@ -3031,6 +3031,40 @@ fn embedded_update_book_settings_refreshes_book_status_immediately() {
     assert_eq!(status.aging_days, Some(21));
     assert_eq!(status.idle_minutes, 30);
     assert_eq!(status.include_entities, Some(false));
+
+    // Out-of-range idle_minutes (-1 and 1441) are rejected cleanly.
+    for bad_idle in [-1, 1441] {
+        let err = svc
+            .update_book_settings(caishen_core::UpdateBookSettings {
+                idle_minutes: Some(bad_idle),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_constraint");
+    }
+
+    // `idle_minutes = 0` ("never auto-lock") succeeds and persists across lock -> reopen.
+    let saved_never = svc
+        .update_book_settings(caishen_core::UpdateBookSettings {
+            idle_minutes: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(saved_never.idle_minutes, 0);
+    assert_eq!(svc.book_status().unwrap().idle_minutes, 0);
+
+    svc.lock_book();
+    assert!(!svc.book_status().unwrap().unlocked);
+
+    let reopened = svc
+        .open_book(OpenBookReq {
+            path: book_path.to_string_lossy().into_owned(),
+            passphrase: "correct-horse-battery".to_string(),
+        })
+        .unwrap();
+    assert!(reopened.unlocked);
+    assert_eq!(reopened.idle_minutes, 0);
+    assert_eq!(svc.book_status().unwrap().idle_minutes, 0);
 }
 
 #[test]

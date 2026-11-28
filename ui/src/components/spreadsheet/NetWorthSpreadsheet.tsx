@@ -1,0 +1,593 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { memo, useMemo, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
+import type {
+  NetWorthOverviewDto,
+  PersonDto,
+  SnapshotDto,
+  SnapshotGapDto,
+} from "@/ipc/types";
+import { copyPlainText, useContextMenu } from "../ContextMenu";
+import { localizeSnapshotBucket } from "../StalenessBadge";
+import {
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  compareMinorUnits,
+  compareStrings,
+  useSheetSort,
+} from "./SpreadsheetPrimitives";
+
+const STANDARD_BUCKETS = [
+  "cash",
+  "invested",
+  "retirement",
+  "real_estate",
+  "other_asset",
+  "liability",
+] as const;
+
+type BucketKey = (typeof STANDARD_BUCKETS)[number];
+
+type NetWorthSortCol =
+  | "date"
+  | "origin"
+  | "entities"
+  | "cash"
+  | "invested"
+  | "retirement"
+  | "real_estate"
+  | "other_asset"
+  | "unallocated"
+  | "liability"
+  | "total"
+  | "gaps";
+
+function safeBigInt(raw: string | null | undefined): bigint {
+  if (!raw) return 0n;
+  return parseStrictBigInt(raw) ?? 0n;
+}
+
+function bucketMinorForSnapshot(snap: SnapshotDto, bucket: BucketKey): string | null {
+  let found = false;
+  let total = 0n;
+  for (const b of snap.buckets) {
+    if (b.bucket === bucket) {
+      found = true;
+      total += safeBigInt(b.total_minor);
+    }
+  }
+  return found ? total.toString() : null;
+}
+
+function bucketMinorForLive(
+  buckets: readonly { bucket: string; total_minor: string }[],
+  bucket: BucketKey,
+): string | null {
+  let found = false;
+  let total = 0n;
+  for (const b of buckets) {
+    if (b.bucket === bucket) {
+      found = true;
+      total += safeBigInt(b.total_minor);
+    }
+  }
+  return found ? total.toString() : null;
+}
+
+export interface NetWorthSpreadsheetProps {
+  overview: NetWorthOverviewDto;
+  activePerson: PersonDto | null;
+  effectiveIncludeEntities: boolean;
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts?: boolean;
+  busy?: boolean;
+  onRevise: (asOf: string) => void | Promise<void>;
+  onDelete: (snap: SnapshotDto) => void | Promise<void>;
+}
+
+export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
+  overview,
+  activePerson,
+  effectiveIncludeEntities,
+  reportingCurrency,
+  reportingScale,
+  maskAmounts = false,
+  busy = false,
+  onRevise,
+  onDelete,
+}: NetWorthSpreadsheetProps) {
+  const { locale, t, formatDate, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const [query, setQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<NetWorthSortCol>("date", "desc");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const hasUnallocated = useMemo(
+    () => overview.snapshots.some((s) => safeBigInt(s.unallocated_minor) !== 0n),
+    [overview.snapshots],
+  );
+
+  const formatGapReason = (reason: string): string => {
+    if (reason === "unknown_balance") return t("nw-gap-reason-unknown");
+    if (reason === "missing_quote") return t("nw-gap-reason-missing-quote");
+    return reason;
+  };
+
+  const formatGapLabel = (gap: SnapshotGapDto): string => {
+    if (gap.label && gap.label.trim()) {
+      return gap.label;
+    }
+    if (gap.property_id != null) {
+      return t("nw-gap-item-property", { id: gap.property_id });
+    }
+    if (gap.account_id != null) {
+      return t("nw-gap-item-account", { id: gap.account_id });
+    }
+    return dash;
+  };
+
+  const visibleSnapshots = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = overview.snapshots.filter((snap) => {
+      if (!q) {
+        return true;
+      }
+      const hay = [
+        snap.as_of,
+        formatDate(snap.as_of),
+        snap.origin,
+        snap.revised ? "revised" : "",
+        snap.gaps.map((g) => g.label ?? "").join(" "),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "date":
+          cmp = compareStrings(a.as_of, b.as_of, collator);
+          break;
+        case "origin":
+          cmp = compareStrings(a.origin, b.origin, collator);
+          break;
+        case "entities":
+          cmp = Number(a.include_entities) - Number(b.include_entities);
+          break;
+        case "cash":
+        case "invested":
+        case "retirement":
+        case "real_estate":
+        case "other_asset":
+        case "liability":
+          cmp = compareMinorUnits(
+            bucketMinorForSnapshot(a, sortCol),
+            bucketMinorForSnapshot(b, sortCol),
+          );
+          break;
+        case "unallocated":
+          cmp = compareMinorUnits(a.unallocated_minor, b.unallocated_minor);
+          break;
+        case "total":
+          cmp = compareMinorUnits(a.total_minor, b.total_minor);
+          break;
+        case "gaps":
+          cmp = a.gaps.length - b.gaps.length;
+          break;
+      }
+      if (cmp === 0) {
+        cmp = a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of);
+      }
+      return cmp * dir;
+    });
+
+    return filtered;
+  }, [collator, formatDate, overview.snapshots, query, sortCol, sortDir]);
+
+  const colCount = hasUnallocated ? 13 : 12;
+
+  return (
+    <div className="spreadsheet-section" data-testid="net-worth-spreadsheet">
+      {/* Compact dense live net-worth bucket strip/table */}
+      <div className="spreadsheet-wrap" data-testid="nw-sheet-live-card">
+        <table className="spreadsheet-table" data-testid="nw-sheet-live-table">
+          <thead>
+            <tr>
+              <th scope="col" className="spreadsheet-col-sticky">
+                {t("nw-live-heading", { date: formatDate(overview.live.as_of) })}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {localizeSnapshotBucket("cash", t)}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {localizeSnapshotBucket("invested", t)}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {localizeSnapshotBucket("retirement", t)}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {localizeSnapshotBucket("real_estate", t)}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {localizeSnapshotBucket("other_asset", t)}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {localizeSnapshotBucket("liability", t)}
+              </th>
+              <th scope="col" className="spreadsheet-th--num">
+                {t("snapshot-total")}
+              </th>
+              <th scope="col">{t("sheet-col-gaps")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="spreadsheet-row spreadsheet-totals-row">
+              <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                <div className="inline-meta">
+                  <span className="tag-badge" data-testid="nw-live-scope">
+                    {activePerson
+                      ? t("nw-live-scope-person", { person: activePerson.preferred_name })
+                      : t("nw-live-scope-household")}
+                  </span>
+                  <span className="tag-badge">
+                    {effectiveIncludeEntities
+                      ? t("nw-badge-entities-on")
+                      : t("nw-badge-entities-off")}
+                  </span>
+                </div>
+              </td>
+              {STANDARD_BUCKETS.map((bucket) => {
+                const minor = bucketMinorForLive(overview.live.buckets, bucket);
+                return (
+                  <td
+                    key={bucket}
+                    className="spreadsheet-td--num"
+                    data-testid={`nw-live-bucket-${bucket}`}
+                  >
+                    <MaskedMoneyValue
+                      valueMinor={minor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                    />
+                  </td>
+                );
+              })}
+              <td className="spreadsheet-td--num" data-testid="nw-live-total">
+                <strong>
+                  <MaskedMoneyValue
+                    valueMinor={overview.live.total_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </strong>
+              </td>
+              <td className="spreadsheet-cell-truncate">
+                {overview.live.gaps.length === 0 ? (
+                  <span className="spreadsheet-muted">{t("nw-gaps-empty")}</span>
+                ) : (
+                  <span
+                    className="status-badge status-badge--unknown"
+                    data-testid="nw-live-gaps"
+                    title={overview.live.gaps
+                      .map((g) => `${formatGapLabel(g)} (${formatGapReason(g.reason)})`)
+                      .join(", ")}
+                  >
+                    {t("snapshot-gaps", { count: overview.live.gaps.length })}
+                  </span>
+                )}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Dense Excel Track-sheet style stored snapshots table */}
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleSnapshots.length}
+        testId="net-worth-sheet-toolbar"
+      />
+      <div className="spreadsheet-wrap">
+        <table className="spreadsheet-table" data-spreadsheet-table="net-worth">
+          <thead>
+            <tr>
+              <SortableHeader
+                column="date"
+                label={t("sheet-col-date")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                className="spreadsheet-col-sticky"
+              />
+              <SortableHeader
+                column="origin"
+                label={t("sheet-col-origin")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+              />
+              <SortableHeader
+                column="entities"
+                label={t("sheet-col-entities")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+              />
+              <SortableHeader
+                column="cash"
+                label={localizeSnapshotBucket("cash", t)}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="invested"
+                label={localizeSnapshotBucket("invested", t)}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="retirement"
+                label={localizeSnapshotBucket("retirement", t)}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="real_estate"
+                label={localizeSnapshotBucket("real_estate", t)}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="other_asset"
+                label={localizeSnapshotBucket("other_asset", t)}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              {hasUnallocated && (
+                <SortableHeader
+                  column="unallocated"
+                  label={localizeSnapshotBucket("unallocated", t)}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                  numeric
+                />
+              )}
+              <SortableHeader
+                column="liability"
+                label={localizeSnapshotBucket("liability", t)}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="total"
+                label={t("snapshot-total")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="gaps"
+                label={t("sheet-col-gaps")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <th scope="col">{t("sheet-col-actions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleSnapshots.length === 0 ? (
+              <tr>
+                <td colSpan={colCount} className="spreadsheet-empty-cell">
+                  {overview.snapshots.length === 0
+                    ? t("nw-history-empty")
+                    : t("sheet-empty")}
+                </td>
+              </tr>
+            ) : (
+              visibleSnapshots.map((snap) => {
+                const unalloc = safeBigInt(snap.unallocated_minor);
+                const gapSummary = snap.gaps
+                  .map((g) => `${formatGapLabel(g)} (${formatGapReason(g.reason)})`)
+                  .join(", ");
+
+                return (
+                  <tr
+                    key={snap.id}
+                    className="spreadsheet-row"
+                    data-testid={`nw-snapshot-row-${snap.id}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: "revise",
+                          label: t("ctx-revise"),
+                          disabled: busy,
+                          onSelect: () => onRevise(snap.as_of),
+                        },
+                        {
+                          id: "copy-total",
+                          label: t("ctx-copy-total"),
+                          onSelect: () => {
+                            void copyPlainText(
+                              formatMoney(snap.total_minor, reportingCurrency, reportingScale),
+                            );
+                          },
+                        },
+                        { id: "div-del", kind: "divider" },
+                        {
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          disabled: busy,
+                          onSelect: () => onDelete(snap),
+                        },
+                      ])
+                    }
+                  >
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
+                      <strong>{formatDate(snap.as_of)}</strong>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <div className="inline-meta">
+                        <span
+                          className={`status-badge ${
+                            snap.origin === "imported"
+                              ? "status-badge--aging"
+                              : "status-badge--fresh"
+                          }`}
+                          data-testid={`nw-origin-${snap.id}`}
+                        >
+                          {snap.origin === "imported"
+                            ? t("nw-origin-imported")
+                            : t("nw-origin-computed")}
+                        </span>
+                        {snap.revised && (
+                          <span className="tag-badge" data-testid={`nw-revised-${snap.id}`}>
+                            {t("nw-badge-revised")}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {snap.include_entities ? t("ccol-bool-true") : t("ccol-bool-false")}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={bucketMinorForSnapshot(snap, "cash")}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={bucketMinorForSnapshot(snap, "invested")}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={bucketMinorForSnapshot(snap, "retirement")}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={bucketMinorForSnapshot(snap, "real_estate")}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={bucketMinorForSnapshot(snap, "other_asset")}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    {hasUnallocated && (
+                      <td
+                        className="spreadsheet-td--num"
+                        data-testid={unalloc !== 0n ? `nw-unallocated-${snap.id}` : undefined}
+                      >
+                        <MaskedMoneyValue
+                          valueMinor={unalloc !== 0n ? snap.unallocated_minor : null}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    )}
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={bucketMinorForSnapshot(snap, "liability")}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td
+                      className="spreadsheet-td--num"
+                      data-testid={`nw-snap-total-${snap.id}`}
+                    >
+                      <strong>
+                        <MaskedMoneyValue
+                          valueMinor={snap.total_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </strong>
+                    </td>
+                    <td className="spreadsheet-td--num" title={gapSummary || undefined}>
+                      {snap.gaps.length > 0 ? (
+                        <span className="status-badge status-badge--unknown">
+                          {t("snapshot-gaps", { count: snap.gaps.length })}
+                        </span>
+                      ) : (
+                        <span className="spreadsheet-muted">0</span>
+                      )}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          disabled={busy}
+                          onClick={() => void onRevise(snap.as_of)}
+                        >
+                          {t("nw-action-revise")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm btn-danger"
+                          disabled={busy}
+                          onClick={() => void onDelete(snap)}
+                        >
+                          {t("nw-action-delete")}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+});

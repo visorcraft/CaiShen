@@ -834,9 +834,10 @@ mod engine_composite {
                 let aging_days = sreq.aging_days.unwrap_or(current.aging_days);
                 let idle_minutes = sreq.idle_minutes.unwrap_or(current.idle_minutes);
                 let include_entities = sreq.include_entities.unwrap_or(current.include_entities);
+                // `idle_minutes == 0` disables idle auto-lock ("never"); otherwise 1..=1440 minutes.
                 if fresh_days < 1
                     || aging_days <= fresh_days
-                    || !(1..=1440).contains(&idle_minutes)
+                    || !(0..=1440).contains(&idle_minutes)
                 {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }

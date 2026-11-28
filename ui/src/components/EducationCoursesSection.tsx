@@ -20,6 +20,7 @@ import type {
   PersonDto,
 } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
@@ -89,6 +90,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   onBanner,
 }: EducationCoursesSectionProps) {
   const { locale, t, formatMoney, formatDate, formatInt, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed_on), [accounts]);
 
@@ -1090,6 +1092,30 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                 key={c.id}
                 className="edu-item-card"
                 data-testid={`edu-course-row-${c.id}`}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: "edit",
+                      label: t("ctx-edit"),
+                      onSelect: () => startEditCourse(c),
+                    },
+                    {
+                      id: "copy",
+                      label: t("ctx-copy"),
+                      onSelect: () => {
+                        void copyPlainText(`${c.person_name} - ${c.course_name}`);
+                      },
+                    },
+                    { id: "div-del", kind: "divider" },
+                    {
+                      id: "delete",
+                      label: t("ctx-delete"),
+                      danger: true,
+                      disabled: courseBusy,
+                      onSelect: () => handleDeleteCourse(c.id),
+                    },
+                  ])
+                }
               >
                 <div className="inv-card-header">
                   <div className="row-wrap">

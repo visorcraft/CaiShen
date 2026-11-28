@@ -38,6 +38,7 @@ export interface MessageVariableMap {
   "book-status-unlocked": { path: string };
   "book-status-today": { date: string; timeZone: string };
   "book-status-idle": { minutes: number };
+  "book-status-idle-never": undefined;
   "book-status-reporting": { currency: string };
 
   "auth-tab-unlock": undefined;
@@ -1726,6 +1727,8 @@ export interface MessageVariableMap {
   "settings-book-edit-desc": undefined;
   "settings-autolock-custom": undefined;
   "settings-autolock-preset": { minutes: number | string };
+  "settings-autolock-never": undefined;
+  "settings-autolock-help": undefined;
   "settings-staleness-fresh-days": undefined;
   "settings-staleness-aging-days": undefined;
   "settings-include-entities": undefined;
@@ -1822,6 +1825,41 @@ export interface MessageVariableMap {
   "sheet-total-monthly": undefined;
   "sheet-total-annual": undefined;
   "sheet-edit-row": undefined;
+  "sheet-col-origin": undefined;
+  "sheet-col-entities": undefined;
+  "sheet-col-gaps": undefined;
+  "sheet-col-actions": undefined;
+  "sheet-col-timing": undefined;
+  "sheet-col-title": undefined;
+  "sheet-col-used-pct": undefined;
+  "sheet-col-new-balance": undefined;
+  "nw-show-chart": undefined;
+  "nw-hide-chart": undefined;
+  "ctx-menu-label": undefined;
+  "ctx-cut": undefined;
+  "ctx-copy": undefined;
+  "ctx-paste": undefined;
+  "ctx-select-all": undefined;
+  "ctx-refresh": undefined;
+  "ctx-switch-spreadsheet": undefined;
+  "ctx-switch-boxes": undefined;
+  "ctx-add-account": undefined;
+  "ctx-settings": undefined;
+  "ctx-lock-ledger": undefined;
+  "ctx-confirm-unchanged": undefined;
+  "ctx-clear-unknown": undefined;
+  "ctx-open-details": undefined;
+  "ctx-attachments": undefined;
+  "ctx-open-login": undefined;
+  "ctx-copy-account-name": undefined;
+  "ctx-copy-balance": undefined;
+  "ctx-copy-total": undefined;
+  "ctx-close-account": undefined;
+  "ctx-reopen-account": undefined;
+  "ctx-open-linked-screen": undefined;
+  "ctx-edit": undefined;
+  "ctx-delete": undefined;
+  "ctx-revise": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -24,6 +24,7 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { InsuranceSpreadsheet, ViewModeToggle } from "./spreadsheet";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
@@ -137,6 +138,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   onLockedError,
 }: InsuranceVehiclesScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
   const displayedPolicies = useMemo(
@@ -514,6 +516,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
               startEditPolicy(pol);
               onChangeViewMode?.("boxes");
             }}
+            onDeletePolicy={handleDeletePolicy}
           />
         </div>
       ) : (
@@ -548,6 +551,41 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                     className={isInactive ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`policy-row-${p.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [
+                        {
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditPolicy(p),
+                        },
+                      ];
+                      if (p.login_url) {
+                        const url = p.login_url;
+                        entries.push({
+                          id: "open-login",
+                          label: t("ctx-open-login"),
+                          onSelect: () => handleOpenLogin(url),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            `${p.carrier_name} (${p.policy_type}): ${formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      });
+                      entries.push({ id: "div-del", kind: "divider" });
+                      entries.push({
+                        id: "delete",
+                        label: t("ctx-delete"),
+                        danger: true,
+                        disabled: isBusy,
+                        onSelect: () => handleDeletePolicy(p.id),
+                      });
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <div className="inv-card-header">
                       <div className="review-card-title-row">

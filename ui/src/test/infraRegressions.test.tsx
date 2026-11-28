@@ -342,9 +342,9 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
       expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();
     });
 
-    // Trigger bare "disconnected" error string on Agenda -> synchronously purges rows and renders DisconnectedScreen!
+    // Trigger bare "disconnected" error string on Reminders -> synchronously purges rows and renders DisconnectedScreen!
     triggerDisconnectedOnAgenda = true;
-    await user.click(screen.getByRole("button", { name: /^Agenda/i }));
+    await user.click(screen.getByRole("button", { name: /^Reminders/i }));
     expect(await screen.findByTestId("disconnected-screen")).toBeInTheDocument();
     expect(screen.queryByTestId("balance-cell-2")).not.toBeInTheDocument();
   });

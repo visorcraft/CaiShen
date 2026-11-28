@@ -1056,6 +1056,8 @@ impl Book {
 
     /// Applies partial updates to `book_settings` (`reporting_currency`, `time_zone`, `fresh_days`,
     /// `aging_days`, `idle_minutes`, `include_entities`) with full domain validation.
+    ///
+    /// `idle_minutes` accepts `0` to disable idle auto-lock ("never") or `1..=1440` minutes.
     pub fn update_book_settings(
         &mut self,
         req: UpdateBookSettings,
@@ -1097,7 +1099,8 @@ impl Book {
         let idle_minutes = req.idle_minutes.unwrap_or(current.idle_minutes);
         let include_entities = req.include_entities.unwrap_or(current.include_entities);
 
-        if fresh_days < 1 || aging_days <= fresh_days || !(1..=1440).contains(&idle_minutes) {
+        // `idle_minutes == 0` disables idle auto-lock ("never"); otherwise 1..=1440 minutes.
+        if fresh_days < 1 || aging_days <= fresh_days || !(0..=1440).contains(&idle_minutes) {
             return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
         }
 

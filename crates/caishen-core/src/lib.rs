@@ -637,6 +637,7 @@ pub struct UpdateBookSettings {
     pub fresh_days: Option<i64>,
     #[serde(default)]
     pub aging_days: Option<i64>,
+    /// Idle auto-lock timeout in minutes (`0` disables idle auto-lock; otherwise `1..=1440`).
     #[serde(default)]
     pub idle_minutes: Option<i64>,
     #[serde(default)]
@@ -673,6 +674,7 @@ pub struct BookSettingsSummary {
     pub time_zone: String,
     pub fresh_days: i64,
     pub aging_days: i64,
+    /// Idle auto-lock timeout in minutes (`0` disables idle auto-lock; otherwise `1..=1440`).
     pub idle_minutes: i64,
     pub include_entities: bool,
 }

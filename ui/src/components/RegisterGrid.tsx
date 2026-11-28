@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type ClipboardEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -42,6 +43,7 @@ import type {
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
 import { ColumnLayoutPanel } from "./ColumnLayoutPanel";
+import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
@@ -534,6 +536,7 @@ interface RegisterGridRowProps {
   onSelectRow: (row: AccountRowDto) => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
   onOpenLogin: (url: string) => void;
+  onRowContextMenu?: (e: ReactMouseEvent, row: AccountRowDto) => void;
   onBalanceEditorChange: (value: string) => void;
   onBalanceEditorPaste: (e: ClipboardEvent<HTMLInputElement>) => void;
   onBalanceEditorBlur: (row: AccountRowDto) => void;
@@ -589,6 +592,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
   onSelectRow,
   onOpenAttachments,
   onOpenLogin,
+  onRowContextMenu,
   onBalanceEditorChange,
   onBalanceEditorPaste,
   onBalanceEditorBlur,
@@ -627,6 +631,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
       style={rowStyle}
       data-row-id={row.id}
       data-joint={row.is_joint ? "true" : "false"}
+      onContextMenu={(e) => onRowContextMenu?.(e, row)}
     >
       {visibleColumns.map((col, colIndex) => {
         const width = columnWidths[col.id] ?? col.defaultWidth;
@@ -1009,6 +1014,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   onRowRender,
 }: RegisterGridProps) {
   const { locale, t, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -2013,6 +2019,74 @@ export const RegisterGrid = memo(function RegisterGrid({
     [client, handleError, onBalanceSaved, onDataUpdated, t],
   );
 
+  const handleCloseAccountFromMenu = useCallback(
+    async (row: AccountRowDto) => {
+      if (readOnly) {
+        return;
+      }
+      try {
+        await client.closeAccount(row.id, today, row.version);
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      }
+    },
+    [client, handleError, onDataUpdated, readOnly, today],
+  );
+
+  const handleReopenAccountFromMenu = useCallback(
+    async (row: AccountRowDto) => {
+      if (readOnly) {
+        return;
+      }
+      try {
+        await client.reopenAccount(row.id, row.version);
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      }
+    },
+    [client, handleError, onDataUpdated, readOnly],
+  );
+
+  const handleRowContextMenu = useCallback(
+    (e: ReactMouseEvent, row: AccountRowDto) => {
+      openContextMenu(
+        e,
+        buildAccountContextMenuEntries({
+          account: row,
+          today,
+          readOnly,
+          formatMoney,
+          t,
+          onConfirmUnchanged: () => handleConfirmUnchanged(row),
+          onClearBalance: async () => {
+            await commitBalanceEdit(row, "", row.version);
+          },
+          onOpenDetails: () => onSelectRow(row),
+          onOpenAttachments: onOpenAttachments ? () => onOpenAttachments(row) : undefined,
+          onOpenLogin: handleOpenLogin,
+          onCloseAccount: () => handleCloseAccountFromMenu(row),
+          onReopenAccount: () => handleReopenAccountFromMenu(row),
+        }),
+      );
+    },
+    [
+      commitBalanceEdit,
+      formatMoney,
+      handleCloseAccountFromMenu,
+      handleConfirmUnchanged,
+      handleOpenLogin,
+      handleReopenAccountFromMenu,
+      onOpenAttachments,
+      onSelectRow,
+      openContextMenu,
+      readOnly,
+      t,
+      today,
+    ],
+  );
+
   const handleUndo = useCallback(async () => {
     if (undoInFlightRef.current) {
       return;
@@ -2840,6 +2914,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                       onSelectRow={onSelectRow}
                       onOpenAttachments={onOpenAttachments}
                       onOpenLogin={handleOpenLoginSync}
+                      onRowContextMenu={handleRowContextMenu}
                       onBalanceEditorChange={handleBalanceEditorChange}
                       onBalanceEditorPaste={handleEditorPaste}
                       onBalanceEditorBlur={handleBalanceEditorBlur}

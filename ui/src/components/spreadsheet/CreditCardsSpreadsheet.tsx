@@ -15,6 +15,7 @@ import type {
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
+import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
@@ -31,8 +32,11 @@ import {
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import {
+  closeInlineAccount,
   confirmInlineAccountUnchanged,
   localizeSheetAutopay,
+  openInlineLoginUrl,
+  reopenInlineAccount,
   reportingAmountForAccount,
   saveInlineAccountBalance,
   saveInlineAccountNotes,
@@ -87,7 +91,8 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   onSelectRow,
   onEditCard,
 }: CreditCardsSpreadsheetProps) {
-  const { locale, t, formatDate, formatError } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<CardSortCol>("card");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -313,6 +318,26 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`cc-sheet-row-${account.id}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(
+                        e,
+                        buildAccountContextMenuEntries({
+                          account,
+                          today,
+                          formatMoney,
+                          t,
+                          onConfirmUnchanged: () =>
+                            confirmInlineAccountUnchanged(mutationCtx, account),
+                          onClearBalance: () =>
+                            saveInlineAccountBalance(mutationCtx, account, null),
+                          onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
+                          onEdit: onEditCard ? () => onEditCard(row) : undefined,
+                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+                        }),
+                      )
+                    }
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button

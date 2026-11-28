@@ -1,6 +1,15 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
+  getCachedCollator,
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
   parseStrictBigInt,
@@ -17,13 +26,26 @@ import type {
   ContributionSource,
   ContributionsOverviewDto,
   PersonDto,
+  ViewMode,
 } from "@/ipc/types";
+import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { confirmDeleteAction, formatBpsPercent } from "./formHelpers";
+import {
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  ViewModeToggle,
+  compareMinorUnits,
+  compareNullableNumbers,
+  compareStrings,
+  sumMinorUnits,
+  useSheetSort,
+} from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 const CONTRIBUTION_SOURCES: readonly {
@@ -35,6 +57,10 @@ const CONTRIBUTION_SOURCES: readonly {
   { code: "rollover", labelKey: "ctr-source-rollover" },
 ];
 
+type RoomSortCol = "person" | "subtype" | "kind" | "used" | "limit" | "remaining" | "pct" | "employer" | "rollover";
+type LimitSortCol = "person" | "subtype" | "kind" | "limit" | "note";
+type EntrySortCol = "date" | "account" | "person" | "subtype" | "source" | "amount" | "notes";
+
 export interface ContributionsScreenProps {
   client: CaiShenClient;
   overview: ContributionsOverviewDto;
@@ -43,6 +69,8 @@ export interface ContributionsScreenProps {
   people: PersonDto[];
   accounts: AccountRowDto[];
   subtypes: AccountSubtypeDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
@@ -80,6 +108,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   people,
   accounts,
   subtypes,
+  viewMode = "boxes",
+  onChangeViewMode,
   maskAmounts = false,
   confirmBeforeDelete = true,
   today,
@@ -89,6 +119,15 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   onLockedError,
 }: ContributionsScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+  const [roomsQuery, setRoomsQuery] = useState("");
+  const [limitsQuery, setLimitsQuery] = useState("");
+  const [entriesQuery, setEntriesQuery] = useState("");
+  const roomsSort = useSheetSort<RoomSortCol>("person");
+  const limitsSort = useSheetSort<LimitSortCol>("person");
+  const entriesSort = useSheetSort<EntrySortCol>("date", "desc");
   const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
@@ -453,6 +492,224 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     setTab("limits");
   };
 
+  const openRoomContextMenu = (e: ReactMouseEvent, room: ContributionRoomDto) => {
+    openContextMenu(e, [
+      {
+        id: "edit-limit",
+        label: t("ctr-room-edit-limit"),
+        onSelect: () => handleQuickEditLimit(room),
+      },
+      {
+        id: "log-contribution",
+        label: t("ctr-dash-log-contribution"),
+        disabled: eligibleAccounts.length === 0,
+        onSelect: () => handleQuickLogContribution(room.person_id, room),
+      },
+      { id: "div-copy", kind: "divider" },
+      {
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(
+            `${room.person_name} - ${room.subtype_label}: ${formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}`,
+          );
+        },
+      },
+    ]);
+  };
+
+  const openLimitContextMenu = (e: ReactMouseEvent, lim: ContributionLimitDto) => {
+    openContextMenu(e, [
+      {
+        id: "edit",
+        label: t("ctx-edit"),
+        onSelect: () => startEditLimit(lim),
+      },
+      {
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(
+            `${lim.person_name} - ${lim.subtype_label}: ${formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}`,
+          );
+        },
+      },
+      { id: "div-del", kind: "divider" },
+      {
+        id: "delete",
+        label: t("ctx-delete"),
+        danger: true,
+        disabled: limitBusy,
+        onSelect: () => handleDeleteLimit(lim.id),
+      },
+    ]);
+  };
+
+  const openEntryContextMenu = (e: ReactMouseEvent, entry: ContributionEntryDto) => {
+    openContextMenu(e, [
+      {
+        id: "edit",
+        label: t("ctx-edit"),
+        onSelect: () => startEditEntry(entry),
+      },
+      {
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(
+            `${entry.account_name} (${formatDate(entry.contributed_on)}): ${formatMoney(entry.amount_minor, reportingCurrency, reportingScale)}`,
+          );
+        },
+      },
+      { id: "div-del", kind: "divider" },
+      {
+        id: "delete",
+        label: t("ctx-delete"),
+        danger: true,
+        disabled: entryBusy,
+        onSelect: () => handleDeleteEntry(entry.id),
+      },
+    ]);
+  };
+
+  const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
+
+  const sheetRooms = useMemo(() => {
+    const q = roomsQuery.trim().toLowerCase();
+    const filtered = overview.rooms.filter((r) => {
+      if (!q) return true;
+      return [r.person_name, r.subtype_label, r.account_kind, r.limit_note ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+    const dir = roomsSort.sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (roomsSort.sortCol) {
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "subtype":
+          cmp = compareStrings(a.subtype_label, b.subtype_label, collator);
+          break;
+        case "kind":
+          cmp = compareStrings(localizeKind(a.account_kind, t), localizeKind(b.account_kind, t), collator);
+          break;
+        case "used":
+          cmp = compareMinorUnits(a.employee_used_minor, b.employee_used_minor);
+          break;
+        case "limit":
+          cmp = compareMinorUnits(a.limit_amount_minor, b.limit_amount_minor);
+          break;
+        case "remaining":
+          cmp = compareMinorUnits(a.remaining_room_minor, b.remaining_room_minor);
+          break;
+        case "pct":
+          cmp = compareNullableNumbers(a.percent_used_bps, b.percent_used_bps);
+          break;
+        case "employer":
+          cmp = compareMinorUnits(a.employer_total_minor, b.employer_total_minor);
+          break;
+        case "rollover":
+          cmp = compareMinorUnits(a.rollover_total_minor, b.rollover_total_minor);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.subtype_label, b.subtype_label, collator);
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, overview.rooms, roomsQuery, roomsSort.sortCol, roomsSort.sortDir, t]);
+
+  const sheetLimits = useMemo(() => {
+    const q = limitsQuery.trim().toLowerCase();
+    const filtered = overview.limits.filter((lim) => {
+      if (!q) return true;
+      return [lim.person_name, lim.subtype_label, lim.account_kind, lim.note ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+    const dir = limitsSort.sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (limitsSort.sortCol) {
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "subtype":
+          cmp = compareStrings(a.subtype_label, b.subtype_label, collator);
+          break;
+        case "kind":
+          cmp = compareStrings(localizeKind(a.account_kind, t), localizeKind(b.account_kind, t), collator);
+          break;
+        case "limit":
+          cmp = compareMinorUnits(a.limit_amount_minor, b.limit_amount_minor);
+          break;
+        case "note":
+          cmp = compareStrings(a.note, b.note, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.subtype_label, b.subtype_label, collator);
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, limitsQuery, limitsSort.sortCol, limitsSort.sortDir, overview.limits, t]);
+
+  const sheetEntries = useMemo(() => {
+    const q = entriesQuery.trim().toLowerCase();
+    const filtered = overview.entries.filter((entry) => {
+      if (!q) return true;
+      return [
+        entry.contributed_on,
+        entry.account_name,
+        entry.primary_owner_name ?? "",
+        entry.subtype_label ?? "",
+        entry.source,
+        entry.notes ?? "",
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+    const dir = entriesSort.sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (entriesSort.sortCol) {
+        case "date":
+          cmp = compareStrings(a.contributed_on, b.contributed_on, collator);
+          break;
+        case "account":
+          cmp = compareStrings(a.account_name, b.account_name, collator);
+          break;
+        case "person":
+          cmp = compareStrings(a.primary_owner_name, b.primary_owner_name, collator);
+          break;
+        case "subtype":
+          cmp = compareStrings(a.subtype_label, b.subtype_label, collator);
+          break;
+        case "source":
+          cmp = compareStrings(a.source, b.source, collator);
+          break;
+        case "amount":
+          cmp = compareMinorUnits(a.amount_minor, b.amount_minor);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = a.id - b.id;
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, entriesQuery, entriesSort.sortCol, entriesSort.sortDir, overview.entries]);
+
   return (
     <section className="screen-shell" data-testid="contributions-screen">
       <ScreenHeader
@@ -460,6 +717,13 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         subtitle={t("ctr-subtitle")}
         actions={
           <div className="row-wrap">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="contributions-view-mode"
+              />
+            )}
             <button
               type="button"
               className="btn-sm"
@@ -544,6 +808,156 @@ export const ContributionsScreen = memo(function ContributionsScreen({
           <>
             {personDashboards.length === 0 ? (
               <EmptyState message={t("ctr-rooms-empty")} />
+            ) : viewMode === "spreadsheet" ? (
+              <div className="spreadsheet-section" data-testid="contributions-rooms-spreadsheet">
+                <SpreadsheetToolbar
+                  query={roomsQuery}
+                  onQueryChange={setRoomsQuery}
+                  rowCount={sheetRooms.length}
+                  testId="ctr-rooms-sheet-toolbar"
+                />
+                <div className="spreadsheet-wrap">
+                  <table className="spreadsheet-table" data-spreadsheet-table="contributions-rooms">
+                    <thead>
+                      <tr>
+                        <SortableHeader column="person" label={t("sheet-col-person")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} className="spreadsheet-col-sticky" />
+                        <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} />
+                        <SortableHeader column="kind" label={t("sheet-col-type")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} />
+                        <SortableHeader column="used" label={t("ctr-room-employee-used")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
+                        <SortableHeader column="limit" label={t("ctr-room-limit")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
+                        <SortableHeader column="remaining" label={t("ctr-room-remaining")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
+                        <SortableHeader column="pct" label={t("sheet-col-used-pct")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
+                        <SortableHeader column="employer" label={t("ctr-room-employer-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
+                        <SortableHeader column="rollover" label={t("ctr-room-rollover-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />
+                        <th scope="col">{t("sheet-col-status")}</th>
+                        <th scope="col">{t("sheet-col-actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetRooms.length === 0 ? (
+                        <tr>
+                          <td colSpan={11} className="spreadsheet-empty-cell">
+                            {t("sheet-empty")}
+                          </td>
+                        </tr>
+                      ) : (
+                        sheetRooms.map((room) => {
+                          const roomKey = `${room.person_id}-${room.subtype_id}`;
+                          const accent = peopleById.get(room.person_id)?.color || "var(--accent)";
+                          return (
+                            <tr
+                              key={roomKey}
+                              className="spreadsheet-row row-owner-bar"
+                              style={{ "--owner-accent": accent } as CSSProperties}
+                              data-testid={`ctr-room-${roomKey}`}
+                              onContextMenu={(e) => openRoomContextMenu(e, room)}
+                            >
+                              <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                                <span className="spreadsheet-owner-cell">
+                                  <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                  <strong>{room.person_name}</strong>
+                                </span>
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">{room.subtype_label}</td>
+                              <td className="spreadsheet-cell-nowrap">{localizeKind(room.account_kind, t)}</td>
+                              <td className="spreadsheet-td--num" data-testid={`ctr-room-emp-${roomKey}`}>
+                                <MaskedMoneyValue valueMinor={room.employee_used_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                              </td>
+                              <td className="spreadsheet-td--num" data-testid={`ctr-room-limit-${roomKey}`}>
+                                {room.limit_amount_minor != null ? (
+                                  <MaskedMoneyValue valueMinor={room.limit_amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                ) : (
+                                  <span className="spreadsheet-muted">{t("ctr-room-limit-none")}</span>
+                                )}
+                              </td>
+                              <td className="spreadsheet-td--num" data-testid={`ctr-room-rem-${roomKey}`}>
+                                {room.remaining_room_minor != null ? (
+                                  <MaskedMoneyValue valueMinor={room.remaining_room_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                ) : (
+                                  <span className="spreadsheet-muted">{t("ctr-room-limit-none")}</span>
+                                )}
+                              </td>
+                              <td className="spreadsheet-td--num mono-num" data-testid={`ctr-room-pct-${roomKey}`}>
+                                {room.percent_used_bps != null ? `${formatBpsPercent(room.percent_used_bps)}%` : dash}
+                              </td>
+                              <td className="spreadsheet-td--num" data-testid={`ctr-room-er-${roomKey}`}>
+                                <MaskedMoneyValue valueMinor={room.employer_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                              </td>
+                              <td className="spreadsheet-td--num" data-testid={`ctr-room-ro-${roomKey}`}>
+                                <MaskedMoneyValue valueMinor={room.rollover_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                {room.over_limit ? (
+                                  <span className="status-badge status-badge--stale" data-testid={`ctr-room-warn-${roomKey}`}>
+                                    {t("ctr-warn-over-limit")}
+                                  </span>
+                                ) : room.at_100_percent ? (
+                                  <span className="status-badge status-badge--aging" data-testid={`ctr-room-warn-${roomKey}`}>
+                                    {t("ctr-warn-at-100")}
+                                  </span>
+                                ) : room.at_90_percent ? (
+                                  <span className="status-badge status-badge--aging" data-testid={`ctr-room-warn-${roomKey}`}>
+                                    {t("ctr-warn-at-90")}
+                                  </span>
+                                ) : (
+                                  <span className="badge badge--fresh">{t("ctr-dash-status-room-left")}</span>
+                                )}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                <div className="btn-row">
+                                  <button
+                                    type="button"
+                                    className="btn-sm"
+                                    disabled={eligibleAccounts.length === 0}
+                                    data-testid={`ctr-room-log-${roomKey}`}
+                                    onClick={() => handleQuickLogContribution(room.person_id, room)}
+                                  >
+                                    {t("ctr-dash-log-contribution")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-sm"
+                                    data-testid={`ctr-room-edit-limit-${roomKey}`}
+                                    onClick={() => handleQuickEditLimit(room)}
+                                  >
+                                    {t("ctr-room-edit-limit")}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                    {sheetRooms.length > 0 && (
+                      <tfoot>
+                        <tr className="spreadsheet-totals-row">
+                          <td className="spreadsheet-col-sticky" colSpan={3}>
+                            <strong>{t("sheet-totals")}</strong>
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.employee_used_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.limit_amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.remaining_room_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td />
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.employer_total_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.rollover_total_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td colSpan={2} />
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
             ) : (
               <div className="contrib-dashboard-grid" data-testid="ctr-dashboard-grid">
                 {personDashboards.map((personSummary) => {
@@ -687,6 +1101,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                               key={roomKey}
                               className="contrib-bucket-row"
                               data-testid={`ctr-room-${roomKey}`}
+                              onContextMenu={(e) => openRoomContextMenu(e, room)}
                             >
                               <div className="inv-card-header">
                                 <div className="row-wrap">
@@ -962,19 +1377,112 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
             {overview.limits.length === 0 ? (
               <EmptyState message={t("ctr-limits-empty", { year: taxYear })} />
+            ) : viewMode === "spreadsheet" ? (
+              <div className="spreadsheet-section" data-testid="contributions-limits-spreadsheet">
+                <SpreadsheetToolbar
+                  query={limitsQuery}
+                  onQueryChange={setLimitsQuery}
+                  rowCount={sheetLimits.length}
+                  testId="ctr-limits-sheet-toolbar"
+                />
+                <div className="spreadsheet-wrap">
+                  <table className="spreadsheet-table" data-spreadsheet-table="contributions-limits">
+                    <thead>
+                      <tr>
+                        <SortableHeader column="person" label={t("sheet-col-person")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} className="spreadsheet-col-sticky" />
+                        <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />
+                        <SortableHeader column="kind" label={t("sheet-col-type")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />
+                        <SortableHeader column="limit" label={t("ctr-limit-amount")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} numeric />
+                        <SortableHeader column="note" label={t("sheet-col-notes")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />
+                        <th scope="col">{t("sheet-col-actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetLimits.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="spreadsheet-empty-cell">
+                            {t("sheet-empty")}
+                          </td>
+                        </tr>
+                      ) : (
+                        sheetLimits.map((lim) => (
+                          <tr
+                            key={lim.id}
+                            className="spreadsheet-row"
+                            data-testid={`ctr-limit-row-${lim.id}`}
+                            onContextMenu={(e) => openLimitContextMenu(e, lim)}
+                          >
+                            <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                              <button
+                                type="button"
+                                className="spreadsheet-link-btn"
+                                onClick={() => startEditLimit(lim)}
+                              >
+                                <span className="spreadsheet-name-text">{lim.person_name}</span>
+                              </button>
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">
+                              {lim.subtype_label}
+                              {lim.seeded && (
+                                <span className="spreadsheet-sub-meta"> · {t("ctr-badge-seeded")}</span>
+                              )}
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">{localizeKind(lim.account_kind, t)}</td>
+                            <td className="spreadsheet-td--num">
+                              <MaskedMoneyValue valueMinor={lim.limit_amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                            </td>
+                            <td className="spreadsheet-cell-truncate" title={lim.note ?? undefined}>
+                              {lim.note?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">
+                              <div className="btn-row">
+                                <button type="button" className="btn-sm" onClick={() => startEditLimit(lim)}>
+                                  {t("lp-prop-edit-btn")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-sm btn-danger"
+                                  disabled={limitBusy}
+                                  onClick={() => void handleDeleteLimit(lim.id)}
+                                >
+                                  {t("nw-action-delete")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    {sheetLimits.length > 0 && (
+                      <tfoot>
+                        <tr className="spreadsheet-totals-row">
+                          <td className="spreadsheet-col-sticky" colSpan={3}>
+                            <strong>{t("sheet-totals")}</strong>
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetLimits.map((l) => l.limit_amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td colSpan={2} />
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
             ) : (
               overview.limits.map((lim) => (
                 <article
                   key={lim.id}
                   className="inv-card"
                   data-testid={`ctr-limit-row-${lim.id}`}
+                  onContextMenu={(e) => openLimitContextMenu(e, lim)}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
                       <strong>{lim.person_name}</strong>
                       <span className="tag-badge">{lim.subtype_label}</span>
                       <span className="tag-badge">{localizeKind(lim.account_kind, t)}</span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}
                       </span>
                       {lim.seeded && <span className="tag-badge">{t("ctr-badge-seeded")}</span>}
@@ -1096,12 +1604,119 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
             {overview.entries.length === 0 ? (
               <EmptyState message={t("ctr-entries-empty", { year: taxYear })} />
+            ) : viewMode === "spreadsheet" ? (
+              <div className="spreadsheet-section" data-testid="contributions-entries-spreadsheet">
+                <SpreadsheetToolbar
+                  query={entriesQuery}
+                  onQueryChange={setEntriesQuery}
+                  rowCount={sheetEntries.length}
+                  testId="ctr-entries-sheet-toolbar"
+                />
+                <div className="spreadsheet-wrap">
+                  <table className="spreadsheet-table" data-spreadsheet-table="contributions-entries">
+                    <thead>
+                      <tr>
+                        <SortableHeader column="date" label={t("sheet-col-date")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} className="spreadsheet-col-sticky" />
+                        <SortableHeader column="account" label={t("sheet-col-account")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
+                        <SortableHeader column="person" label={t("sheet-col-person")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
+                        <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
+                        <SortableHeader column="source" label={t("ctr-entry-source")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
+                        <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} numeric />
+                        <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />
+                        <th scope="col">{t("sheet-col-actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetEntries.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="spreadsheet-empty-cell">
+                            {t("sheet-empty")}
+                          </td>
+                        </tr>
+                      ) : (
+                        sheetEntries.map((entry) => (
+                          <tr
+                            key={entry.id}
+                            className="spreadsheet-row"
+                            data-testid={`ctr-entry-row-${entry.id}`}
+                            onContextMenu={(e) => openEntryContextMenu(e, entry)}
+                          >
+                            <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
+                              <button
+                                type="button"
+                                className="spreadsheet-link-btn mono-num"
+                                onClick={() => startEditEntry(entry)}
+                              >
+                                {formatDate(entry.contributed_on)}
+                              </button>
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">
+                              <strong>{entry.account_name}</strong>
+                              {entry.over_limit && (
+                                <span
+                                  className="status-badge status-badge--stale"
+                                  style={{ marginLeft: "6px" }}
+                                  data-testid={`ctr-entry-over-limit-${entry.id}`}
+                                >
+                                  {t("ctr-entry-over-limit-badge")}
+                                </span>
+                              )}
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">
+                              {entry.primary_owner_name || dash}
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">
+                              {entry.subtype_label || dash}
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">{localizeSource(entry.source)}</td>
+                            <td className="spreadsheet-td--num">
+                              <MaskedMoneyValue valueMinor={entry.amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                            </td>
+                            <td className="spreadsheet-cell-truncate" title={entry.notes ?? undefined}>
+                              {entry.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">
+                              <div className="btn-row">
+                                <button type="button" className="btn-sm" onClick={() => startEditEntry(entry)}>
+                                  {t("lp-prop-edit-btn")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-sm btn-danger"
+                                  disabled={entryBusy}
+                                  onClick={() => void handleDeleteEntry(entry.id)}
+                                >
+                                  {t("nw-action-delete")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    {sheetEntries.length > 0 && (
+                      <tfoot>
+                        <tr className="spreadsheet-totals-row">
+                          <td className="spreadsheet-col-sticky" colSpan={5}>
+                            <strong>{t("sheet-totals")}</strong>
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetEntries.map((en) => en.amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          </td>
+                          <td colSpan={2} />
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
             ) : (
               overview.entries.map((entry) => (
                 <article
                   key={entry.id}
                   className="inv-card"
                   data-testid={`ctr-entry-row-${entry.id}`}
+                  onContextMenu={(e) => openEntryContextMenu(e, entry)}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -1110,7 +1725,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                         <span className="tag-badge">{entry.subtype_label}</span>
                       )}
                       <span className="tag-badge">{localizeSource(entry.source)}</span>
-                      <span className="mono-num text-strong">
+                      <span className={amountClass}>
                         {formatMoney(entry.amount_minor, reportingCurrency, reportingScale)}
                       </span>
                       <span className="field-hint mono-num">{formatDate(entry.contributed_on)}</span>

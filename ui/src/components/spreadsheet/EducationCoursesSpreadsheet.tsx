@@ -5,6 +5,7 @@ import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { EducationCourseDto, EducationCourseStatus } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { creditsBpsToEditable } from "../formHelpers";
 import {
   InlineNotesCell,
@@ -44,6 +45,7 @@ export interface EducationCoursesSpreadsheetProps {
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
   onEditCourse?: (course: EducationCourseDto) => void;
+  onDeleteCourse?: (id: number) => void | Promise<void>;
 }
 
 export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreadsheet({
@@ -54,8 +56,10 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
   onLockedError,
   onBanner,
   onEditCourse,
+  onDeleteCourse,
 }: EducationCoursesSpreadsheetProps) {
   const { locale, t, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const [busyCourseId, setBusyCourseId] = useState<number | null>(null);
   const { sortCol, sortDir, toggleSort } = useSheetSort<CourseSortCol>("person");
@@ -218,6 +222,33 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                     key={row.id}
                     className="spreadsheet-row"
                     data-testid={`edu-course-sheet-row-${row.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditCourse) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditCourse(row),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(`${row.person_name} - ${row.course_name}`);
+                        },
+                      });
+                      if (onDeleteCourse) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeleteCourse(row.id),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
                       {row.person_name || dash}

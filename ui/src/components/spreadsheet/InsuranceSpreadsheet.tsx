@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
 import type { PolicyRowDto, VehicleRowDto } from "@/ipc/types";
 import { isPolicyInactive } from "../StatusFilterBar";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { ownerAccentColor } from "../formHelpers";
 import {
   MaskedMoneyValue,
@@ -35,6 +36,7 @@ export interface InsuranceSpreadsheetProps {
   reportingScale: number;
   maskAmounts?: boolean;
   onEditPolicy?: (row: PolicyRowDto) => void;
+  onDeletePolicy?: (id: number) => void | Promise<void>;
 }
 
 export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
@@ -45,8 +47,10 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
   reportingScale,
   maskAmounts = false,
   onEditPolicy,
+  onDeletePolicy,
 }: InsuranceSpreadsheetProps) {
-  const { locale, t, formatDate } = useI18n();
+  const { locale, t, formatDate, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<PolicySortCol>("carrier");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -199,6 +203,35 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`ins-sheet-row-${row.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditPolicy) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditPolicy(row),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            `${row.carrier_name} (${row.policy_type}): ${formatMoney(row.premium_amount_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      });
+                      if (onDeletePolicy) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeletePolicy(row.id),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button

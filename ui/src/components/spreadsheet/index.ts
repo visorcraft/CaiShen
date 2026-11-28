@@ -70,3 +70,7 @@ export {
   TaxPaymentsSpreadsheet,
   type TaxPaymentsSpreadsheetProps,
 } from "./TaxPaymentsSpreadsheet";
+export {
+  NetWorthSpreadsheet,
+  type NetWorthSpreadsheetProps,
+} from "./NetWorthSpreadsheet";

@@ -90,6 +90,7 @@ export interface UseBookSessionOptions {
   client: CaiShenClient;
   settings: DeviceSettingsDto;
   onFlushSettingsSave: () => void;
+  onBeforeLockOrPurge?: () => void;
 }
 
 export interface UseBookSessionResult {
@@ -227,12 +228,15 @@ export function useBookSession({
   client,
   settings,
   onFlushSettingsSave,
+  onBeforeLockOrPurge,
 }: UseBookSessionOptions): UseBookSessionResult {
   const { t, formatError } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const onBeforeLockOrPurgeRef = useRef(onBeforeLockOrPurge);
+  onBeforeLockOrPurgeRef.current = onBeforeLockOrPurge;
   const userNavigatedRef = useRef(false);
 
   const [data, dispatchData] = useReducer(bookDataReducer, undefined, createEmptyBookDataState);
@@ -444,6 +448,7 @@ export function useBookSession({
   }, [applyDefaultAccountStatusToAll, defaultAccountStatus]);
 
   const purgeBookMemory = useCallback(() => {
+    onBeforeLockOrPurgeRef.current?.();
     const nextDefault = normalizeAccountStatusDefault(settingsRef.current.default_account_status);
     const nextIncludeClosed = filterNeedsClosedRows(nextDefault);
     cardsIncludeClosedRef.current = nextIncludeClosed;

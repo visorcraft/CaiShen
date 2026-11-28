@@ -1,18 +1,39 @@
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
-import type { BenefitsRecordDto, PersonDto } from "@/ipc/types";
+import type { BenefitsRecordDto, PersonDto, ViewMode } from "@/ipc/types";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { confirmDeleteAction } from "./formHelpers";
+import {
+  SortableHeader,
+  SpreadsheetToolbar,
+  ViewModeToggle,
+  compareStrings,
+  useSheetSort,
+} from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
+
+type BenefitSortCol = "program" | "person" | "username" | "notes";
 
 export interface BenefitsScreenProps {
   client: CaiShenClient;
   benefits: BenefitsRecordDto[];
   people: PersonDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
   confirmBeforeDelete?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -22,13 +43,20 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   client,
   benefits,
   people,
+  viewMode = "boxes",
+  onChangeViewMode,
   confirmBeforeDelete = true,
   onDataUpdated,
   onLockedError,
 }: BenefitsScreenProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
+  const [sheetQuery, setSheetQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<BenefitSortCol>("program");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -104,22 +132,105 @@ export const BenefitsScreen = memo(function BenefitsScreen({
     }
   };
 
-  const handleDeleteBenefit = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setBanner(null);
-    try {
-      await client.deleteBenefitsRecord(id);
-      if (editingBenefitId === id) {
-        resetBenefitForm();
+  const startEditBenefit = useCallback((b: BenefitsRecordDto) => {
+    setEditingBenefitId(b.id);
+    setEditingBenefitVersion(b.version);
+    setBenefitPersonId(b.person_id);
+    setBenefitProgram(b.program_name);
+    setBenefitLoginUrl(b.login_url ?? "");
+    setBenefitLoginUser(b.login_username ?? "");
+    setBenefitNotes(b.notes ?? "");
+  }, []);
+
+  const handleDeleteBenefit = useCallback(
+    async (id: number) => {
+      if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+        return;
       }
-      setBanner({ kind: "success", text: t("ret-benefits-deleted") });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    }
-  };
+      setBanner(null);
+      try {
+        await client.deleteBenefitsRecord(id);
+        if (editingBenefitId === id) {
+          resetBenefitForm();
+        }
+        setBanner({ kind: "success", text: t("ret-benefits-deleted") });
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      }
+    },
+    [client, confirmBeforeDelete, editingBenefitId, handleError, onDataUpdated, t],
+  );
+
+  const openBenefitContextMenu = useCallback(
+    (e: ReactMouseEvent, b: BenefitsRecordDto) => {
+      const entries: ContextMenuEntry[] = [
+        {
+          id: "edit",
+          label: t("ctx-edit"),
+          onSelect: () => startEditBenefit(b),
+        },
+      ];
+      if (b.login_url) {
+        const url = b.login_url;
+        entries.push({
+          id: "open-login",
+          label: t("ctx-open-login"),
+          onSelect: () => handleOpenLogin(url),
+        });
+      }
+      entries.push({
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(`${b.program_name} (${b.person_name})`);
+        },
+      });
+      entries.push({ id: "div-del", kind: "divider" });
+      entries.push({
+        id: "delete",
+        label: t("ctx-delete"),
+        danger: true,
+        onSelect: () => handleDeleteBenefit(b.id),
+      });
+      openContextMenu(e, entries);
+    },
+    [handleDeleteBenefit, handleOpenLogin, openContextMenu, startEditBenefit, t],
+  );
+
+  const sheetBenefits = useMemo(() => {
+    const q = sheetQuery.trim().toLowerCase();
+    const filtered = displayedBenefits.filter((b) => {
+      if (!q) return true;
+      const hay = [b.program_name, b.person_name, b.login_username ?? "", b.notes ?? ""]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "program":
+          cmp = compareStrings(a.program_name, b.program_name, collator);
+          break;
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "username":
+          cmp = compareStrings(a.login_username, b.login_username, collator);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.program_name, b.program_name, collator);
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, displayedBenefits, sheetQuery, sortCol, sortDir]);
 
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="benefits-screen">
@@ -127,9 +238,18 @@ export const BenefitsScreen = memo(function BenefitsScreen({
         title={t("ben-title")}
         subtitle={t("ben-subtitle")}
         actions={
-          <span className="tag-badge" data-testid="benefits-row-count">
-            {t("register-row-count", { count: displayedBenefits.length })}
-          </span>
+          <div className="row-wrap">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="benefits-view-mode"
+              />
+            )}
+            <span className="tag-badge" data-testid="benefits-row-count">
+              {t("register-row-count", { count: displayedBenefits.length })}
+            </span>
+          </div>
         }
       />
 
@@ -156,9 +276,123 @@ export const BenefitsScreen = memo(function BenefitsScreen({
         >
           {displayedBenefits.length === 0 ? (
             <EmptyState message={t("ret-benefits-empty")} />
+          ) : viewMode === "spreadsheet" ? (
+            <div className="spreadsheet-section" data-testid="benefits-spreadsheet">
+              <SpreadsheetToolbar
+                query={sheetQuery}
+                onQueryChange={setSheetQuery}
+                rowCount={sheetBenefits.length}
+                testId="benefits-sheet-toolbar"
+              />
+              <div className="spreadsheet-wrap">
+                <table className="spreadsheet-table" data-spreadsheet-table="benefits">
+                  <thead>
+                    <tr>
+                      <SortableHeader
+                        column="program"
+                        label={t("sheet-col-program")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                        className="spreadsheet-col-sticky"
+                      />
+                      <SortableHeader
+                        column="person"
+                        label={t("sheet-col-person")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                      <SortableHeader
+                        column="username"
+                        label={t("ret-benefits-login-user")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                      <SortableHeader
+                        column="notes"
+                        label={t("sheet-col-notes")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                      <th scope="col">{t("sheet-col-actions")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sheetBenefits.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="spreadsheet-empty-cell">
+                          {t("sheet-empty")}
+                        </td>
+                      </tr>
+                    ) : (
+                      sheetBenefits.map((b) => (
+                        <tr
+                          key={b.id}
+                          className="spreadsheet-row"
+                          data-testid={`benefit-row-${b.id}`}
+                          onContextMenu={(e) => openBenefitContextMenu(e, b)}
+                        >
+                          <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                            <button
+                              type="button"
+                              className="spreadsheet-link-btn"
+                              onClick={() => startEditBenefit(b)}
+                            >
+                              <span className="spreadsheet-name-text">{b.program_name}</span>
+                            </button>
+                          </td>
+                          <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
+                          <td className="spreadsheet-cell-nowrap mono-num">
+                            {b.login_username || <span className="spreadsheet-muted">{dash}</span>}
+                          </td>
+                          <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
+                            {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                          </td>
+                          <td className="spreadsheet-cell-nowrap">
+                            <div className="btn-row">
+                              {b.login_url && (
+                                <button
+                                  type="button"
+                                  className="btn-sm btn-subtle"
+                                  onClick={() => void handleOpenLogin(b.login_url!)}
+                                >
+                                  {t("register-open-login")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-sm"
+                                onClick={() => startEditBenefit(b)}
+                              >
+                                {t("ret-benefits-edit")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-sm btn-danger"
+                                onClick={() => void handleDeleteBenefit(b.id)}
+                              >
+                                {t("ret-benefits-delete")}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : (
             displayedBenefits.map((b) => (
-              <article key={b.id} className="inv-card" data-testid={`benefit-row-${b.id}`}>
+              <article
+                key={b.id}
+                className="inv-card"
+                data-testid={`benefit-row-${b.id}`}
+                onContextMenu={(e) => openBenefitContextMenu(e, b)}
+              >
                 <div className="inv-card-header">
                   <div className="review-card-title-row">
                     <strong>{b.program_name}</strong>
@@ -180,15 +414,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                     <button
                       type="button"
                       className="btn-sm"
-                      onClick={() => {
-                        setEditingBenefitId(b.id);
-                        setEditingBenefitVersion(b.version);
-                        setBenefitPersonId(b.person_id);
-                        setBenefitProgram(b.program_name);
-                        setBenefitLoginUrl(b.login_url ?? "");
-                        setBenefitLoginUser(b.login_username ?? "");
-                        setBenefitNotes(b.notes ?? "");
-                      }}
+                      onClick={() => startEditBenefit(b)}
                     >
                       {t("ret-benefits-edit")}
                     </button>

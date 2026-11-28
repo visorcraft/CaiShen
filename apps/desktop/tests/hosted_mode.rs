@@ -1785,6 +1785,16 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
     assert_eq!(status_after.aging_days, Some(45));
     assert_eq!(status_after.include_entities, Some(false));
 
+    // Hosted mode also preserves `idle_minutes = 0` ("never auto-lock") in cached status.
+    let never_settings = svc
+        .update_book_settings(UpdateBookSettings {
+            idle_minutes: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(never_settings.idle_minutes, 0);
+    assert_eq!(svc.book_status().unwrap().idle_minutes, 0);
+
     let _audit = svc.list_audit_log(Some(AuditLogFilter::default())).unwrap();
     let health = svc.book_health_check().unwrap();
     assert!(health.healthy);

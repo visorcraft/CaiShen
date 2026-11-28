@@ -102,15 +102,15 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       "Tax payments",
       "Loyalty programs",
       "Identity & scores",
-      "Agenda",
+      "Reminders",
     ]);
 
     // #6 Credit cards and Bank accounts are right below Register
     expect(labels.indexOf("Credit cards")).toBe(labels.indexOf("Register") + 1);
     expect(labels.indexOf("Bank accounts")).toBe(labels.indexOf("Credit cards") + 1);
-    // #5 Net worth is above Agenda, and Agenda is below Identity & scores
-    expect(labels.indexOf("Net worth")).toBeLessThan(labels.indexOf("Agenda"));
-    expect(labels.indexOf("Agenda")).toBeGreaterThan(labels.indexOf("Identity & scores"));
+    // #5 Net worth is above Reminders, and Reminders is below Identity & scores
+    expect(labels.indexOf("Net worth")).toBeLessThan(labels.indexOf("Reminders"));
+    expect(labels.indexOf("Reminders")).toBeGreaterThan(labels.indexOf("Identity & scores"));
 
     // #10 & #11 Removed from main left sidebar
     expect(labels).not.toContain("Backup & export");

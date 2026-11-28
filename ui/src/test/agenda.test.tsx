@@ -199,8 +199,8 @@ describe("Commit 12: Agenda screen, lead times, and OS notification mirroring", 
 
     render(<App client={backend.client} />);
 
-    // Open Agenda screen
-    await user.click(await screen.findByRole("button", { name: /^Agenda/i }));
+    // Open Reminders screen
+    await user.click(await screen.findByRole("button", { name: /^Reminders/i }));
     await screen.findByTestId("agenda-screen");
 
     // Policy exclusion note visible
@@ -277,7 +277,7 @@ describe("Commit 12: Agenda screen, lead times, and OS notification mirroring", 
     const docDaysInput = within(form).getByLabelText("Document expiration (days)");
     await user.clear(docDaysInput);
     await user.type(docDaysInput, "30");
-    await user.click(within(form).getByLabelText("Mirror agenda items to OS notifications"));
+    await user.click(within(form).getByLabelText("Mirror reminders to OS notifications"));
     await user.click(within(form).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

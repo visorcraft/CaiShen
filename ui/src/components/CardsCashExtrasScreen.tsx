@@ -43,6 +43,14 @@ import {
   ViewModeToggle,
 } from "./spreadsheet";
 import {
+  closeInlineAccount,
+  confirmInlineAccountUnchanged,
+  openInlineLoginUrl,
+  reopenInlineAccount,
+  saveInlineAccountBalance,
+} from "./spreadsheet/sheetActions";
+import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
+import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
   formatBpsPercent,
@@ -335,6 +343,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   onSelectRow,
 }: CardsCashExtrasScreenProps) {
   const { locale, t, formatMoney, formatDate, formatPercent, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(
     () => allAccounts.filter((a) => !isClosedOnDate(a.closed_on, today)),
@@ -401,6 +410,18 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const accountCtx = useMemo(
+    () => ({
+      client,
+      today,
+      onDataUpdated,
+      onLockedError,
+      onBanner: setBanner,
+      t,
+      formatError,
+    }),
+    [client, formatError, onDataUpdated, onLockedError, t, today],
+  );
 
   const secretActions = useSecretActions({
     client,
@@ -898,6 +919,23 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     style={cardStyle}
                     data-testid={`card-row-${acc.id}`}
                     data-signup-bonus-urgent={row.signup_bonus_urgent ? "true" : "false"}
+                    onContextMenu={(e) =>
+                      openContextMenu(
+                        e,
+                        buildAccountContextMenuEntries({
+                          account: acc,
+                          today,
+                          formatMoney,
+                          t,
+                          onConfirmUnchanged: () => confirmInlineAccountUnchanged(accountCtx, acc),
+                          onClearBalance: () => saveInlineAccountBalance(accountCtx, acc, null),
+                          onOpenDetails: () => onSelectRow(acc),
+                          onOpenLogin: (url) => openInlineLoginUrl(accountCtx, url),
+                          onCloseAccount: () => closeInlineAccount(accountCtx, acc),
+                          onReopenAccount: () => reopenInlineAccount(accountCtx, acc),
+                        }),
+                      )
+                    }
                   >
                     <div className="inv-card-header">
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -1828,6 +1866,23 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`cash-row-${acc.id}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(
+                        e,
+                        buildAccountContextMenuEntries({
+                          account: acc,
+                          today,
+                          formatMoney,
+                          t,
+                          onConfirmUnchanged: () => confirmInlineAccountUnchanged(accountCtx, acc),
+                          onClearBalance: () => saveInlineAccountBalance(accountCtx, acc, null),
+                          onOpenDetails: () => onSelectRow(acc),
+                          onOpenLogin: (url) => openInlineLoginUrl(accountCtx, url),
+                          onCloseAccount: () => closeInlineAccount(accountCtx, acc),
+                          onReopenAccount: () => reopenInlineAccount(accountCtx, acc),
+                        }),
+                      )
+                    }
                   >
                     <div className="inv-card-header">
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>

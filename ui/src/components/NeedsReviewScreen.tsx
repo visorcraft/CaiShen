@@ -3,26 +3,45 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
   formatInvalidPasteForInput,
+  getCachedCollator,
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import { createIdempotencyKey, type CaiShenClient } from "@/ipc/client";
-import type { AccountRowDto, NeedsReviewDto, SaveBalanceResponseDto } from "@/ipc/types";
+import type {
+  AccountRowDto,
+  NeedsReviewDto,
+  SaveBalanceResponseDto,
+  ViewMode,
+} from "@/ipc/types";
+import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ownerAccentColor } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import {
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  ViewModeToggle,
+  advanceSheetFocus,
+  compareMinorUnits,
+  compareStrings,
+  useSheetSort,
+} from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 interface ReviewDraft {
@@ -60,6 +79,7 @@ interface NeedsReviewRowCardProps {
   errorText: string | undefined;
   isBusy: boolean;
   readOnly: boolean;
+  maskAmounts: boolean;
   onDraftChange: (row: AccountRowDto, nextVal: string) => void;
   onRevertDraft: (row: AccountRowDto) => void;
   onPaste: (row: AccountRowDto, e: ClipboardEvent<HTMLInputElement>) => void;
@@ -67,6 +87,7 @@ interface NeedsReviewRowCardProps {
   onConfirmUnchanged: (row: AccountRowDto) => void;
   onOpenLogin: (url: string) => void;
   onSelectRow: (row: AccountRowDto) => void;
+  onContextMenu: (e: ReactMouseEvent, row: AccountRowDto) => void;
 }
 
 const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
@@ -75,6 +96,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   errorText,
   isBusy,
   readOnly,
+  maskAmounts,
   onDraftChange,
   onRevertDraft,
   onPaste,
@@ -82,6 +104,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   onConfirmUnchanged,
   onOpenLogin,
   onSelectRow,
+  onContextMenu,
 }: NeedsReviewRowCardProps) {
   const { t, formatMoney, formatDate } = useI18n();
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
@@ -93,6 +116,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
       className="review-card"
       style={cardStyle}
       data-testid={`review-row-${row.id}`}
+      onContextMenu={(e) => onContextMenu(e, row)}
     >
       <div className="review-card-info">
         <div className="review-card-title-row">
@@ -118,7 +142,9 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
         </div>
         <div className="mono-num">
           {t("col-balance")}:{" "}
-          <strong>{formatMoney(row.balance_minor, row.currency, scale)}</strong>
+          <strong className={maskAmounts ? "amount-masked" : undefined}>
+            {formatMoney(row.balance_minor, row.currency, scale)}
+          </strong>
         </div>
       </div>
 
@@ -126,7 +152,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
         <div className="review-input-row">
           <input
             type="text"
-            className="mono-num"
+            className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
             aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
             aria-invalid={Boolean(errorText)}
             placeholder={t("review-balance-placeholder")}
@@ -199,11 +225,17 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   );
 });
 
+type ReviewSortCol = "account" | "type" | "owner" | "status" | "checked" | "balance";
+
 export interface NeedsReviewScreenProps {
   client: CaiShenClient;
   data: NeedsReviewDto;
   reportingCurrency: string;
   reportingScale: number;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
   readOnly?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -215,12 +247,22 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   data,
   reportingCurrency,
   reportingScale,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  enterAdvancesRow = true,
   readOnly = false,
   onDataUpdated,
   onLockedError,
   onSelectRow,
 }: NeedsReviewScreenProps) {
-  const { locale, t, formatDate } = useI18n();
+  const { locale, t, formatDate, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const [sheetQuery, setSheetQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<ReviewSortCol>("account");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+  const sheetTableRef = useRef<HTMLTableElement | null>(null);
   const [drafts, setDrafts] = useState<Record<number, ReviewDraft>>(() =>
     buildReviewDrafts(data.rows),
   );
@@ -523,15 +565,141 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     [handleOpenLogin],
   );
 
+  const handleCloseAccount = useCallback(
+    async (row: AccountRowDto) => {
+      if (readOnly) {
+        return;
+      }
+      setBusyRowId(row.id);
+      setBanner(null);
+      try {
+        await client.closeAccount(row.id, data.today, row.version);
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      } finally {
+        setBusyRowId(null);
+      }
+    },
+    [client, data.today, handleError, onDataUpdated, readOnly],
+  );
+
+  const handleReopenAccount = useCallback(
+    async (row: AccountRowDto) => {
+      if (readOnly) {
+        return;
+      }
+      setBusyRowId(row.id);
+      setBanner(null);
+      try {
+        await client.reopenAccount(row.id, row.version);
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      } finally {
+        setBusyRowId(null);
+      }
+    },
+    [client, handleError, onDataUpdated, readOnly],
+  );
+
+  const handleRowContextMenu = useCallback(
+    (e: ReactMouseEvent, row: AccountRowDto) => {
+      openContextMenu(
+        e,
+        buildAccountContextMenuEntries({
+          account: row,
+          today: data.today,
+          readOnly,
+          formatMoney,
+          t,
+          onConfirmUnchanged: () => handleConfirmUnchanged(row),
+          onClearBalance: () => handleSave(row, true),
+          onOpenDetails: () => onSelectRow(row),
+          onOpenLogin: handleOpenLogin,
+          onCloseAccount: () => handleCloseAccount(row),
+          onReopenAccount: () => handleReopenAccount(row),
+        }),
+      );
+    },
+    [
+      data.today,
+      formatMoney,
+      handleCloseAccount,
+      handleConfirmUnchanged,
+      handleOpenLogin,
+      handleReopenAccount,
+      handleSave,
+      onSelectRow,
+      openContextMenu,
+      readOnly,
+      t,
+    ],
+  );
+
+  const visibleSheetRows = useMemo(() => {
+    const q = sheetQuery.trim().toLowerCase();
+    const filtered = data.rows.filter((row) => {
+      if (!q) return true;
+      const hay = [
+        row.name,
+        localizeKind(row.kind, t),
+        row.owner_names.join(" "),
+        row.staleness,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "account":
+          cmp = compareStrings(a.name, b.name, collator);
+          break;
+        case "type":
+          cmp = compareStrings(localizeKind(a.kind, t), localizeKind(b.kind, t), collator);
+          break;
+        case "owner":
+          cmp = compareStrings(a.owner_names.join(", "), b.owner_names.join(", "), collator);
+          break;
+        case "status":
+          cmp = compareStrings(a.staleness, b.staleness, collator);
+          break;
+        case "checked":
+          cmp = compareStrings(a.last_checked, b.last_checked, collator);
+          break;
+        case "balance":
+          cmp = compareMinorUnits(a.balance_minor, b.balance_minor);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.name, b.name, collator);
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, data.rows, sheetQuery, sortCol, sortDir, t]);
+
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
         title={t("review-title")}
         subtitle={t("review-subtitle", { today: formatDate(data.today) })}
         actions={
-          <span className="tag-badge" data-testid="review-count-badge">
-            {t("review-count", { count: data.rows.length })}
-          </span>
+          <div className="row-wrap">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="needs-review-view-mode"
+              />
+            )}
+            <span className="tag-badge" data-testid="review-count-badge">
+              {t("review-count", { count: data.rows.length })}
+            </span>
+          </div>
         }
       />
 
@@ -540,6 +708,235 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       <div className="review-list-scroll">
         {data.rows.length === 0 ? (
           <div className="banner banner--success">{t("review-empty")}</div>
+        ) : viewMode === "spreadsheet" ? (
+          <div className="spreadsheet-section" data-testid="needs-review-spreadsheet">
+            <SpreadsheetToolbar
+              query={sheetQuery}
+              onQueryChange={setSheetQuery}
+              rowCount={visibleSheetRows.length}
+              testId="needs-review-sheet-toolbar"
+            />
+            <div className="spreadsheet-wrap">
+              <table
+                ref={sheetTableRef}
+                className="spreadsheet-table"
+                data-spreadsheet-table="needs-review"
+              >
+                <thead>
+                  <tr>
+                    <SortableHeader
+                      column="account"
+                      label={t("sheet-col-account")}
+                      activeCol={sortCol}
+                      direction={sortDir}
+                      onSort={toggleSort}
+                      className="spreadsheet-col-sticky"
+                    />
+                    <SortableHeader
+                      column="type"
+                      label={t("sheet-col-type")}
+                      activeCol={sortCol}
+                      direction={sortDir}
+                      onSort={toggleSort}
+                    />
+                    <SortableHeader
+                      column="owner"
+                      label={t("sheet-col-owner")}
+                      activeCol={sortCol}
+                      direction={sortDir}
+                      onSort={toggleSort}
+                    />
+                    <SortableHeader
+                      column="status"
+                      label={t("sheet-col-status")}
+                      activeCol={sortCol}
+                      direction={sortDir}
+                      onSort={toggleSort}
+                    />
+                    <SortableHeader
+                      column="checked"
+                      label={t("sheet-col-checked")}
+                      activeCol={sortCol}
+                      direction={sortDir}
+                      onSort={toggleSort}
+                    />
+                    <SortableHeader
+                      column="balance"
+                      label={t("sheet-col-balance")}
+                      activeCol={sortCol}
+                      direction={sortDir}
+                      onSort={toggleSort}
+                      numeric
+                    />
+                    <th scope="col" className="spreadsheet-th--num">
+                      {t("sheet-col-new-balance")}
+                    </th>
+                    <th scope="col">{t("sheet-col-actions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleSheetRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="spreadsheet-empty-cell">
+                        {t("sheet-empty")}
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleSheetRows.map((row, idx) => {
+                      const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+                      const draftValue =
+                        drafts[row.id]?.value ?? minorUnitsToEditableString(row.balance_minor, scale);
+                      const errorText = rowErrors[row.id];
+                      const isBusy = busyRowId === row.id;
+                      const accent = ownerAccentColor(row.is_joint, row.primary_owner_color);
+
+                      return (
+                        <tr
+                          key={row.id}
+                          className="spreadsheet-row row-owner-bar"
+                          style={{ "--owner-accent": accent } as CSSProperties}
+                          data-testid={`review-row-${row.id}`}
+                          onContextMenu={(e) => handleRowContextMenu(e, row)}
+                        >
+                          <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                            <button
+                              type="button"
+                              className="spreadsheet-link-btn"
+                              onClick={() => onSelectRow(row)}
+                            >
+                              <span className="spreadsheet-name-text">{row.name}</span>
+                            </button>
+                          </td>
+                          <td className="spreadsheet-cell-nowrap">{localizeKind(row.kind, t)}</td>
+                          <td className="spreadsheet-cell-nowrap">
+                            <span className="spreadsheet-owner-cell">
+                              <span
+                                className="owner-dot"
+                                style={{ background: accent }}
+                                aria-hidden="true"
+                              />
+                              <span>{row.owner_names.join(", ") || dash}</span>
+                            </span>
+                          </td>
+                          <td className="spreadsheet-cell-nowrap">
+                            <StalenessBadge staleness={row.staleness} />
+                          </td>
+                          <td className="spreadsheet-cell-nowrap mono-num">
+                            {row.last_checked ? formatDate(row.last_checked) : t("sheet-never")}
+                          </td>
+                          <td className="spreadsheet-td--num">
+                            <MaskedMoneyValue
+                              valueMinor={row.balance_minor}
+                              currency={row.currency}
+                              scale={scale}
+                              maskAmounts={maskAmounts}
+                            />
+                          </td>
+                          <td className="spreadsheet-td--editable spreadsheet-td--num">
+                            <div
+                              className={
+                                errorText
+                                  ? "spreadsheet-cell--inline spreadsheet-cell--error"
+                                  : "spreadsheet-cell--inline"
+                              }
+                            >
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                className={
+                                  maskAmounts
+                                    ? "spreadsheet-inline-input spreadsheet-inline-input--num mono-num amount-masked"
+                                    : "spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
+                                }
+                                aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
+                                aria-invalid={Boolean(errorText)}
+                                placeholder={t("review-balance-placeholder")}
+                                value={draftValue}
+                                disabled={isBusy || readOnly}
+                                data-sheet-col="balance"
+                                data-sheet-row={idx}
+                                data-testid={`review-sheet-input-${row.id}`}
+                                onChange={(e) => handleDraftChange(row, e.target.value)}
+                                onPaste={(e) => handlePaste(row, e)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !readOnly) {
+                                    e.preventDefault();
+                                    void handleSave(row, false).then(() => {
+                                      if (enterAdvancesRow) {
+                                        advanceSheetFocus(sheetTableRef.current, "balance", idx, 1);
+                                      }
+                                    });
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    handleRevertDraft(row);
+                                  } else if (e.key === "ArrowDown" && enterAdvancesRow) {
+                                    e.preventDefault();
+                                    advanceSheetFocus(sheetTableRef.current, "balance", idx, 1);
+                                  } else if (e.key === "ArrowUp" && enterAdvancesRow) {
+                                    e.preventDefault();
+                                    advanceSheetFocus(sheetTableRef.current, "balance", idx, -1);
+                                  }
+                                }}
+                              />
+                              {errorText && (
+                                <span className="spreadsheet-cell-error-msg" role="alert">
+                                  {errorText}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="spreadsheet-cell-nowrap">
+                            <div className="btn-row">
+                              <button
+                                type="button"
+                                className="btn-primary btn-sm"
+                                disabled={isBusy || readOnly}
+                                onClick={() => handleSaveCard(row, false)}
+                              >
+                                {t("review-save")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-sm"
+                                disabled={isBusy || readOnly}
+                                onClick={() => handleConfirmCard(row)}
+                              >
+                                {t("review-confirm-unchanged")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-sm btn-subtle"
+                                disabled={isBusy || readOnly}
+                                onClick={() => handleSaveCard(row, true)}
+                              >
+                                {t("review-clear-balance")}
+                              </button>
+                              {row.login_url && (
+                                <button
+                                  type="button"
+                                  className="btn-sm btn-subtle"
+                                  onClick={() => handleOpenLoginCard(row.login_url!)}
+                                >
+                                  {t("register-open-login")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-sm btn-subtle"
+                                onClick={() => onSelectRow(row)}
+                              >
+                                {t("register-inspect-row")}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         ) : (
           data.rows.map((row) => {
             const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
@@ -554,6 +951,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                 errorText={rowErrors[row.id]}
                 isBusy={busyRowId === row.id}
                 readOnly={readOnly}
+                maskAmounts={maskAmounts}
                 onDraftChange={handleDraftChange}
                 onRevertDraft={handleRevertDraft}
                 onPaste={handlePaste}
@@ -561,6 +959,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                 onConfirmUnchanged={handleConfirmCard}
                 onOpenLogin={handleOpenLoginCard}
                 onSelectRow={onSelectRow}
+                onContextMenu={handleRowContextMenu}
               />
             );
           })

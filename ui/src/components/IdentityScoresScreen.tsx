@@ -1,18 +1,38 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { getCachedCollator } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   CreditScoreDto,
   IdentityDocumentDto,
   PersonDto,
+  ViewMode,
 } from "@/ipc/types";
+import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { confirmDeleteAction } from "./formHelpers";
+import {
+  SortableHeader,
+  SpreadsheetToolbar,
+  ViewModeToggle,
+  compareNullableNumbers,
+  compareStrings,
+  useSheetSort,
+} from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -29,12 +49,18 @@ const SEEDED_DOC_TYPES: readonly {
 
 const SEEDED_BUREAUS = ["Experian", "Equifax", "TransUnion", "FICO"] as const;
 
+type DocSortCol = "type" | "person" | "region" | "name" | "last4" | "issued" | "expires" | "notes";
+type ScoreSortCol = "person" | "bureau" | "score" | "date" | "notes";
+
 export interface IdentityScoresScreenProps {
   client: CaiShenClient;
   documents: IdentityDocumentDto[];
   creditScores: CreditScoreDto[];
   latestCreditScores: CreditScoreDto[];
   people: PersonDto[];
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
   onDataUpdated: () => Promise<void>;
@@ -47,12 +73,22 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   creditScores,
   latestCreditScores,
   people,
+  viewMode = "boxes",
+  onChangeViewMode,
+  confirmBeforeDelete = true,
   today,
   lockEpoch,
   onDataUpdated,
   onLockedError,
 }: IdentityScoresScreenProps) {
-  const { t, formatDate, formatError } = useI18n();
+  const { locale, t, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+  const [docQuery, setDocQuery] = useState("");
+  const [scoreQuery, setScoreQuery] = useState("");
+  const docSort = useSheetSort<DocSortCol>("type");
+  const scoreSort = useSheetSort<ScoreSortCol>("date", "desc");
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   const [tab, setTab] = useState<"documents" | "scores">("documents");
@@ -213,6 +249,9 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   };
 
   const handleDeleteDoc = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setDocBusy(true);
     setBanner(null);
     try {
@@ -288,6 +327,9 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   };
 
   const handleDeleteScore = async (id: number) => {
+    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      return;
+    }
     setScoreBusy(true);
     setBanner(null);
     try {
@@ -302,25 +344,184 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     }
   };
 
+  const openDocContextMenu = (e: ReactMouseEvent, doc: IdentityDocumentDto) => {
+    openContextMenu(e, [
+      {
+        id: "edit",
+        label: t("ctx-edit"),
+        onSelect: () => startEditDoc(doc),
+      },
+      {
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(
+            [
+              doc.person_name,
+              localizeDocType(doc.doc_type),
+              doc.issuing_region ?? "",
+              doc.expires_on ? formatDate(doc.expires_on) : "",
+            ]
+              .filter(Boolean)
+              .join(" - "),
+          );
+        },
+      },
+      { id: "div-del", kind: "divider" },
+      {
+        id: "delete",
+        label: t("ctx-delete"),
+        danger: true,
+        disabled: docBusy,
+        onSelect: () => handleDeleteDoc(doc.id),
+      },
+    ]);
+  };
+
+  const openScoreContextMenu = (e: ReactMouseEvent, s: CreditScoreDto) => {
+    openContextMenu(e, [
+      {
+        id: "edit",
+        label: t("ctx-edit"),
+        onSelect: () => startEditScore(s),
+      },
+      {
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(`${s.person_name} - ${s.bureau}: ${s.score} (${formatDate(s.recorded_on)})`);
+        },
+      },
+      { id: "div-del", kind: "divider" },
+      {
+        id: "delete",
+        label: t("ctx-delete"),
+        danger: true,
+        disabled: scoreBusy,
+        onSelect: () => handleDeleteScore(s.id),
+      },
+    ]);
+  };
+
+  const sheetDocs = useMemo(() => {
+    const q = docQuery.trim().toLowerCase();
+    const filtered = visibleDocs.filter((doc) => {
+      if (!q) return true;
+      return [
+        doc.person_name,
+        doc.doc_type,
+        localizeDocType(doc.doc_type),
+        doc.issuing_region ?? "",
+        doc.name_on_document ?? "",
+        doc.last4 ?? "",
+        doc.notes ?? "",
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+    const dir = docSort.sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (docSort.sortCol) {
+        case "type":
+          cmp = compareStrings(localizeDocType(a.doc_type), localizeDocType(b.doc_type), collator);
+          break;
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "region":
+          cmp = compareStrings(a.issuing_region, b.issuing_region, collator);
+          break;
+        case "name":
+          cmp = compareStrings(a.name_on_document, b.name_on_document, collator);
+          break;
+        case "last4":
+          cmp = compareStrings(a.last4, b.last4, collator);
+          break;
+        case "issued":
+          cmp = compareStrings(a.issued_on, b.issued_on, collator);
+          break;
+        case "expires":
+          cmp = compareStrings(a.expires_on, b.expires_on, collator);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = a.id - b.id;
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, docQuery, docSort.sortCol, docSort.sortDir, visibleDocs]);
+
+  const sheetScores = useMemo(() => {
+    const q = scoreQuery.trim().toLowerCase();
+    const filtered = visibleScoreHistory.filter((s) => {
+      if (!q) return true;
+      return [s.person_name, s.bureau, String(s.score), s.recorded_on, s.notes ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+    const dir = scoreSort.sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (scoreSort.sortCol) {
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "bureau":
+          cmp = compareStrings(a.bureau, b.bureau, collator);
+          break;
+        case "score":
+          cmp = compareNullableNumbers(a.score, b.score);
+          break;
+        case "date":
+          cmp = compareStrings(a.recorded_on, b.recorded_on, collator);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = a.id - b.id;
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, scoreQuery, scoreSort.sortCol, scoreSort.sortDir, visibleScoreHistory]);
+
   return (
     <section className="screen-shell" data-testid="identity-scores-screen">
       <ScreenHeader
         title={t("id-title")}
         subtitle={t("id-subtitle")}
         actions={
-          <TabBar
-            ariaLabel={t("id-title")}
-            activeTab={tab}
-            tabs={[
-              { id: "documents" as const, label: t("id-tab-documents"), count: visibleDocs.length },
-              {
-                id: "scores" as const,
-                label: t("id-tab-scores"),
-                count: visibleLatestScores.length,
-              },
-            ]}
-            onSelect={setTab}
-          />
+          <div className="row-wrap">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="identity-view-mode"
+              />
+            )}
+            <TabBar
+              ariaLabel={t("id-title")}
+              activeTab={tab}
+              tabs={[
+                { id: "documents" as const, label: t("id-tab-documents"), count: visibleDocs.length },
+                {
+                  id: "scores" as const,
+                  label: t("id-tab-scores"),
+                  count: visibleLatestScores.length,
+                },
+              ]}
+              onSelect={setTab}
+            />
+          </div>
         }
       />
 
@@ -498,6 +699,123 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
 
             {visibleDocs.length === 0 ? (
               <EmptyState message={t("id-docs-empty")} />
+            ) : viewMode === "spreadsheet" ? (
+              <div className="spreadsheet-section" data-testid="identity-docs-spreadsheet">
+                <SpreadsheetToolbar
+                  query={docQuery}
+                  onQueryChange={setDocQuery}
+                  rowCount={sheetDocs.length}
+                  testId="identity-docs-sheet-toolbar"
+                />
+                <div className="spreadsheet-wrap">
+                  <table className="spreadsheet-table" data-spreadsheet-table="identity-docs">
+                    <thead>
+                      <tr>
+                        <SortableHeader column="type" label={t("id-doc-type")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} className="spreadsheet-col-sticky" />
+                        <SortableHeader column="person" label={t("id-doc-person")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <SortableHeader column="region" label={t("id-doc-issuing-region")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <SortableHeader column="name" label={t("id-doc-name-on-doc")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <SortableHeader column="last4" label={t("col-last4")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <SortableHeader column="issued" label={t("id-doc-issued-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <SortableHeader column="expires" label={t("id-doc-expires-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <th scope="col">{t("id-doc-number")}</th>
+                        <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        <th scope="col">{t("sheet-col-actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetDocs.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="spreadsheet-empty-cell">
+                            {t("sheet-empty")}
+                          </td>
+                        </tr>
+                      ) : (
+                        sheetDocs.map((doc) => {
+                          const accent = ownerColor(doc.person_id);
+                          const secretReq = {
+                            entity: "identity_document" as const,
+                            id: doc.id,
+                            field: "document_number",
+                          };
+                          return (
+                            <tr
+                              key={doc.id}
+                              className="spreadsheet-row row-owner-bar"
+                              style={{ "--owner-accent": accent } as CSSProperties}
+                              data-testid={`id-doc-row-${doc.id}`}
+                              onContextMenu={(e) => openDocContextMenu(e, doc)}
+                            >
+                              <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-link-btn"
+                                  onClick={() => startEditDoc(doc)}
+                                >
+                                  <span className="spreadsheet-name-text">
+                                    {localizeDocType(doc.doc_type)}
+                                  </span>
+                                </button>
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                <span className="spreadsheet-owner-cell">
+                                  <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                  <span>{doc.person_name}</span>
+                                </span>
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
+                              <td className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
+                              <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
+                                {doc.last4 ? `•••• ${doc.last4}` : dash}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap mono-num">
+                                {doc.issued_on ? formatDate(doc.issued_on) : dash}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-expires-${doc.id}`}>
+                                {doc.expires_on ? formatDate(doc.expires_on) : dash}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                <SecretFieldControl
+                                  boxed={false}
+                                  layout="inline"
+                                  label={t("id-doc-number")}
+                                  hasSecret={doc.has_document_number}
+                                  isRevealed={secretActions.isRevealed(secretReq)}
+                                  revealedValue={secretActions.getValue(secretReq)}
+                                  valueTestId={`id-doc-secret-${doc.id}`}
+                                  revealTestId={`reveal-id-doc-${doc.id}`}
+                                  revealBusy={secretActions.isRevealBusy(secretReq)}
+                                  copyBusy={secretActions.isCopyBusy(secretReq)}
+                                  onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
+                                  onCopy={() => void secretActions.copySecret(secretReq)}
+                                />
+                              </td>
+                              <td className="spreadsheet-cell-truncate" title={doc.notes ?? undefined}>
+                                {doc.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                <div className="btn-row">
+                                  <button type="button" className="btn-sm" onClick={() => startEditDoc(doc)}>
+                                    {t("lp-prop-edit-btn")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-sm btn-danger"
+                                    disabled={docBusy}
+                                    onClick={() => void handleDeleteDoc(doc.id)}
+                                  >
+                                    {t("nw-action-delete")}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             ) : (
               visibleDocs.map((doc) => {
                 const accent = ownerColor(doc.person_id);
@@ -514,6 +832,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                     className="inv-card"
                     style={cardStyle}
                     data-testid={`id-doc-row-${doc.id}`}
+                    onContextMenu={(e) => openDocContextMenu(e, doc)}
                   >
                     <div className="inv-card-header">
                       <div className="row-wrap">
@@ -718,6 +1037,83 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
               <strong>{t("id-scores-history-title")}</strong>
               {visibleScoreHistory.length === 0 ? (
                 <span className="field-hint">{t("id-scores-empty")}</span>
+              ) : viewMode === "spreadsheet" ? (
+                <div className="spreadsheet-section" data-testid="identity-scores-spreadsheet">
+                  <SpreadsheetToolbar
+                    query={scoreQuery}
+                    onQueryChange={setScoreQuery}
+                    rowCount={sheetScores.length}
+                    testId="identity-scores-sheet-toolbar"
+                  />
+                  <div className="spreadsheet-wrap">
+                    <table className="spreadsheet-table" data-spreadsheet-table="identity-scores">
+                      <thead>
+                        <tr>
+                          <SortableHeader column="person" label={t("id-doc-person")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} className="spreadsheet-col-sticky" />
+                          <SortableHeader column="bureau" label={t("id-score-bureau")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
+                          <SortableHeader column="score" label={t("id-score-value")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} numeric />
+                          <SortableHeader column="date" label={t("sheet-col-date")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
+                          <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
+                          <th scope="col">{t("sheet-col-actions")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sheetScores.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="spreadsheet-empty-cell">
+                              {t("sheet-empty")}
+                            </td>
+                          </tr>
+                        ) : (
+                          sheetScores.map((s) => {
+                            const accent = ownerColor(s.person_id);
+                            return (
+                              <tr
+                                key={s.id}
+                                className="spreadsheet-row row-owner-bar"
+                                style={{ "--owner-accent": accent } as CSSProperties}
+                                data-testid={`id-score-row-${s.id}`}
+                                onContextMenu={(e) => openScoreContextMenu(e, s)}
+                              >
+                                <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                                  <span className="spreadsheet-owner-cell">
+                                    <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                    <strong>{s.person_name}</strong>
+                                  </span>
+                                </td>
+                                <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
+                                <td className="spreadsheet-td--num mono-num">
+                                  <strong>{s.score}</strong>
+                                </td>
+                                <td className="spreadsheet-cell-nowrap mono-num">
+                                  {formatDate(s.recorded_on)}
+                                </td>
+                                <td className="spreadsheet-cell-truncate" title={s.notes ?? undefined}>
+                                  {s.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                </td>
+                                <td className="spreadsheet-cell-nowrap">
+                                  <div className="btn-row">
+                                    <button type="button" className="btn-sm" onClick={() => startEditScore(s)}>
+                                      {t("lp-prop-edit-btn")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-sm btn-danger"
+                                      disabled={scoreBusy}
+                                      onClick={() => void handleDeleteScore(s.id)}
+                                    >
+                                      {t("nw-action-delete")}
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               ) : (
                 visibleScoreHistory.map((s) => {
                   const accent = ownerColor(s.person_id);
@@ -728,6 +1124,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       className="inv-card"
                       style={cardStyle}
                       data-testid={`id-score-row-${s.id}`}
+                      onContextMenu={(e) => openScoreContextMenu(e, s)}
                     >
                       <div className="inv-card-header">
                         <div className="row-wrap">

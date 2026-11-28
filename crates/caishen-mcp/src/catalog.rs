@@ -754,6 +754,7 @@ fn build_catalog() -> Vec<McpToolDef> {
             json!({
                 "reporting_currency": { "type": "string" },
                 "time_zone": { "type": "string" },
+                "idle_minutes": { "type": "integer", "description": "0 (never auto-lock) or 1..=1440 minutes" },
                 "include_entities": { "type": "boolean" },
                 "backup_name": { "type": "string" },
                 "limit": { "type": "integer" },

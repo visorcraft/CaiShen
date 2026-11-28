@@ -118,6 +118,56 @@ export async function saveInlineAccountNotes(
   }
 }
 
+export async function closeInlineAccount(
+  ctx: AccountMutationContext,
+  account: AccountRowDto,
+): Promise<void> {
+  try {
+    await ctx.client.closeAccount(account.id, ctx.today, account.version);
+    await ctx.onDataUpdated();
+  } catch (err) {
+    if (isLockedIpcError(err)) {
+      ctx.onLockedError();
+    } else {
+      const normalized = normalizeIpcError(err);
+      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
+    }
+  }
+}
+
+export async function reopenInlineAccount(
+  ctx: AccountMutationContext,
+  account: AccountRowDto,
+): Promise<void> {
+  try {
+    await ctx.client.reopenAccount(account.id, account.version);
+    await ctx.onDataUpdated();
+  } catch (err) {
+    if (isLockedIpcError(err)) {
+      ctx.onLockedError();
+    } else {
+      const normalized = normalizeIpcError(err);
+      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
+    }
+  }
+}
+
+export async function openInlineLoginUrl(
+  ctx: AccountMutationContext,
+  url: string,
+): Promise<void> {
+  try {
+    await ctx.client.openLoginUrl(url);
+  } catch (err) {
+    if (isLockedIpcError(err)) {
+      ctx.onLockedError();
+    } else {
+      const normalized = normalizeIpcError(err);
+      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
+    }
+  }
+}
+
 const CADENCE_KEYS: Record<string, StaticMessageId> = {
   weekly: "cadence-weekly",
   biweekly: "cadence-biweekly",

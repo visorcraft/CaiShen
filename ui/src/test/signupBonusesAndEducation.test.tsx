@@ -223,8 +223,8 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     await user.click(within(retModal).getByTestId("sub-modal-submit-btn"));
     await within(retCard).findByTestId("sub-bonus-card-2");
 
-    // 3. Agenda renders both requirement-level and bonus-level signup_bonus_deadline items with click-through navigation!
-    await user.click(screen.getByRole("button", { name: /^Agenda/i }));
+    // 3. Reminders renders both requirement-level and bonus-level signup_bonus_deadline items with click-through navigation!
+    await user.click(screen.getByRole("button", { name: /^Reminders/i }));
     const agItemBrokerage = await screen.findByTestId("ag-item-signup_bonus_requirement:1");
     expect(agItemBrokerage).toHaveTextContent("Fidelity Brokerage Funding Bonus");
     expect(
@@ -238,8 +238,8 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     await user.click(within(agItemBrokerage).getByTestId("ag-open-signup_bonus_requirement:1"));
     expect(await screen.findByTestId("inv-row-10")).toBeInTheDocument();
 
-    // Go back to Agenda -> clicking Open on retirement SUB navigates to Retirement & benefits
-    await user.click(screen.getByRole("button", { name: /^Agenda/i }));
+    // Go back to Reminders -> clicking Open on retirement SUB navigates to Retirement & benefits
+    await user.click(screen.getByRole("button", { name: /^Reminders/i }));
     const agRetAgain = await screen.findByTestId("ag-item-signup_bonus_requirement:4");
     await user.click(within(agRetAgain).getByTestId("ag-open-signup_bonus_requirement:4"));
     expect(await screen.findByTestId("ret-row-11")).toBeInTheDocument();

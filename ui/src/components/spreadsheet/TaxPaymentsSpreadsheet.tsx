@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { MinorUnitsString, TaxPaymentDto } from "@/ipc/types";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import {
   MaskedMoneyValue,
   SortableHeader,
@@ -49,6 +50,7 @@ export interface TaxPaymentsSpreadsheetProps {
   reportingScale: number;
   maskAmounts?: boolean;
   onEditPayment?: (payment: TaxPaymentDto) => void;
+  onDeletePayment?: (id: number) => void | Promise<void>;
 }
 
 export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
@@ -57,8 +59,10 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   reportingScale,
   maskAmounts = false,
   onEditPayment,
+  onDeletePayment,
 }: TaxPaymentsSpreadsheetProps) {
-  const { locale, t, formatDate } = useI18n();
+  const { locale, t, formatDate, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<TaxPaySortCol>("date", "desc");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -198,6 +202,35 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     key={row.id}
                     className="spreadsheet-row"
                     data-testid={`tax-pay-sheet-row-${row.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditPayment) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditPayment(row),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            `${formatDate(row.paid_on)}: ${formatMoney(row.amount_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      });
+                      if (onDeletePayment) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeletePayment(row.id),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
                       <button

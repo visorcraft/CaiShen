@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import type { ActiveScreen } from "@/hooks/appDefaults";
@@ -17,6 +17,12 @@ import { BackupExportScreen } from "./components/BackupExportScreen";
 import { BenefitsScreen } from "./components/BenefitsScreen";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
+import {
+  ContextMenuProvider,
+  useContextMenu,
+  usePageContextMenu,
+  type ContextMenuEntry,
+} from "./components/ContextMenu";
 import { ContributionsScreen } from "./components/ContributionsScreen";
 import { CustomColumnsModal } from "./components/CustomColumnsModal";
 import { DisconnectedScreen } from "./components/DisconnectedScreen";
@@ -75,6 +81,7 @@ function AppInner({
   onFlushSettingsSave,
 }: AppInnerProps) {
   const { t, formatInt } = useI18n();
+  const { closeContextMenu } = useContextMenu();
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const topbarRef = useRef<HTMLElement | null>(null);
 
@@ -82,7 +89,12 @@ function AppInner({
   const openAbout = useCallback(() => setSettingsBlade("about"), []);
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
 
-  const session = useBookSession({ client, settings, onFlushSettingsSave });
+  const session = useBookSession({
+    client,
+    settings,
+    onFlushSettingsSave,
+    onBeforeLockOrPurge: closeContextMenu,
+  });
   const viewMode: ViewMode = settings.view_mode ?? "boxes";
   const maskAmounts = settings.mask_amounts ?? false;
   const enterAdvancesRow = settings.inline_quick_save_on_enter ?? true;
@@ -118,6 +130,21 @@ function AppInner({
       setSettingsBlade(null);
     }
   }, [session.lockCurtain]);
+
+  // Synchronously dismiss any open context menu on lock, disconnect, screen change,
+  // Setup Wizard toggle, or Settings toggle so unlocked closures never persist above LockCurtain.
+  useLayoutEffect(() => {
+    closeContextMenu();
+  }, [
+    closeContextMenu,
+    session.lockEpoch,
+    session.bookStatus.unlocked,
+    session.lockCurtain,
+    session.bookStatus.disconnected,
+    session.screen,
+    session.setupWizardOpen,
+    settingsBlade,
+  ]);
 
   const openAddPerson = useCallback(() => session.setAddPersonOpen(true), [session.setAddPersonOpen]);
   const closeAddPerson = useCallback(() => session.setAddPersonOpen(false), [session.setAddPersonOpen]);
@@ -157,15 +184,126 @@ function AppInner({
   }, [session.setupWizardOpen, settingsBlade]);
 
   const triggerManualLock = useCallback(() => {
+    closeContextMenu();
     setSettingsBlade(null);
     void session.performLock("manual");
-  }, [session.performLock]);
+  }, [closeContextMenu, session.performLock]);
 
   useGlobalShortcuts({
     enabled: isInteractiveUnlocked,
     onFocusSearch: focusGlobalSearch,
     onLockBook: triggerManualLock,
   });
+
+  const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
+    const entries: ContextMenuEntry[] = [];
+    if (isInteractiveUnlocked && settingsBlade === null && !session.setupWizardOpen) {
+      entries.push({
+        id: "page-refresh",
+        label: t("ctx-refresh"),
+        onSelect: handleManualRefreshClick,
+      });
+      entries.push({
+        id: "page-toggle-view-mode",
+        label:
+          viewMode === "spreadsheet"
+            ? t("ctx-switch-boxes")
+            : t("ctx-switch-spreadsheet"),
+        onSelect: () =>
+          handleChangeViewMode(viewMode === "spreadsheet" ? "boxes" : "spreadsheet"),
+      });
+      entries.push({
+        id: "page-add-account",
+        label: t("ctx-add-account"),
+        disabled: session.isReadOnlyMismatch,
+        onSelect: openAddAccount,
+      });
+      entries.push({ id: "page-div-1", kind: "divider" });
+      entries.push({
+        id: "page-settings",
+        label: t("ctx-settings"),
+        onSelect: openSettings,
+      });
+      entries.push({
+        id: "page-lock-ledger",
+        label: t("ctx-lock-ledger"),
+        danger: true,
+        onSelect: triggerManualLock,
+      });
+      return entries;
+    }
+
+    if (settingsBlade !== null) {
+      entries.push({
+        id: "page-back",
+        label: session.bookStatus.unlocked ? t("settings-back-to-ledger") : t("settings-back"),
+        onSelect: closeSettings,
+      });
+      if (isInteractiveUnlocked) {
+        entries.push({ id: "page-div-settings", kind: "divider" });
+        entries.push({
+          id: "page-lock-ledger",
+          label: t("ctx-lock-ledger"),
+          danger: true,
+          onSelect: triggerManualLock,
+        });
+      }
+      return entries;
+    }
+
+    if (session.lockCurtain) {
+      entries.push({
+        id: "page-unlock",
+        label: session.isMobile
+          ? t("lock-curtain-mobile-unlock-action")
+          : t("lock-curtain-unlock-action"),
+        onSelect: session.dismissLockCurtain,
+      });
+      return entries;
+    }
+
+    if (isInteractiveUnlocked && session.setupWizardOpen) {
+      entries.push({
+        id: "page-settings",
+        label: t("ctx-settings"),
+        onSelect: openSettings,
+      });
+      entries.push({ id: "page-div-wizard", kind: "divider" });
+      entries.push({
+        id: "page-lock-ledger",
+        label: t("ctx-lock-ledger"),
+        danger: true,
+        onSelect: triggerManualLock,
+      });
+      return entries;
+    }
+
+    entries.push({
+      id: "page-settings",
+      label: t("ctx-settings"),
+      onSelect: openSettings,
+    });
+    return entries;
+  }, [
+    closeSettings,
+    handleChangeViewMode,
+    handleManualRefreshClick,
+    isInteractiveUnlocked,
+    openAddAccount,
+    openSettings,
+    session.bookStatus.unlocked,
+    session.dismissLockCurtain,
+    session.isMobile,
+    session.isReadOnlyMismatch,
+    session.lockCurtain,
+    session.setupWizardOpen,
+    settingsBlade,
+    t,
+    triggerManualLock,
+    viewMode,
+  ]);
+
+  usePageContextMenu(buildPageContextMenu);
 
   useEffect(() => {
     if (typeof document === "undefined") {
@@ -329,7 +467,7 @@ function AppInner({
     return (
       <LockCurtain
         reason={session.lockCurtain.reason}
-        idleMinutes={session.bookStatus.idle_minutes || 5}
+        idleMinutes={session.bookStatus.idle_minutes ?? 5}
         isMobile={session.isMobile}
         onProceedToUnlock={session.dismissLockCurtain}
       />
@@ -637,6 +775,10 @@ function AppInner({
                 data={session.reviewData}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
                 readOnly={isReadOnlyMismatch}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
@@ -650,6 +792,9 @@ function AppInner({
                 signupBonuses={session.signupBonuses}
                 lastNotificationSync={session.lastNotificationSync}
                 onNotificationSynced={session.setLastNotificationSync}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onNavigateToScreen={session.navigateToScreen}
@@ -663,6 +808,10 @@ function AppInner({
                 people={session.people}
                 filter={session.netWorthFilter}
                 onFilterChange={session.setNetWorthFilter}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
+                confirmBeforeDelete={confirmBeforeDelete}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onDataUpdated={session.handleActiveScreenMutation}
@@ -793,6 +942,8 @@ function AppInner({
                 client={client}
                 benefits={session.benefits}
                 people={session.people}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
                 confirmBeforeDelete={confirmBeforeDelete}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
@@ -874,6 +1025,8 @@ function AppInner({
                 people={session.people}
                 accounts={session.accountsView.rows}
                 subtypes={session.subtypes}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
                 maskAmounts={maskAmounts}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
@@ -924,6 +1077,9 @@ function AppInner({
                 creditScores={session.creditScores}
                 latestCreditScores={session.latestCreditScores}
                 people={session.people}
+                viewMode={viewMode}
+                onChangeViewMode={handleChangeViewMode}
+                confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
                 onDataUpdated={session.handleActiveScreenMutation}
@@ -1060,14 +1216,16 @@ export function App({ client = defaultClient }: AppProps) {
   return (
     <I18nProvider initialLocale={localeReady} dateFormat={settings.date_format ?? "locale"}>
       <SettingsLocaleSync language={settings.language} />
-      <AppInner
-        client={client}
-        settings={settings}
-        onUpdateSettings={updateSettings}
-        onSaveRegisterLayout={saveRegisterLayout}
-        onRecordRecentBook={recordRecentBook}
-        onFlushSettingsSave={flushPendingSettingsSave}
-      />
+      <ContextMenuProvider>
+        <AppInner
+          client={client}
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          onSaveRegisterLayout={saveRegisterLayout}
+          onRecordRecentBook={recordRecentBook}
+          onFlushSettingsSave={flushPendingSettingsSave}
+        />
+      </ContextMenuProvider>
     </I18nProvider>
   );
 }

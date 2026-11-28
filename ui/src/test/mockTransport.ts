@@ -6459,7 +6459,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (patch.time_zone) timeZone = patch.time_zone.trim();
           if (patch.fresh_days != null) freshDays = patch.fresh_days;
           if (patch.aging_days != null) agingDays = patch.aging_days;
-          if (patch.idle_minutes != null) idleMinutes = patch.idle_minutes;
+          if (patch.idle_minutes != null) {
+            if (!Number.isInteger(patch.idle_minutes) || patch.idle_minutes < 0 || patch.idle_minutes > 1440) {
+              throw new IpcClientError("invalid_constraint");
+            }
+            idleMinutes = patch.idle_minutes;
+          }
           if (patch.include_entities != null) defaultIncludeEntities = patch.include_entities;
           auditLogStore.unshift({
             id: auditLogStore.reduce((m, e) => Math.max(m, e.id), 0) + 1,

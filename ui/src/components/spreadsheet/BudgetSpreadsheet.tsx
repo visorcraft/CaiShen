@@ -4,6 +4,7 @@ import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { BudgetLineDto, MinorUnitsString, ServiceDto } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import {
   InlineMoneyCell,
   InlineNotesCell,
@@ -47,7 +48,9 @@ export interface BudgetSpreadsheetProps {
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
   onEditLine?: (line: BudgetLineDto) => void;
+  onDeleteLine?: (id: number) => void | Promise<void>;
   onEditService?: (service: ServiceDto) => void;
+  onDeleteService?: (id: number) => void | Promise<void>;
 }
 
 function buildUpdateLineReq(
@@ -99,9 +102,12 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   onLockedError,
   onBanner,
   onEditLine,
+  onDeleteLine,
   onEditService,
+  onDeleteService,
 }: BudgetSpreadsheetProps) {
-  const { locale, t, formatDate, formatError } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [query, setQuery] = useState("");
   const [busyLineId, setBusyLineId] = useState<number | null>(null);
   const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetSortCol>("name");
@@ -407,6 +413,35 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           : "spreadsheet-row spreadsheet-row--closed"
                       }
                       data-testid={`bgt-sheet-bill-${line.id}`}
+                      onContextMenu={(e) => {
+                        const entries: ContextMenuEntry[] = [];
+                        if (onEditLine) {
+                          entries.push({
+                            id: "edit",
+                            label: t("ctx-edit"),
+                            onSelect: () => onEditLine(line),
+                          });
+                        }
+                        entries.push({
+                          id: "copy",
+                          label: t("ctx-copy"),
+                          onSelect: () => {
+                            void copyPlainText(
+                              `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
+                            );
+                          },
+                        });
+                        if (onDeleteLine) {
+                          entries.push({ id: "div-del", kind: "divider" });
+                          entries.push({
+                            id: "delete",
+                            label: t("ctx-delete"),
+                            danger: true,
+                            onSelect: () => onDeleteLine(line.id),
+                          });
+                        }
+                        openContextMenu(e, entries);
+                      }}
                     >
                       <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                         <button
@@ -485,6 +520,33 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     key={item.key}
                     className="spreadsheet-row"
                     data-testid={`bgt-sheet-svc-${service.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [];
+                      if (onEditService) {
+                        entries.push({
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => onEditService(service),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(`${service.name} (${service.provider_name})`);
+                        },
+                      });
+                      if (onDeleteService) {
+                        entries.push({ id: "div-del", kind: "divider" });
+                        entries.push({
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          onSelect: () => onDeleteService(service.id),
+                        });
+                      }
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button

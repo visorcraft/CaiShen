@@ -244,7 +244,7 @@ export const SettingsPage = memo(function SettingsPage({
   );
   const [bookTimeZone, setBookTimeZone] = useState<string>(bookStatus?.time_zone || "UTC");
   const [bookIdleMinutes, setBookIdleMinutes] = useState<string>(
-    String(bookStatus?.idle_minutes || 5),
+    String(bookStatus?.idle_minutes ?? 5),
   );
   const [bookFreshDays, setBookFreshDays] = useState<string>(
     String(bookStatus?.fresh_days ?? 14),
@@ -311,7 +311,7 @@ export const SettingsPage = memo(function SettingsPage({
     if (bookStatus?.time_zone) {
       setBookTimeZone(bookStatus.time_zone);
     }
-    if (bookStatus?.idle_minutes != null && bookStatus.idle_minutes > 0) {
+    if (bookStatus?.idle_minutes != null && bookStatus.idle_minutes >= 0) {
       setBookIdleMinutes(String(bookStatus.idle_minutes));
     }
     if (bookStatus?.fresh_days != null) {
@@ -684,7 +684,7 @@ export const SettingsPage = memo(function SettingsPage({
     const agingNum = parseNonNegInt(bookAgingDays);
     if (
       idleNum === null ||
-      idleNum < 1 ||
+      idleNum < 0 ||
       idleNum > 1440 ||
       freshNum === null ||
       freshNum < 1 ||
@@ -1407,7 +1407,9 @@ export const SettingsPage = memo(function SettingsPage({
                   <div className="secret-row secret-row--bordered">
                     <span className="field-label">{t("settings-autolock-label")}</span>
                     <span className="mono-num" data-testid="settings-autolock-value">
-                      {t("book-status-idle", { minutes: bookStatus?.idle_minutes || 5 })}
+                      {(bookStatus?.idle_minutes ?? 5) === 0
+                        ? t("book-status-idle-never")
+                        : t("book-status-idle", { minutes: bookStatus?.idle_minutes ?? 5 })}
                     </span>
                   </div>
                 </div>
@@ -1493,14 +1495,32 @@ export const SettingsPage = memo(function SettingsPage({
                   <div className="field">
                     <span className="field-label">{t("settings-autolock-label")}</span>
                     <div className="settings-preset-row">
+                      <button
+                        type="button"
+                        className={
+                          bookIdleMinutes.trim() !== "" && Number(bookIdleMinutes) === 0
+                            ? "chip chip--active"
+                            : "chip"
+                        }
+                        aria-pressed={bookIdleMinutes.trim() !== "" && Number(bookIdleMinutes) === 0}
+                        disabled={isReadOnlyMismatch || bookSaveBusy}
+                        data-testid="settings-idle-preset-0"
+                        onClick={() => setBookIdleMinutes("0")}
+                      >
+                        {t("settings-autolock-never")}
+                      </button>
                       {IDLE_PRESETS.map((minutes) => (
                         <button
                           key={minutes}
                           type="button"
                           className={
-                            Number(bookIdleMinutes) === minutes ? "chip chip--active" : "chip"
+                            bookIdleMinutes.trim() !== "" && Number(bookIdleMinutes) === minutes
+                              ? "chip chip--active"
+                              : "chip"
                           }
-                          aria-pressed={Number(bookIdleMinutes) === minutes}
+                          aria-pressed={
+                            bookIdleMinutes.trim() !== "" && Number(bookIdleMinutes) === minutes
+                          }
                           disabled={isReadOnlyMismatch || bookSaveBusy}
                           data-testid={`settings-idle-preset-${minutes}`}
                           onClick={() => setBookIdleMinutes(String(minutes))}
@@ -1512,7 +1532,7 @@ export const SettingsPage = memo(function SettingsPage({
                         id="settings-book-idle-minutes"
                         data-testid="settings-book-idle-minutes"
                         type="number"
-                        min={1}
+                        min={0}
                         max={1440}
                         className="mono-num"
                         style={{ width: "96px" }}
@@ -1522,6 +1542,7 @@ export const SettingsPage = memo(function SettingsPage({
                         onChange={(e) => setBookIdleMinutes(e.target.value)}
                       />
                     </div>
+                    <div className="field-hint">{t("settings-autolock-help")}</div>
                   </div>
 
                   <label className="checkbox-field">

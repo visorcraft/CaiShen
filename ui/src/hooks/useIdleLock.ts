@@ -56,14 +56,15 @@ export function useIdleLock({
   }, [activeTimerRef]);
 
   // Idle auto-lock timer with OS sleep/wake clock-jump enforcement.
+  // When `idleMinutes <= 0` (i.e. `0` = Never auto-lock), do not arm any idle timer
+  // or activity listeners; manual lock and mobile background lock remain active.
   useEffect(() => {
-    if (!unlocked) {
+    if (!unlocked || idleMinutes <= 0) {
       clearIdleTimer();
       return;
     }
 
-    const minutes = idleMinutes > 0 ? idleMinutes : 5;
-    const timeoutMs = minutes * 60 * 1000;
+    const timeoutMs = idleMinutes * 60 * 1000;
     let lastActivity = Date.now();
     let lockedForEffect = false;
 

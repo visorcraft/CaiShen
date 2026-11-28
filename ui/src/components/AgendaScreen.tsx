@@ -1,8 +1,18 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
-import { defaultCurrencyScale, formatInteger } from "@/i18n/format";
+import { defaultCurrencyScale, formatInteger, getCachedCollator } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
@@ -13,13 +23,25 @@ import type {
   NotificationSyncDto,
   PersonDto,
   SignupBonusViewDto,
+  ViewMode,
 } from "@/ipc/types";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { bpsToEditablePercent } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import {
+  MaskedMoneyValue,
+  SortableHeader,
+  SpreadsheetToolbar,
+  ViewModeToggle,
+  compareMinorUnits,
+  compareNullableNumbers,
+  compareStrings,
+  useSheetSort,
+} from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 const AGENDA_KINDS: readonly {
@@ -96,6 +118,8 @@ function parseNonNegativeInt(raw: string): number | null {
   return value;
 }
 
+type AgendaSortCol = "status" | "category" | "title" | "owner" | "due" | "days" | "amount";
+
 export interface AgendaScreenProps {
   client: CaiShenClient;
   view: AgendaViewDto;
@@ -103,6 +127,9 @@ export interface AgendaScreenProps {
   signupBonuses?: readonly SignupBonusViewDto[];
   lastNotificationSync: NotificationSyncDto | null;
   onNotificationSynced: (sync: NotificationSyncDto) => void;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
   reportingCurrency: string;
   reportingScale: number;
   onNavigateToScreen?: (screen: ActiveScreen) => void;
@@ -178,6 +205,9 @@ export const AgendaScreen = memo(function AgendaScreen({
   signupBonuses = [],
   lastNotificationSync,
   onNotificationSynced,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
   reportingCurrency,
   reportingScale,
   onNavigateToScreen,
@@ -185,12 +215,17 @@ export const AgendaScreen = memo(function AgendaScreen({
   onLockedError,
 }: AgendaScreenProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
 
   const [tab, setTab] = useState<"list" | "settings">("list");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
   const [filterKind, setFilterKind] = useState<string>("all");
+  const [sheetQuery, setSheetQuery] = useState("");
+  const { sortCol, sortDir, toggleSort } = useSheetSort<AgendaSortCol>("due", "asc");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
   const [banner, setBanner] = useState<{
     kind: "success" | "warning" | "error";
     text: string;
@@ -371,42 +406,46 @@ export const AgendaScreen = memo(function AgendaScreen({
     return <span>{t("ag-owner-household")}</span>;
   };
 
-  const renderTimingAndAmount = (item: AgendaItemDto) => {
-    const parts: string[] = [];
+  const renderTimingAndAmount = (
+    item: AgendaItemDto,
+  ): Array<{ text: string; isAmount?: boolean }> => {
+    const parts: Array<{ text: string; isAmount?: boolean }> = [];
 
     if (item.due_on) {
-      parts.push(t("ag-due-date", { date: formatDate(item.due_on) }));
+      parts.push({ text: t("ag-due-date", { date: formatDate(item.due_on) }) });
     }
     if (item.days_remaining != null) {
       if (item.days_remaining < 0) {
-        parts.push(t("ag-days-overdue", { days: Math.abs(item.days_remaining) }));
+        parts.push({ text: t("ag-days-overdue", { days: Math.abs(item.days_remaining) }) });
       } else if (item.days_remaining === 0) {
-        parts.push(t("ag-days-today"));
+        parts.push({ text: t("ag-days-today") });
       } else {
-        parts.push(t("ag-days-remaining", { days: item.days_remaining }));
+        parts.push({ text: t("ag-days-remaining", { days: item.days_remaining }) });
       }
     }
     if (item.kind === "warranty_mileage" && item.remaining_miles != null) {
       if (item.remaining_miles <= 0) {
-        parts.push(
-          t("ag-miles-exceeded", { miles: formatInteger(locale, item.remaining_miles) }),
-        );
+        parts.push({
+          text: t("ag-miles-exceeded", { miles: formatInteger(locale, item.remaining_miles) }),
+        });
       } else {
-        parts.push(
-          t("ag-miles-remaining", { miles: formatInteger(locale, item.remaining_miles) }),
-        );
+        parts.push({
+          text: t("ag-miles-remaining", { miles: formatInteger(locale, item.remaining_miles) }),
+        });
       }
       if (item.current_odometer_miles != null && item.mileage_cap != null) {
-        parts.push(
-          t("ag-miles-detail", {
+        parts.push({
+          text: t("ag-miles-detail", {
             odometer: formatInteger(locale, item.current_odometer_miles),
             cap: formatInteger(locale, item.mileage_cap),
           }),
-        );
+        });
       }
     }
     if (item.percent_used_bps != null) {
-      parts.push(t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }));
+      parts.push({
+        text: t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }),
+      });
     }
     if (item.amount_minor != null) {
       const currency = item.currency || reportingCurrency;
@@ -414,16 +453,104 @@ export const AgendaScreen = memo(function AgendaScreen({
         currency === reportingCurrency ? reportingScale : defaultCurrencyScale(currency);
       const formattedAmount = formatMoney(item.amount_minor, currency, scale);
       if (item.kind === "contribution_room_90" || item.kind === "contribution_room_100") {
-        parts.push(t("ag-amount-remaining-room", { amount: formattedAmount }));
+        parts.push({
+          text: t("ag-amount-remaining-room", { amount: formattedAmount }),
+          isAmount: true,
+        });
       } else if (item.kind === "signup_bonus_deadline") {
-        parts.push(t("ag-amount-spend-required", { amount: formattedAmount }));
+        parts.push({
+          text: t("ag-amount-spend-required", { amount: formattedAmount }),
+          isAmount: true,
+        });
       } else {
-        parts.push(t("ag-amount-due", { amount: formattedAmount }));
+        parts.push({
+          text: t("ag-amount-due", { amount: formattedAmount }),
+          isAmount: true,
+        });
       }
     }
 
     return parts;
   };
+
+  const handleItemContextMenu = useCallback(
+    (e: ReactMouseEvent, item: AgendaItemDto) => {
+      const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
+      const entries: ContextMenuEntry[] = [];
+      if (targetScreen && onNavigateToScreen) {
+        entries.push({
+          id: "open-linked-screen",
+          label: t("ctx-open-linked-screen"),
+          onSelect: () => onNavigateToScreen(targetScreen),
+        });
+      }
+      const copyValue = [
+        item.title,
+        item.subtitle ?? "",
+        item.due_on ? formatDate(item.due_on) : "",
+      ]
+        .filter(Boolean)
+        .join(" - ");
+      entries.push({
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(copyValue);
+        },
+      });
+      openContextMenu(e, entries);
+    },
+    [formatDate, onNavigateToScreen, openContextMenu, signupBonuses, t],
+  );
+
+  const sheetItems = useMemo(() => {
+    const q = sheetQuery.trim().toLowerCase();
+    const filtered = visibleItems.filter((item) => {
+      if (!q) return true;
+      const hay = [
+        item.title,
+        item.subtitle ?? "",
+        item.person_name ?? "",
+        localizeKind(item.kind),
+        item.due_on ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "status":
+          cmp = Number(b.overdue) - Number(a.overdue);
+          break;
+        case "category":
+          cmp = compareStrings(localizeKind(a.kind), localizeKind(b.kind), collator);
+          break;
+        case "title":
+          cmp = compareStrings(a.title, b.title, collator);
+          break;
+        case "owner":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "due":
+          cmp = compareStrings(a.due_on, b.due_on, collator);
+          break;
+        case "days":
+          cmp = compareNullableNumbers(a.days_remaining, b.days_remaining);
+          break;
+        case "amount":
+          cmp = compareMinorUnits(a.amount_minor, b.amount_minor);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.title, b.title, collator);
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, sheetQuery, sortCol, sortDir, visibleItems]);
 
   return (
     <section className="screen-shell" data-testid="agenda-screen">
@@ -431,15 +558,24 @@ export const AgendaScreen = memo(function AgendaScreen({
         title={t("ag-title")}
         subtitle={t("ag-subtitle")}
         actions={
-          <TabBar
-            ariaLabel={t("ag-title")}
-            activeTab={tab}
-            tabs={[
-              { id: "list" as const, label: t("ag-tab-list"), count: visibleItems.length },
-              { id: "settings" as const, label: t("ag-tab-settings") },
-            ]}
-            onSelect={setTab}
-          />
+          <div className="row-wrap">
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="agenda-view-mode"
+              />
+            )}
+            <TabBar
+              ariaLabel={t("ag-title")}
+              activeTab={tab}
+              tabs={[
+                { id: "list" as const, label: t("ag-tab-list"), count: visibleItems.length },
+                { id: "settings" as const, label: t("ag-tab-settings") },
+              ]}
+              onSelect={setTab}
+            />
+          </div>
         }
       />
 
@@ -539,10 +675,198 @@ export const AgendaScreen = memo(function AgendaScreen({
             </label>
           </div>
 
-          {/* Read-only Derived Agenda List */}
+          {/* Read-only Derived Reminders List */}
           <div className="panel" data-testid="ag-list">
             {visibleItems.length === 0 ? (
               <EmptyState compact={true} testId="ag-empty" message={t("ag-empty")} />
+            ) : viewMode === "spreadsheet" ? (
+              <div className="spreadsheet-section" data-testid="agenda-spreadsheet">
+                <SpreadsheetToolbar
+                  query={sheetQuery}
+                  onQueryChange={setSheetQuery}
+                  rowCount={sheetItems.length}
+                  testId="agenda-sheet-toolbar"
+                />
+                <div className="spreadsheet-wrap">
+                  <table className="spreadsheet-table" data-spreadsheet-table="agenda">
+                    <thead>
+                      <tr>
+                        <SortableHeader
+                          column="status"
+                          label={t("sheet-col-status")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="category"
+                          label={t("sheet-col-category")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="title"
+                          label={t("sheet-col-title")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                          className="spreadsheet-col-sticky"
+                        />
+                        <SortableHeader
+                          column="owner"
+                          label={t("sheet-col-owner")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="due"
+                          label={t("sheet-col-date")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="days"
+                          label={t("sheet-col-timing")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="amount"
+                          label={t("sheet-col-amount")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                          numeric
+                        />
+                        {onNavigateToScreen && <th scope="col">{t("sheet-col-actions")}</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetItems.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={onNavigateToScreen ? 8 : 7}
+                            className="spreadsheet-empty-cell"
+                          >
+                            {t("sheet-empty")}
+                          </td>
+                        </tr>
+                      ) : (
+                        sheetItems.map((item) => {
+                          const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
+                          const rowStyle = {
+                            "--owner-accent": renderOwnerAccent(item),
+                          } as CSSProperties;
+                          const timingParts: string[] = [];
+                          if (item.days_remaining != null) {
+                            if (item.days_remaining < 0) {
+                              timingParts.push(
+                                t("ag-days-overdue", { days: Math.abs(item.days_remaining) }),
+                              );
+                            } else if (item.days_remaining === 0) {
+                              timingParts.push(t("ag-days-today"));
+                            } else {
+                              timingParts.push(
+                                t("ag-days-remaining", { days: item.days_remaining }),
+                              );
+                            }
+                          }
+                          if (item.kind === "warranty_mileage" && item.remaining_miles != null) {
+                            timingParts.push(
+                              item.remaining_miles <= 0
+                                ? t("ag-miles-exceeded", {
+                                    miles: formatInteger(locale, item.remaining_miles),
+                                  })
+                                : t("ag-miles-remaining", {
+                                    miles: formatInteger(locale, item.remaining_miles),
+                                  }),
+                            );
+                          }
+                          if (item.percent_used_bps != null) {
+                            timingParts.push(
+                              t("ag-percent-used", {
+                                percent: bpsToEditablePercent(item.percent_used_bps),
+                              }),
+                            );
+                          }
+                          const currency = item.currency || reportingCurrency;
+                          const scale =
+                            currency === reportingCurrency
+                              ? reportingScale
+                              : defaultCurrencyScale(currency);
+
+                          return (
+                            <tr
+                              key={item.item_key}
+                              className="spreadsheet-row row-owner-bar"
+                              style={rowStyle}
+                              data-testid={`ag-item-${item.item_key}`}
+                              onContextMenu={(e) => handleItemContextMenu(e, item)}
+                            >
+                              <td className="spreadsheet-cell-nowrap">
+                                <span
+                                  className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
+                                  data-testid={`ag-status-${item.item_key}`}
+                                >
+                                  {item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming")}
+                                </span>
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
+                                  {localizeKind(item.kind)}
+                                </span>
+                              </td>
+                              <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                                <strong>{item.title}</strong>
+                                {item.subtitle && (
+                                  <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
+                                )}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">{renderOwnerCell(item)}</td>
+                              <td className="spreadsheet-cell-nowrap mono-num">
+                                {item.due_on ? formatDate(item.due_on) : dash}
+                              </td>
+                              <td className="spreadsheet-cell-nowrap">
+                                {timingParts.join(" · ") || dash}
+                              </td>
+                              <td className="spreadsheet-td--num">
+                                {item.amount_minor != null ? (
+                                  <MaskedMoneyValue
+                                    valueMinor={item.amount_minor}
+                                    currency={currency}
+                                    scale={scale}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                ) : (
+                                  <span className="spreadsheet-muted">{dash}</span>
+                                )}
+                              </td>
+                              {onNavigateToScreen && (
+                                <td className="spreadsheet-cell-nowrap">
+                                  {targetScreen && (
+                                    <button
+                                      type="button"
+                                      className="btn-sm btn-subtle"
+                                      data-testid={`ag-open-${item.item_key}`}
+                                      onClick={() => onNavigateToScreen(targetScreen)}
+                                    >
+                                      {t("ag-open-source")}
+                                    </button>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
@@ -559,6 +883,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                           className="row-owner-bar"
                           style={rowStyle}
                           data-testid={`ag-item-${item.item_key}`}
+                          onContextMenu={(e) => handleItemContextMenu(e, item)}
                         >
                           <td>
                             <div className="inline-meta">
@@ -595,11 +920,18 @@ export const AgendaScreen = memo(function AgendaScreen({
                           <td>{renderOwnerCell(item)}</td>
                           <td>
                             <div className="stack-xs">
-                              {details.map((line, idx) => (
-                                <span key={idx} className={idx === 0 ? "mono" : "muted-text"}>
-                                  {line}
-                                </span>
-                              ))}
+                              {details.map((line, idx) => {
+                                const baseClass = idx === 0 ? "mono" : "muted-text";
+                                const lineClass =
+                                  line.isAmount && maskAmounts
+                                    ? `${baseClass} amount-masked`
+                                    : baseClass;
+                                return (
+                                  <span key={idx} className={lineClass}>
+                                    {line.text}
+                                  </span>
+                                );
+                              })}
                             </div>
                           </td>
                           {onNavigateToScreen && (

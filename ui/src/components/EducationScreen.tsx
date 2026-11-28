@@ -42,6 +42,13 @@ import {
   RetirementSpreadsheet,
   ViewModeToggle,
 } from "./spreadsheet";
+import {
+  closeInlineAccount,
+  confirmInlineAccountUnchanged,
+  reopenInlineAccount,
+  saveInlineAccountBalance,
+} from "./spreadsheet/sheetActions";
+import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -137,6 +144,7 @@ export const EducationScreen = memo(function EducationScreen({
   onSelectRow,
 }: EducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"accounts" | "school">("accounts");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
@@ -320,6 +328,14 @@ export const EducationScreen = memo(function EducationScreen({
               onDataUpdated={onDataUpdated}
               onLockedError={onLockedError}
               onBanner={setBanner}
+              onDeleteCourse={async (id) => {
+                try {
+                  await client.deleteEducationCourse(id);
+                  await onDataUpdated();
+                } catch (err) {
+                  handleError(err);
+                }
+              }}
             />
           )}
           <EducationCoursesSection
@@ -395,6 +411,32 @@ export const EducationScreen = memo(function EducationScreen({
                       className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                       style={cardStyle}
                       data-testid={`edu-acct-row-${acct.id}`}
+                      onContextMenu={(e) => {
+                        const ctx = {
+                          client,
+                          today,
+                          onDataUpdated,
+                          onLockedError,
+                          onBanner: setBanner,
+                          t,
+                          formatError,
+                        };
+                        openContextMenu(
+                          e,
+                          buildAccountContextMenuEntries({
+                            account: acct,
+                            today,
+                            formatMoney,
+                            t,
+                            onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),
+                            onClearBalance: () => saveInlineAccountBalance(ctx, acct, null),
+                            onOpenDetails: () => onSelectRow(acct),
+                            onOpenLogin: handleOpenLogin,
+                            onCloseAccount: () => closeInlineAccount(ctx, acct),
+                            onReopenAccount: () => reopenInlineAccount(ctx, acct),
+                          }),
+                        );
+                      }}
                     >
                       <div className="inv-card-header">
                         <div className="review-card-title-row">

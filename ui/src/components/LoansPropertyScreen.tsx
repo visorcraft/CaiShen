@@ -40,6 +40,18 @@ import {
 import { TabBar } from "./TabBar";
 import { AssetsPropertySpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
+  closeInlineAccount,
+  confirmInlineAccountUnchanged,
+  openInlineLoginUrl,
+  reopenInlineAccount,
+  saveInlineAccountBalance,
+} from "./spreadsheet/sheetActions";
+import {
+  buildAccountContextMenuEntries,
+  copyPlainText,
+  useContextMenu,
+} from "./ContextMenu";
+import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
   confirmDeleteAction,
@@ -251,6 +263,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   onSelectRow,
 }: LoansPropertyScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [localLoansStatus, setLocalLoansStatus] = useState<AccountStatusFilter>("open");
   const [localPropertiesStatus, setLocalPropertiesStatus] = useState<AccountStatusFilter>("open");
@@ -1047,6 +1060,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 startEditVehicle(veh);
                 onChangeViewMode?.("boxes");
               }}
+              onDeleteVehicle={(veh) => handleDeleteVehicle(veh.id)}
               onSelectLoanRow={onSelectRow}
             />
           </div>
@@ -1087,6 +1101,32 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                     className="inv-card"
                     style={cardStyle}
                     data-testid={`vehicle-row-${v.id}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: "edit",
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditVehicle(v),
+                        },
+                        {
+                          id: "copy",
+                          label: t("ctx-copy"),
+                          onSelect: () => {
+                            void copyPlainText(
+                              `${v.nickname}: ${formatMoney(v.value_minor, reportingCurrency, reportingScale)}`,
+                            );
+                          },
+                        },
+                        { id: "div-del", kind: "divider" },
+                        {
+                          id: "delete",
+                          label: t("ctx-delete"),
+                          danger: true,
+                          disabled: isBusy,
+                          onSelect: () => handleDeleteVehicle(v.id),
+                        },
+                      ])
+                    }
                   >
                     <div className="inv-card-header">
                       <div className="review-card-title-row">
@@ -1547,6 +1587,32 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                     className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                     style={cardStyle}
                     data-testid={`loan-row-${acct.id}`}
+                    onContextMenu={(e) => {
+                      const ctx = {
+                        client,
+                        today,
+                        onDataUpdated,
+                        onLockedError,
+                        onBanner: setBanner,
+                        t,
+                        formatError,
+                      };
+                      openContextMenu(
+                        e,
+                        buildAccountContextMenuEntries({
+                          account: acct,
+                          today,
+                          formatMoney,
+                          t,
+                          onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),
+                          onClearBalance: () => saveInlineAccountBalance(ctx, acct, null),
+                          onOpenDetails: () => onSelectRow(acct),
+                          onOpenLogin: (url) => openInlineLoginUrl(ctx, url),
+                          onCloseAccount: () => closeInlineAccount(ctx, acct),
+                          onReopenAccount: () => reopenInlineAccount(ctx, acct),
+                        }),
+                      );
+                    }}
                   >
                     <div className="inv-card-header">
                       <div className="review-card-title-row">
@@ -1868,6 +1934,24 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                       style={cardStyle}
                       data-testid={`property-row-${prop.id}`}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: "edit",
+                            label: t("ctx-edit"),
+                            onSelect: () => startEditProperty(prop),
+                          },
+                          {
+                            id: "copy",
+                            label: t("ctx-copy"),
+                            onSelect: () => {
+                              void copyPlainText(
+                                `${prop.nickname}: ${formatMoney(prop.value_minor, reportingCurrency, reportingScale)}`,
+                              );
+                            },
+                          },
+                        ])
+                      }
                     >
                       <div className="inv-card-header">
                         <div className="review-card-title-row">

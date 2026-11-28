@@ -39,6 +39,13 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { InvestmentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
+import {
+  closeInlineAccount,
+  confirmInlineAccountUnchanged,
+  reopenInlineAccount,
+  saveInlineAccountBalance,
+} from "./spreadsheet/sheetActions";
+import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
 
 export interface InvestmentsQuotesScreenProps {
@@ -129,6 +136,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   onSelectRow,
 }: InvestmentsQuotesScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [tab, setTab] = useState<"accounts" | "quotes">("accounts");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
@@ -437,6 +445,32 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                   className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                   style={cardStyle}
                   data-testid={`inv-row-${acct.id}`}
+                  onContextMenu={(e) => {
+                    const ctx = {
+                      client,
+                      today,
+                      onDataUpdated,
+                      onLockedError,
+                      onBanner: setBanner,
+                      t,
+                      formatError,
+                    };
+                    openContextMenu(
+                      e,
+                      buildAccountContextMenuEntries({
+                        account: acct,
+                        today,
+                        formatMoney,
+                        t,
+                        onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),
+                        onClearBalance: () => saveInlineAccountBalance(ctx, acct, null),
+                        onOpenDetails: () => onSelectRow(acct),
+                        onOpenLogin: handleOpenLogin,
+                        onCloseAccount: () => closeInlineAccount(ctx, acct),
+                        onReopenAccount: () => reopenInlineAccount(ctx, acct),
+                      }),
+                    );
+                  }}
                 >
                   <div className="inv-card-header">
                     <div className="review-card-title-row">
