@@ -65,8 +65,13 @@ import {
 import { TabBar } from "./TabBar";
 import { LoanRowChips, LoansSummaryBar } from "./LoanSummaryTelemetry";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
+import { PropertyEquityBar } from "./PropertyEquityBar";
 import { VehicleWarrantyTelemetry } from "./VehicleWarrantyTelemetry";
-import { AssetsPropertySpreadsheet, ViewModeToggle } from "./spreadsheet";
+import {
+  AssetsPropertySpreadsheet,
+  ViewModeToggle,
+  computePropertyEquityAndLtv,
+} from "./spreadsheet";
 import {
   closeInlineAccount,
   confirmInlineAccountUnchanged,
@@ -2260,6 +2265,11 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                     prop.postal_code,
                     prop.country,
                   ].filter(Boolean);
+                  const equityMetrics = computePropertyEquityAndLtv(
+                    prop,
+                    loansView.rows,
+                    reportingCurrency,
+                  );
 
                   return (
                     <article
@@ -2390,6 +2400,18 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                           </div>
                         )}
                       </div>
+
+                      {equityMetrics.linkedDebtMinor !== null && (
+                        <PropertyEquityBar
+                          estimatedValueMinor={prop.value_minor}
+                          debtMinor={equityMetrics.linkedDebtMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          propertyName={prop.nickname}
+                          testId={`property-equity-bar-${prop.id}`}
+                        />
+                      )}
 
                       <div className="inv-detail-editor">
                         <input

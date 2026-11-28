@@ -22,6 +22,7 @@ import {
   LoanPayoffBadge,
   computeLoansSummaryMetrics,
 } from "../LoanSummaryTelemetry";
+import { PropertyEquityBar } from "../PropertyEquityBar";
 import { VehicleWarrantyTelemetry } from "../VehicleWarrantyTelemetry";
 import {
   buildAccountContextMenuEntries,
@@ -616,7 +617,20 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                       className="spreadsheet-td--num mono-num"
                       data-testid={`prop-sheet-ltv-${row.id}`}
                     >
-                      {formatSharePercent(metrics.ltvBps, dash)}
+                      {metrics.linkedDebtMinor !== null && metrics.ltvBps !== null ? (
+                        <PropertyEquityBar
+                          estimatedValueMinor={row.value_minor}
+                          debtMinor={metrics.linkedDebtMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          compact
+                          propertyName={row.nickname}
+                          testId={`prop-sheet-equity-bar-${row.id}`}
+                        />
+                      ) : (
+                        dash
+                      )}
                     </td>
                     <td className="spreadsheet-td--editable">
                       <InlineNotesCell

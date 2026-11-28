@@ -14953,3 +14953,239 @@ input[type="checkbox"] {
     print-color-adjust: exact;
   }
 }
+
+/* Property equity vs. mortgage debt stacked bar */
+.prop-equity-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  border: 1px solid var(--separator);
+}
+
+.prop-equity-bar--underwater {
+  border-color: var(--status-stale-border);
+  background: var(--status-stale-bg);
+}
+
+.prop-equity-bar--paid-off {
+  border-color: var(--status-fresh-border);
+}
+
+.prop-equity-bar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.prop-equity-bar-ratios {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-m);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.prop-equity-ratio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.prop-equity-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.prop-equity-dot--equity {
+  background-color: var(--chart-real-estate);
+}
+
+.prop-equity-dot--debt {
+  background-color: var(--chart-liability);
+}
+
+.prop-equity-dot--high-ltv {
+  background-color: var(--status-aging-border);
+}
+
+.prop-equity-dot--underwater {
+  background-color: var(--status-stale-border);
+}
+
+.prop-equity-bar-track {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
+  gap: 1px;
+}
+
+.prop-equity-seg {
+  height: 100%;
+  min-width: 2px;
+  transition: width 0.16s ease;
+}
+
+.prop-equity-seg--equity {
+  background-color: var(--chart-real-estate);
+}
+
+.prop-equity-seg--debt {
+  background-color: var(--chart-liability);
+}
+
+.prop-equity-seg--high-ltv {
+  background-color: var(--status-aging-border);
+}
+
+.prop-equity-seg--underwater {
+  background-color: var(--status-stale-border);
+}
+
+.prop-equity-bar-figures {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+  font-size: 12px;
+}
+
+.prop-equity-figure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prop-equity-figure-label {
+  color: var(--text-secondary);
+}
+
+.prop-equity-figure-value {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.prop-equity-figure-value--underwater {
+  color: var(--status-stale-text);
+}
+
+.prop-equity-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.prop-equity-pill--paid-off {
+  color: var(--status-fresh-text);
+  background: var(--status-fresh-bg);
+  border-color: var(--status-fresh-border);
+}
+
+.prop-equity-pill--high-ltv {
+  color: var(--status-aging-text);
+  background: var(--status-aging-bg);
+  border-color: var(--status-aging-border);
+}
+
+.prop-equity-pill--underwater {
+  color: var(--status-stale-text);
+  background: var(--status-stale-bg);
+  border-color: var(--status-stale-border);
+}
+
+/* Compact inline variant for PropertiesSpreadsheet LTV cell */
+.prop-equity-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.prop-equity-mini-track {
+  display: inline-flex;
+  width: 48px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
+  flex-shrink: 0;
+}
+
+.prop-equity-compact-ltv {
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-motion="reduced"] .prop-equity-seg {
+  transition: none;
+}
+
+:root[data-contrast="high"] .prop-equity-bar,
+:root[data-contrast="high"] .prop-equity-pill {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .prop-equity-bar-track,
+:root[data-contrast="high"] .prop-equity-mini-track {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .prop-equity-bar-track {
+  height: 12px;
+}
+
+:root[data-contrast="high"] .prop-equity-figure-label {
+  color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .prop-equity-bar,
+  .prop-equity-pill {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .prop-equity-bar-track,
+  .prop-equity-mini-track {
+    border: 1px solid CanvasText;
+  }
+
+  .prop-equity-seg,
+  .prop-equity-dot {
+    forced-color-adjust: none;
+  }
+}
+
+@media print {
+  .prop-equity-bar {
+    break-inside: avoid;
+  }
+
+  .prop-equity-seg,
+  .prop-equity-dot {
+    print-color-adjust: exact;
+  }
+}

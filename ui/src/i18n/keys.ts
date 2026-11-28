@@ -2711,6 +2711,15 @@ export interface MessageVariableMap {
   "lp-prop-no-person-matches": { person: string };
   "lp-veh-no-person-matches": { person: string };
   "lp-loan-no-person-matches": { person: string };
+  "prop-equity-bar-aria": undefined;
+  "prop-equity-pct-label": { pct: string };
+  "prop-equity-ltv-label": { pct: string };
+  "prop-equity-paid-off": undefined;
+  "prop-equity-paid-off-short": undefined;
+  "prop-equity-underwater": undefined;
+  "prop-equity-high-ltv": undefined;
+  "prop-equity-debt-label": undefined;
+  "prop-equity-net-label": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -2881,3 +2881,14 @@ lp-filter-clear = ล้างตัวกรอง
 lp-prop-no-person-matches = ไม่มีอสังหาริมทรัพย์สำหรับ { $person }
 lp-veh-no-person-matches = ไม่มียานพาหนะสำหรับ { $person }
 lp-loan-no-person-matches = ไม่มีสินเชื่อสำหรับ { $person }
+
+# แถบสัดส่วนส่วนของเจ้าของและหนี้สินอสังหาริมทรัพย์
+prop-equity-bar-aria = สัดส่วนส่วนของเจ้าของและหนี้สินอสังหาริมทรัพย์
+prop-equity-pct-label = ส่วนของเจ้าของ { $pct }
+prop-equity-ltv-label = หนี้ต่อมูลค่า { $pct }
+prop-equity-paid-off = ปลอดภาระหนี้ (ส่วนของเจ้าของ 100%)
+prop-equity-paid-off-short = ปลอดหนี้
+prop-equity-underwater = หนี้เกินมูลค่า
+prop-equity-high-ltv = LTV สูง
+prop-equity-debt-label = หนี้สิน
+prop-equity-net-label = ส่วนของเจ้าของสุทธิ

@@ -2916,3 +2916,14 @@ lp-filter-clear = Clear filter
 lp-prop-no-person-matches = No properties for { $person }.
 lp-veh-no-person-matches = No vehicles for { $person }.
 lp-loan-no-person-matches = No loans for { $person }.
+
+# Property equity vs. mortgage debt stacked bar
+prop-equity-bar-aria = Property equity and mortgage breakdown
+prop-equity-pct-label = Equity { $pct }
+prop-equity-ltv-label = LTV { $pct }
+prop-equity-paid-off = Paid off (100% equity)
+prop-equity-paid-off-short = Paid off
+prop-equity-underwater = Underwater
+prop-equity-high-ltv = High LTV
+prop-equity-debt-label = Debt
+prop-equity-net-label = Net equity
