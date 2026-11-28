@@ -859,34 +859,117 @@ input[type="checkbox"] {
 }
 
 /* ---- Banners ---- */
-.banner {
+.banner,
+.status-banner {
   padding: var(--space-s) var(--space-m);
   border-radius: var(--radius-input);
   border: 1px solid var(--separator-strong);
+  border-left-width: 3px;
   background: var(--surface-card);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-m);
   font-size: var(--text-body);
+  line-height: 1.45;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.status-banner-body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-s);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.status-banner-icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: currentColor;
+}
+
+.status-banner-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.status-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: 0 0 auto;
 }
 
 .banner--error {
   border-color: var(--status-stale-border);
+  border-left-color: var(--status-stale-text);
   background: var(--status-stale-bg);
   color: var(--status-stale-text);
 }
 
 .banner--warning {
   border-color: var(--status-aging-border);
+  border-left-color: var(--status-aging-text);
   background: var(--status-aging-bg);
   color: var(--status-aging-text);
 }
 
 .banner--success {
   border-color: var(--status-fresh-border);
+  border-left-color: var(--status-fresh-text);
   background: var(--status-fresh-bg);
   color: var(--status-fresh-text);
+}
+
+.banner--info {
+  border-color: var(--separator-strong);
+  border-left-color: var(--accent);
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+.banner--info .status-banner-icon {
+  color: var(--accent);
+}
+
+:root[data-contrast="high"] .banner,
+:root[data-contrast="high"] .status-banner {
+  border-width: 2px;
+  border-left-width: 4px;
+}
+
+:root[data-motion="reduced"] .banner,
+:root[data-motion="reduced"] .status-banner {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner,
+  .status-banner {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .banner,
+  .status-banner {
+    background: Canvas;
+    color: CanvasText;
+    border: 2px solid CanvasText;
+    border-left-width: 4px;
+  }
+
+  .status-banner-icon,
+  .banner--info .status-banner-icon {
+    color: CanvasText;
+  }
 }
 
 /* ---- Unlock & Create Screen ---- */
@@ -3571,12 +3654,6 @@ input[type="checkbox"] {
   align-items: center;
   gap: var(--space-s);
   flex-wrap: wrap;
-}
-
-.banner--info {
-  border-color: var(--separator-strong);
-  background: var(--surface-1);
-  color: var(--text-primary);
 }
 
 .muted-text {
