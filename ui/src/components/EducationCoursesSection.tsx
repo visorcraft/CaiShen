@@ -945,6 +945,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                     revealBusy={secretActions.isRevealBusy(pwReq)}
                     copyBusy={secretActions.isCopyBusy(pwReq)}
                     copiedSecondsLeft={secretActions.copiedSecondsLeftFor(pwReq)}
+                    revealedSecondsLeft={secretActions.revealedSecondsLeftFor(pwReq)}
                     onToggleReveal={() => void secretActions.toggleReveal(pwReq)}
                     onCopy={() => void secretActions.copySecret(pwReq)}
                   />

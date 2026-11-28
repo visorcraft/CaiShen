@@ -1329,6 +1329,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               revealBusy={secretActions.isRevealBusy(loginPasswordReq)}
               copyBusy={secretActions.isCopyBusy(loginPasswordReq)}
               copiedSecondsLeft={secretActions.copiedSecondsLeftFor(loginPasswordReq)}
+              revealedSecondsLeft={secretActions.revealedSecondsLeftFor(loginPasswordReq)}
               onToggleReveal={() => void secretActions.toggleReveal(loginPasswordReq)}
               onCopy={() => handleCopy(loginPasswordReq)}
             />
@@ -1440,6 +1441,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                 revealBusy={secretActions.isRevealBusy(secretNoteReq)}
                 copyBusy={secretActions.isCopyBusy(secretNoteReq)}
                 copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretNoteReq)}
+                revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretNoteReq)}
                 onToggleReveal={() => void secretActions.toggleReveal(secretNoteReq)}
                 onCopy={() => handleCopy(secretNoteReq)}
               />

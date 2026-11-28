@@ -704,6 +704,11 @@ export const EducationScreen = memo(function EducationScreen({
                           id: acct.id,
                           field: "account_number",
                         })}
+                        revealedSecondsLeft={secretActions.revealedSecondsLeftFor({
+                          entity: "retirement_education_detail",
+                          id: acct.id,
+                          field: "account_number",
+                        })}
                         onToggleReveal={() =>
                           void secretActions.toggleReveal({
                             entity: "retirement_education_detail",

@@ -1107,6 +1107,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         revealBusy={secretActions.isRevealBusy(req)}
         copyBusy={secretActions.isCopyBusy(req)}
         copiedSecondsLeft={secretActions.copiedSecondsLeftFor(req)}
+        revealedSecondsLeft={secretActions.revealedSecondsLeftFor(req)}
         onToggleReveal={() => void secretActions.toggleReveal(req)}
         onCopy={() => void secretActions.copySecret(req)}
       />

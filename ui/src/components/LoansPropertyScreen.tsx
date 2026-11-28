@@ -1292,6 +1292,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       revealBusy={secretActions.isRevealBusy(vinSecretReq)}
                       copyBusy={secretActions.isCopyBusy(vinSecretReq)}
                       copiedSecondsLeft={secretActions.copiedSecondsLeftFor(vinSecretReq)}
+                      revealedSecondsLeft={secretActions.revealedSecondsLeftFor(vinSecretReq)}
                       onToggleReveal={() => void secretActions.toggleReveal(vinSecretReq)}
                       onCopy={() => void secretActions.copySecret(vinSecretReq)}
                     />

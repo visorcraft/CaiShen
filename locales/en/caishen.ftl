@@ -329,6 +329,7 @@ secret-copy = Copy
 secret-copied-auto-clear = Secret copied. Clipboard will clear automatically in { $seconds } seconds.
 secret-copied-manual-clear = Secret copied. This system cannot clear the clipboard automatically after { $seconds } seconds - please clear it manually.
 secret-clipboard-clears-in = Clears in { $seconds }s
+secret-reveal-hides-in = Hides in { $seconds }s
 secret-copy-failed = Could not copy secret to the clipboard.
 
 ## Search Bar

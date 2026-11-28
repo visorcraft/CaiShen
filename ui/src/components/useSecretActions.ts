@@ -4,6 +4,8 @@ import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { SecretFieldReq } from "@/ipc/types";
 import type { BannerMessage } from "./StatusBanner";
 
+export const REVEAL_AUTO_HIDE_SECONDS = 30;
+
 export function secretKeyOf(req: SecretFieldReq): string {
   return `${req.entity}:${req.id}:${req.field}`;
 }
@@ -13,6 +15,8 @@ export interface UseSecretActionsOptions {
   lockEpoch: number;
   /** Optional scoped identifier (e.g. active row ID) that wipes secrets on change. */
   contextKey?: string | number | null;
+  /** Seconds before a revealed plaintext secret auto-hides in memory (defaults to 30). */
+  revealAutoHideSeconds?: number;
   onLockedError: () => void;
   /** Receives clipboard feedback notices (and reveal errors when `onError` is omitted). */
   onNotice: (notice: BannerMessage) => void;
@@ -25,6 +29,7 @@ export interface SecretActionsController {
   copiedKey: string | null;
   clipboardSecondsLeft: number | null;
   copiedSecondsLeftFor: (target: SecretFieldReq | string) => number | null;
+  revealedSecondsLeftFor: (target: SecretFieldReq | string) => number | null;
   isRevealed: (req: SecretFieldReq) => boolean;
   getValue: (req: SecretFieldReq) => string | null | undefined;
   isRevealBusy: (req: SecretFieldReq) => boolean;
@@ -40,6 +45,7 @@ interface SecretActionState {
   lockEpoch: number;
   contextKey: string | number | null;
   revealed: Record<string, string | null>;
+  revealSecondsLeftByKey: Record<string, number>;
   busyReveal: Record<string, boolean>;
   busyCopy: Record<string, boolean>;
   copiedKey: string | null;
@@ -47,6 +53,7 @@ interface SecretActionState {
 }
 
 const EMPTY_SECRETS: Readonly<Record<string, string | null>> = {};
+const EMPTY_REVEAL_COUNTDOWNS: Readonly<Record<string, number>> = {};
 const EMPTY_BUSY: Readonly<Record<string, boolean>> = {};
 
 function makeEmptyState(
@@ -57,6 +64,7 @@ function makeEmptyState(
     lockEpoch,
     contextKey,
     revealed: {},
+    revealSecondsLeftByKey: {},
     busyReveal: {},
     busyCopy: {},
     copiedKey: null,
@@ -75,6 +83,7 @@ export function useSecretActions({
   client,
   lockEpoch,
   contextKey = null,
+  revealAutoHideSeconds = REVEAL_AUTO_HIDE_SECONDS,
   onLockedError,
   onNotice,
   onError,
@@ -86,6 +95,9 @@ export function useSecretActions({
   const revealBusyRef = useRef<Set<string>>(new Set());
   const copyBusyRef = useRef<Set<string>>(new Set());
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const revealTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const revealCountdownRef = useRef<Record<string, number>>({});
+  const revealAutoHideSecondsRef = useRef(revealAutoHideSeconds);
   const latestScopeRef = useRef<{ lockEpoch: number; contextKey: string | number | null }>({
     lockEpoch,
     contextKey,
@@ -104,6 +116,9 @@ export function useSecretActions({
   // Pure render-time derivation: idempotent across StrictMode double-renders and concurrent retries.
   const scopeMatches = state.lockEpoch === lockEpoch && state.contextKey === contextKey;
   const effectiveRevealed = scopeMatches ? state.revealed : EMPTY_SECRETS;
+  const effectiveRevealSecondsLeftByKey = scopeMatches
+    ? state.revealSecondsLeftByKey
+    : EMPTY_REVEAL_COUNTDOWNS;
   const effectiveBusyReveal = scopeMatches ? state.busyReveal : EMPTY_BUSY;
   const effectiveBusyCopy = scopeMatches ? state.busyCopy : EMPTY_BUSY;
   const effectiveCopiedKey = scopeMatches ? state.copiedKey : null;
@@ -118,12 +133,20 @@ export function useSecretActions({
     }
   }, []);
 
+  const stopRevealTimer = useCallback(() => {
+    if (revealTimerRef.current !== null) {
+      clearInterval(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, []);
+
   useLayoutEffect(() => {
     onLockedErrorRef.current = onLockedError;
     onNoticeRef.current = onNotice;
     onErrorRef.current = onError;
     tRef.current = t;
     formatErrorRef.current = formatError;
+    revealAutoHideSecondsRef.current = revealAutoHideSeconds;
     revealedRef.current = effectiveRevealed;
   });
 
@@ -135,20 +158,24 @@ export function useSecretActions({
       keyGenRef.current = {};
       revealBusyRef.current.clear();
       copyBusyRef.current.clear();
+      revealCountdownRef.current = {};
       stopCountdownTimer();
+      stopRevealTimer();
       revealedRef.current = EMPTY_SECRETS;
       setState(makeEmptyState(lockEpoch, contextKey));
     }
-  }, [lockEpoch, contextKey, stopCountdownTimer]);
+  }, [lockEpoch, contextKey, stopCountdownTimer, stopRevealTimer]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       contextGenRef.current += 1;
+      revealCountdownRef.current = {};
       stopCountdownTimer();
+      stopRevealTimer();
     };
-  }, [stopCountdownTimer]);
+  }, [stopCountdownTimer, stopRevealTimer]);
 
   const reportRevealError = useCallback((text: string) => {
     if (onErrorRef.current) {
@@ -167,49 +194,135 @@ export function useSecretActions({
     [],
   );
 
-  const hide = useCallback((...reqs: SecretFieldReq[]) => {
-    if (reqs.length === 0) return;
-    const keys = reqs.map(secretKeyOf);
-    for (const key of keys) {
-      keyGenRef.current[key] = (keyGenRef.current[key] ?? 0) + 1;
-      revealBusyRef.current.delete(key);
-    }
-    setState((prev) => {
-      let revealedChanged = false;
-      let busyChanged = false;
-      const nextRevealed = { ...prev.revealed };
-      const nextBusyReveal = { ...prev.busyReveal };
+  const hide = useCallback(
+    (...reqs: SecretFieldReq[]) => {
+      if (reqs.length === 0) return;
+      const keys = reqs.map(secretKeyOf);
       for (const key of keys) {
-        if (key in nextRevealed) {
-          delete nextRevealed[key];
-          revealedChanged = true;
-        }
-        if (key in nextBusyReveal) {
-          delete nextBusyReveal[key];
-          busyChanged = true;
-        }
+        keyGenRef.current[key] = (keyGenRef.current[key] ?? 0) + 1;
+        revealBusyRef.current.delete(key);
+        delete revealCountdownRef.current[key];
       }
-      if (!revealedChanged && !busyChanged) {
-        return prev;
+      if (Object.keys(revealCountdownRef.current).length === 0) {
+        stopRevealTimer();
       }
-      return {
-        ...prev,
-        revealed: revealedChanged ? nextRevealed : prev.revealed,
-        busyReveal: busyChanged ? nextBusyReveal : prev.busyReveal,
-      };
-    });
-  }, []);
+      setState((prev) => {
+        let revealedChanged = false;
+        let countdownChanged = false;
+        let busyChanged = false;
+        const nextRevealed = { ...prev.revealed };
+        const nextRevealCountdowns = { ...prev.revealSecondsLeftByKey };
+        const nextBusyReveal = { ...prev.busyReveal };
+        for (const key of keys) {
+          if (key in nextRevealed) {
+            delete nextRevealed[key];
+            revealedChanged = true;
+          }
+          if (key in nextRevealCountdowns) {
+            delete nextRevealCountdowns[key];
+            countdownChanged = true;
+          }
+          if (key in nextBusyReveal) {
+            delete nextBusyReveal[key];
+            busyChanged = true;
+          }
+        }
+        if (!revealedChanged && !countdownChanged && !busyChanged) {
+          return prev;
+        }
+        return {
+          ...prev,
+          revealed: revealedChanged ? nextRevealed : prev.revealed,
+          revealSecondsLeftByKey: countdownChanged
+            ? nextRevealCountdowns
+            : prev.revealSecondsLeftByKey,
+          busyReveal: busyChanged ? nextBusyReveal : prev.busyReveal,
+        };
+      });
+    },
+    [stopRevealTimer],
+  );
 
   const clearRevealed = useCallback(() => {
     contextGenRef.current += 1;
     keyGenRef.current = {};
     revealBusyRef.current.clear();
     copyBusyRef.current.clear();
+    revealCountdownRef.current = {};
     stopCountdownTimer();
+    stopRevealTimer();
     revealedRef.current = EMPTY_SECRETS;
     const { lockEpoch: curEpoch, contextKey: curContext } = latestScopeRef.current;
     setState(makeEmptyState(curEpoch, curContext));
-  }, [stopCountdownTimer]);
+  }, [stopCountdownTimer, stopRevealTimer]);
+
+  const ensureRevealTimer = useCallback(
+    (targetEpoch: number, targetContext: string | number | null, ctxGen: number) => {
+      if (revealTimerRef.current !== null) {
+        return;
+      }
+      revealTimerRef.current = setInterval(() => {
+        if (!isScopeStillActive(targetEpoch, targetContext, ctxGen)) {
+          revealCountdownRef.current = {};
+          stopRevealTimer();
+          return;
+        }
+        const entries = Object.entries(revealCountdownRef.current);
+        if (entries.length === 0) {
+          stopRevealTimer();
+          return;
+        }
+        const nextCountdowns: Record<string, number> = {};
+        const expiredKeys: string[] = [];
+        for (const [k, sec] of entries) {
+          const nextSec = sec - 1;
+          if (nextSec <= 0) {
+            expiredKeys.push(k);
+          } else {
+            nextCountdowns[k] = nextSec;
+          }
+        }
+        revealCountdownRef.current = nextCountdowns;
+        if (Object.keys(nextCountdowns).length === 0) {
+          stopRevealTimer();
+        }
+        for (const k of expiredKeys) {
+          keyGenRef.current[k] = (keyGenRef.current[k] ?? 0) + 1;
+        }
+        setState((prev) => {
+          if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
+            return prev;
+          }
+          let nextRevealed = prev.revealed;
+          if (expiredKeys.length > 0) {
+            let removedAny = false;
+            const copy = { ...prev.revealed };
+            for (const k of expiredKeys) {
+              if (k in copy) {
+                delete copy[k];
+                removedAny = true;
+              }
+            }
+            if (removedAny) {
+              nextRevealed = copy;
+            }
+          }
+          const filteredCountdowns: Record<string, number> = {};
+          for (const [k, sec] of Object.entries(nextCountdowns)) {
+            if (k in nextRevealed) {
+              filteredCountdowns[k] = sec;
+            }
+          }
+          return {
+            ...prev,
+            revealed: nextRevealed,
+            revealSecondsLeftByKey: filteredCountdowns,
+          };
+        });
+      }, 1000);
+    },
+    [isScopeStillActive, stopRevealTimer],
+  );
 
   const startCountdown = useCallback(
     (
@@ -292,20 +405,31 @@ export function useSecretActions({
       if (key in revealedRef.current) {
         keyGenRef.current[key] = (keyGenRef.current[key] ?? 0) + 1;
         revealBusyRef.current.delete(key);
+        delete revealCountdownRef.current[key];
+        if (Object.keys(revealCountdownRef.current).length === 0) {
+          stopRevealTimer();
+        }
         setState((prev) => {
           if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
             return prev;
           }
-          if (!(key in prev.revealed) && !(key in prev.busyReveal)) {
+          if (
+            !(key in prev.revealed) &&
+            !(key in prev.busyReveal) &&
+            !(key in prev.revealSecondsLeftByKey)
+          ) {
             return prev;
           }
           const nextRevealed = { ...prev.revealed };
           delete nextRevealed[key];
+          const nextRevealCountdowns = { ...prev.revealSecondsLeftByKey };
+          delete nextRevealCountdowns[key];
           const nextBusyReveal = { ...prev.busyReveal };
           delete nextBusyReveal[key];
           return {
             ...prev,
             revealed: nextRevealed,
+            revealSecondsLeftByKey: nextRevealCountdowns,
             busyReveal: nextBusyReveal,
           };
         });
@@ -338,6 +462,17 @@ export function useSecretActions({
         ) {
           return;
         }
+        const rawSeconds = revealAutoHideSecondsRef.current;
+        const autoHideSeconds = Number.isFinite(rawSeconds)
+          ? Math.floor(rawSeconds)
+          : REVEAL_AUTO_HIDE_SECONDS;
+        if (autoHideSeconds > 0) {
+          revealCountdownRef.current = {
+            ...revealCountdownRef.current,
+            [key]: autoHideSeconds,
+          };
+          ensureRevealTimer(targetEpoch, targetContext, ctxGen);
+        }
         setState((prev) => {
           if (prev.lockEpoch !== targetEpoch || prev.contextKey !== targetContext) {
             return prev;
@@ -345,6 +480,10 @@ export function useSecretActions({
           return {
             ...prev,
             revealed: { ...prev.revealed, [key]: res.value },
+            revealSecondsLeftByKey:
+              autoHideSeconds > 0
+                ? { ...prev.revealSecondsLeftByKey, [key]: autoHideSeconds }
+                : prev.revealSecondsLeftByKey,
           };
         });
       } catch (err) {
@@ -385,7 +524,7 @@ export function useSecretActions({
         }
       }
     },
-    [client, isScopeStillActive, reportRevealError],
+    [client, ensureRevealTimer, isScopeStillActive, reportRevealError, stopRevealTimer],
   );
 
   const copySecret = useCallback(
@@ -485,6 +624,21 @@ export function useSecretActions({
     [effectiveCopiedKey, effectiveClipboardSecondsLeft],
   );
 
+  const revealedSecondsLeftFor = useCallback(
+    (target: SecretFieldReq | string): number | null => {
+      const key = typeof target === "string" ? target : secretKeyOf(target);
+      if (!(key in effectiveRevealed)) {
+        return null;
+      }
+      const seconds = effectiveRevealSecondsLeftByKey[key];
+      if (seconds === undefined || seconds <= 0) {
+        return null;
+      }
+      return seconds;
+    },
+    [effectiveRevealed, effectiveRevealSecondsLeftByKey],
+  );
+
   const isRevealed = useCallback(
     (req: SecretFieldReq) => secretKeyOf(req) in effectiveRevealed,
     [effectiveRevealed],
@@ -510,6 +664,7 @@ export function useSecretActions({
     copiedKey: effectiveCopiedKey,
     clipboardSecondsLeft: effectiveClipboardSecondsLeft,
     copiedSecondsLeftFor,
+    revealedSecondsLeftFor,
     isRevealed,
     getValue,
     isRevealBusy,

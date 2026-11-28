@@ -5395,6 +5395,34 @@ input[type="checkbox"] {
   }
 }
 
+.secret-reveal-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--status-aging-text);
+  background: var(--status-aging-bg);
+  border: 1px solid var(--status-aging-border);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-contrast="high"] .secret-reveal-pill {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .secret-reveal-pill {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}
+
 .secret-meta-hint {
   margin-left: 8px;
 }

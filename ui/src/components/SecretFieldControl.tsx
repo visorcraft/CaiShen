@@ -27,6 +27,8 @@ export interface SecretFieldControlProps {
   copyBusy?: boolean;
   /** Live countdown in seconds until the OS clipboard auto-clears this secret, if active. */
   copiedSecondsLeft?: number | null;
+  /** Live countdown in seconds until a revealed secret auto-hides, if active. */
+  revealedSecondsLeft?: number | null;
   onToggleReveal: () => void;
   onCopy: () => void;
 }
@@ -47,6 +49,7 @@ export const SecretFieldControl = memo(function SecretFieldControl({
   revealBusy = false,
   copyBusy = false,
   copiedSecondsLeft = null,
+  revealedSecondsLeft = null,
   onToggleReveal,
   onCopy,
 }: SecretFieldControlProps) {
@@ -111,6 +114,16 @@ export const SecretFieldControl = memo(function SecretFieldControl({
           >
             {t("secret-copy")}
           </button>
+          {isRevealed && revealedSecondsLeft !== null && revealedSecondsLeft > 0 && (
+            <span
+              className="secret-reveal-pill mono-num"
+              role="status"
+              aria-live="off"
+              data-testid="secret-reveal-countdown"
+            >
+              {t("secret-reveal-hides-in", { seconds: revealedSecondsLeft })}
+            </span>
+          )}
           {copiedSecondsLeft !== null && copiedSecondsLeft > 0 && (
             <span
               className="secret-wipe-pill mono-num"

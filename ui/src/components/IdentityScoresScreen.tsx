@@ -966,6 +966,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                                   revealBusy={secretActions.isRevealBusy(secretReq)}
                                   copyBusy={secretActions.isCopyBusy(secretReq)}
                                   copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
+                                  revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretReq)}
                                   onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
                                   onCopy={() => void secretActions.copySecret(secretReq)}
                                 />
@@ -1118,6 +1119,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       revealBusy={secretActions.isRevealBusy(secretReq)}
                       copyBusy={secretActions.isCopyBusy(secretReq)}
                       copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
+                      revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretReq)}
                       onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
                       onCopy={() => void secretActions.copySecret(secretReq)}
                     />
