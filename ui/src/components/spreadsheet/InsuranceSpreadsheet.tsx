@@ -155,6 +155,41 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
     return filtered;
   }, [collator, linkedAssetsLabel, query, rows, sortCol, sortDir, today]);
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-carrier"),
+        t("sheet-col-type"),
+        t("sheet-col-owner"),
+        t("sheet-col-term-start"),
+        t("sheet-col-term-end"),
+        t("sheet-col-premium"),
+        t("sheet-col-cadence"),
+        t("sheet-col-autopay"),
+        t("sheet-col-linked-asset"),
+        t("sheet-col-status"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((row) => {
+        const inactive = isPolicyInactive(row.term_end, today);
+        return [
+          row.carrier_name,
+          row.policy_type,
+          row.owner_names.join(", ") || dash,
+          row.term_start ? formatDate(row.term_start) : dash,
+          row.term_end ? formatDate(row.term_end) : dash,
+          formatMoney(row.premium_amount_minor, reportingCurrency, reportingScale),
+          localizeSheetCadence(row.premium_cadence, t),
+          row.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
+          linkedAssetsLabel(row) || dash,
+          inactive ? t("status-filter-inactive") : t("status-filter-active"),
+          (row.notes ?? "").trim() || dash,
+        ];
+      }),
+    }),
+    [dash, formatDate, formatMoney, linkedAssetsLabel, reportingCurrency, reportingScale, t, today, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="insurance-spreadsheet">
       <SpreadsheetToolbar
@@ -162,6 +197,8 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
         totalCount={rows.length}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="insurance-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

@@ -186,6 +186,41 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
     return sum;
   }, [visibleRows]);
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-person"),
+        t("sheet-col-course"),
+        t("sheet-col-subject"),
+        t("sheet-col-grade-term"),
+        t("edu-profile-school"),
+        t("sheet-col-credits"),
+        t("edu-course-grade-mark"),
+        t("sheet-col-status"),
+        t("sheet-col-est-completion"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((row) => {
+        const statusMeta = COURSE_STATUSES.find((st) => st.code === row.status);
+        const statusLabel = statusMeta ? t(statusMeta.labelKey) : row.status;
+        const dateIso = row.estimated_completion_on ?? row.completed_on;
+        return [
+          row.person_name || dash,
+          row.course_name,
+          row.subject?.trim() || dash,
+          row.grade_or_term?.trim() || dash,
+          row.school_name?.trim() || dash,
+          creditsBpsToEditable(row.credits_bps) || dash,
+          row.grade_mark?.trim() || dash,
+          statusLabel,
+          dateIso ? formatDate(dateIso) : dash,
+          (row.notes ?? "").trim() || dash,
+        ];
+      }),
+    }),
+    [dash, formatDate, t, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="education-courses-spreadsheet">
       <SpreadsheetToolbar
@@ -193,6 +228,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
         totalCount={rows.length}
+        onCopyTsv={buildTsv}
         testId="edu-courses-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

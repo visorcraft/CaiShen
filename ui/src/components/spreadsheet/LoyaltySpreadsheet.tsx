@@ -204,6 +204,38 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
     [visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-program"),
+        t("sheet-col-owner"),
+        t("sheet-col-kind"),
+        t("sheet-col-balance"),
+        t("sheet-col-unit"),
+        t("sheet-col-expiration"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((row) => {
+        const ownerNames = row.owners.map((o) => o.preferred_name).join(", ");
+        const kindKey = LOYALTY_KIND_KEYS[row.kind];
+        const kindLabel = kindKey ? t(kindKey) : row.kind;
+        const expDisplay = row.next_expiration_on
+          ? formatDate(row.next_expiration_on)
+          : row.expiration_policy?.trim() || dash;
+        return [
+          row.name,
+          ownerNames || dash,
+          kindLabel,
+          row.balance ? formatInteger(locale, row.balance) : dash,
+          row.unit || dash,
+          expDisplay,
+          (row.notes ?? "").trim() || dash,
+        ];
+      }),
+    }),
+    [dash, formatDate, locale, t, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="loyalty-spreadsheet">
       <SpreadsheetToolbar
@@ -213,6 +245,8 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="loyalty-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>
