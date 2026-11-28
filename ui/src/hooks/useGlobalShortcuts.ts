@@ -4,6 +4,7 @@ export interface UseGlobalShortcutsOptions {
   enabled: boolean;
   onFocusSearch: () => void;
   onLockBook: () => void;
+  onToggleMaskAmounts?: () => void;
   onToggleShortcuts?: () => void;
   onToggleCommandPalette?: () => void;
 }
@@ -44,6 +45,7 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  * - `Ctrl+K` / `Cmd+K`: focuses the global book search bar (suppressed while an
  *   `aria-modal="true"` dialog is open so modal focus traps stay intact)
  * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
+ * - `Ctrl+Shift+M` / `Cmd+Shift+M`: toggles privacy masking of monetary amounts
  * - `Ctrl+Shift+L` / `Cmd+Shift+L`: locks the book immediately
  * - `?` (outside text inputs) or `Ctrl+/` / `Cmd+/`: toggles the keyboard
  *   shortcuts cheat sheet modal
@@ -52,20 +54,29 @@ export function useGlobalShortcuts({
   enabled,
   onFocusSearch,
   onLockBook,
+  onToggleMaskAmounts,
   onToggleShortcuts,
   onToggleCommandPalette,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
   const onLockBookRef = useRef(onLockBook);
+  const onToggleMaskAmountsRef = useRef(onToggleMaskAmounts);
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
   const onToggleCommandPaletteRef = useRef(onToggleCommandPalette);
 
   useLayoutEffect(() => {
     onFocusSearchRef.current = onFocusSearch;
     onLockBookRef.current = onLockBook;
+    onToggleMaskAmountsRef.current = onToggleMaskAmounts;
     onToggleShortcutsRef.current = onToggleShortcuts;
     onToggleCommandPaletteRef.current = onToggleCommandPalette;
-  }, [onFocusSearch, onLockBook, onToggleShortcuts, onToggleCommandPalette]);
+  }, [
+    onFocusSearch,
+    onLockBook,
+    onToggleMaskAmounts,
+    onToggleShortcuts,
+    onToggleCommandPalette,
+  ]);
 
   useEffect(() => {
     if (!enabled) {
@@ -96,6 +107,9 @@ export function useGlobalShortcuts({
           }
           e.preventDefault();
           onToggleCommandPaletteRef.current();
+        } else if (e.shiftKey && key === "m" && onToggleMaskAmountsRef.current) {
+          e.preventDefault();
+          onToggleMaskAmountsRef.current();
         } else if (e.shiftKey && key === "l") {
           e.preventDefault();
           onLockBookRef.current();

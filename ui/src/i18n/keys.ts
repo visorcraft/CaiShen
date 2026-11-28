@@ -1874,7 +1874,11 @@ export interface MessageVariableMap {
   "ctx-revise": undefined;
   "ctx-shortcuts": undefined;
   "ctx-command-palette": undefined;
+  "ctx-mask-amounts-hide": undefined;
+  "ctx-mask-amounts-show": undefined;
   "nav-shortcuts": undefined;
+  "nav-mask-amounts-hide": undefined;
+  "nav-mask-amounts-show": undefined;
   "shortcuts-title": undefined;
   "shortcuts-subtitle": undefined;
   "shortcuts-section-global": undefined;
@@ -1882,6 +1886,7 @@ export interface MessageVariableMap {
   "shortcuts-section-menus": undefined;
   "shortcuts-global-palette": undefined;
   "shortcuts-global-search": undefined;
+  "shortcuts-global-mask": undefined;
   "shortcuts-global-lock": undefined;
   "shortcuts-global-help": undefined;
   "shortcuts-register-arrows": undefined;

@@ -254,6 +254,7 @@ function AppInner({
     enabled: isInteractiveUnlocked,
     onFocusSearch: focusGlobalSearch,
     onLockBook: triggerManualLock,
+    onToggleMaskAmounts: handleToggleMaskAmounts,
     onToggleShortcuts: toggleShortcuts,
     onToggleCommandPalette: toggleCommandPalette,
   });
@@ -274,6 +275,11 @@ function AppInner({
             : t("ctx-switch-spreadsheet"),
         onSelect: () =>
           handleChangeViewMode(viewMode === "spreadsheet" ? "boxes" : "spreadsheet"),
+      });
+      entries.push({
+        id: "page-toggle-mask-amounts",
+        label: maskAmounts ? t("ctx-mask-amounts-show") : t("ctx-mask-amounts-hide"),
+        onSelect: handleToggleMaskAmounts,
       });
       entries.push({
         id: "page-add-account",
@@ -361,7 +367,9 @@ function AppInner({
     closeSettings,
     handleChangeViewMode,
     handleManualRefreshClick,
+    handleToggleMaskAmounts,
     isInteractiveUnlocked,
+    maskAmounts,
     openAddAccount,
     openCommandPalette,
     openSettings,
@@ -770,6 +778,7 @@ function AppInner({
             <QuickAppearanceBar
               settings={settings}
               onUpdateSettings={onUpdateSettings}
+              onToggleMaskAmounts={handleToggleMaskAmounts}
               onOpenFullSettings={openSettings}
               onOpenShortcuts={openShortcuts}
               onOpenAbout={openAbout}

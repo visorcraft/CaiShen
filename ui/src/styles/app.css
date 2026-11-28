@@ -685,6 +685,17 @@ input[type="checkbox"] {
   outline-offset: -2px;
 }
 
+.utility-icon-btn--active {
+  background: var(--accent-mute);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.utility-icon-btn--active:hover:not(:disabled) {
+  background: var(--accent-mute-strong);
+  color: var(--accent);
+}
+
 /* ---- Unified Folder Location Picker (Editable Input + Browse Button) ---- */
 .path-picker {
   display: flex;
@@ -4829,6 +4840,10 @@ input[type="checkbox"] {
   border-color: var(--focus-ring, var(--accent));
 }
 
+:root[data-contrast="high"] .utility-icon-btn--active {
+  box-shadow: inset 0 0 0 2px var(--focus-ring, var(--accent));
+}
+
 :root[data-motion="reduced"] .context-menu,
 :root[data-motion="reduced"] .modal-panel--shortcuts,
 :root[data-motion="reduced"] .command-palette,
@@ -4905,6 +4920,7 @@ input[type="checkbox"] {
   .nav-item[aria-current="page"],
   .settings-blade-item[aria-current="page"],
   .theme-card[aria-pressed="true"],
+  .utility-icon-btn--active,
   .recent-book-item--active {
     border: 2px solid Highlight;
     forced-color-adjust: auto;

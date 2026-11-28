@@ -1932,9 +1932,13 @@ ctx-delete = Delete
 ctx-revise = Revise
 ctx-shortcuts = Keyboard shortcuts
 ctx-command-palette = Command palette
+ctx-mask-amounts-hide = Hide amounts (privacy mode)
+ctx-mask-amounts-show = Show amounts
 
 ## Keyboard Shortcuts Modal
 nav-shortcuts = Keyboard shortcuts
+nav-mask-amounts-hide = Hide amounts (Ctrl+Shift+M)
+nav-mask-amounts-show = Show amounts (Ctrl+Shift+M)
 shortcuts-title = Keyboard shortcuts
 shortcuts-subtitle = Quick reference for navigating and editing CaiShen.
 shortcuts-section-global = Global
@@ -1942,6 +1946,7 @@ shortcuts-section-register = Register & spreadsheets
 shortcuts-section-menus = Context & menus
 shortcuts-global-palette = Command palette
 shortcuts-global-search = Global search
+shortcuts-global-mask = Toggle privacy mask (hide/show amounts)
 shortcuts-global-lock = Lock ledger
 shortcuts-global-help = Keyboard shortcuts
 shortcuts-register-arrows = Navigate cells and rows

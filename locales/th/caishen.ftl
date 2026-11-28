@@ -1926,9 +1926,13 @@ ctx-delete = ลบ
 ctx-revise = คำนวณใหม่
 ctx-shortcuts = แป้นพิมพ์ลัด
 ctx-command-palette = แผงคำสั่งด่วน
+ctx-mask-amounts-hide = ซ่อนยอดเงิน (โหมดความเป็นส่วนตัว)
+ctx-mask-amounts-show = แสดงยอดเงิน
 
 ## หน้าต่างแป้นพิมพ์ลัด
 nav-shortcuts = แป้นพิมพ์ลัด
+nav-mask-amounts-hide = ซ่อนยอดเงิน (Ctrl+Shift+M)
+nav-mask-amounts-show = แสดงยอดเงิน (Ctrl+Shift+M)
 shortcuts-title = แป้นพิมพ์ลัด
 shortcuts-subtitle = คู่มืออ้างอิงด่วนสำหรับการนำทางและแก้ไขข้อมูลใน CaiShen
 shortcuts-section-global = ทั่วไป
@@ -1936,6 +1940,7 @@ shortcuts-section-register = ทะเบียนบัญชีและสเ
 shortcuts-section-menus = เมนูบริบทและเมนูเพิ่มเติม
 shortcuts-global-palette = แผงคำสั่งด่วน
 shortcuts-global-search = ค้นหาทั้งสมุดบัญชี
+shortcuts-global-mask = สลับการซ่อนยอดเงิน (โหมดความเป็นส่วนตัว)
 shortcuts-global-lock = ล็อกสมุดบัญชี
 shortcuts-global-help = แป้นพิมพ์ลัด
 shortcuts-register-arrows = เลื่อนระหว่างเซลล์และแถว

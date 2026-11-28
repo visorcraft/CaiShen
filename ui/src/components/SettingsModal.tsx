@@ -42,11 +42,13 @@ function UtilityChevron() {
 export const QuickAppearanceBar = memo(function QuickAppearanceBar({
   settings,
   onUpdateSettings,
+  onToggleMaskAmounts,
   onOpenFullSettings,
   onOpenShortcuts,
   onOpenAbout,
   leadingAction,
 }: SettingsUpdateHandlers & {
+  onToggleMaskAmounts?: () => void;
   onOpenFullSettings?: () => void;
   onOpenShortcuts?: () => void;
   onOpenAbout?: () => void;
@@ -59,6 +61,10 @@ export const QuickAppearanceBar = memo(function QuickAppearanceBar({
   };
 
   const activeThemeDef = getThemeById(settings.theme);
+  const maskAmounts = Boolean(settings.mask_amounts);
+  const maskLabel = maskAmounts
+    ? t("nav-mask-amounts-show")
+    : t("nav-mask-amounts-hide");
 
   return (
     <div
@@ -111,6 +117,61 @@ export const QuickAppearanceBar = memo(function QuickAppearanceBar({
           </select>
           <UtilityChevron />
         </div>
+
+        {onToggleMaskAmounts && (
+          <>
+            <span className="utility-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className={
+                maskAmounts
+                  ? "utility-icon-btn utility-icon-btn--active"
+                  : "utility-icon-btn"
+              }
+              aria-pressed={maskAmounts}
+              aria-label={maskLabel}
+              title={maskLabel}
+              data-testid="topbar-mask-amounts-btn"
+              onClick={onToggleMaskAmounts}
+            >
+              {maskAmounts ? (
+                <svg
+                  className="utility-icon"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-10-8-10-8a19.77 19.77 0 0 1 5.06-5.94" />
+                  <path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 10 8 10 8a19.77 19.77 0 0 1-2.16 3.19" />
+                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                </svg>
+              ) : (
+                <svg
+                  className="utility-icon"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              )}
+            </button>
+          </>
+        )}
 
         {onOpenFullSettings && (
           <>
