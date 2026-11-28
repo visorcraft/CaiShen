@@ -173,6 +173,11 @@ review-kind-filter-aria = กรองตามประเภทบัญชี
 review-filter-all = ทั้งหมด
 review-filter-empty = ไม่มีบัญชีที่ตรงกับตัวกรองรายการที่ต้องตรวจสอบ
 review-clear-filters = ล้างตัวกรอง
+review-sort-aria = เรียงลำดับบัญชีที่ต้องตรวจสอบ
+review-sort-default = ค่าเริ่มต้น
+review-sort-oldest = ตรวจสอบเก่าสุด
+review-sort-highest-balance = ยอดคงเหลือสูงสุด
+review-filter-has-login = มีลิงก์เข้าสู่ระบบ
 
 ## Register Grid & Controls
 register-title = ทะเบียนบัญชี

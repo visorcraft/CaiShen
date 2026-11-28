@@ -162,6 +162,11 @@ export interface MessageVariableMap {
   "review-filter-all": undefined;
   "review-filter-empty": undefined;
   "review-clear-filters": undefined;
+  "review-sort-aria": undefined;
+  "review-sort-default": undefined;
+  "review-sort-oldest": undefined;
+  "review-sort-highest-balance": undefined;
+  "review-filter-has-login": undefined;
 
   "register-title": undefined;
   "register-all-accounts": undefined;

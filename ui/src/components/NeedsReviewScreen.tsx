@@ -315,6 +315,89 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
 
 type ReviewSortCol = "account" | "type" | "owner" | "status" | "checked" | "balance";
 type ReviewStalenessFilter = "all" | "stale" | "unknown";
+export type ReviewSortPreset = "default" | "oldest" | "highest-balance";
+
+function parseReviewMinorBigInt(value: string | null | undefined): bigint | null {
+  if (value == null) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    return null;
+  }
+  return BigInt(trimmed);
+}
+
+function absBigInt(value: bigint): bigint {
+  return value < 0n ? -value : value;
+}
+
+function hasSavedLoginUrl(row: AccountRowDto): boolean {
+  return Boolean(row.login_url && row.login_url.trim().length > 0);
+}
+
+export function sortNeedsReviewRows(
+  rows: readonly AccountRowDto[],
+  preset: ReviewSortPreset,
+  collator?: Intl.Collator,
+): AccountRowDto[] {
+  const copy = rows.slice();
+  if (preset === "default") {
+    return copy;
+  }
+
+  const compareTieBreaker = (a: AccountRowDto, b: AccountRowDto): number => {
+    const nameCmp = collator
+      ? compareStrings(a.name, b.name, collator)
+      : a.name.localeCompare(b.name);
+    if (nameCmp !== 0) {
+      return nameCmp;
+    }
+    return a.id - b.id;
+  };
+
+  if (preset === "oldest") {
+    copy.sort((a, b) => {
+      const dateA = a.last_checked?.trim() || null;
+      const dateB = b.last_checked?.trim() || null;
+      if (dateA === null && dateB !== null) {
+        return -1;
+      }
+      if (dateA !== null && dateB === null) {
+        return 1;
+      }
+      if (dateA !== null && dateB !== null && dateA !== dateB) {
+        return dateA < dateB ? -1 : 1;
+      }
+      return compareTieBreaker(a, b);
+    });
+    return copy;
+  }
+
+  copy.sort((a, b) => {
+    const valA =
+      parseReviewMinorBigInt(a.converted_balance_minor) ??
+      parseReviewMinorBigInt(a.balance_minor);
+    const valB =
+      parseReviewMinorBigInt(b.converted_balance_minor) ??
+      parseReviewMinorBigInt(b.balance_minor);
+    if (valA === null && valB !== null) {
+      return 1;
+    }
+    if (valA !== null && valB === null) {
+      return -1;
+    }
+    if (valA !== null && valB !== null) {
+      const absA = absBigInt(valA);
+      const absB = absBigInt(valB);
+      if (absA !== absB) {
+        return absA > absB ? -1 : 1;
+      }
+    }
+    return compareTieBreaker(a, b);
+  });
+  return copy;
+}
 
 const EMPTY_PEOPLE: readonly PersonDto[] = [];
 
@@ -357,8 +440,29 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [stalenessFilter, setStalenessFilter] = useState<ReviewStalenessFilter>("all");
   const [kindFilter, setKindFilter] = useState<string>("all");
+  const [sortPreset, setSortPreset] = useState<ReviewSortPreset>("default");
+  const [onlyWithLogin, setOnlyWithLogin] = useState(false);
   const [sheetQuery, setSheetQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<ReviewSortCol>("account");
+  const handleSheetToggleSort = useCallback(
+    (col: ReviewSortCol) => {
+      setSortPreset("default");
+      toggleSort(col);
+    },
+    [toggleSort],
+  );
+  const activeSheetSortCol: ReviewSortCol =
+    sortPreset === "oldest"
+      ? "checked"
+      : sortPreset === "highest-balance"
+        ? "balance"
+        : sortCol;
+  const activeSheetSortDir =
+    sortPreset === "oldest"
+      ? "asc"
+      : sortPreset === "highest-balance"
+        ? "desc"
+        : sortDir;
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const dash = t("balance-unknown-dash");
@@ -412,6 +516,8 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     setSelectedPersonId(null);
     setStalenessFilter("all");
     setKindFilter("all");
+    setSortPreset("default");
+    setOnlyWithLogin(false);
     setSheetQuery("");
     setReviewedCount(0);
     setSelectedIds(new Set());
@@ -994,6 +1100,16 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     }
   }, [kindCounts, kindFilter]);
 
+  const withLoginCount = useMemo(() => {
+    let count = 0;
+    for (const row of data.rows) {
+      if (hasSavedLoginUrl(row)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [data.rows]);
+
   const filteredRows = useMemo(() => {
     return data.rows.filter((row) => {
       if (selectedPersonId !== null && !row.owner_ids.includes(selectedPersonId)) {
@@ -1005,9 +1121,17 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       if (kindFilter !== "all" && row.kind.toLowerCase() !== kindFilter) {
         return false;
       }
+      if (onlyWithLogin && !hasSavedLoginUrl(row)) {
+        return false;
+      }
       return true;
     });
-  }, [data.rows, kindFilter, selectedPersonId, stalenessFilter]);
+  }, [data.rows, kindFilter, onlyWithLogin, selectedPersonId, stalenessFilter]);
+
+  const sortedFilteredRows = useMemo(
+    () => sortNeedsReviewRows(filteredRows, sortPreset, collator),
+    [collator, filteredRows, sortPreset],
+  );
 
   useEffect(() => {
     if (filteredRows.length === 0) {
@@ -1038,6 +1162,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     setSelectedPersonId(null);
     setStalenessFilter("all");
     setKindFilter("all");
+    setOnlyWithLogin(false);
   }, []);
 
   const visibleSheetRows = useMemo(() => {
@@ -1054,6 +1179,9 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         .toLowerCase();
       return hay.includes(q);
     });
+    if (sortPreset !== "default") {
+      return sortNeedsReviewRows(filtered, sortPreset, collator);
+    }
     const dir = sortDir === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
       let cmp = 0;
@@ -1083,9 +1211,9 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, filteredRows, sheetQuery, sortCol, sortDir, t]);
+  }, [collator, filteredRows, sheetQuery, sortCol, sortDir, sortPreset, t]);
 
-  const visibleRows = viewMode === "spreadsheet" ? visibleSheetRows : filteredRows;
+  const visibleRows = viewMode === "spreadsheet" ? visibleSheetRows : sortedFilteredRows;
 
   useLayoutEffect(() => {
     visibleRowsRef.current = visibleRows;
@@ -1612,6 +1740,76 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
               </div>
             )}
           </div>
+          <div className="review-filter-bar-row">
+            <div
+              className="chip-group"
+              role="group"
+              aria-label={t("review-sort-aria")}
+              data-testid="review-sort-presets"
+            >
+              <button
+                type="button"
+                className={
+                  sortPreset === "default"
+                    ? "chip person-chip chip--active person-chip--active"
+                    : "chip person-chip"
+                }
+                aria-pressed={sortPreset === "default"}
+                data-testid="review-sort-default"
+                onClick={() => setSortPreset("default")}
+              >
+                <span>{t("review-sort-default")}</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  sortPreset === "oldest"
+                    ? "chip person-chip chip--active person-chip--active"
+                    : "chip person-chip"
+                }
+                aria-pressed={sortPreset === "oldest"}
+                data-testid="review-sort-oldest"
+                onClick={() => setSortPreset("oldest")}
+              >
+                <span>{t("review-sort-oldest")}</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  sortPreset === "highest-balance"
+                    ? "chip person-chip chip--active person-chip--active"
+                    : "chip person-chip"
+                }
+                aria-pressed={sortPreset === "highest-balance"}
+                data-testid="review-sort-balance"
+                onClick={() => setSortPreset("highest-balance")}
+              >
+                <span>{t("review-sort-highest-balance")}</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className={
+                onlyWithLogin
+                  ? "chip person-chip chip--active person-chip--active"
+                  : withLoginCount === 0
+                    ? "chip person-chip person-chip--zero"
+                    : "chip person-chip"
+              }
+              aria-pressed={onlyWithLogin}
+              data-testid="review-filter-has-login"
+              onClick={() => setOnlyWithLogin((prev) => !prev)}
+            >
+              <span>{t("review-filter-has-login")}</span>
+              <span
+                className="person-chip-count mono-num"
+                aria-hidden="true"
+                data-testid="review-filter-has-login-count"
+              >
+                {withLoginCount}
+              </span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1711,45 +1909,45 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                     <SortableHeader
                       column="account"
                       label={t("sheet-col-account")}
-                      activeCol={sortCol}
-                      direction={sortDir}
-                      onSort={toggleSort}
+                      activeCol={activeSheetSortCol}
+                      direction={activeSheetSortDir}
+                      onSort={handleSheetToggleSort}
                       className="spreadsheet-col-sticky"
                     />
                     <SortableHeader
                       column="type"
                       label={t("sheet-col-type")}
-                      activeCol={sortCol}
-                      direction={sortDir}
-                      onSort={toggleSort}
+                      activeCol={activeSheetSortCol}
+                      direction={activeSheetSortDir}
+                      onSort={handleSheetToggleSort}
                     />
                     <SortableHeader
                       column="owner"
                       label={t("sheet-col-owner")}
-                      activeCol={sortCol}
-                      direction={sortDir}
-                      onSort={toggleSort}
+                      activeCol={activeSheetSortCol}
+                      direction={activeSheetSortDir}
+                      onSort={handleSheetToggleSort}
                     />
                     <SortableHeader
                       column="status"
                       label={t("sheet-col-status")}
-                      activeCol={sortCol}
-                      direction={sortDir}
-                      onSort={toggleSort}
+                      activeCol={activeSheetSortCol}
+                      direction={activeSheetSortDir}
+                      onSort={handleSheetToggleSort}
                     />
                     <SortableHeader
                       column="checked"
                       label={t("sheet-col-checked")}
-                      activeCol={sortCol}
-                      direction={sortDir}
-                      onSort={toggleSort}
+                      activeCol={activeSheetSortCol}
+                      direction={activeSheetSortDir}
+                      onSort={handleSheetToggleSort}
                     />
                     <SortableHeader
                       column="balance"
                       label={t("sheet-col-balance")}
-                      activeCol={sortCol}
-                      direction={sortDir}
-                      onSort={toggleSort}
+                      activeCol={activeSheetSortCol}
+                      direction={activeSheetSortDir}
+                      onSort={handleSheetToggleSort}
                       numeric
                     />
                     <th scope="col" className="spreadsheet-th--num">
@@ -1999,7 +2197,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
             </SpreadsheetScrollFrame>
           </div>
         ) : (
-          filteredRows.map((row) => {
+          sortedFilteredRows.map((row) => {
             const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
             const draftValue =
               drafts[row.id]?.value ?? minorUnitsToEditableString(row.balance_minor, scale);

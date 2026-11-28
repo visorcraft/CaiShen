@@ -177,6 +177,11 @@ review-kind-filter-aria = Filter by account type
 review-filter-all = All
 review-filter-empty = No accounts match the active review filters.
 review-clear-filters = Clear filters
+review-sort-aria = Sort accounts to review
+review-sort-default = Default
+review-sort-oldest = Oldest checked
+review-sort-highest-balance = Highest balance
+review-filter-has-login = Has login URL
 
 ## Register Grid & Controls
 register-title = Accounts register
