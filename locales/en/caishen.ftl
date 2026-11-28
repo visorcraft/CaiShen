@@ -1696,6 +1696,12 @@ sub-days-left = { $days }d left
 sub-due-today = Due today
 sub-overdue-days = Overdue by { $days }d
 sub-pace-daily-weekly = { $daily }/day · { $weekly }/wk
+sub-filter-aria = Filter sign-up bonuses by status
+sub-filter-all = All
+sub-filter-active = Active
+sub-filter-completed = Completed
+sub-filter-empty = No sign-up bonuses match this filter.
+sub-filter-show-all = Show all
 
 acct-notes-title = Account notes
 acct-notes-placeholder = Add notes about perks, retention offers, reminders, or account details...

@@ -1687,6 +1687,12 @@ sub-days-left = เหลือ { $days } วัน
 sub-due-today = ครบกำหนดวันนี้
 sub-overdue-days = เลยกำหนด { $days } วัน
 sub-pace-daily-weekly = { $daily }/วัน · { $weekly }/สัปดาห์
+sub-filter-aria = กรองโบนัสสมัครใหม่ตามสถานะ
+sub-filter-all = ทั้งหมด
+sub-filter-active = กำลังดำเนินการ
+sub-filter-completed = เสร็จสิ้นแล้ว
+sub-filter-empty = ไม่มีโบนัสสมัครใหม่ที่ตรงกับตัวกรองนี้
+sub-filter-show-all = แสดงทั้งหมด
 
 acct-notes-title = หมายเหตุบัญชี
 acct-notes-placeholder = เพิ่มหมายเหตุเกี่ยวกับสิทธิประโยชน์ ข้อเสนอรักษาสิทธิ์ หรือรายละเอียดบัญชี...

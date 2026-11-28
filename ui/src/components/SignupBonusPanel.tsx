@@ -226,6 +226,12 @@ function bonusToModalDraft(bonus: SignupBonusViewDto, scale: number): BonusModal
 
 export type SubProgressTone = "fresh" | "info" | "aging" | "stale";
 
+export type SignupBonusFilterMode = "all" | "active" | "completed";
+
+export function isSignupBonusActive(status: string): boolean {
+  return status === "active" || status === "in_progress";
+}
+
 export interface SubSpendMetrics {
   targetMinor: bigint;
   currentMinor: bigint;
@@ -389,6 +395,34 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     () => bonuses.filter((b) => b.account_id === account.id),
     [bonuses, account.id],
   );
+
+  const [statusFilter, setStatusFilter] = useState<SignupBonusFilterMode>("all");
+  const filterCounts = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    for (const b of accountBonuses) {
+      if (isSignupBonusActive(b.status)) {
+        active += 1;
+      } else {
+        completed += 1;
+      }
+    }
+    return {
+      all: accountBonuses.length,
+      active,
+      completed,
+    };
+  }, [accountBonuses]);
+
+  const filteredBonuses = useMemo(() => {
+    if (statusFilter === "active") {
+      return accountBonuses.filter((b) => isSignupBonusActive(b.status));
+    }
+    if (statusFilter === "completed") {
+      return accountBonuses.filter((b) => !isSignupBonusActive(b.status));
+    }
+    return accountBonuses;
+  }, [accountBonuses, statusFilter]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalDraft, setModalDraft] = useState<BonusModalDraft>(() =>
@@ -672,6 +706,14 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           notes: modalDraft.notes.trim() || null,
           requirements: parsedReqs.map(({ id: _unused, ...rest }) => rest),
         });
+        const createdStatus = created.status || modalDraft.status || "active";
+        const createdIsActive = isSignupBonusActive(createdStatus);
+        if (
+          (statusFilter === "completed" && createdIsActive) ||
+          (statusFilter === "active" && !createdIsActive)
+        ) {
+          setStatusFilter("all");
+        }
         setModalOpen(false);
         await onDataUpdated();
         onBanner?.({ kind: "success", text: t("sub-saved-created", { title: created.title }) });
@@ -849,11 +891,55 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         </button>
       </div>
 
+      {accountBonuses.length > 0 && (
+        <div
+          className="sub-filter-bar"
+          role="group"
+          aria-label={t("sub-filter-aria")}
+          data-testid="sub-status-filter"
+        >
+          {(
+            [
+              { key: "all", labelKey: "sub-filter-all", count: filterCounts.all },
+              { key: "active", labelKey: "sub-filter-active", count: filterCounts.active },
+              { key: "completed", labelKey: "sub-filter-completed", count: filterCounts.completed },
+            ] as const
+          ).map((item) => {
+            const isSelected = statusFilter === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`status-filter-btn sub-filter-pill${isSelected ? " status-filter-btn--active sub-filter-pill--active" : ""}`}
+                aria-pressed={isSelected}
+                data-testid={`sub-filter-${item.key}`}
+                onClick={() => setStatusFilter(item.key)}
+              >
+                <span>{t(item.labelKey)}</span>{" "}
+                <span className="sub-filter-count mono-num">({item.count})</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {accountBonuses.length === 0 ? (
         <div className="field-hint">{t("sub-empty")}</div>
+      ) : filteredBonuses.length === 0 ? (
+        <div className="sub-filter-empty" data-testid="sub-filter-empty">
+          <span className="field-hint">{t("sub-filter-empty")}</span>
+          <button
+            type="button"
+            className="btn-sm"
+            data-testid="sub-filter-reset-btn"
+            onClick={() => setStatusFilter("all")}
+          >
+            {t("sub-filter-show-all")}
+          </button>
+        </div>
       ) : (
         <div className="sub-bonus-list">
-          {accountBonuses.map((bonus) => {
+          {filteredBonuses.map((bonus) => {
             const rewardSummary = formatRewardSummary(bonus);
             const spendMetrics = computeSubMetrics(bonus, today);
             const metricsScale =

@@ -1635,6 +1635,12 @@ export interface MessageVariableMap {
   "sub-due-today": undefined;
   "sub-overdue-days": { days: number };
   "sub-pace-daily-weekly": { daily: string; weekly: string };
+  "sub-filter-aria": undefined;
+  "sub-filter-all": undefined;
+  "sub-filter-active": undefined;
+  "sub-filter-completed": undefined;
+  "sub-filter-empty": undefined;
+  "sub-filter-show-all": undefined;
 
   "acct-notes-title": undefined;
   "acct-notes-placeholder": undefined;
