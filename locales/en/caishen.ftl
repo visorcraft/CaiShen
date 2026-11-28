@@ -2234,6 +2234,8 @@ topbar-autolock-hours-minutes = Auto-lock: { $hours }h { $minutes }m
 topbar-autolock-off = Auto-lock: Off
 topbar-autolock-tooltip-on = Auto-locks after { $minutes } min idle. Click to change in Settings -> Ledger & Security.
 topbar-autolock-tooltip-off = Auto-lock is disabled (Never). Press Ctrl+Shift+L to lock manually. Click to configure.
+topbar-locale-switch-to-th = Language: English. Click to switch to Thai (ไทย)
+topbar-locale-switch-to-en = Language: Thai (ไทย). Click to switch to English (EN)
 
 ## Relative Age Labels
 age-today = Today

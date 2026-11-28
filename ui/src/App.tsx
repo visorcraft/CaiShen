@@ -342,7 +342,7 @@ function AppInner({
       text: t("palette-toast-density", { density: densityLabel }),
     });
   }, [onUpdateSettings, pushToast, settings, t]);
-  const handlePaletteToggleLocale = useCallback(() => {
+  const handleToggleLocale = useCallback(() => {
     const nextLang = locale.toLowerCase().startsWith("th") ? "en" : "th";
     onUpdateSettings({
       ...settings,
@@ -1444,6 +1444,24 @@ function AppInner({
               </svg>
               <span className="topbar-autolock-pill-label">{autoLockLabel}</span>
             </button>
+            <button
+              type="button"
+              className="topbar-locale-btn mono-num"
+              data-testid="topbar-locale-toggle"
+              title={
+                locale.toLowerCase().startsWith("th")
+                  ? t("topbar-locale-switch-to-en")
+                  : t("topbar-locale-switch-to-th")
+              }
+              aria-label={
+                locale.toLowerCase().startsWith("th")
+                  ? t("topbar-locale-switch-to-en")
+                  : t("topbar-locale-switch-to-th")
+              }
+              onClick={handleToggleLocale}
+            >
+              {locale.toLowerCase().startsWith("th") ? "ไทย" : "EN"}
+            </button>
             <QuickAppearanceBar
               settings={settings}
               onUpdateSettings={onUpdateSettings}
@@ -2049,7 +2067,7 @@ function AppInner({
           onToggleSidebar={isMobile ? undefined : handlePaletteToggleSidebar}
           onToggleHighContrast={handlePaletteToggleHighContrast}
           onCycleDensity={handlePaletteCycleDensity}
-          onToggleLocale={handlePaletteToggleLocale}
+          onToggleLocale={handleToggleLocale}
           onRefresh={handlePaletteRefresh}
           onAddAccount={openAddAccount}
           onAddPerson={openAddPerson}

@@ -2152,6 +2152,8 @@ export interface MessageVariableMap {
   "topbar-autolock-off": undefined;
   "topbar-autolock-tooltip-on": { minutes: number };
   "topbar-autolock-tooltip-off": undefined;
+  "topbar-locale-switch-to-th": undefined;
+  "topbar-locale-switch-to-en": undefined;
   "age-today": undefined;
   "age-yesterday": undefined;
   "age-days-ago": { count: number };

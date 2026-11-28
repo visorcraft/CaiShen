@@ -2220,6 +2220,8 @@ topbar-autolock-hours-minutes = ล็อกอัตโนมัติ: { $hour
 topbar-autolock-off = ล็อกอัตโนมัติ: ปิด
 topbar-autolock-tooltip-on = ล็อกอัตโนมัติเมื่อไม่ใช้งาน { $minutes } นาที คลิกเพื่อเปลี่ยนในการตั้งค่า -> สมุดบัญชีและความปลอดภัย
 topbar-autolock-tooltip-off = ปิดการล็อกอัตโนมัติแล้ว (ไม่ล็อก) กด Ctrl+Shift+L เพื่อล็อกด้วยตนเอง คลิกเพื่อตั้งค่า
+topbar-locale-switch-to-th = ภาษา: อังกฤษ (EN) คลิกเพื่อสลับเป็นภาษาไทย (ไทย)
+topbar-locale-switch-to-en = ภาษา: ไทย คลิกเพื่อสลับเป็นภาษาอังกฤษ (EN)
 
 ## ป้ายอายุสัมพัทธ์
 age-today = วันนี้
