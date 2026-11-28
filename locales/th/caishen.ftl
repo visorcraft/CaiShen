@@ -2892,3 +2892,17 @@ prop-equity-underwater = หนี้เกินมูลค่า
 prop-equity-high-ltv = LTV สูง
 prop-equity-debt-label = หนี้สิน
 prop-equity-net-label = ส่วนของเจ้าของสุทธิ
+
+# แถบแสดงวันครบกำหนดชำระและวันครบกำหนดสัญญาสินเชื่อ
+loan-due-day-label = วันครบกำหนดชำระ
+loan-due-day-value = วันที่ { $day }
+loan-due-today = ครบกำหนดวันนี้
+loan-due-in-days = ครบกำหนดใน { $days } วัน
+loan-due-day-tooltip = ครบกำหนดชำระทุกวันที่ { $day } ของเดือน
+loan-maturity-label = วันครบกำหนดสัญญา
+loan-maturity-matured = ครบกำหนดแล้ว
+loan-maturity-today = ครบกำหนดวันนี้
+loan-maturity-in-days = ครบกำหนดใน { $days } วัน
+loan-maturity-in-months = ครบกำหนดใน { $months } เดือน
+loan-maturity-in-years = ครบกำหนดใน { $years } ปี
+loan-maturity-in-years-months = ครบกำหนดใน { $years } ปี { $months } เดือน

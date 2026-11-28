@@ -22,6 +22,10 @@ import {
   LoanPayoffBadge,
   computeLoansSummaryMetrics,
 } from "../LoanSummaryTelemetry";
+import {
+  LoanDueCountdownPill,
+  LoanMaturityCountdownPill,
+} from "../LoanCountdownPills";
 import { PropertyEquityBar } from "../PropertyEquityBar";
 import { VehicleWarrantyTelemetry } from "../VehicleWarrantyTelemetry";
 import {
@@ -1554,6 +1558,13 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                           maskAmounts={maskAmounts}
                           testId={`loan-sheet-payoff-${account.id}`}
                         />
+                        <LoanMaturityCountdownPill
+                          maturityDate={row.payoff_target_date}
+                          today={today}
+                          closed={closed}
+                          compact
+                          testId={`loan-sheet-maturity-pill-${account.id}`}
+                        />
                       </div>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
@@ -1578,23 +1589,32 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                       )}
                     </td>
                     <td className="spreadsheet-td--num">
-                      {row.payment_amount_minor ? (
-                        <span className="spreadsheet-loan-pair">
-                          <MaskedMoneyValue
-                            valueMinor={row.payment_amount_minor}
-                            currency={account.currency}
-                            scale={scale}
-                            maskAmounts={maskAmounts}
-                          />
-                          {row.payment_cadence && (
-                            <span className="spreadsheet-sub-meta">
-                              {localizeSheetCadence(row.payment_cadence, t)}
-                            </span>
-                          )}
-                        </span>
-                      ) : (
-                        <span className="spreadsheet-muted">{dash}</span>
-                      )}
+                      <div className="spreadsheet-loan-payment-cell">
+                        {row.payment_amount_minor ? (
+                          <span className="spreadsheet-loan-pair">
+                            <MaskedMoneyValue
+                              valueMinor={row.payment_amount_minor}
+                              currency={account.currency}
+                              scale={scale}
+                              maskAmounts={maskAmounts}
+                            />
+                            {row.payment_cadence && (
+                              <span className="spreadsheet-sub-meta">
+                                {localizeSheetCadence(row.payment_cadence, t)}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="spreadsheet-muted">{dash}</span>
+                        )}
+                        <LoanDueCountdownPill
+                          dueDay={account.due_day}
+                          today={today}
+                          closed={closed}
+                          compact
+                          testId={`loan-sheet-due-pill-${account.id}`}
+                        />
+                      </div>
                     </td>
                     <td className="spreadsheet-td--editable spreadsheet-td--num">
                       <InlineMoneyCell

@@ -2720,6 +2720,18 @@ export interface MessageVariableMap {
   "prop-equity-high-ltv": undefined;
   "prop-equity-debt-label": undefined;
   "prop-equity-net-label": undefined;
+  "loan-due-day-label": undefined;
+  "loan-due-day-value": { day: number };
+  "loan-due-today": undefined;
+  "loan-due-in-days": { days: number };
+  "loan-due-day-tooltip": { day: number };
+  "loan-maturity-label": undefined;
+  "loan-maturity-matured": undefined;
+  "loan-maturity-today": undefined;
+  "loan-maturity-in-days": { days: number };
+  "loan-maturity-in-months": { months: number };
+  "loan-maturity-in-years": { years: number };
+  "loan-maturity-in-years-months": { years: number; months: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

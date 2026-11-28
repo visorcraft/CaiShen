@@ -2927,3 +2927,17 @@ prop-equity-underwater = Underwater
 prop-equity-high-ltv = High LTV
 prop-equity-debt-label = Debt
 prop-equity-net-label = Net equity
+
+# Loan due-day and maturity countdown pills
+loan-due-day-label = Due day
+loan-due-day-value = Day { $day }
+loan-due-today = Due today
+loan-due-in-days = Due in { $days }d
+loan-due-day-tooltip = Payment due on day { $day } each month
+loan-maturity-label = Maturity
+loan-maturity-matured = Matured
+loan-maturity-today = Matures today
+loan-maturity-in-days = Matures in { $days }d
+loan-maturity-in-months = Matures in { $months }m
+loan-maturity-in-years = Matures in { $years }y
+loan-maturity-in-years-months = Matures in { $years }y { $months }m

@@ -64,6 +64,10 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { LoanRowChips, LoansSummaryBar } from "./LoanSummaryTelemetry";
+import {
+  LoanDueCountdownPill,
+  LoanMaturityCountdownPill,
+} from "./LoanCountdownPills";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { PropertyEquityBar } from "./PropertyEquityBar";
 import { VehicleWarrantyTelemetry } from "./VehicleWarrantyTelemetry";
@@ -1984,6 +1988,40 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                           {formatMoney(acct.balance_minor, acct.currency, scale)}
                         </span>
                       </div>
+
+                      {acct.due_day != null && (
+                        <div className="metric-item" data-testid={`loan-due-metric-${acct.id}`}>
+                          <span className="metric-label">{t("loan-due-day-label")}</span>
+                          <span className="loan-schedule-inline">
+                            <span className="mono-num">
+                              {t("loan-due-day-value", { day: acct.due_day })}
+                            </span>
+                            <LoanDueCountdownPill
+                              dueDay={acct.due_day}
+                              today={today}
+                              closed={isClosed}
+                              testId={`loan-due-pill-${acct.id}`}
+                            />
+                          </span>
+                        </div>
+                      )}
+
+                      {item.payoff_target_date && (
+                        <div className="metric-item" data-testid={`loan-maturity-metric-${acct.id}`}>
+                          <span className="metric-label">{t("loan-maturity-label")}</span>
+                          <span className="loan-schedule-inline">
+                            <span className="mono-num">
+                              {formatDate(item.payoff_target_date)}
+                            </span>
+                            <LoanMaturityCountdownPill
+                              maturityDate={item.payoff_target_date}
+                              today={today}
+                              closed={isClosed}
+                              testId={`loan-maturity-pill-${acct.id}`}
+                            />
+                          </span>
+                        </div>
+                      )}
 
                       <div className="quotes-form-inline">
                         <input
