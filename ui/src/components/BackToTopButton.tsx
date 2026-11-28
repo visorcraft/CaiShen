@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -61,7 +62,7 @@ function scrollElementToTop(element: HTMLElement, behavior: ScrollBehavior): voi
   }
 }
 
-export function BackToTopButton({
+export const BackToTopButton = memo(function BackToTopButton({
   scrollContainerRef,
   activeScreen,
   lockEpoch,
@@ -225,4 +226,4 @@ export function BackToTopButton({
       <span className="back-to-top-btn-label">{t("back-to-top-label")}</span>
     </button>
   );
-}
+});

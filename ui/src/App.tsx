@@ -728,6 +728,10 @@ function AppInner({
     handleNavigateScreen("register");
   }, [handleNavigateScreen]);
 
+  const handleOpenNeedsReview = useCallback(() => {
+    handleNavigateScreen("needs-review");
+  }, [handleNavigateScreen]);
+
   const navigateFromShortcut = useCallback(
     (target: ActiveScreen) => {
       if (settingsBlade !== null || session.setupWizardOpen) {
@@ -961,16 +965,20 @@ function AppInner({
     session.isAreaFresh("investments") && session.investmentsStatusFilter === "open"
       ? session.investmentsView.rows.length
       : (nc?.investments_count ?? session.investmentsView.rows.length);
-  const liveRetirementOnlyCount = session.retirementView.rows.filter(
-    (r) => r.account.kind === "retirement",
-  ).length;
+  const liveRetirementOnlyCount = useMemo(
+    () => session.retirementView.rows.filter((r) => r.account.kind === "retirement").length,
+    [session.retirementView.rows],
+  );
   const retirementCount =
     session.isAreaFresh("retirement") && session.retirementStatusFilter === "open"
       ? liveRetirementOnlyCount
       : (nc?.retirement_count ?? liveRetirementOnlyCount);
-  const liveEducationCount =
-    session.retirementView.rows.filter((r) => r.account.kind === "education").length +
-    session.educationOverview.courses.length;
+  const liveEducationCount = useMemo(
+    () =>
+      session.retirementView.rows.filter((r) => r.account.kind === "education").length +
+      session.educationOverview.courses.length,
+    [session.educationOverview.courses.length, session.retirementView.rows],
+  );
   const educationCount =
     session.isAreaFresh("education") && session.educationStatusFilter === "open"
       ? liveEducationCount
@@ -990,7 +998,7 @@ function AppInner({
   const insuranceCount = session.isAreaFresh("insurance")
     ? session.policies.length
     : (nc?.insurance_count ?? session.policies.length);
-  const liveBudgetCount = (() => {
+  const liveBudgetCount = useMemo(() => {
     const linked = new Set<number>();
     for (const line of session.budgetView.lines) {
       if (line.linked_service_id != null) {
@@ -999,7 +1007,7 @@ function AppInner({
     }
     const unlinkedServices = session.budgetView.services.filter((s) => !linked.has(s.id)).length;
     return session.budgetView.lines.length + unlinkedServices;
-  })();
+  }, [session.budgetView.lines, session.budgetView.services]);
   const budgetCount = session.isAreaFresh("budget")
     ? liveBudgetCount
     : (nc?.budget_count ?? liveBudgetCount);
@@ -2214,7 +2222,7 @@ function AppInner({
                 lockEpoch={lockEpoch}
                 onOpenCustomColumns={session.handleOpenCustomColumns}
                 onOpenAttachments={session.handleOpenAttachments}
-                onOpenNeedsReview={() => handleNavigateScreen("needs-review")}
+                onOpenNeedsReview={handleOpenNeedsReview}
                 onAddAccount={canQuickAddAccount ? openAddAccount : undefined}
               />
             )}

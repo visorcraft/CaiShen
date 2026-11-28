@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import { NAV_GROUP_LABEL_KEY, type NavGroupId, type NavItem } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -56,7 +56,7 @@ function MoreScreensIcon() {
   );
 }
 
-export function MobileBottomNav({
+export const MobileBottomNav = memo(function MobileBottomNav({
   activeScreen,
   navSections,
   showCounts = true,
@@ -362,4 +362,4 @@ export function MobileBottomNav({
       )}
     </>
   );
-}
+});

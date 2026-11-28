@@ -381,14 +381,20 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     setExpiryFilter("all");
     setDocQuery("");
   };
-  const visibleLatestScores =
-    filterPersonId === null
-      ? latestCreditScores
-      : latestCreditScores.filter((s) => s.person_id === filterPersonId);
-  const visibleScoreHistory =
-    filterPersonId === null
-      ? creditScores
-      : creditScores.filter((s) => s.person_id === filterPersonId);
+  const visibleLatestScores = useMemo(
+    () =>
+      filterPersonId === null
+        ? latestCreditScores
+        : latestCreditScores.filter((s) => s.person_id === filterPersonId),
+    [filterPersonId, latestCreditScores],
+  );
+  const visibleScoreHistory = useMemo(
+    () =>
+      filterPersonId === null
+        ? creditScores
+        : creditScores.filter((s) => s.person_id === filterPersonId),
+    [creditScores, filterPersonId],
+  );
   const scoreDeltas = useMemo(
     () => computeCreditScoreDeltas(creditScores),
     [creditScores],

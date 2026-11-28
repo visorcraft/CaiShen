@@ -396,6 +396,10 @@ export const BudgetScreen = memo(function BudgetScreen({
     [reportingCurrency, today, view.lines],
   );
 
+  const handleToggleDueWindow = useCallback((win: BudgetBillWindow) => {
+    setDueWindowFilter((prev) => (prev === win ? null : win));
+  }, []);
+
   const incomeCadenceCounts = useMemo(
     () => computeIncomeCadenceCounts(view.income_lines),
     [view.income_lines],
@@ -1696,9 +1700,7 @@ export const BudgetScreen = memo(function BudgetScreen({
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
               selectedWindow={dueWindowFilter}
-              onToggleWindow={(win) =>
-                setDueWindowFilter((prev) => (prev === win ? null : win))
-              }
+              onToggleWindow={handleToggleDueWindow}
               maskAmounts={maskAmounts}
             />
 

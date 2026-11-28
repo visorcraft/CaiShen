@@ -78,7 +78,8 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
-import { ViewModeToggle, serializeTableToTsv } from "./spreadsheet";
+import { serializeTableToTsv } from "./spreadsheet/SpreadsheetPrimitives";
+import { ViewModeToggle } from "./spreadsheet/ViewModeToggle";
 import { useScreenActions } from "./useScreenActions";
 
 const SECRET_COLUMN_BLOCKLIST = new Set([
