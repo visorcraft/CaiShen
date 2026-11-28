@@ -82,7 +82,9 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
 
     const sidebar = screen.getByTestId("main-sidebar");
     const nav = within(sidebar).getByRole("navigation", { name: "Navigation" });
-    const navButtons = within(nav).getAllByRole("button");
+    const navButtons = within(nav)
+      .getAllByRole("button")
+      .filter((btn) => btn.classList.contains("nav-item"));
     const labels = navButtons.map((btn) => btn.querySelector("span")?.textContent?.trim() ?? "");
 
     expect(labels).toEqual([

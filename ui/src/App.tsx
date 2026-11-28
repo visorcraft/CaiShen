@@ -2,7 +2,16 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import type { ActiveScreen } from "@/hooks/appDefaults";
-import { NAV_GROUP_LABEL_KEY, SCREEN_NAV_LABEL_KEY, buildNavItems } from "@/hooks/appNav";
+import {
+  NAV_GROUP_ID_SET,
+  NAV_GROUP_LABEL_KEY,
+  NAV_GROUP_ORDER,
+  SCREEN_NAV_GROUP_BY_ID,
+  SCREEN_NAV_LABEL_KEY,
+  buildNavItems,
+  type NavGroupId,
+  type NavItem,
+} from "@/hooks/appNav";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
@@ -76,6 +85,9 @@ const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>
 ]);
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "caishen.sidebarCollapsed";
+const SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY = "caishen.sidebar.collapsedSections";
+
+type CollapsedNavSections = Partial<Record<NavGroupId, boolean>>;
 
 function extractBookFolderName(bookPath: string | null | undefined): string | null {
   if (!bookPath) {
@@ -109,6 +121,50 @@ function writePersistedSidebarCollapsed(collapsed: boolean): void {
       SIDEBAR_COLLAPSED_STORAGE_KEY,
       collapsed ? "true" : "false",
     );
+  } catch {
+    // Ignore storage errors in restricted WebViews or test environments.
+  }
+}
+
+function readPersistedCollapsedSections(): CollapsedNavSections {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return {};
+    }
+    const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY);
+    if (!raw) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    const result: CollapsedNavSections = {};
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (typeof entry === "string" && NAV_GROUP_ID_SET.has(entry)) {
+          result[entry as NavGroupId] = true;
+        }
+      }
+      return result;
+    }
+    if (parsed && typeof parsed === "object") {
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (value === true && NAV_GROUP_ID_SET.has(key)) {
+          result[key as NavGroupId] = true;
+        }
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedCollapsedSections(collapsed: CollapsedNavSections): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return;
+    }
+    const ids = NAV_GROUP_ORDER.filter((groupId) => collapsed[groupId] === true);
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY, JSON.stringify(ids));
   } catch {
     // Ignore storage errors in restricted WebViews or test environments.
   }
@@ -169,6 +225,9 @@ function AppInner({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readPersistedSidebarCollapsed);
+  const [collapsedSections, setCollapsedSections] = useState<CollapsedNavSections>(
+    readPersistedCollapsedSections,
+  );
   const topbarRef = useRef<HTMLElement | null>(null);
   const mainContentRef = useRef<HTMLElement | null>(null);
 
@@ -487,14 +546,59 @@ function AppInner({
     });
   }, [pushToast, sidebarCollapsed, t, toggleSidebarCollapsed]);
 
+  const toggleSidebarSection = useCallback((groupId: NavGroupId) => {
+    setCollapsedSections((prev) => {
+      const next: CollapsedNavSections = { ...prev };
+      if (next[groupId]) {
+        delete next[groupId];
+      } else {
+        next[groupId] = true;
+      }
+      writePersistedCollapsedSections(next);
+      return next;
+    });
+  }, []);
+
+  const ensureSectionExpandedForScreen = useCallback((target: ActiveScreen) => {
+    const targetGroup = SCREEN_NAV_GROUP_BY_ID[target];
+    if (!targetGroup) {
+      return;
+    }
+    setCollapsedSections((prev) => {
+      if (!prev[targetGroup]) {
+        return prev;
+      }
+      const next: CollapsedNavSections = { ...prev };
+      delete next[targetGroup];
+      writePersistedCollapsedSections(next);
+      return next;
+    });
+  }, []);
+
+  const prevScreenRef = useRef<ActiveScreen>(session.screen);
+  useEffect(() => {
+    if (prevScreenRef.current !== session.screen) {
+      prevScreenRef.current = session.screen;
+      ensureSectionExpandedForScreen(session.screen);
+    }
+  }, [ensureSectionExpandedForScreen, session.screen]);
+
+  const handleNavigateScreen = useCallback(
+    (target: ActiveScreen) => {
+      ensureSectionExpandedForScreen(target);
+      session.navigateToScreen(target);
+    },
+    [ensureSectionExpandedForScreen, session.navigateToScreen],
+  );
+
   const navigateFromShortcut = useCallback(
     (target: ActiveScreen) => {
       if (settingsBlade !== null || session.setupWizardOpen) {
         return;
       }
-      session.navigateToScreen(target);
+      handleNavigateScreen(target);
     },
-    [session.navigateToScreen, session.setupWizardOpen, settingsBlade],
+    [handleNavigateScreen, session.setupWizardOpen, settingsBlade],
   );
 
   useGlobalShortcuts({
@@ -813,6 +917,22 @@ function AppInner({
     ],
   );
 
+  const navSections = useMemo(() => {
+    const grouped: Record<NavGroupId, NavItem[]> = {
+      overview: [],
+      accounts: [],
+      wealth: [],
+      planning: [],
+    };
+    for (const item of navItems) {
+      grouped[item.group].push(item);
+    }
+    return NAV_GROUP_ORDER.map((id) => ({
+      id,
+      items: grouped[id],
+    }));
+  }, [navItems]);
+
   const selectedRowAttachmentCount = useMemo(() => {
     if (!session.selectedRow) {
       return 0;
@@ -1093,61 +1213,105 @@ function AppInner({
         </div>
 
         <nav className="nav-list" aria-label={t("mobile-nav-label")}>
-          {navItems.map((item, idx) => {
-            const label = t(item.labelKey);
-            const hasCount = showSidebarCounts && item.count !== undefined;
-            const countText = hasCount ? formatInt(item.count!) : null;
-            const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
-            const prevItem = idx > 0 ? navItems[idx - 1] : undefined;
-            const isGroupStart = !prevItem || prevItem.group !== item.group;
+          {navSections.map((section, sectionIdx) => {
+            const sectionLabel = t(NAV_GROUP_LABEL_KEY[section.id]);
+            const isSectionCollapsed =
+              !effectiveSidebarCollapsed && !isMobile && Boolean(collapsedSections[section.id]);
+            const sectionCount = section.items.reduce((sum, item) => sum + (item.count ?? 0), 0);
+            const sectionToggleAria = t(
+              isSectionCollapsed ? "nav-section-expand-aria" : "nav-section-collapse-aria",
+              { section: sectionLabel },
+            );
             return (
-              <Fragment key={item.id}>
-                {isGroupStart &&
-                  (effectiveSidebarCollapsed ? (
-                    idx > 0 ? (
-                      <div
-                        className="nav-group-divider"
-                        role="separator"
-                        aria-hidden="true"
-                        data-testid={`nav-group-divider-${item.group}`}
-                      />
-                    ) : null
-                  ) : (
+              <Fragment key={section.id}>
+                {effectiveSidebarCollapsed ? (
+                  sectionIdx > 0 ? (
                     <div
-                      className={`nav-group-header${idx === 0 ? " nav-group-header--first" : ""}`}
+                      className="nav-group-divider"
+                      role="separator"
                       aria-hidden="true"
-                      data-testid={`nav-group-header-${item.group}`}
-                    >
-                      {t(NAV_GROUP_LABEL_KEY[item.group])}
-                    </div>
-                  ))}
-                <button
-                  type="button"
-                  className="nav-item"
-                  aria-current={screen === item.id ? "page" : undefined}
-                  aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                  title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                  onClick={() => session.navigateToScreen(item.id)}
-                >
-                  <NavScreenIcon screen={item.icon} />
-                  <span
-                    className={
-                      effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
-                    }
+                      data-testid={`nav-group-divider-${section.id}`}
+                    />
+                  ) : null
+                ) : (
+                  <div
+                    className={`nav-group-header${sectionIdx === 0 ? " nav-group-header--first" : ""}`}
+                    data-testid={`nav-group-header-${section.id}`}
                   >
-                    {label}
-                  </span>
-                  {hasCount && (
-                    <span
-                      className={`nav-count-pill${
-                        item.count === 0 ? " nav-count-pill--zero" : ""
-                      }`}
-                      data-testid={`nav-count-${item.id}`}
+                    <button
+                      type="button"
+                      className="nav-section-toggle"
+                      aria-expanded={!isSectionCollapsed}
+                      aria-label={sectionToggleAria}
+                      title={sectionToggleAria}
+                      data-testid={`nav-section-toggle-${section.id}`}
+                      onClick={() => toggleSidebarSection(section.id)}
                     >
-                      {countText}
-                    </span>
-                  )}
-                </button>
+                      <span className="nav-section-toggle-label">{sectionLabel}</span>
+                      {isSectionCollapsed && showSidebarCounts && sectionCount > 0 && (
+                        <span
+                          className="nav-section-collapsed-count"
+                          data-testid={`nav-section-collapsed-count-${section.id}`}
+                        >
+                          {formatInt(sectionCount)}
+                        </span>
+                      )}
+                      <svg
+                        className={`nav-section-chevron${
+                          isSectionCollapsed ? " nav-section-chevron--collapsed" : ""
+                        }`}
+                        width="12"
+                        height="12"
+                        viewBox="0 0 12 12"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="3 4.5 6 7.5 9 4.5" />
+                      </svg>
+                    </button>
+                  </div>
+                )}
+                {!isSectionCollapsed &&
+                  section.items.map((item) => {
+                    const label = t(item.labelKey);
+                    const hasCount = showSidebarCounts && item.count !== undefined;
+                    const countText = hasCount ? formatInt(item.count!) : null;
+                    const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="nav-item"
+                        aria-current={screen === item.id ? "page" : undefined}
+                        aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                        title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                        onClick={() => handleNavigateScreen(item.id)}
+                      >
+                        <NavScreenIcon screen={item.icon} />
+                        <span
+                          className={
+                            effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
+                          }
+                        >
+                          {label}
+                        </span>
+                        {hasCount && (
+                          <span
+                            className={`nav-count-pill${
+                              item.count === 0 ? " nav-count-pill--zero" : ""
+                            }`}
+                            data-testid={`nav-count-${item.id}`}
+                          >
+                            {countText}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
               </Fragment>
             );
           })}
@@ -1819,7 +1983,7 @@ function AppInner({
           readOnly={isReadOnlyMismatch}
           accounts={paletteAccounts}
           onClose={closeCommandPalette}
-          onNavigateScreen={session.navigateToScreen}
+          onNavigateScreen={handleNavigateScreen}
           onSelectAccount={session.handleSelectRow}
           onToggleViewMode={handleToggleViewMode}
           onToggleMaskAmounts={handleToggleMaskAmounts}

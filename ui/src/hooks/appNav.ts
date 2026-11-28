@@ -3,6 +3,15 @@ import type { ActiveScreen } from "./appDefaults";
 
 export type NavGroupId = "overview" | "accounts" | "wealth" | "planning";
 
+export const NAV_GROUP_ORDER: readonly NavGroupId[] = [
+  "overview",
+  "accounts",
+  "wealth",
+  "planning",
+] as const;
+
+export const NAV_GROUP_ID_SET: ReadonlySet<string> = new Set<string>(NAV_GROUP_ORDER);
+
 export interface ScreenNavSpec {
   readonly id: ActiveScreen;
   readonly labelKey: StaticMessageId;
@@ -68,6 +77,11 @@ export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId
   >),
   "backup-export": "nav-backup-export",
 };
+
+export const SCREEN_NAV_GROUP_BY_ID: Readonly<Partial<Record<ActiveScreen, NavGroupId>>> =
+  Object.fromEntries(SCREEN_NAV_SPECS.map((spec) => [spec.id, spec.group])) as Partial<
+    Record<ActiveScreen, NavGroupId>
+  >;
 
 export interface NavItem {
   readonly id: ActiveScreen;

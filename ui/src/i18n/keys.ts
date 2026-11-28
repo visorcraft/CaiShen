@@ -2071,6 +2071,8 @@ export interface MessageVariableMap {
   "nav-group-accounts": undefined;
   "nav-group-wealth": undefined;
   "nav-group-planning": undefined;
+  "nav-section-collapse-aria": { section: string };
+  "nav-section-expand-aria": { section: string };
   "nav-mask-amounts-hide": undefined;
   "nav-mask-amounts-show": undefined;
   "shortcuts-title": undefined;
