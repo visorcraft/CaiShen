@@ -2231,3 +2231,13 @@ assets-kpi-properties-counted = ประเมินมูลค่า { $count
 assets-kpi-vehicles-counted = ประเมินมูลค่า { $count } คัน
 assets-kpi-loans-counted = { $count } สินเชื่อ
 assets-kpi-excluded = ไม่รวม { $count } รายการ
+
+## มาตรวัดระยะทางและวันหมดอายุการรับประกันยานพาหนะ
+veh-warranty-miles-aria = การใช้ระยะทางรับประกัน
+veh-warranty-miles-aria-named = การใช้ระยะทางรับประกัน { $name }
+veh-warranty-miles-ratio = { $current } / { $cap } ไมล์
+veh-warranty-miles-left = เหลือ { $miles } ไมล์
+veh-warranty-miles-over = เกิน { $miles } ไมล์
+veh-warranty-expires-today = หมดอายุวันนี้
+veh-warranty-expires-in-days = หมดอายุใน { $days } วัน
+veh-warranty-expired = หมดอายุแล้ว

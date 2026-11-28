@@ -2492,6 +2492,90 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
+.vehicle-warranty-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vehicle-warranty-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--separator-subtle);
+  background: var(--surface-1);
+}
+
+.vehicle-warranty-item-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vehicle-warranty-telemetry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vehicle-warranty-telemetry--compact {
+  gap: 6px;
+}
+
+.vehicle-warranty-meter {
+  flex: 1 1 180px;
+  max-width: 320px;
+}
+
+.vehicle-warranty-telemetry--compact .vehicle-warranty-meter {
+  flex: 0 1 130px;
+  min-width: 96px;
+  max-width: 150px;
+  align-items: flex-start;
+}
+
+.vehicle-warranty-telemetry--compact .util-meter-header.vehicle-warranty-meta {
+  justify-content: flex-start;
+}
+
+.vehicle-warranty-meta {
+  font-size: 12px;
+}
+
+.spreadsheet-warranties-cell {
+  min-width: 190px;
+  max-width: 320px;
+}
+
+.spreadsheet-warranty-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spreadsheet-warranty-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spreadsheet-warranty-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+:root[data-contrast="high"] .vehicle-warranty-item {
+  border-width: 1.5px;
+  border-color: var(--text-primary);
+}
+
 @media (max-width: 640px) {
   .status-filter-btn {
     padding: 4px 9px;

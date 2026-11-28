@@ -2137,6 +2137,14 @@ export interface MessageVariableMap {
   "assets-kpi-vehicles-counted": { count: number };
   "assets-kpi-loans-counted": { count: number };
   "assets-kpi-excluded": { count: number };
+  "veh-warranty-miles-aria": undefined;
+  "veh-warranty-miles-aria-named": { name: string };
+  "veh-warranty-miles-ratio": { current: string; cap: string };
+  "veh-warranty-miles-left": { miles: string };
+  "veh-warranty-miles-over": { miles: string };
+  "veh-warranty-expires-today": undefined;
+  "veh-warranty-expires-in-days": { days: number };
+  "veh-warranty-expired": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

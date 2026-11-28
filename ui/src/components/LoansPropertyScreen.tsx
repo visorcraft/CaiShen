@@ -39,6 +39,7 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
+import { VehicleWarrantyTelemetry } from "./VehicleWarrantyTelemetry";
 import { AssetsPropertySpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
   closeInlineAccount,
@@ -1319,15 +1320,34 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       </div>
 
                       {v.warranties.length > 0 && (
-                        <div className="chip-group" data-testid={`vehicle-warranties-summary-${v.id}`}>
+                        <div
+                          className="vehicle-warranty-list"
+                          data-testid={`vehicle-warranties-summary-${v.id}`}
+                        >
                           {v.warranties.map((w) => (
-                            <span key={w.id} className="tag-badge">
-                              {w.name}
-                              {w.end_date ? ` · ${formatDate(w.end_date)}` : ""}
-                              {w.remaining_miles != null
-                                ? ` · ${t("iv-vehicle-warranty-remaining", { miles: formatMiles(w.remaining_miles) })}`
-                                : ""}
-                            </span>
+                            <div
+                              key={w.id}
+                              className="vehicle-warranty-item"
+                              data-testid={`vehicle-warranty-item-${v.id}-${w.id}`}
+                            >
+                              <div className="vehicle-warranty-item-header">
+                                <span className="tag-badge">
+                                  {w.name}
+                                  {w.end_date ? ` · ${formatDate(w.end_date)}` : ""}
+                                  {w.remaining_miles != null
+                                    ? ` · ${t("iv-vehicle-warranty-remaining", { miles: formatMiles(w.remaining_miles) })}`
+                                    : ""}
+                                </span>
+                              </div>
+                              <VehicleWarrantyTelemetry
+                                warrantyName={w.name}
+                                odometerMiles={v.current_odometer_miles ?? null}
+                                warrantyMiles={w.mileage_cap ?? null}
+                                warrantyEndsOn={w.end_date ?? null}
+                                today={today}
+                                testIdPrefix={`vehicle-warranty-${v.id}-${w.id}`}
+                              />
+                            </div>
                           ))}
                         </div>
                       )}

@@ -17,6 +17,7 @@ import type {
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
+import { VehicleWarrantyTelemetry } from "../VehicleWarrantyTelemetry";
 import {
   buildAccountContextMenuEntries,
   copyPlainText,
@@ -1033,8 +1034,31 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                         onSave={(nextMinor) => saveVehicleVal(row, nextMinor)}
                       />
                     </td>
-                    <td className="spreadsheet-cell-truncate" title={warrantySummary}>
-                      {warrantySummary}
+                    <td className="spreadsheet-warranties-cell" title={warrantySummary}>
+                      {row.warranties.length === 0 ? (
+                        <span className="spreadsheet-muted">{dash}</span>
+                      ) : (
+                        <div className="spreadsheet-warranty-list">
+                          {row.warranties.map((w) => (
+                            <div
+                              key={w.id}
+                              className="spreadsheet-warranty-entry"
+                              data-testid={`veh-sheet-warranty-entry-${row.id}-${w.id}`}
+                            >
+                              <span className="spreadsheet-warranty-name">{w.name}</span>
+                              <VehicleWarrantyTelemetry
+                                warrantyName={w.name}
+                                odometerMiles={row.current_odometer_miles ?? null}
+                                warrantyMiles={w.mileage_cap ?? null}
+                                warrantyEndsOn={w.end_date ?? null}
+                                today={today}
+                                compact
+                                testIdPrefix={`veh-sheet-warranty-${row.id}-${w.id}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="spreadsheet-td--editable">
                       <InlineNotesCell

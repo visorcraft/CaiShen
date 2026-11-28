@@ -2243,3 +2243,13 @@ assets-kpi-properties-counted = { $count } valued
 assets-kpi-vehicles-counted = { $count } valued
 assets-kpi-loans-counted = { $count } loans
 assets-kpi-excluded = { $count } excluded
+
+## Vehicle Warranty Mileage & Expiration Telemetry
+veh-warranty-miles-aria = Warranty mileage usage
+veh-warranty-miles-aria-named = { $name } warranty mileage usage
+veh-warranty-miles-ratio = { $current } / { $cap } mi
+veh-warranty-miles-left = { $miles } mi left
+veh-warranty-miles-over = Over by { $miles } mi
+veh-warranty-expires-today = Expires today
+veh-warranty-expires-in-days = Expires in { $days }d
+veh-warranty-expired = Expired
