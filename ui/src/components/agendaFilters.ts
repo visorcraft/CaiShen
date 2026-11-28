@@ -175,3 +175,101 @@ export function getVisibleAgendaCategoryGroups(
   }
   return visible;
 }
+
+export type AgendaUrgencyGroup = "overdue" | "this-week" | "this-month" | "later";
+
+export interface AgendaUrgencyGroupMeta {
+  readonly key: AgendaUrgencyGroup;
+  readonly labelKey: StaticMessageId;
+  readonly badgeClass: string;
+}
+
+export interface AgendaUrgencyBucket {
+  readonly key: AgendaUrgencyGroup;
+  readonly items: readonly AgendaItemDto[];
+}
+
+export const AGENDA_URGENCY_GROUPS: readonly AgendaUrgencyGroupMeta[] = [
+  { key: "overdue", labelKey: "ag-urgency-overdue", badgeClass: "badge--stale" },
+  { key: "this-week", labelKey: "ag-urgency-this-week", badgeClass: "badge--aging" },
+  { key: "this-month", labelKey: "ag-urgency-this-month", badgeClass: "badge--info" },
+  { key: "later", labelKey: "ag-urgency-later", badgeClass: "badge--unknown" },
+];
+
+/**
+ * Classifies a reminder into its urgency bucket with zero IPC calls:
+ * - overdue: `overdue === true` or `days_remaining < 0`
+ * - this-week: `days_remaining` in `0..=7`
+ * - this-month: `days_remaining` in `8..=30`
+ * - later: `days_remaining > 30` or no due date / mileage-cap only
+ */
+export function classifyAgendaUrgency(
+  item: Pick<AgendaItemDto, "overdue" | "days_remaining">,
+): AgendaUrgencyGroup {
+  if (item.overdue === true || (item.days_remaining != null && item.days_remaining < 0)) {
+    return "overdue";
+  }
+  if (item.days_remaining != null && item.days_remaining <= 7) {
+    return "this-week";
+  }
+  if (item.days_remaining != null && item.days_remaining <= 30) {
+    return "this-month";
+  }
+  return "later";
+}
+
+/**
+ * Groups reminder items into ordered non-empty urgency buckets
+ * (`overdue`, `this-week`, `this-month`, `later`) while preserving
+ * each item's relative order within its bucket.
+ */
+export function groupAgendaItemsByUrgency(
+  items: readonly AgendaItemDto[],
+): AgendaUrgencyBucket[] {
+  const buckets: Record<AgendaUrgencyGroup, AgendaItemDto[]> = {
+    overdue: [],
+    "this-week": [],
+    "this-month": [],
+    later: [],
+  };
+
+  for (const item of items) {
+    buckets[classifyAgendaUrgency(item)].push(item);
+  }
+
+  const ordered: AgendaUrgencyBucket[] = [];
+  for (const meta of AGENDA_URGENCY_GROUPS) {
+    const groupItems = buckets[meta.key];
+    if (groupItems.length > 0) {
+      ordered.push({ key: meta.key, items: groupItems });
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Computes per-person reminder counts with zero extra IPC calls.
+ * Deduplicates `person_id` and `owner_ids` on each item so a single
+ * reminder never double-counts the same person, while joint items
+ * increment each co-owner's count.
+ */
+export function computeAgendaPersonCounts(
+  items: readonly Pick<AgendaItemDto, "person_id" | "owner_ids">[],
+): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const item of items) {
+    const matchedIds = new Set<number>();
+    if (item.person_id != null) {
+      matchedIds.add(item.person_id);
+    }
+    if (Array.isArray(item.owner_ids)) {
+      for (const ownerId of item.owner_ids) {
+        matchedIds.add(ownerId);
+      }
+    }
+    for (const pid of matchedIds) {
+      counts.set(pid, (counts.get(pid) ?? 0) + 1);
+    }
+  }
+  return counts;
+}

@@ -29,25 +29,39 @@ import type {
 } from "@/ipc/types";
 import {
   AGENDA_CATEGORY_GROUPS,
+  AGENDA_URGENCY_GROUPS,
   classifyAgendaCategory,
+  classifyAgendaUrgency,
   computeAgendaCategoryCounts,
+  computeAgendaPersonCounts,
   filterAgendaItemsByCategory,
   getVisibleAgendaCategoryGroups,
+  groupAgendaItemsByUrgency,
   type AgendaCategoryCounts,
   type AgendaCategoryFilter,
   type AgendaCategoryGroup,
+  type AgendaUrgencyBucket,
+  type AgendaUrgencyGroup,
+  type AgendaUrgencyGroupMeta,
 } from "./agendaFilters";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 
 export {
   AGENDA_CATEGORY_GROUPS,
+  AGENDA_URGENCY_GROUPS,
   classifyAgendaCategory,
+  classifyAgendaUrgency,
   computeAgendaCategoryCounts,
+  computeAgendaPersonCounts,
   filterAgendaItemsByCategory,
   getVisibleAgendaCategoryGroups,
+  groupAgendaItemsByUrgency,
   type AgendaCategoryCounts,
   type AgendaCategoryFilter,
   type AgendaCategoryGroup,
+  type AgendaUrgencyBucket,
+  type AgendaUrgencyGroup,
+  type AgendaUrgencyGroupMeta,
 };
 import { EmptyState } from "./EmptyState";
 import { bpsToEditablePercent } from "./formHelpers";
@@ -378,6 +392,11 @@ export const AgendaScreen = memo(function AgendaScreen({
     [t],
   );
 
+  const personCounts = useMemo(
+    () => computeAgendaPersonCounts(view.items),
+    [view.items],
+  );
+
   const personAndKindItems = useMemo(() => {
     return view.items.filter((item) => {
       if (filterPersonId !== null) {
@@ -456,6 +475,16 @@ export const AgendaScreen = memo(function AgendaScreen({
         ? visibleItems
         : visibleItems.filter((item) => matchesReminderHorizon(item, horizon)),
     [visibleItems, horizon],
+  );
+
+  const urgencyGroups = useMemo(
+    () => groupAgendaItemsByUrgency(horizonItems),
+    [horizonItems],
+  );
+
+  const urgencyMetaByKey = useMemo(
+    () => new Map(AGENDA_URGENCY_GROUPS.map((meta) => [meta.key, meta])),
+    [],
   );
 
   const handleSyncNotifications = async () => {
@@ -940,6 +969,8 @@ export const AgendaScreen = memo(function AgendaScreen({
               allLabel={t("ag-filter-person-all")}
               ariaLabel={t("ag-filter-person-all")}
               testId="ag-person-chips"
+              totalCount={view.items.length}
+              countsByPersonId={personCounts}
               onSelectPerson={setFilterPersonId}
             />
 
@@ -1358,127 +1389,170 @@ export const AgendaScreen = memo(function AgendaScreen({
                 </SpreadsheetScrollFrame>
               </div>
             ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <tbody>
-                    {horizonItems.map((item) => {
-                      const details = renderTimingAndAmount(item);
-                      const targetScreen = targetScreenForReminder(item, signupBonuses);
-                      const canNavigate = Boolean(targetScreen && navigateToScreen);
-                      const screenLabel = targetScreen
-                        ? t(SCREEN_NAV_LABEL_KEY[targetScreen])
-                        : null;
-                      const openLabel = screenLabel
-                        ? t("ag-open-in-screen", { screen: screenLabel })
-                        : null;
-                      const openAria = screenLabel
-                        ? t("ag-open-in-screen-aria", {
-                            title: item.title,
-                            screen: screenLabel,
-                          })
-                        : undefined;
-                      const rowStyle = {
-                        "--owner-accent": renderOwnerAccent(item),
-                      } as CSSProperties;
-                      return (
-                        <tr
-                          key={item.item_key}
-                          className={
-                            canNavigate ? "row-owner-bar ag-row--navigable" : "row-owner-bar"
-                          }
-                          style={rowStyle}
-                          tabIndex={canNavigate ? 0 : undefined}
-                          aria-label={canNavigate ? openAria : undefined}
-                          data-testid={`ag-item-${item.item_key}`}
-                          onClick={
-                            canNavigate && targetScreen && navigateToScreen
-                              ? (e) => {
-                                  if (!isInteractiveRowTarget(e.target)) {
-                                    navigateToScreen(targetScreen);
-                                  }
-                                }
-                              : undefined
-                          }
-                          onKeyDown={
-                            canNavigate ? (e) => handleRowKeyDown(e, targetScreen) : undefined
-                          }
-                          onContextMenu={(e) => handleItemContextMenu(e, item)}
-                        >
-                          <td>
-                            <div className="inline-meta">
-                              <span
-                                className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
-                                data-testid={`ag-status-${item.item_key}`}
-                              >
-                                {item.overdue ? (
-                                  <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                    <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
-                                  </svg>
-                                ) : (
-                                  <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                    <circle cx="6" cy="6" r="4.5" fill="currentColor" />
-                                  </svg>
-                                )}
-                                <span>
-                                  {item.overdue
-                                    ? t("ag-status-overdue")
-                                    : t("ag-status-upcoming")}
-                                </span>
-                              </span>
-                              <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
-                                {localizeKind(item.kind)}
-                              </span>
-                            </div>
-                          </td>
-                          <td>
-                            <strong>{item.title}</strong>
-                            {item.subtitle && (
-                              <div className="muted-text">{item.subtitle}</div>
+              <div className="ag-urgency-groups" data-testid="ag-urgency-groups">
+                {urgencyGroups.map((group) => {
+                  const meta = urgencyMetaByKey.get(group.key)!;
+                  const headingId = `ag-urgency-heading-${group.key}`;
+                  return (
+                    <section
+                      key={group.key}
+                      className={`ag-urgency-group ag-urgency-group--${group.key}`}
+                      data-testid={`ag-urgency-group-${group.key}`}
+                      aria-labelledby={headingId}
+                    >
+                      <div
+                        className="ag-urgency-group-header"
+                        data-testid={`ag-urgency-header-${group.key}`}
+                      >
+                        <h3 id={headingId} className="ag-urgency-group-title">
+                          <span className={`badge ${meta.badgeClass}`}>
+                            {group.key === "overdue" ? (
+                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
+                              </svg>
+                            ) : (
+                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                <circle cx="6" cy="6" r="4.5" fill="currentColor" />
+                              </svg>
                             )}
-                          </td>
-                          <td>{renderOwnerCell(item)}</td>
-                          <td>
-                            <div className="stack-xs">
-                              {details.map((line, idx) => {
-                                const baseClass = idx === 0 ? "mono" : "muted-text";
-                                const lineClass =
-                                  line.isAmount && maskAmounts
-                                    ? `${baseClass} amount-masked`
-                                    : baseClass;
-                                return (
-                                  <span key={idx} className={lineClass}>
-                                    {line.text}
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          </td>
-                          {navigateToScreen && (
-                            <td className="ag-row-nav-cell">
-                              {targetScreen && openLabel && (
-                                <button
-                                  type="button"
-                                  className="btn-sm btn-subtle ag-row-nav-cue"
-                                  data-testid={`ag-open-${item.item_key}`}
-                                  aria-label={openAria}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    navigateToScreen(targetScreen);
-                                  }}
+                            <span>{t(meta.labelKey)}</span>
+                          </span>
+                          <span className="ag-urgency-group-sep" aria-hidden="true">
+                            ·
+                          </span>
+                          <span
+                            className="ag-urgency-group-count mono-num"
+                            data-testid={`ag-urgency-count-${group.key}`}
+                          >
+                            {formatInteger(locale, group.items.length)}
+                          </span>
+                        </h3>
+                      </div>
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <tbody>
+                            {group.items.map((item) => {
+                              const details = renderTimingAndAmount(item);
+                              const targetScreen = targetScreenForReminder(item, signupBonuses);
+                              const canNavigate = Boolean(targetScreen && navigateToScreen);
+                              const screenLabel = targetScreen
+                                ? t(SCREEN_NAV_LABEL_KEY[targetScreen])
+                                : null;
+                              const openLabel = screenLabel
+                                ? t("ag-open-in-screen", { screen: screenLabel })
+                                : null;
+                              const openAria = screenLabel
+                                ? t("ag-open-in-screen-aria", {
+                                    title: item.title,
+                                    screen: screenLabel,
+                                  })
+                                : undefined;
+                              const rowStyle = {
+                                "--owner-accent": renderOwnerAccent(item),
+                              } as CSSProperties;
+                              return (
+                                <tr
+                                  key={item.item_key}
+                                  className={
+                                    canNavigate ? "row-owner-bar ag-row--navigable" : "row-owner-bar"
+                                  }
+                                  style={rowStyle}
+                                  tabIndex={canNavigate ? 0 : undefined}
+                                  aria-label={canNavigate ? openAria : undefined}
+                                  data-testid={`ag-item-${item.item_key}`}
+                                  onClick={
+                                    canNavigate && targetScreen && navigateToScreen
+                                      ? (e) => {
+                                          if (!isInteractiveRowTarget(e.target)) {
+                                            navigateToScreen(targetScreen);
+                                          }
+                                        }
+                                      : undefined
+                                  }
+                                  onKeyDown={
+                                    canNavigate ? (e) => handleRowKeyDown(e, targetScreen) : undefined
+                                  }
+                                  onContextMenu={(e) => handleItemContextMenu(e, item)}
                                 >
-                                  <span>{openLabel}</span>
-                                  <span className="ag-row-nav-arrow" aria-hidden="true">
-                                    →
-                                  </span>
-                                </button>
-                              )}
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                                  <td>
+                                    <div className="inline-meta">
+                                      <span
+                                        className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
+                                        data-testid={`ag-status-${item.item_key}`}
+                                      >
+                                        {item.overdue ? (
+                                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                            <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
+                                          </svg>
+                                        ) : (
+                                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                            <circle cx="6" cy="6" r="4.5" fill="currentColor" />
+                                          </svg>
+                                        )}
+                                        <span>
+                                          {item.overdue
+                                            ? t("ag-status-overdue")
+                                            : t("ag-status-upcoming")}
+                                        </span>
+                                      </span>
+                                      <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
+                                        {localizeKind(item.kind)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong>{item.title}</strong>
+                                    {item.subtitle && (
+                                      <div className="muted-text">{item.subtitle}</div>
+                                    )}
+                                  </td>
+                                  <td>{renderOwnerCell(item)}</td>
+                                  <td>
+                                    <div className="stack-xs">
+                                      {details.map((line, idx) => {
+                                        const baseClass = idx === 0 ? "mono" : "muted-text";
+                                        const lineClass =
+                                          line.isAmount && maskAmounts
+                                            ? `${baseClass} amount-masked`
+                                            : baseClass;
+                                        return (
+                                          <span key={idx} className={lineClass}>
+                                            {line.text}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </td>
+                                  {navigateToScreen && (
+                                    <td className="ag-row-nav-cell">
+                                      {targetScreen && openLabel && (
+                                        <button
+                                          type="button"
+                                          className="btn-sm btn-subtle ag-row-nav-cue"
+                                          data-testid={`ag-open-${item.item_key}`}
+                                          aria-label={openAria}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            navigateToScreen(targetScreen);
+                                          }}
+                                        >
+                                          <span>{openLabel}</span>
+                                          <span className="ag-row-nav-arrow" aria-hidden="true">
+                                            →
+                                          </span>
+                                        </button>
+                                      )}
+                                    </td>
+                                  )}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
             )}
           </div>

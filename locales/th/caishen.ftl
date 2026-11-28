@@ -3097,3 +3097,9 @@ ag-cat-other = อื่นๆ
 ag-filter-showing-count = แสดง { $shown } จาก { $total } รายการแจ้งเตือน
 ag-filter-clear = ล้างตัวกรอง
 ag-filter-empty = ไม่มีรายการแจ้งเตือนที่ตรงกับตัวกรองที่เลือก
+
+# Reminders urgency group headers (Wave 17)
+ag-urgency-overdue = เลยกำหนด
+ag-urgency-this-week = ครบกำหนดสัปดาห์นี้ (0-7 วัน)
+ag-urgency-this-month = ครบกำหนดเดือนนี้ (8-30 วัน)
+ag-urgency-later = ภายหลัง (31 วันขึ้นไป)

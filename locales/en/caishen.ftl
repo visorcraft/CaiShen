@@ -3135,3 +3135,9 @@ ag-cat-other = Other
 ag-filter-showing-count = Showing { $shown } of { $total } reminders
 ag-filter-clear = Clear filters
 ag-filter-empty = No reminders match the active filters.
+
+# Reminders urgency group headers (Wave 17)
+ag-urgency-overdue = Overdue
+ag-urgency-this-week = Due this week (0-7d)
+ag-urgency-this-month = Due this month (8-30d)
+ag-urgency-later = Later (31d+)

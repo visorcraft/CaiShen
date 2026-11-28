@@ -2905,6 +2905,10 @@ export interface MessageVariableMap {
   "ag-filter-showing-count": { shown: number; total: number };
   "ag-filter-clear": undefined;
   "ag-filter-empty": undefined;
+  "ag-urgency-overdue": undefined;
+  "ag-urgency-this-week": undefined;
+  "ag-urgency-this-month": undefined;
+  "ag-urgency-later": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
