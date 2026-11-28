@@ -1457,6 +1457,9 @@ export interface MessageVariableMap {
   "wizard-title": undefined;
   "wizard-subtitle": undefined;
   "wizard-steps-label": undefined;
+  "wizard-step-nav-aria": undefined;
+  "wizard-step-jump-hint": { step: string };
+  "wizard-progress-aria": undefined;
   "wizard-step-of": { current: number; total: number };
   "wizard-step-person": undefined;
   "wizard-step-person-desc": undefined;

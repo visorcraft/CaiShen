@@ -149,6 +149,8 @@ export const SetupWizard = memo(function SetupWizard({
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const swatchRowRef = useRef<HTMLDivElement | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const prevStepIndexRef = useRef(0);
 
   const effectiveCurrency = defaultCurrency || "USD";
   const effectiveCurrencyScale = useMemo(
@@ -597,9 +599,42 @@ export const SetupWizard = memo(function SetupWizard({
     }
   };
 
+  useEffect(() => {
+    if (prevStepIndexRef.current !== stepIndex) {
+      prevStepIndexRef.current = stepIndex;
+      stepHeadingRef.current?.focus();
+    }
+  }, [stepIndex]);
+
   const goBack = () => {
     setBanner(null);
     setStepIndex((idx) => Math.max(0, idx - 1));
+  };
+
+  const jumpToStep = (targetIdx: number) => {
+    if (submitting) {
+      return;
+    }
+    if (targetIdx < 0 || targetIdx >= stepIndex) {
+      return;
+    }
+    setBanner(null);
+    setStepIndex(targetIdx);
+  };
+
+  const handleWizardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.shiftKey &&
+      e.key === "ArrowLeft" &&
+      !isFirstStep &&
+      !submitting
+    ) {
+      e.preventDefault();
+      goBack();
+    }
   };
 
   const goNext = () => {
@@ -645,8 +680,14 @@ export const SetupWizard = memo(function SetupWizard({
     </div>
   );
 
+  const progressPercent = Math.round(((stepIndex + 1) / SETUP_WIZARD_STEPS.length) * 100);
+
   return (
-    <div className="wizard-page" data-testid="setup-wizard">
+    <div
+      className="wizard-page"
+      data-testid="setup-wizard"
+      onKeyDown={handleWizardKeyDown}
+    >
       <div className="wizard-shell">
         <header className="wizard-header">
           <div>
@@ -661,38 +702,76 @@ export const SetupWizard = memo(function SetupWizard({
           </span>
         </header>
 
-        <ol className="wizard-steps" aria-label={t("wizard-steps-label")}>
-          {SETUP_WIZARD_STEPS.map((step, idx) => {
-            const isCurrent = idx === stepIndex;
-            const isDone = idx < stepIndex;
-            return (
-              <li
-                key={step.id}
-                className={`wizard-step-item ${
-                  isCurrent
-                    ? "wizard-step-item--current"
-                    : isDone
-                      ? "wizard-step-item--done"
-                      : ""
-                }`}
-                aria-current={isCurrent ? "step" : undefined}
-                data-testid={`wizard-step-indicator-${step.id}`}
-              >
-                <span className="wizard-step-num" aria-hidden="true">
-                  {idx + 1}
-                </span>
-                <span className="wizard-step-label">{t(step.labelKey)}</span>
-              </li>
-            );
+        <div
+          className="wizard-progress-bar"
+          role="progressbar"
+          aria-label={t("wizard-progress-aria")}
+          aria-valuemin={1}
+          aria-valuenow={stepIndex + 1}
+          aria-valuemax={SETUP_WIZARD_STEPS.length}
+          aria-valuetext={t("wizard-step-of", {
+            current: stepIndex + 1,
+            total: SETUP_WIZARD_STEPS.length,
           })}
-        </ol>
+          data-testid="wizard-progress-bar"
+        >
+          <div
+            className="wizard-progress-bar-fill"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+
+        <nav aria-label={t("wizard-step-nav-aria")}>
+          <ol className="wizard-steps wizard-step-pills" aria-label={t("wizard-steps-label")}>
+            {SETUP_WIZARD_STEPS.map((step, idx) => {
+              const isCurrent = idx === stepIndex;
+              const isDone = idx < stepIndex;
+              const isUpcoming = idx > stepIndex;
+              const stepLabel = t(step.labelKey);
+              return (
+                <li
+                  key={step.id}
+                  className="wizard-step-item-wrap"
+                  data-testid={`wizard-step-indicator-${step.id}`}
+                >
+                  <button
+                    type="button"
+                    className={`wizard-step-item ${
+                      isCurrent
+                        ? "wizard-step-item--current wizard-step-pill--current"
+                        : isDone
+                          ? "wizard-step-item--done wizard-step-pill--done"
+                          : "wizard-step-pill--upcoming"
+                    }`}
+                    aria-current={isCurrent ? "step" : undefined}
+                    disabled={submitting || isUpcoming}
+                    title={isDone ? t("wizard-step-jump-hint", { step: stepLabel }) : undefined}
+                    data-testid={`wizard-step-pill-${idx}`}
+                    onClick={() => {
+                      if (isDone) {
+                        jumpToStep(idx);
+                      }
+                    }}
+                  >
+                    <span className="wizard-step-num" aria-hidden="true">
+                      {isDone ? "✓" : idx + 1}
+                    </span>
+                    <span className="wizard-step-label">{stepLabel}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
 
         <section
           className="panel wizard-card"
           data-testid={`wizard-panel-${currentStep.id}`}
         >
           <div className="wizard-card-head">
-            <h3>{t(currentStep.labelKey)}</h3>
+            <h3 ref={stepHeadingRef} tabIndex={-1} className="wizard-step-heading">
+              {t(currentStep.labelKey)}
+            </h3>
             <span className="badge">
               {currentStep.required ? t("wizard-badge-required") : t("wizard-badge-optional")}
             </span>
