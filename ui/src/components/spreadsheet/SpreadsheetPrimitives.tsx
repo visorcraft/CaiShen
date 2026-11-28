@@ -21,7 +21,9 @@ import {
 } from "@/i18n/format";
 import { normalizeIpcError } from "@/ipc/client";
 import type { MinorUnitsString, StalenessCode } from "@/ipc/types";
+import { copyPlainText } from "../ContextMenu";
 import { normalizeStaleness } from "../StalenessBadge";
+import { useToast } from "../ToastProvider";
 import { parseOptionalInt, parseStrictPointsInteger } from "../formHelpers";
 
 export type SortDirection = "asc" | "desc";
@@ -1240,6 +1242,50 @@ export function SortableHeader<K extends string>({
   );
 }
 
+export interface TsvExportData {
+  readonly headers: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+const SAFE_SIGNED_NUMERIC_RE =
+  /^[+-]\s*(?:[A-Z]{3}\s+|[^\dA-Za-z+\-=\s()|*/^]{1,3}\s*)?\d[\d,.\u00A0\s]*(?:%)?$/u;
+
+function sanitizeTsvCell(raw: string): string {
+  const flat = raw.replace(/\r\n|[\t\r\n]/g, " ");
+  const trimmed = flat.trimStart();
+  if (!trimmed) {
+    return flat;
+  }
+  const first = trimmed[0];
+  if (first === "=" || first === "@") {
+    return `'${flat}`;
+  }
+  if (first === "+" || first === "-") {
+    if (trimmed === "-" || SAFE_SIGNED_NUMERIC_RE.test(trimmed)) {
+      return flat;
+    }
+    return `'${flat}`;
+  }
+  return flat;
+}
+
+/**
+ * Serializes a spreadsheet table to tab-separated values (TSV):
+ * - Replaces embedded tabs and line breaks in cells with single spaces.
+ * - Neutralizes spreadsheet formula injection (`=`, `@`, or non-numeric `+`/`-` prefixes)
+ *   while preserving legitimate signed currency and numeric values (e.g. `-$125.00`, `-125.00`).
+ */
+export function serializeTableToTsv(
+  headers: readonly string[],
+  rows: readonly (readonly string[])[],
+): string {
+  const lines: string[] = [headers.map(sanitizeTsvCell).join("\t")];
+  for (const row of rows) {
+    lines.push(row.map(sanitizeTsvCell).join("\t"));
+  }
+  return lines.join("\n");
+}
+
 export interface SpreadsheetToolbarProps {
   query: string;
   onQueryChange: (next: string) => void;
@@ -1247,6 +1293,8 @@ export interface SpreadsheetToolbarProps {
   totalCount?: number;
   hideZeroActive?: boolean;
   hiddenZeroCount?: number;
+  onCopyTsv?: () => TsvExportData;
+  maskAmounts?: boolean;
   testId?: string;
   children?: ReactNode;
 }
@@ -1258,18 +1306,37 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
   totalCount,
   hideZeroActive = false,
   hiddenZeroCount = 0,
+  onCopyTsv,
+  maskAmounts = false,
   testId,
   children,
 }: SpreadsheetToolbarProps) {
   const { t } = useI18n();
+  const { pushToast } = useToast();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const hasQuery = query.length > 0;
   const showFilteredCount = typeof totalCount === "number" && totalCount !== rowCount;
+  const showCopyTsv = typeof onCopyTsv === "function" && rowCount > 0;
 
   const handleClear = useCallback(() => {
     onQueryChange("");
     inputRef.current?.focus();
   }, [onQueryChange]);
+
+  const handleCopyTsv = useCallback(async () => {
+    if (!onCopyTsv || maskAmounts || rowCount <= 0) {
+      return;
+    }
+    const { headers, rows } = onCopyTsv();
+    const tsv = serializeTableToTsv(headers, rows);
+    const ok = await copyPlainText(tsv);
+    if (ok) {
+      pushToast({
+        kind: "success",
+        text: t("sheet-copy-tsv-success", { count: rows.length }),
+      });
+    }
+  }, [maskAmounts, onCopyTsv, pushToast, rowCount, t]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
@@ -1332,7 +1399,32 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
           </span>
         )}
       </div>
-      {children && <div className="spreadsheet-toolbar-right">{children}</div>}
+      {(showCopyTsv || children) && (
+        <div className="spreadsheet-toolbar-right">
+          {showCopyTsv && (
+            <button
+              type="button"
+              className="spreadsheet-action-btn"
+              data-testid="sheet-copy-tsv-btn"
+              disabled={maskAmounts}
+              title={
+                maskAmounts
+                  ? t("sheet-copy-tsv-disabled-masked")
+                  : t("sheet-copy-tsv")
+              }
+              aria-label={
+                maskAmounts
+                  ? t("sheet-copy-tsv-disabled-masked")
+                  : t("sheet-copy-tsv")
+              }
+              onClick={() => void handleCopyTsv()}
+            >
+              {t("sheet-copy-tsv")}
+            </button>
+          )}
+          {children}
+        </div>
+      )}
     </div>
   );
 });

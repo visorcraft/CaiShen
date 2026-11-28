@@ -77,7 +77,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
   onBanner,
   onSelectRow,
 }: InvestmentsSpreadsheetProps) {
-  const { locale, t, formatError, formatMoney } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
   const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
@@ -257,6 +257,57 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
     [reportingCurrency, visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-account"),
+        t("sheet-col-type"),
+        t("sheet-col-owner"),
+        t("sheet-col-currency"),
+        t("sheet-col-balance"),
+        t("sheet-col-reporting-value"),
+        t("sheet-col-share"),
+        t("sheet-col-checked"),
+        t("sheet-col-notes"),
+        t("sheet-col-status"),
+      ],
+      rows: visibleRows.map((row) => {
+        const { account } = row;
+        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+        const closed = isClosedOnDate(account.closed_on, today);
+        const reportingMinor = row.missing_quote
+          ? null
+          : reportingAmountForAccount(account, reportingCurrency);
+        const shareBps = computeShareBps(reportingMinor, totalPositiveReportingMinor);
+        return [
+          account.name,
+          localizeKind(account.kind, t),
+          account.owner_names.join(", ") || dash,
+          account.currency,
+          formatMoney(account.balance_minor, account.currency, scale),
+          row.missing_quote
+            ? t("inv-missing-quote")
+            : formatMoney(reportingMinor, reportingCurrency, reportingScale),
+          formatSharePercent(shareBps, dash),
+          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+          (account.notes ?? "").trim() || dash,
+          closed ? t("badge-closed") : t("status-filter-open"),
+        ];
+      }),
+    }),
+    [
+      dash,
+      formatDate,
+      formatMoney,
+      reportingCurrency,
+      reportingScale,
+      t,
+      today,
+      totalPositiveReportingMinor,
+      visibleRows,
+    ],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="investments-spreadsheet">
       <SpreadsheetToolbar
@@ -266,6 +317,8 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="investments-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

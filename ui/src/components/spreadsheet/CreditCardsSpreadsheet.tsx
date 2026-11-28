@@ -300,6 +300,54 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
     return { balanceMinor, limitMinor, afMinor, aggregateUtil };
   }, [dash, locale, reportingCurrency, visibleRows]);
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-card"),
+        t("sheet-col-owner"),
+        t("sheet-col-due"),
+        t("sheet-col-limit"),
+        t("sheet-col-balance"),
+        t("sheet-col-util"),
+        t("sheet-col-checked"),
+        t("sheet-col-opened"),
+        t("sheet-col-af"),
+        t("sheet-col-autopay"),
+        t("sheet-col-sub"),
+        t("sheet-col-notes"),
+        t("sheet-col-status"),
+      ],
+      rows: visibleRows.map((row) => {
+        const { account } = row;
+        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+        const closed = isClosedOnDate(account.closed_on, today);
+        const utilStr = formatUtilizationFromMinorUnits(
+          account.balance_minor,
+          account.credit_limit_minor,
+          locale,
+          dash,
+        );
+        const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
+        return [
+          account.last4 ? `${account.name} ·${account.last4}` : account.name,
+          account.owner_names.join(", ") || dash,
+          account.due_day != null ? String(account.due_day) : dash,
+          formatMoney(account.credit_limit_minor, account.currency, scale),
+          formatMoney(account.balance_minor, account.currency, scale),
+          utilStr,
+          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+          account.opened_on ? formatDate(account.opened_on) : dash,
+          formatMoney(account.annual_fee_minor, account.currency, scale),
+          localizeSheetAutopay(row.autopay_kind, row.autopay_day, t),
+          sub.text,
+          (account.notes ?? "").trim() || dash,
+          closed ? t("badge-closed") : t("status-filter-open"),
+        ];
+      }),
+    }),
+    [dash, formatDate, formatMoney, locale, signupBonuses, t, today, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="credit-cards-spreadsheet">
       <SpreadsheetToolbar
@@ -309,6 +357,8 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="credit-cards-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

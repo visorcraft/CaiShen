@@ -83,7 +83,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
   onSelectRow,
   onEditAccount,
 }: BankAccountsSpreadsheetProps) {
-  const { locale, t, formatError, formatMoney } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
   const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
@@ -245,6 +245,42 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
     [reportingCurrency, visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-bank"),
+        t("sheet-col-type"),
+        t("sheet-col-owner"),
+        t("sheet-col-apy"),
+        t("sheet-col-balance"),
+        t("sheet-col-checked"),
+        t("sheet-col-last4"),
+        t("sheet-col-sub"),
+        t("sheet-col-notes"),
+        t("sheet-col-status"),
+      ],
+      rows: visibleRows.map((row) => {
+        const { account } = row;
+        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+        const closed = isClosedOnDate(account.closed_on, today);
+        const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t);
+        return [
+          account.name,
+          localizeKind(account.kind, t),
+          account.owner_names.join(", ") || dash,
+          formatBpsPercent(row.apy_bps) || dash,
+          formatMoney(account.balance_minor, account.currency, scale),
+          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+          account.last4 ? `••••${account.last4}` : dash,
+          sub.text,
+          (account.notes ?? "").trim() || dash,
+          closed ? t("badge-closed") : t("status-filter-open"),
+        ];
+      }),
+    }),
+    [dash, formatDate, formatMoney, signupBonuses, t, today, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="bank-accounts-spreadsheet">
       <SpreadsheetToolbar
@@ -254,6 +290,8 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="bank-accounts-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

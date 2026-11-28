@@ -15,6 +15,7 @@ export {
   computeShareBps,
   formatSharePercent,
   isZeroMinorUnits,
+  serializeTableToTsv,
   sumMinorUnits,
   sumPositiveMinorUnits,
   useSheetSort,
@@ -30,6 +31,7 @@ export {
   type SpreadsheetScrollFrameProps,
   type SpreadsheetScrollShadowState,
   type SpreadsheetToolbarProps,
+  type TsvExportData,
 } from "./SpreadsheetPrimitives";
 export {
   CreditCardsSpreadsheet,

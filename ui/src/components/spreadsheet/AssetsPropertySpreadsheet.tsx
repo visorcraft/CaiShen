@@ -1,6 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale, getCachedCollator, parseStrictBigInt } from "@/i18n/format";
+import {
+  defaultCurrencyScale,
+  formatInteger,
+  getCachedCollator,
+  parseStrictBigInt,
+} from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -414,6 +419,45 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
     return { valueMinor, loanMinor, equityMinor, ltvBps };
   }, [metricsByPropertyId, visibleRows]);
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-property"),
+        t("sheet-col-type"),
+        t("sheet-col-owner"),
+        t("sheet-col-value"),
+        t("sheet-col-linked-loan"),
+        t("sheet-col-net-equity"),
+        t("sheet-col-ltv"),
+        t("sheet-col-notes"),
+        t("sheet-col-status"),
+      ],
+      rows: visibleRows.map((row) => {
+        const closed = isClosedOnDate(row.closed_on, today);
+        const kindKey = PROPERTY_KIND_KEYS[row.kind];
+        const kindLabel = kindKey ? t(kindKey) : row.kind;
+        const metrics =
+          metricsByPropertyId.get(row.id) ??
+          computePropertyEquityAndLtv(row, loans, reportingCurrency);
+        const hasLinkedLoans = metrics.linkedLoanNames.length > 0;
+        return [
+          row.nickname,
+          kindLabel,
+          row.owner_names.join(", ") || dash,
+          formatMoney(row.value_minor, reportingCurrency, reportingScale),
+          hasLinkedLoans
+            ? `${metrics.linkedLoanNames.join(", ")}: ${formatMoney(metrics.linkedDebtMinor, reportingCurrency, reportingScale)}`
+            : dash,
+          formatMoney(metrics.netEquityMinor, reportingCurrency, reportingScale),
+          formatSharePercent(metrics.ltvBps, dash),
+          (row.notes ?? "").trim() || dash,
+          closed ? t("badge-closed") : t("status-filter-open"),
+        ];
+      }),
+    }),
+    [dash, formatMoney, loans, metricsByPropertyId, reportingCurrency, reportingScale, t, today, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="properties-spreadsheet">
       <SpreadsheetToolbar
@@ -423,6 +467,8 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="properties-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>
@@ -852,6 +898,39 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
     [visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-vehicle"),
+        t("sheet-col-owner"),
+        t("sheet-col-odometer"),
+        t("sheet-col-value"),
+        t("sheet-col-warranties"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((row) => {
+        const ym = [row.year, row.make, row.model].filter(Boolean).join(" ");
+        const warrantySummary =
+          row.warranties.length === 0
+            ? dash
+            : row.warranties
+                .map((w) => (w.end_date ? `${w.name} (${formatDate(w.end_date)})` : w.name))
+                .join(", ");
+        return [
+          ym ? `${row.nickname} (${ym})` : row.nickname,
+          row.owner_name || dash,
+          row.current_odometer_miles != null
+            ? formatInteger(locale, String(row.current_odometer_miles))
+            : dash,
+          formatMoney(row.value_minor, reportingCurrency, reportingScale),
+          warrantySummary,
+          (row.notes ?? "").trim() || dash,
+        ];
+      }),
+    }),
+    [dash, formatDate, formatMoney, locale, reportingCurrency, reportingScale, t, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="vehicles-spreadsheet">
       <SpreadsheetToolbar
@@ -861,6 +940,8 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="vehicles-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>
@@ -1054,7 +1135,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
   onBanner,
   onSelectLoanRow,
 }: LoansSpreadsheetProps) {
-  const { locale, t, formatError, formatMoney } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
   const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
@@ -1223,6 +1304,46 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
     [reportingCurrency, visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-account"),
+        t("sheet-col-owner"),
+        t("sheet-col-apr"),
+        t("sheet-col-payment"),
+        t("sheet-col-balance"),
+        t("sheet-col-linked-asset"),
+        t("sheet-col-checked"),
+        t("sheet-col-notes"),
+        t("sheet-col-status"),
+      ],
+      rows: visibleRows.map((row) => {
+        const { account } = row;
+        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+        const closed = isClosedOnDate(account.closed_on, today);
+        const aprDisplay = formatBpsPercent(row.interest_rate_bps) || dash;
+        const linked = linkedAssetLabel(row);
+        const paymentStr = row.payment_amount_minor
+          ? row.payment_cadence
+            ? `${formatMoney(row.payment_amount_minor, account.currency, scale)} ${localizeSheetCadence(row.payment_cadence, t)}`
+            : formatMoney(row.payment_amount_minor, account.currency, scale)
+          : dash;
+        return [
+          account.name,
+          account.owner_names.join(", ") || dash,
+          aprDisplay,
+          paymentStr,
+          formatMoney(account.balance_minor, account.currency, scale),
+          linked || dash,
+          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+          (account.notes ?? "").trim() || dash,
+          closed ? t("badge-closed") : t("status-filter-open"),
+        ];
+      }),
+    }),
+    [dash, formatDate, formatMoney, linkedAssetLabel, t, today, visibleRows],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="loans-spreadsheet">
       <SpreadsheetToolbar
@@ -1232,6 +1353,8 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="loans-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

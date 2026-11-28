@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type {
@@ -196,6 +196,61 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
 
   const colCount = hasUnallocated ? 13 : 12;
 
+  const buildTsv = useCallback(() => {
+    const headers: string[] = [
+      t("sheet-col-date"),
+      t("sheet-col-origin"),
+      t("sheet-col-entities"),
+      localizeSnapshotBucket("cash", t),
+      localizeSnapshotBucket("invested", t),
+      localizeSnapshotBucket("retirement", t),
+      localizeSnapshotBucket("real_estate", t),
+      localizeSnapshotBucket("other_asset", t),
+    ];
+    if (hasUnallocated) {
+      headers.push(localizeSnapshotBucket("unallocated", t));
+    }
+    headers.push(
+      localizeSnapshotBucket("liability", t),
+      t("snapshot-total"),
+      t("sheet-col-gaps"),
+    );
+
+    const rows = visibleSnapshots.map((snap) => {
+      const originBase =
+        snap.origin === "imported" ? t("nw-origin-imported") : t("nw-origin-computed");
+      const origin = snap.revised ? `${originBase} (${t("nw-badge-revised")})` : originBase;
+      const unalloc = safeBigInt(snap.unallocated_minor);
+      const cells: string[] = [
+        formatDate(snap.as_of),
+        origin,
+        snap.include_entities ? t("ccol-bool-true") : t("ccol-bool-false"),
+        formatMoney(bucketMinorForSnapshot(snap, "cash"), reportingCurrency, reportingScale),
+        formatMoney(bucketMinorForSnapshot(snap, "invested"), reportingCurrency, reportingScale),
+        formatMoney(bucketMinorForSnapshot(snap, "retirement"), reportingCurrency, reportingScale),
+        formatMoney(bucketMinorForSnapshot(snap, "real_estate"), reportingCurrency, reportingScale),
+        formatMoney(bucketMinorForSnapshot(snap, "other_asset"), reportingCurrency, reportingScale),
+      ];
+      if (hasUnallocated) {
+        cells.push(
+          formatMoney(
+            unalloc !== 0n ? snap.unallocated_minor : null,
+            reportingCurrency,
+            reportingScale,
+          ),
+        );
+      }
+      cells.push(
+        formatMoney(bucketMinorForSnapshot(snap, "liability"), reportingCurrency, reportingScale),
+        formatMoney(snap.total_minor, reportingCurrency, reportingScale),
+        String(snap.gaps.length),
+      );
+      return cells;
+    });
+
+    return { headers, rows };
+  }, [formatDate, formatMoney, hasUnallocated, reportingCurrency, reportingScale, t, visibleSnapshots]);
+
   return (
     <div className="spreadsheet-section" data-testid="net-worth-spreadsheet">
       {/* Compact dense live net-worth bucket strip/table */}
@@ -299,6 +354,8 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
         onQueryChange={setQuery}
         rowCount={visibleSnapshots.length}
         totalCount={overview.snapshots.length}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="net-worth-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

@@ -92,7 +92,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
   onBanner,
   onSelectRow,
 }: RetirementSpreadsheetProps) {
-  const { locale, t, formatError, formatMoney } = useI18n();
+  const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
   const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
@@ -266,6 +266,53 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
     [reportingCurrency, visibleRows],
   );
 
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-account"),
+        t("sheet-col-subtype"),
+        t("sheet-col-owner"),
+        t("sheet-col-balance"),
+        t("sheet-col-share"),
+        t("sheet-col-checked"),
+        t("sheet-col-beneficiaries"),
+        t("sheet-col-notes"),
+        t("sheet-col-status"),
+      ],
+      rows: visibleRows.map((row) => {
+        const { account } = row;
+        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+        const closed = isClosedOnDate(account.closed_on, today);
+        const subtypeDisplay =
+          row.subtype_label ?? row.account.subtype ?? localizeKind(account.kind, t);
+        const benSummary = formatBeneficiariesSummary(row.beneficiaries);
+        const reportingMinor = reportingAmountForAccount(account, reportingCurrency);
+        const shareBps = computeShareBps(reportingMinor, totalPositiveBalanceMinor);
+        return [
+          account.name,
+          subtypeDisplay,
+          account.owner_names.join(", ") || dash,
+          formatMoney(account.balance_minor, account.currency, scale),
+          formatSharePercent(shareBps, dash),
+          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+          benSummary || dash,
+          (account.notes ?? "").trim() || dash,
+          closed ? t("badge-closed") : t("status-filter-open"),
+        ];
+      }),
+    }),
+    [
+      dash,
+      formatDate,
+      formatMoney,
+      reportingCurrency,
+      t,
+      today,
+      totalPositiveBalanceMinor,
+      visibleRows,
+    ],
+  );
+
   return (
     <div className="spreadsheet-section" data-testid="retirement-spreadsheet">
       <SpreadsheetToolbar
@@ -275,6 +322,8 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
         totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
         testId="retirement-sheet-toolbar"
       />
       <SpreadsheetScrollFrame>

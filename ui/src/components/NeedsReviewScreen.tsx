@@ -31,7 +31,7 @@ import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ownerAccentColor } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
-import { StalenessBadge, localizeKind } from "./StalenessBadge";
+import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { useToast } from "./ToastProvider";
@@ -1113,6 +1113,40 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         remaining: remainingCount,
       });
 
+  const buildSheetTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-account"),
+        t("sheet-col-type"),
+        t("sheet-col-owner"),
+        t("sheet-col-status"),
+        t("sheet-col-checked"),
+        t("sheet-col-balance"),
+      ],
+      rows: visibleSheetRows.map((row) => {
+        const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+        const stalenessCode = normalizeStaleness(row.staleness);
+        const stalenessLabel =
+          stalenessCode === "fresh"
+            ? t("staleness-fresh")
+            : stalenessCode === "aging"
+              ? t("staleness-aging")
+              : stalenessCode === "stale"
+                ? t("staleness-stale")
+                : t("staleness-unknown");
+        return [
+          row.name,
+          localizeKind(row.kind, t),
+          row.owner_names.join(", ") || dash,
+          stalenessLabel,
+          row.last_checked ? formatDate(row.last_checked) : t("sheet-never"),
+          formatMoney(row.balance_minor, row.currency, scale),
+        ];
+      }),
+    }),
+    [dash, formatDate, formatMoney, t, visibleSheetRows],
+  );
+
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
@@ -1182,6 +1216,8 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
               onQueryChange={setSheetQuery}
               rowCount={visibleSheetRows.length}
               totalCount={data.rows.length}
+              onCopyTsv={buildSheetTsv}
+              maskAmounts={maskAmounts}
               testId="needs-review-sheet-toolbar"
             />
             {selectedIds.size > 0 && !readOnly && (

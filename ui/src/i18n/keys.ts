@@ -1780,6 +1780,9 @@ export interface MessageVariableMap {
   "sheet-filter-clear": undefined;
   "sheet-rows-count": { count: number | string };
   "sheet-rows-filtered-count": { shown: number | string; total: number | string };
+  "sheet-copy-tsv": undefined;
+  "sheet-copy-tsv-disabled-masked": undefined;
+  "sheet-copy-tsv-success": { count: number | string };
   "sheet-hide-zero-active": undefined;
   "sheet-confirm-unchanged": undefined;
   "sheet-never": undefined;
