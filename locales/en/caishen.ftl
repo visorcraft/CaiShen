@@ -2382,6 +2382,13 @@ bank-kpi-accounts-counted = { $count } accounts
 bank-kpi-unknown-excluded = { $count } excluded
 bank-kpi-no-apy = No APY set
 
+## Bank Accounts Kind Filters
+bank-filter-kind-aria = Filter bank accounts by type
+bank-filter-all = All
+bank-filter-showing-count = Showing { $shown } of { $total }
+bank-filter-clear = Clear filters
+bank-filter-empty = No bank accounts match the current filter.
+
 ## Bank Accounts Promo Countdown Badges
 bank-promo-ends-today = Promo ends today
 bank-promo-ends-tomorrow = Promo ends tomorrow

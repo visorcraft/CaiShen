@@ -2270,6 +2270,11 @@ export interface MessageVariableMap {
   "bank-kpi-accounts-counted": { count: number };
   "bank-kpi-unknown-excluded": { count: number };
   "bank-kpi-no-apy": undefined;
+  "bank-filter-kind-aria": undefined;
+  "bank-filter-all": undefined;
+  "bank-filter-showing-count": { shown: number; total: number };
+  "bank-filter-clear": undefined;
+  "bank-filter-empty": undefined;
   "bank-promo-ends-today": undefined;
   "bank-promo-ends-tomorrow": undefined;
   "bank-promo-ends-in-days": { days: number };

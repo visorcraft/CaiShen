@@ -2359,6 +2359,13 @@ bank-kpi-accounts-counted = { $count } บัญชี
 bank-kpi-unknown-excluded = ไม่รวม { $count } บัญชี
 bank-kpi-no-apy = ยังไม่ระบุ APY
 
+## ตัวกรองประเภทบัญชีธนาคาร
+bank-filter-kind-aria = กรองบัญชีธนาคารตามประเภท
+bank-filter-all = ทั้งหมด
+bank-filter-showing-count = แสดง { $shown } จาก { $total }
+bank-filter-clear = ล้างตัวกรอง
+bank-filter-empty = ไม่มีบัญชีธนาคารที่ตรงกับตัวกรองปัจจุบัน
+
 ## ป้ายนับถอยหลังวันสิ้นสุดโปรโมชันบัญชีธนาคาร
 bank-promo-ends-today = โปรสิ้นสุดวันนี้
 bank-promo-ends-tomorrow = โปรสิ้นสุดพรุ่งนี้
