@@ -2481,3 +2481,6 @@ ag-horizon-reset = Show all reminders
 ag-urgent-overdue = { $count } overdue
 ag-urgent-7d = { $count } due in 7d
 ag-urgent-none = No urgent deadlines
+ag-open-in-screen = Open in { $screen }
+ag-open-action = Open
+ag-open-in-screen-aria = Open { $title } in { $screen }

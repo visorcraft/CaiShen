@@ -2347,6 +2347,9 @@ export interface MessageVariableMap {
   "ag-urgent-overdue": { count: number };
   "ag-urgent-7d": { count: number };
   "ag-urgent-none": undefined;
+  "ag-open-in-screen": { screen: string };
+  "ag-open-action": undefined;
+  "ag-open-in-screen-aria": { title: string; screen: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

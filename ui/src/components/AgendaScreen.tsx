@@ -7,9 +7,11 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
+import { SCREEN_NAV_LABEL_KEY } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
 import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import { defaultCurrencyScale, formatInteger, getCachedCollator } from "@/i18n/format";
@@ -168,6 +170,7 @@ export interface AgendaScreenProps {
   reportingCurrency: string;
   reportingScale: number;
   onNavigateToScreen?: (screen: ActiveScreen) => void;
+  onNavigate?: (screen: ActiveScreen) => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -201,9 +204,9 @@ function accountKindToScreen(kind: string): ActiveScreen {
   return "credit-cards";
 }
 
-function resolveAgendaTargetScreen(
+export function targetScreenForReminder(
   item: AgendaItemDto,
-  signupBonuses: readonly SignupBonusViewDto[],
+  signupBonuses: readonly SignupBonusViewDto[] = [],
 ): ActiveScreen | null {
   if (item.source_table === "signup_bonus") {
     const bonus = signupBonuses.find((b) => b.id === item.source_id);
@@ -215,22 +218,68 @@ function resolveAgendaTargetScreen(
   }
   switch (item.source_table) {
     case "account":
+    case "card_extras":
       return "credit-cards";
+    case "cash_account":
+    case "cash_account_extras":
+      return "bank-accounts";
     case "policy":
       return "insurance";
     case "vehicle_warranty":
+    case "vehicle":
+    case "property":
+    case "loan":
       return "assets-property";
     case "tax_installment":
+    case "tax_year":
       return "tax";
     case "service":
+    case "budget_line":
       return "budget";
     case "contribution_limit":
       return "contributions";
     case "identity_document":
       return "identity";
+    case "loyalty_program":
+      return "loyalty";
+    case "benefits_record":
+      return "benefits";
+    case "education_profile":
+    case "education_course":
+      return "education";
+    default:
+      break;
+  }
+  switch (item.kind) {
+    case "document_expiration":
+      return "identity";
+    case "policy_renewal":
+    case "manual_premium_due":
+      return "insurance";
+    case "warranty_date":
+    case "warranty_mileage":
+      return "assets-property";
+    case "promo_rate_end":
+    case "signup_bonus_deadline":
+    case "annual_fee_due":
+      return "credit-cards";
+    case "tax_installment_due":
+      return "tax";
+    case "rate_lock_end":
+      return "budget";
+    case "contribution_room_90":
+    case "contribution_room_100":
+      return "contributions";
     default:
       return null;
   }
+}
+
+function isInteractiveRowTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return Boolean(target.closest("button, a, input, select, textarea"));
 }
 
 export const AgendaScreen = memo(function AgendaScreen({
@@ -247,9 +296,11 @@ export const AgendaScreen = memo(function AgendaScreen({
   reportingCurrency,
   reportingScale,
   onNavigateToScreen,
+  onNavigate,
   onDataUpdated,
   onLockedError,
 }: AgendaScreenProps) {
+  const navigateToScreen = onNavigateToScreen ?? onNavigate;
   const { locale, t, formatDate, formatMoney } = useI18n();
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
@@ -550,13 +601,14 @@ export const AgendaScreen = memo(function AgendaScreen({
 
   const handleItemContextMenu = useCallback(
     (e: ReactMouseEvent, item: AgendaItemDto) => {
-      const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
+      const targetScreen = targetScreenForReminder(item, signupBonuses);
       const entries: ContextMenuEntry[] = [];
-      if (targetScreen && onNavigateToScreen) {
+      if (targetScreen && navigateToScreen) {
+        const screenLabel = t(SCREEN_NAV_LABEL_KEY[targetScreen]);
         entries.push({
           id: "open-linked-screen",
-          label: t("ctx-open-linked-screen"),
-          onSelect: () => onNavigateToScreen(targetScreen),
+          label: t("ag-open-in-screen", { screen: screenLabel }),
+          onSelect: () => navigateToScreen(targetScreen),
         });
       }
       const copyValue = [
@@ -575,7 +627,23 @@ export const AgendaScreen = memo(function AgendaScreen({
       });
       openContextMenu(e, entries);
     },
-    [formatDate, onNavigateToScreen, openContextMenu, signupBonuses, t],
+    [formatDate, navigateToScreen, openContextMenu, signupBonuses, t],
+  );
+
+  const handleRowKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLTableRowElement>, targetScreen: ActiveScreen | null) => {
+      if (!targetScreen || !navigateToScreen) {
+        return;
+      }
+      if (e.target !== e.currentTarget) {
+        return;
+      }
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        navigateToScreen(targetScreen);
+      }
+    },
+    [navigateToScreen],
   );
 
   const sheetItems = useMemo(() => {
@@ -884,14 +952,14 @@ export const AgendaScreen = memo(function AgendaScreen({
                           onSort={toggleSort}
                           numeric
                         />
-                        {onNavigateToScreen && <th scope="col">{t("sheet-col-actions")}</th>}
+                        {navigateToScreen && <th scope="col">{t("sheet-col-actions")}</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {sheetItems.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={onNavigateToScreen ? 8 : 7}
+                            colSpan={navigateToScreen ? 8 : 7}
                             className="spreadsheet-empty-cell"
                           >
                             {t("sheet-empty")}
@@ -899,7 +967,20 @@ export const AgendaScreen = memo(function AgendaScreen({
                         </tr>
                       ) : (
                         sheetItems.map((item) => {
-                          const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
+                          const targetScreen = targetScreenForReminder(item, signupBonuses);
+                          const canNavigate = Boolean(targetScreen && navigateToScreen);
+                          const screenLabel = targetScreen
+                            ? t(SCREEN_NAV_LABEL_KEY[targetScreen])
+                            : null;
+                          const openLabel = screenLabel
+                            ? t("ag-open-in-screen", { screen: screenLabel })
+                            : null;
+                          const openAria = screenLabel
+                            ? t("ag-open-in-screen-aria", {
+                                title: item.title,
+                                screen: screenLabel,
+                              })
+                            : undefined;
                           const rowStyle = {
                             "--owner-accent": renderOwnerAccent(item),
                           } as CSSProperties;
@@ -944,9 +1025,27 @@ export const AgendaScreen = memo(function AgendaScreen({
                           return (
                             <tr
                               key={item.item_key}
-                              className="spreadsheet-row row-owner-bar"
+                              className={
+                                canNavigate
+                                  ? "spreadsheet-row row-owner-bar ag-row--navigable"
+                                  : "spreadsheet-row row-owner-bar"
+                              }
                               style={rowStyle}
+                              tabIndex={canNavigate ? 0 : undefined}
+                              aria-label={canNavigate ? openAria : undefined}
                               data-testid={`ag-item-${item.item_key}`}
+                              onClick={
+                                canNavigate && targetScreen && navigateToScreen
+                                  ? (e) => {
+                                      if (!isInteractiveRowTarget(e.target)) {
+                                        navigateToScreen(targetScreen);
+                                      }
+                                    }
+                                  : undefined
+                              }
+                              onKeyDown={
+                                canNavigate ? (e) => handleRowKeyDown(e, targetScreen) : undefined
+                              }
                               onContextMenu={(e) => handleItemContextMenu(e, item)}
                             >
                               <td className="spreadsheet-cell-nowrap">
@@ -987,17 +1086,25 @@ export const AgendaScreen = memo(function AgendaScreen({
                                   <span className="spreadsheet-muted">{dash}</span>
                                 )}
                               </td>
-                              {onNavigateToScreen && (
+                              {navigateToScreen && (
                                 <td className="spreadsheet-td--actions">
                                   {targetScreen && (
                                     <div className="spreadsheet-action-group">
                                       <button
                                         type="button"
-                                        className="spreadsheet-action-btn"
+                                        className="spreadsheet-action-btn ag-sheet-open-btn"
                                         data-testid={`ag-open-${item.item_key}`}
-                                        onClick={() => onNavigateToScreen(targetScreen)}
+                                        aria-label={openAria}
+                                        title={openLabel ?? undefined}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          navigateToScreen(targetScreen);
+                                        }}
                                       >
-                                        {t("ag-open-source")}
+                                        <span>{t("ag-open-action")}</span>
+                                        <span className="ag-row-nav-arrow" aria-hidden="true">
+                                          →
+                                        </span>
                                       </button>
                                     </div>
                                   )}
@@ -1017,16 +1124,45 @@ export const AgendaScreen = memo(function AgendaScreen({
                   <tbody>
                     {horizonItems.map((item) => {
                       const details = renderTimingAndAmount(item);
-                      const targetScreen = resolveAgendaTargetScreen(item, signupBonuses);
+                      const targetScreen = targetScreenForReminder(item, signupBonuses);
+                      const canNavigate = Boolean(targetScreen && navigateToScreen);
+                      const screenLabel = targetScreen
+                        ? t(SCREEN_NAV_LABEL_KEY[targetScreen])
+                        : null;
+                      const openLabel = screenLabel
+                        ? t("ag-open-in-screen", { screen: screenLabel })
+                        : null;
+                      const openAria = screenLabel
+                        ? t("ag-open-in-screen-aria", {
+                            title: item.title,
+                            screen: screenLabel,
+                          })
+                        : undefined;
                       const rowStyle = {
                         "--owner-accent": renderOwnerAccent(item),
                       } as CSSProperties;
                       return (
                         <tr
                           key={item.item_key}
-                          className="row-owner-bar"
+                          className={
+                            canNavigate ? "row-owner-bar ag-row--navigable" : "row-owner-bar"
+                          }
                           style={rowStyle}
+                          tabIndex={canNavigate ? 0 : undefined}
+                          aria-label={canNavigate ? openAria : undefined}
                           data-testid={`ag-item-${item.item_key}`}
+                          onClick={
+                            canNavigate && targetScreen && navigateToScreen
+                              ? (e) => {
+                                  if (!isInteractiveRowTarget(e.target)) {
+                                    navigateToScreen(targetScreen);
+                                  }
+                                }
+                              : undefined
+                          }
+                          onKeyDown={
+                            canNavigate ? (e) => handleRowKeyDown(e, targetScreen) : undefined
+                          }
                           onContextMenu={(e) => handleItemContextMenu(e, item)}
                         >
                           <td>
@@ -1078,16 +1214,23 @@ export const AgendaScreen = memo(function AgendaScreen({
                               })}
                             </div>
                           </td>
-                          {onNavigateToScreen && (
-                            <td>
-                              {targetScreen && (
+                          {navigateToScreen && (
+                            <td className="ag-row-nav-cell">
+                              {targetScreen && openLabel && (
                                 <button
                                   type="button"
-                                  className="btn-sm btn-subtle"
+                                  className="btn-sm btn-subtle ag-row-nav-cue"
                                   data-testid={`ag-open-${item.item_key}`}
-                                  onClick={() => onNavigateToScreen(targetScreen)}
+                                  aria-label={openAria}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigateToScreen(targetScreen);
+                                  }}
                                 >
-                                  {t("ag-open-source")}
+                                  <span>{openLabel}</span>
+                                  <span className="ag-row-nav-arrow" aria-hidden="true">
+                                    →
+                                  </span>
                                 </button>
                               )}
                             </td>

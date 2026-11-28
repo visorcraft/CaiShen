@@ -2469,3 +2469,6 @@ ag-horizon-reset = แสดงการแจ้งเตือนทั้ง�
 ag-urgent-overdue = เลยกำหนด { $count } รายการ
 ag-urgent-7d = ครบกำหนดใน 7 วัน { $count } รายการ
 ag-urgent-none = ไม่มีกำหนดการเร่งด่วน
+ag-open-in-screen = เปิดใน { $screen }
+ag-open-action = เปิดดู
+ag-open-in-screen-aria = เปิด { $title } ใน { $screen }
