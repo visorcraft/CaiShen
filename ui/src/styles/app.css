@@ -2159,6 +2159,72 @@ input[type="checkbox"] {
   border-width: 1.5px;
 }
 
+.due-day-metric-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.spreadsheet-td--due {
+  white-space: nowrap;
+}
+
+.spreadsheet-due-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.due-countdown-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.due-countdown-pill--compact {
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.due-countdown-pill--urgent {
+  background: var(--status-stale-bg);
+  border-color: var(--status-stale-border);
+  color: var(--status-stale-text);
+  font-weight: 700;
+}
+
+.due-countdown-pill--soon {
+  background: var(--status-aging-bg);
+  border-color: var(--status-aging-border);
+  color: var(--status-aging-text);
+}
+
+.due-countdown-pill--normal {
+  background: var(--surface-2);
+  border-color: var(--separator-strong);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+:root[data-contrast="high"] .due-countdown-pill {
+  border-width: 1.5px;
+}
+
+:root[data-contrast="high"] .due-countdown-pill--normal {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
 @media (max-width: 640px) {
   .status-filter-btn {
     padding: 4px 9px;

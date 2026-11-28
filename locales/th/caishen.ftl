@@ -2104,3 +2104,8 @@ cards-kpi-subs-in-flight = กำลังดำเนินการ
 card-utilization-aria = อัตราการใช้วงเงินบัตรเครดิต
 card-utilization-aria-named = อัตราการใช้วงเงินบัตรเครดิตของ { $name }
 card-utilization-over-limit = เกินวงเงิน
+
+## ป้ายนับถอยหลังวันครบกำหนดบัตรเครดิต
+card-due-today = ครบกำหนดวันนี้
+card-due-tomorrow = ครบกำหนดพรุ่งนี้
+card-due-in-days = ครบกำหนดใน { $days } วัน

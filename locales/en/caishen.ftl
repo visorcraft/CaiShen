@@ -2113,3 +2113,8 @@ cards-kpi-subs-in-flight = In progress
 card-utilization-aria = Credit utilization
 card-utilization-aria-named = { $name } credit utilization
 card-utilization-over-limit = Over limit
+
+## Credit Card Due-Day Countdown Pills
+card-due-today = Due today
+card-due-tomorrow = Due tomorrow
+card-due-in-days = Due in { $days }d

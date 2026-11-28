@@ -20,6 +20,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { CardDueCountdownPill } from "./CardDueCountdownPill";
 import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
 import {
   CreditCardUtilizationBar,
@@ -1087,6 +1088,20 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                             showDashWhenUnavailable={false}
                             testId={`card-util-bar-${acc.id}`}
                           />
+                        </div>
+                      )}
+                      {acc.due_day != null && (
+                        <div>
+                          <div className="metric-label">{t("col-due-day")}</div>
+                          <div className="due-day-metric-value">
+                            <span className="mono-num">{formatInteger(locale, acc.due_day)}</span>
+                            <CardDueCountdownPill
+                              dueDay={acc.due_day}
+                              today={today}
+                              closed={isClosed}
+                              testId={`card-due-countdown-${acc.id}`}
+                            />
+                          </div>
                         </div>
                       )}
                       {acc.annual_fee_minor != null && (

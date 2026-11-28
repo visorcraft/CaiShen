@@ -16,6 +16,7 @@ import type {
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
+import { CardDueCountdownPill } from "../CardDueCountdownPill";
 import { CreditCardUtilizationBar } from "../CreditCardUtilizationBar";
 import { ownerAccentColor } from "../formHelpers";
 import {
@@ -441,8 +442,21 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         <span>{account.owner_names.join(", ") || dash}</span>
                       </span>
                     </td>
-                    <td className="spreadsheet-td--num mono-num">
-                      {account.due_day ?? dash}
+                    <td className="spreadsheet-td--num spreadsheet-td--due mono-num">
+                      {account.due_day != null ? (
+                        <span className="spreadsheet-due-cell">
+                          <span>{account.due_day}</span>
+                          <CardDueCountdownPill
+                            dueDay={account.due_day}
+                            today={today}
+                            closed={closed}
+                            compact
+                            testId={`sheet-card-due-countdown-${account.id}`}
+                          />
+                        </span>
+                      ) : (
+                        dash
+                      )}
                     </td>
                     <td className="spreadsheet-td--num">
                       <MaskedMoneyValue

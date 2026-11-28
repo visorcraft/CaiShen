@@ -861,6 +861,78 @@ export function civilDaysBetween(fromIso: string, toIso: string): number | null 
   return Math.round((toMs - fromMs) / MS_PER_UTC_DAY);
 }
 
+function daysInUtcMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+}
+
+export type DueCountdownTone = "urgent" | "soon" | "normal";
+
+/**
+ * Computes the exact number of UTC civil days from `todayIso` (`YYYY-MM-DD`) until the
+ * next monthly due day `dueDay` (`1..=31`), clamping month-end days (e.g. 31 in Feb -> 28/29)
+ * and rolling Dec -> Jan when the current month's due day has already passed.
+ * Returns `0` when due today, or `null` for invalid `dueDay` or `todayIso`.
+ */
+export function daysUntilMonthlyDueDay(
+  dueDay: number | null | undefined,
+  todayIso: string | null | undefined,
+): number | null {
+  if (
+    typeof dueDay !== "number" ||
+    !Number.isInteger(dueDay) ||
+    dueDay < 1 ||
+    dueDay > 31
+  ) {
+    return null;
+  }
+  if (!todayIso) {
+    return null;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayIso.trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const todayMs = Date.UTC(year, month - 1, day);
+  const utcToday = new Date(todayMs);
+  if (
+    utcToday.getUTCFullYear() !== year ||
+    utcToday.getUTCMonth() !== month - 1 ||
+    utcToday.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  const clampedCurrent = Math.min(dueDay, daysInUtcMonth(year, month));
+  if (clampedCurrent >= day) {
+    return clampedCurrent - day;
+  }
+
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const clampedNext = Math.min(dueDay, daysInUtcMonth(nextYear, nextMonth));
+  const nextDueMs = Date.UTC(nextYear, nextMonth - 1, clampedNext);
+  return Math.round((nextDueMs - todayMs) / MS_PER_UTC_DAY);
+}
+
+/**
+ * Classifies a credit card due-day countdown into a semantic tone:
+ * - `0` -> `"urgent"` (Due today)
+ * - `1..=5` -> `"soon"` (Due tomorrow / Due in 2d..5d)
+ * - `> 5` -> `"normal"` (Due in Xd)
+ */
+export function classifyDueCountdownTone(daysUntilDue: number): DueCountdownTone {
+  if (daysUntilDue <= 0) {
+    return "urgent";
+  }
+  if (daysUntilDue <= 5) {
+    return "soon";
+  }
+  return "normal";
+}
+
 export type RelativeAgeDescriptor =
   | { kind: "never" }
   | { kind: "today" }

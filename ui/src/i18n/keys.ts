@@ -2030,6 +2030,9 @@ export interface MessageVariableMap {
   "card-utilization-aria": undefined;
   "card-utilization-aria-named": { name: string };
   "card-utilization-over-limit": undefined;
+  "card-due-today": undefined;
+  "card-due-tomorrow": undefined;
+  "card-due-in-days": { days: number };
 }
 
 export type MessageId = keyof MessageVariableMap;
