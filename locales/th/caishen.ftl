@@ -2717,3 +2717,10 @@ passphrase-check-match = รหัสผ่านตรงกัน
 # Civil date quick-fill chip
 date-fill-today = วันนี้
 date-fill-today-tooltip = ตั้งเป็นวันนี้ ({ $date })
+
+# Person color swatches, live chip preview, and additional owners picker
+person-color-presets-aria = ชุดสีประจำเจ้าของบัญชี
+person-chip-preview-label = ตัวอย่างป้ายชื่อ
+person-chip-preview-placeholder = สมาชิกใหม่
+person-created-toast = เพิ่ม { $name } แล้ว
+additional-owners-selected-count = เลือกเจ้าของร่วม { $count } คน

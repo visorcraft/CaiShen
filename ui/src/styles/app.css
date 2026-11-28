@@ -13671,3 +13671,189 @@ input[type="checkbox"] {
     outline-offset: 2px;
   }
 }
+
+/* ============================================================================
+ * AddPersonDialog Owner Color Swatches, Live Chip Preview & AdditionalOwnersPicker
+ * ============================================================================ */
+
+.owner-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.owner-color-swatch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.owner-color-swatch:hover:not(:disabled) {
+  transform: scale(1.08);
+  border-color: var(--text-primary);
+}
+
+.owner-color-swatch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.owner-color-swatch--selected {
+  border-color: var(--surface-0);
+  box-shadow: 0 0 0 2px var(--text-primary);
+}
+
+.owner-color-swatch-check {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+}
+
+.person-chip-preview-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin-top: var(--space-s);
+  padding: var(--space-xs) var(--space-s);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.person-chip-preview-label {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.person-chip-preview {
+  pointer-events: none;
+  background: var(--surface-0);
+  border-color: var(--separator-strong);
+  color: var(--text-primary);
+}
+
+.additional-owners-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.additional-owners-count {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.additional-owners-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.additional-owner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.additional-owner-chip:hover {
+  border-color: var(--accent);
+}
+
+.additional-owner-chip:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.additional-owner-chip--selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-0));
+  font-weight: 600;
+}
+
+.additional-owner-chip input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+:root[data-motion="reduced"] .owner-color-swatch,
+:root[data-motion="reduced"] .additional-owner-chip {
+  transition: none;
+}
+
+:root[data-motion="reduced"] .owner-color-swatch:hover:not(:disabled) {
+  transform: none;
+}
+
+:root[data-contrast="high"] .owner-color-swatch--selected {
+  border-width: 2px;
+  border-color: var(--surface-0);
+  box-shadow: 0 0 0 3px var(--text-primary);
+}
+
+:root[data-contrast="high"] .person-chip-preview-row,
+:root[data-contrast="high"] .additional-owner-chip {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .additional-owner-chip--selected {
+  background: var(--surface-0);
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .owner-color-swatch {
+    forced-color-adjust: none;
+    border: 2px solid CanvasText;
+  }
+
+  .owner-color-swatch--selected {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .owner-color-swatch:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 3px;
+  }
+
+  .person-chip-preview-row,
+  .additional-owner-chip {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .additional-owner-chip--selected {
+    border: 2px solid Highlight;
+  }
+
+  .additional-owner-chip .owner-dot,
+  .person-chip-preview .owner-dot {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+}

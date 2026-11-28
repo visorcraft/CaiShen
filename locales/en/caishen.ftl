@@ -2734,3 +2734,13 @@ passphrase-check-match = Passphrases match
 # Civil date quick-fill chip
 date-fill-today = Today
 date-fill-today-tooltip = Set to today ({ $date })
+
+# Person color swatches, live chip preview, and additional owners picker
+person-color-presets-aria = Owner accent color presets
+person-chip-preview-label = Badge preview
+person-chip-preview-placeholder = New person
+person-created-toast = Added { $name }.
+additional-owners-selected-count = { $count ->
+    [one] { $count } additional owner selected
+   *[other] { $count } additional owners selected
+}

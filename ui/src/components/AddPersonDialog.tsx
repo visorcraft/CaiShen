@@ -4,8 +4,11 @@ import type { CaiShenClient } from "@/ipc/client";
 import type { PersonDto, PersonKind } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
 import { StatusBanner } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
+
+export { OWNER_COLOR_SWATCHES };
 
 export interface AddPersonDialogProps {
   open: boolean;
@@ -23,6 +26,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   onLockedError,
 }: AddPersonDialogProps) {
   const { t } = useI18n();
+  const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const swatchRowRef = useRef<HTMLDivElement | null>(null);
   const [legalName, setLegalName] = useState("");
@@ -73,6 +77,12 @@ export const AddPersonDialog = memo(function AddPersonDialog({
       setLegalName("");
       setPreferredName("");
       setRelationship("");
+      pushToast({
+        kind: "success",
+        text: t("person-created-toast", {
+          name: created.preferred_name || created.legal_name,
+        }),
+      });
       onCreated(created);
       onClose();
     } catch (err) {
@@ -102,9 +112,14 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     if (nextColor) {
       setColor(nextColor);
     }
-    const buttons = swatchRowRef.current?.querySelectorAll<HTMLButtonElement>(".color-swatch-btn");
+    const buttons =
+      swatchRowRef.current?.querySelectorAll<HTMLButtonElement>(".owner-color-swatch");
     buttons?.[nextIndex]?.focus();
   };
+
+  const selectedSwatchIndex = OWNER_COLOR_SWATCHES.indexOf(color);
+  const previewName =
+    preferredName.trim() || legalName.trim() || t("person-chip-preview-placeholder");
 
   return (
     <div
@@ -193,22 +208,69 @@ export const AddPersonDialog = memo(function AddPersonDialog({
             <span className="field-label">{t("dialog-person-color")}</span>
             <div
               ref={swatchRowRef}
-              className="color-swatch-row"
-              role="group"
-              aria-label={t("dialog-person-color")}
+              className="owner-color-swatches"
+              role="radiogroup"
+              aria-label={t("person-color-presets-aria")}
+              data-testid="person-color-swatches"
             >
-              {OWNER_COLOR_SWATCHES.map((swatch, index) => (
-                <button
-                  key={swatch}
-                  type="button"
-                  className="color-swatch-btn"
-                  aria-label={swatch}
-                  aria-pressed={color === swatch}
-                  style={{ background: swatch }}
-                  onClick={() => setColor(swatch)}
-                  onKeyDown={(e) => handleSwatchKeyDown(index, e)}
+              {OWNER_COLOR_SWATCHES.map((swatch, index) => {
+                const isSelected = color === swatch;
+                const isTabStop =
+                  isSelected || (selectedSwatchIndex === -1 && index === 0);
+                return (
+                  <button
+                    key={swatch}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    aria-label={swatch}
+                    title={swatch}
+                    data-swatch={swatch}
+                    tabIndex={isTabStop ? 0 : -1}
+                    className={
+                      isSelected
+                        ? "owner-color-swatch owner-color-swatch--selected"
+                        : "owner-color-swatch"
+                    }
+                    style={{ background: swatch }}
+                    onClick={() => setColor(swatch)}
+                    onKeyDown={(e) => handleSwatchKeyDown(index, e)}
+                  >
+                    {isSelected && (
+                      <svg
+                        className="owner-color-swatch-check"
+                        viewBox="0 0 16 16"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="3.5 8.5 6.5 11.5 12.5 5" />
+                      </svg>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="person-chip-preview-row">
+              <span className="person-chip-preview-label">
+                {t("person-chip-preview-label")}
+              </span>
+              <span
+                className="chip person-chip person-chip-preview"
+                data-testid="person-chip-preview"
+              >
+                <span
+                  className="owner-dot person-chip-dot"
+                  style={{ background: color }}
+                  aria-hidden="true"
                 />
-              ))}
+                <span>{previewName}</span>
+              </span>
             </div>
           </div>
 

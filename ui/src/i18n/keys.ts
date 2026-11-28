@@ -2573,6 +2573,11 @@ export interface MessageVariableMap {
   "passphrase-check-match": undefined;
   "date-fill-today": undefined;
   "date-fill-today-tooltip": { date: string };
+  "person-color-presets-aria": undefined;
+  "person-chip-preview-label": undefined;
+  "person-chip-preview-placeholder": undefined;
+  "person-created-toast": { name: string };
+  "additional-owners-selected-count": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

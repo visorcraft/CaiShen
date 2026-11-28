@@ -303,12 +303,14 @@ export const DENSITY_ROW_HEIGHTS: Record<DensityMode, number> = {
 export const OWNER_COLOR_SWATCHES: readonly string[] = [
   "#2D7FF9",
   "#00A878",
-  "#E07A2F",
   "#A855F7",
+  "#E07A2F",
   "#E11D48",
+  "#14B8A6",
+  "#6366F1",
+  "#F97316",
   "#0EA5E9",
   "#CA8A04",
-  "#14B8A6",
 ] as const;
 
 const THEME_BY_ID: ReadonlyMap<ThemeId, ThemeDefinition> = new Map(
