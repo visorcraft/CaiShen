@@ -2184,3 +2184,17 @@ nw-chart-readout-liabilities = หนี้สิน
 nw-chart-readout-change = เทียบก่อนหน้า
 nw-chart-keyboard-aria = กราฟประวัติความมั่งคั่งสุทธิ โฟกัสแล้วใช้ปุ่มลูกศรซ้ายหรือขวาเพื่อดูสแนปช็อต กด Escape เพื่อล้างการเลือก
 nw-sheet-col-delta = เปลี่ยนแปลงเทียบก่อนหน้า
+
+## แถบตัวชี้วัดการลงทุนและแถบสัดส่วนสินทรัพย์
+inv-kpi-aria = สรุปการลงทุน
+inv-kpi-total = มูลค่าลงทุนรวม
+inv-kpi-brokerage = บัญชีหลักทรัพย์
+inv-kpi-crypto = คริปโต
+inv-kpi-receivables = ลูกหนี้และรายรับรอรับ
+inv-kpi-mix-label = สัดส่วนสินทรัพย์
+inv-kpi-mix-masked = ซ่อนสัดส่วนขณะปิดบังยอดเงิน
+inv-kpi-mix-receivables = ลูกหนี้
+inv-kpi-mix-inflows = รายรับรอรับ
+inv-kpi-mix-other = สินทรัพย์อื่น
+inv-kpi-accounts-counted = { $count } บัญชี
+inv-kpi-excluded = ไม่รวม { $count } บัญชี

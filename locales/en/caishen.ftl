@@ -2193,3 +2193,17 @@ nw-chart-readout-liabilities = Liabilities
 nw-chart-readout-change = vs. prev
 nw-chart-keyboard-aria = Net worth history chart. Focus and use Left or Right arrow keys to inspect snapshots, Escape to clear.
 nw-sheet-col-delta = Change vs. prev
+
+## Investments KPI Strip & Asset-Mix Bar
+inv-kpi-aria = Investments summary
+inv-kpi-total = Total invested
+inv-kpi-brokerage = Brokerage
+inv-kpi-crypto = Crypto
+inv-kpi-receivables = Receivables & inflows
+inv-kpi-mix-label = Asset mix
+inv-kpi-mix-masked = Proportions hidden while amounts are masked
+inv-kpi-mix-receivables = Receivables
+inv-kpi-mix-inflows = Expected inflows
+inv-kpi-mix-other = Other assets
+inv-kpi-accounts-counted = { $count } accounts
+inv-kpi-excluded = { $count } excluded

@@ -19,6 +19,7 @@ import type {
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { InvestmentsKpiStrip } from "./InvestmentsKpiStrip";
 import { computeFilteredFooter } from "./RegisterGrid";
 import {
   confirmDeleteAction,
@@ -397,6 +398,13 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               {t("register-row-count", { count: displayedRows.length })}
             </span>
           </div>
+
+          <InvestmentsKpiStrip
+            rows={displayedRows}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+          />
 
           {viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="investments-spreadsheet-wrap">

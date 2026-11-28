@@ -2096,6 +2096,18 @@ export interface MessageVariableMap {
   "nw-chart-readout-change": undefined;
   "nw-chart-keyboard-aria": undefined;
   "nw-sheet-col-delta": undefined;
+  "inv-kpi-aria": undefined;
+  "inv-kpi-total": undefined;
+  "inv-kpi-brokerage": undefined;
+  "inv-kpi-crypto": undefined;
+  "inv-kpi-receivables": undefined;
+  "inv-kpi-mix-label": undefined;
+  "inv-kpi-mix-masked": undefined;
+  "inv-kpi-mix-receivables": undefined;
+  "inv-kpi-mix-inflows": undefined;
+  "inv-kpi-mix-other": undefined;
+  "inv-kpi-accounts-counted": { count: number };
+  "inv-kpi-excluded": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

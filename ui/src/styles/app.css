@@ -2035,6 +2035,141 @@ input[type="checkbox"] {
   border-width: 1.5px;
 }
 
+/* ---- Investments KPI Strip & Proportional Stacked Asset-Mix Bar ---- */
+.inv-kpi-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.asset-mix-bar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+}
+
+.asset-mix-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.asset-mix-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.asset-mix-masked-note {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.asset-mix-track {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2, var(--surface-0));
+  border: 1px solid var(--separator);
+  overflow: hidden;
+  gap: 1px;
+}
+
+.asset-mix-seg {
+  height: 100%;
+  min-width: 3px;
+  transition: width var(--duration-snap, 140ms) var(--easing-standard, ease);
+}
+
+.asset-mix-seg--brokerage,
+.asset-mix-dot--brokerage {
+  background: var(--accent);
+}
+
+.asset-mix-seg--crypto,
+.asset-mix-dot--crypto {
+  background: var(--status-aging-text);
+}
+
+.asset-mix-seg--receivable,
+.asset-mix-dot--receivable {
+  background: var(--status-fresh-text);
+}
+
+.asset-mix-seg--inflow,
+.asset-mix-dot--inflow {
+  background: color-mix(in srgb, var(--accent) 55%, var(--status-fresh-text));
+}
+
+.asset-mix-seg--other,
+.asset-mix-dot--other {
+  background: var(--text-secondary);
+}
+
+.asset-mix-seg--masked,
+.asset-mix-dot--masked {
+  background: var(--separator-strong);
+  min-width: 0;
+}
+
+.asset-mix-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.asset-mix-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.asset-mix-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.asset-mix-legend-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.asset-mix-legend-pct {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+:root[data-contrast="high"] .asset-mix-bar-card {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .asset-mix-track {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .asset-mix-legend-pct {
+  color: var(--text-primary);
+}
+
+:root[data-motion="reduced"] .asset-mix-seg {
+  transition: none;
+}
+
 /* ---- Net Worth Period-over-Period Delta KPI Strip ---- */
 .nw-delta-kpi-strip {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
