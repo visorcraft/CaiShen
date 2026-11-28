@@ -2668,6 +2668,15 @@ ins-kpi-renewals = Renewing soon (<= 30d)
 ins-kpi-renewals-due = Due within 30 days
 ins-kpi-renewals-none = None in next 30 days
 ins-kpi-overdue-count = { $count } overdue
+ins-kpi-coverage = Total coverage
+ins-kpi-coverage-count = { $count } with coverage
+ins-kpi-coverage-none = No coverage limits recorded
+ins-kpi-deductible = Max deductible
+ins-kpi-deductible-total = Total: { $amount }
+ins-kpi-deductible-count = { $count } with deductible
+ins-kpi-deductible-none = No deductibles recorded
+ins-form-toggle-add = Add policy
+ins-form-toggle-hide = Hide form
 ins-manual-pay-badge = Manual pay
 ins-manual-pay-tooltip = Not on autopay - renew manually before due date
 ins-person-filter-aria = Filter policies by person

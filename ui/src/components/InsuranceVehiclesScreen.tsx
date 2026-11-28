@@ -12,8 +12,14 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { EmptyState } from "./EmptyState";
-import { InsuranceKpiStrip } from "./InsuranceKpiStrip";
+import {
+  InsuranceKpiStrip,
+  computeInsuranceCoverageSummary,
+  computePolicyCoverageTotals,
+  type InsuranceCoverageSummary,
+} from "./InsuranceKpiStrip";
 import { InsuranceRenewalCountdownPill } from "./InsuranceRenewalCountdownPill";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
@@ -63,6 +69,9 @@ const POLICY_TYPE_LABEL_KEYS: Record<string, StaticMessageId> = {
   other: "ins-type-other",
 };
 const CADENCES = STANDARD_CADENCES;
+const MASKED_DOTS = "••••";
+
+export { computeInsuranceCoverageSummary, type InsuranceCoverageSummary };
 
 function normalizePolicyType(raw: string): string {
   return raw.trim().toLowerCase();
@@ -173,11 +182,6 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [selectedPolicyType, setSelectedPolicyType] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSelectedPersonId(null);
-    setSelectedPolicyType(null);
-  }, [lockEpoch]);
 
   useEffect(() => {
     if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
@@ -339,6 +343,55 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
   const [polBusinessTouched, setPolBusinessTouched] = useState(false);
   const [polNotes, setPolNotes] = useState("");
   const [polFormBusy, setPolFormBusy] = useState(false);
+  const [userPolicyFormExpanded, setUserPolicyFormExpanded] = useState<boolean | null>(null);
+
+  // Synchronously reset transient filters and form inputs when lockEpoch increments
+  // so no partial secret/input or open edit form lingers across locks.
+  const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
+  if (lockEpoch !== seenLockEpoch) {
+    setSeenLockEpoch(lockEpoch);
+    setSelectedPersonId(null);
+    setSelectedPolicyType(null);
+    setBanner(null);
+    setEditingPolicyId(null);
+    setEditingPolicyVersion(1);
+    setPolType("home");
+    setPolCarrier("");
+    setPolNumber("");
+    setPolClearNumber(false);
+    setPolLast4("");
+    setPolTermStart("");
+    setPolTermEnd("");
+    setPolRenewal("");
+    setPolPremium("");
+    setPolCadence("annual");
+    setPolNextPremium("");
+    setPolAutopay(false);
+    setPolPayFromId("");
+    setPolNoAutopayWarn(false);
+    setPolAgentName("");
+    setPolAgentEmail("");
+    setPolAgentPhone("");
+    setPolAgentCompany("");
+    setPolLoginUrl("");
+    setPolLoginUser("");
+    setPolLinkedPropId("");
+    setPolLinkedVehIds([]);
+    setPolDeathBenefit("");
+    setPolCashBucket("retirement");
+    setPolCashCountsNw(false);
+    setPolBusinessTouched(false);
+    setPolBusiness(false);
+    setPolNotes("");
+    setUserPolicyFormExpanded(null);
+  }
+
+  const isPolicyFormExpanded =
+    editingPolicyId !== null
+      ? true
+      : userPolicyFormExpanded !== null
+        ? userPolicyFormExpanded
+        : policies.length === 0;
 
   useEffect(() => {
     if (activePeople.length > 0 && !activePeople.some((p) => p.id === polOwnerId)) {
@@ -402,6 +455,13 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
     setPolNotes("");
   };
 
+  const handlePolicyFormExpandedChange = (next: boolean) => {
+    if (!next && editingPolicyId !== null) {
+      resetPolicyForm();
+    }
+    setUserPolicyFormExpanded(next);
+  };
+
   const startEditPolicy = (p: PolicyRowDto) => {
     setEditingPolicyId(p.id);
     setEditingPolicyVersion(p.version);
@@ -434,6 +494,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
     setPolBusiness(p.business);
     setPolBusinessTouched(true);
     setPolNotes(p.notes ?? "");
+    setUserPolicyFormExpanded(true);
   };
 
   const handleSubmitPolicy = async (e: FormEvent) => {
@@ -488,6 +549,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
         setBanner({ kind: "success", text: t("iv-policy-created", { name: created.carrier_name }) });
       }
       resetPolicyForm();
+      setUserPolicyFormExpanded(false);
       await onDataUpdated();
     } catch (err) {
       handleError(err);
@@ -724,7 +786,13 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
           />
         </div>
       ) : (
-        <div className="investments-layout">
+        <div
+          className={
+            isPolicyFormExpanded
+              ? "investments-layout"
+              : "investments-layout investments-layout--form-collapsed"
+          }
+        >
           {/* Policies list */}
           <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
             {displayedPolicies.length === 0 ? (
@@ -760,6 +828,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                 const isBusy = busyPolicyId === p.id;
                 const covDrafts = coverageDrafts[p.id] ?? [];
                 const benDrafts = beneficiaryDrafts[p.id] ?? [];
+                const covTotals = computePolicyCoverageTotals(p);
 
                 return (
                   <article
@@ -894,6 +963,34 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         <span className="metric-label">{t("iv-policy-next-premium")}</span>
                         <span className="mono-num">{formatDate(p.next_premium_on)}</span>
                       </div>
+                      {covTotals.coverageLimitMinor !== null && (
+                        <div className="metric-item" data-testid={`policy-coverage-limit-${p.id}`}>
+                          <span className="metric-label">{t("iv-policy-coverage-limit")}</span>
+                          <span className={amountClass}>
+                            {maskAmounts
+                              ? MASKED_DOTS
+                              : formatMoney(
+                                  covTotals.coverageLimitMinor.toString(),
+                                  reportingCurrency,
+                                  reportingScale,
+                                )}
+                          </span>
+                        </div>
+                      )}
+                      {covTotals.maxDeductibleMinor !== null && (
+                        <div className="metric-item" data-testid={`policy-deductible-${p.id}`}>
+                          <span className="metric-label">{t("iv-policy-coverage-deductible")}</span>
+                          <span className={amountMonoClass}>
+                            {maskAmounts
+                              ? MASKED_DOTS
+                              : formatMoney(
+                                  covTotals.maxDeductibleMinor.toString(),
+                                  reportingCurrency,
+                                  reportingScale,
+                                )}
+                          </span>
+                        </div>
+                      )}
                       {p.death_benefit_minor && (
                         <div className="metric-item" data-testid={`policy-death-benefit-${p.id}`}>
                           <span className="metric-label">{t("iv-policy-death-benefit-note")}</span>
@@ -1120,10 +1217,20 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 
           {/* Right: Create/Edit Policy Form */}
           <aside className="quotes-panel" data-testid="policy-form-panel">
-            <section className="secret-box">
-              <strong>
-                {editingPolicyId !== null ? t("iv-policy-edit-title") : t("iv-policy-add-title")}
-              </strong>
+            <CollapsibleFormCard
+              title={
+                editingPolicyId !== null ? t("iv-policy-edit-title") : t("iv-policy-add-title")
+              }
+              toggleLabel={
+                isPolicyFormExpanded ? t("ins-form-toggle-hide") : t("ins-form-toggle-add")
+              }
+              expanded={isPolicyFormExpanded}
+              onExpandedChange={handlePolicyFormExpandedChange}
+              testId="policy-form-card"
+              toggleTestId="policy-form-toggle"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
+            >
               {activePeople.length === 0 ? (
                 <div className="field-hint">{t("dialog-account-need-person")}</div>
               ) : (
@@ -1371,7 +1478,12 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                       <button
                         type="button"
                         className="btn-sm btn-subtle"
-                        onClick={resetPolicyForm}
+                        onClick={() => {
+                          resetPolicyForm();
+                          if (policies.length > 0) {
+                            setUserPolicyFormExpanded(false);
+                          }
+                        }}
                       >
                         {t("dialog-cancel")}
                       </button>
@@ -1379,7 +1491,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                   </div>
                 </form>
               )}
-            </section>
+            </CollapsibleFormCard>
           </aside>
         </div>
       )}

@@ -2515,6 +2515,15 @@ export interface MessageVariableMap {
   "ins-kpi-renewals-due": undefined;
   "ins-kpi-renewals-none": undefined;
   "ins-kpi-overdue-count": { count: number };
+  "ins-kpi-coverage": undefined;
+  "ins-kpi-coverage-count": { count: number };
+  "ins-kpi-coverage-none": undefined;
+  "ins-kpi-deductible": undefined;
+  "ins-kpi-deductible-total": { amount: string };
+  "ins-kpi-deductible-count": { count: number };
+  "ins-kpi-deductible-none": undefined;
+  "ins-form-toggle-add": undefined;
+  "ins-form-toggle-hide": undefined;
   "ins-manual-pay-badge": undefined;
   "ins-manual-pay-tooltip": undefined;
   "ins-person-filter-aria": undefined;

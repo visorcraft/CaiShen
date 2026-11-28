@@ -2645,6 +2645,15 @@ ins-kpi-renewals = ใกล้ต่ออายุ (<= 30 วัน)
 ins-kpi-renewals-due = ครบกำหนดภายใน 30 วัน
 ins-kpi-renewals-none = ไม่มีรายการใน 30 วันข้างหน้า
 ins-kpi-overdue-count = เกินกำหนด { $count } ฉบับ
+ins-kpi-coverage = ความคุ้มครองรวม
+ins-kpi-coverage-count = { $count } ฉบับที่มีความคุ้มครอง
+ins-kpi-coverage-none = ยังไม่มีวงเงินความคุ้มครอง
+ins-kpi-deductible = ค่าเสียหายส่วนแรกสูงสุด
+ins-kpi-deductible-total = รวม: { $amount }
+ins-kpi-deductible-count = { $count } ฉบับที่มีค่าเสียหายส่วนแรก
+ins-kpi-deductible-none = ยังไม่มีค่าเสียหายส่วนแรก
+ins-form-toggle-add = เพิ่มกรมธรรม์
+ins-form-toggle-hide = ซ่อนแบบฟอร์ม
 ins-manual-pay-badge = ชำระเอง
 ins-manual-pay-tooltip = ไม่ได้หักบัญชีอัตโนมัติ - ต้องต่ออายุและชำระเองก่อนครบกำหนด
 ins-person-filter-aria = กรองกรมธรรม์ตามบุคคล

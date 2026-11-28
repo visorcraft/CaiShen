@@ -7,10 +7,186 @@ import { civilDaysBetween, parseStrictBigInt } from "@/i18n/format";
 import type { PolicyRowDto } from "@/ipc/types";
 import { isPolicyInactive } from "./StatusFilterBar";
 
+const MASKED_DOTS = "••••";
+
 export type InsurancePolicyKpiInput = PolicyRowDto & {
   /** Optional currency override if present on a policy record. */
   currency?: string | null;
+  /** Optional explicit active flag override (defaults to active unless term_end < todayIso). */
+  active?: boolean;
+  /** Optional flat coverage limit fallback when coverages[] has no limit amounts. */
+  coverage_minor?: string | null;
+  /** Optional flat coverage limit fallback when coverages[] has no limit amounts. */
+  coverage_limit_minor?: string | null;
+  /** Optional flat deductible fallback when coverages[] has no deductible amounts. */
+  deductible_minor?: string | null;
 };
+
+export interface PolicyCoverageTotals {
+  coverageLimitMinor: bigint | null;
+  totalDeductibleMinor: bigint | null;
+  maxDeductibleMinor: bigint | null;
+}
+
+export interface InsuranceCoverageSummary {
+  /** Exact BigInt sum of positive coverage limits across active policies in `currency` (null when none). */
+  totalCoverageMinor: bigint | null;
+  /** Number of active policies with a known positive coverage limit. */
+  coveragePolicyCount: number;
+  /** Alias for `coveragePolicyCount`. */
+  policiesWithCoverage: number;
+  /** Exact BigInt sum of known deductibles across active policies in `currency` (null when none). */
+  totalDeductibleMinor: bigint | null;
+  /** Exact BigInt maximum single deductible across active policies in `currency` (null when none). */
+  maxDeductibleMinor: bigint | null;
+  /** Number of active policies with at least one known deductible. */
+  deductiblePolicyCount: number;
+  /** Alias for `deductiblePolicyCount`. */
+  policiesWithDeductible: number;
+  /** Effective currency code of the summarized amounts. */
+  currency: string;
+  /** Active policies excluded because their currency differed from `currency`. */
+  excludedOtherCurrencyCount: number;
+}
+
+/**
+ * Extracts exact BigInt coverage limit and deductible totals for a single policy
+ * from its `coverages[]`, `death_benefit_minor`, and optional flat fields.
+ */
+export function computePolicyCoverageTotals(
+  policy: InsurancePolicyKpiInput,
+): PolicyCoverageTotals {
+  let coverageSum = 0n;
+  let hasCoverage = false;
+  let deductibleSum = 0n;
+  let maxDeductible: bigint | null = null;
+  let hasDeductible = false;
+
+  for (const cov of policy.coverages ?? []) {
+    if (cov.limit_amount_minor != null) {
+      const limit = parseStrictBigInt(cov.limit_amount_minor);
+      if (limit !== null && limit > 0n) {
+        coverageSum += limit;
+        hasCoverage = true;
+      }
+    }
+    if (cov.deductible_amount_minor != null) {
+      const ded = parseStrictBigInt(cov.deductible_amount_minor);
+      if (ded !== null && ded >= 0n) {
+        deductibleSum += ded;
+        if (maxDeductible === null || ded > maxDeductible) {
+          maxDeductible = ded;
+        }
+        hasDeductible = true;
+      }
+    }
+  }
+
+  if (policy.death_benefit_minor != null) {
+    const deathBenefit = parseStrictBigInt(policy.death_benefit_minor);
+    if (deathBenefit !== null && deathBenefit > 0n) {
+      coverageSum += deathBenefit;
+      hasCoverage = true;
+    }
+  }
+
+  if (!hasCoverage) {
+    const rawFallbackCoverage = policy.coverage_limit_minor ?? policy.coverage_minor;
+    if (rawFallbackCoverage != null) {
+      const fallbackLimit = parseStrictBigInt(rawFallbackCoverage);
+      if (fallbackLimit !== null && fallbackLimit > 0n) {
+        coverageSum = fallbackLimit;
+        hasCoverage = true;
+      }
+    }
+  }
+
+  if (!hasDeductible && policy.deductible_minor != null) {
+    const fallbackDed = parseStrictBigInt(policy.deductible_minor);
+    if (fallbackDed !== null && fallbackDed >= 0n) {
+      deductibleSum = fallbackDed;
+      maxDeductible = fallbackDed;
+      hasDeductible = true;
+    }
+  }
+
+  return {
+    coverageLimitMinor: hasCoverage ? coverageSum : null,
+    totalDeductibleMinor: hasDeductible ? deductibleSum : null,
+    maxDeductibleMinor: hasDeductible ? maxDeductible : null,
+  };
+}
+
+/**
+ * Computes exact BigInt coverage and deductible totals across active policies
+ * matching `baseCurrency` (or the single shared currency if all active policies share one).
+ */
+export function computeInsuranceCoverageSummary(
+  policies: readonly InsurancePolicyKpiInput[],
+  baseCurrency: string,
+  todayIso?: string,
+): InsuranceCoverageSummary {
+  const normalizedBase = baseCurrency.trim().toUpperCase();
+  const activePolicies: InsurancePolicyKpiInput[] = [];
+  const distinctCurrencies = new Set<string>();
+
+  for (const policy of policies) {
+    if (policy.active === false) {
+      continue;
+    }
+    if (todayIso && isPolicyInactive(policy.term_end, todayIso)) {
+      continue;
+    }
+    activePolicies.push(policy);
+    const policyCurrency = policy.currency?.trim().toUpperCase() || normalizedBase;
+    distinctCurrencies.add(policyCurrency);
+  }
+
+  const effectiveCurrency =
+    distinctCurrencies.size === 1
+      ? (distinctCurrencies.values().next().value ?? normalizedBase)
+      : normalizedBase;
+
+  let totalCoverage = 0n;
+  let coveragePolicyCount = 0;
+  let totalDeductible = 0n;
+  let maxDeductible: bigint | null = null;
+  let deductiblePolicyCount = 0;
+  let excludedOtherCurrencyCount = 0;
+
+  for (const policy of activePolicies) {
+    const policyCurrency = policy.currency?.trim().toUpperCase() || normalizedBase;
+    if (policyCurrency !== effectiveCurrency) {
+      excludedOtherCurrencyCount += 1;
+      continue;
+    }
+
+    const totals = computePolicyCoverageTotals(policy);
+    if (totals.coverageLimitMinor !== null && totals.coverageLimitMinor > 0n) {
+      totalCoverage += totals.coverageLimitMinor;
+      coveragePolicyCount += 1;
+    }
+    if (totals.totalDeductibleMinor !== null && totals.maxDeductibleMinor !== null) {
+      totalDeductible += totals.totalDeductibleMinor;
+      if (maxDeductible === null || totals.maxDeductibleMinor > maxDeductible) {
+        maxDeductible = totals.maxDeductibleMinor;
+      }
+      deductiblePolicyCount += 1;
+    }
+  }
+
+  return {
+    totalCoverageMinor: coveragePolicyCount > 0 ? totalCoverage : null,
+    coveragePolicyCount,
+    policiesWithCoverage: coveragePolicyCount,
+    totalDeductibleMinor: deductiblePolicyCount > 0 ? totalDeductible : null,
+    maxDeductibleMinor: deductiblePolicyCount > 0 ? maxDeductible : null,
+    deductiblePolicyCount,
+    policiesWithDeductible: deductiblePolicyCount,
+    currency: effectiveCurrency,
+    excludedOtherCurrencyCount,
+  };
+}
 
 export interface InsuranceKpiMetrics {
   /** Exact BigInt sum of annualized premiums for active policies in reportingCurrency (null when none priced). */
@@ -194,22 +370,62 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
     [policies, reportingCurrency, reportingScale, today],
   );
 
+  const coverageSummary = useMemo(
+    () => computeInsuranceCoverageSummary(policies, reportingCurrency, today),
+    [policies, reportingCurrency, today],
+  );
+
   const formattedAnnual =
     kpis.annualizedMinor !== null
-      ? formatMoney(kpis.annualizedMinor.toString(), kpis.reportingCurrency, kpis.reportingScale)
+      ? maskAmounts
+        ? MASKED_DOTS
+        : formatMoney(kpis.annualizedMinor.toString(), kpis.reportingCurrency, kpis.reportingScale)
       : dash;
   const formattedMonthly =
     kpis.monthlyEquivalentMinor !== null
-      ? formatMoney(
-          kpis.monthlyEquivalentMinor.toString(),
-          kpis.reportingCurrency,
-          kpis.reportingScale,
-        )
+      ? maskAmounts
+        ? MASKED_DOTS
+        : formatMoney(
+            kpis.monthlyEquivalentMinor.toString(),
+            kpis.reportingCurrency,
+            kpis.reportingScale,
+          )
       : dash;
+  const formattedTotalCoverage =
+    coverageSummary.totalCoverageMinor !== null
+      ? maskAmounts
+        ? MASKED_DOTS
+        : formatMoney(
+            coverageSummary.totalCoverageMinor.toString(),
+            coverageSummary.currency,
+            kpis.reportingScale,
+          )
+      : dash;
+  const formattedMaxDeductible =
+    coverageSummary.maxDeductibleMinor !== null
+      ? maskAmounts
+        ? MASKED_DOTS
+        : formatMoney(
+            coverageSummary.maxDeductibleMinor.toString(),
+            coverageSummary.currency,
+            kpis.reportingScale,
+          )
+      : dash;
+  const formattedTotalDeductible =
+    coverageSummary.totalDeductibleMinor !== null
+      ? maskAmounts
+        ? MASKED_DOTS
+        : formatMoney(
+            coverageSummary.totalDeductibleMinor.toString(),
+            coverageSummary.currency,
+            kpis.reportingScale,
+          )
+      : null;
 
   const moneyValueClass = maskAmounts
     ? "kpi-card-value mono-num amount-masked"
     : "kpi-card-value mono-num";
+  const subMoneyClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
   const activeCardClass =
     kpis.manualPayCount > 0
@@ -308,6 +524,52 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
             <span className="kpi-tone-badge kpi-tone-badge--aging">{t("ins-kpi-renewals-due")}</span>
           ) : (
             kpis.overdueRenewalCount === 0 && <span>{t("ins-kpi-renewals-none")}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="kpi-card" data-testid="ins-kpi-coverage">
+        <div className="kpi-card-header">
+          <span className="kpi-card-label">{t("ins-kpi-coverage")}</span>
+        </div>
+        <div className={moneyValueClass} data-testid="ins-kpi-coverage-value">
+          {formattedTotalCoverage}
+        </div>
+        <div className="kpi-card-sub">
+          {coverageSummary.coveragePolicyCount > 0 ? (
+            <span data-testid="ins-kpi-coverage-count">
+              {t("ins-kpi-coverage-count", { count: coverageSummary.coveragePolicyCount })}
+            </span>
+          ) : (
+            <span>{t("ins-kpi-coverage-none")}</span>
+          )}
+          {coverageSummary.excludedOtherCurrencyCount > 0 && (
+            <span className="kpi-card-excluded" data-testid="ins-kpi-coverage-excluded">
+              {t("ins-kpi-excluded", { count: coverageSummary.excludedOtherCurrencyCount })}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="kpi-card" data-testid="ins-kpi-deductible">
+        <div className="kpi-card-header">
+          <span className="kpi-card-label">{t("ins-kpi-deductible")}</span>
+        </div>
+        <div className={moneyValueClass} data-testid="ins-kpi-deductible-value">
+          {formattedMaxDeductible}
+        </div>
+        <div className="kpi-card-sub">
+          {formattedTotalDeductible !== null && coverageSummary.deductiblePolicyCount > 0 ? (
+            <>
+              <span className={subMoneyClass} data-testid="ins-kpi-deductible-total">
+                {t("ins-kpi-deductible-total", { amount: formattedTotalDeductible })}
+              </span>
+              <span data-testid="ins-kpi-deductible-count">
+                {t("ins-kpi-deductible-count", { count: coverageSummary.deductiblePolicyCount })}
+              </span>
+            </>
+          ) : (
+            <span>{t("ins-kpi-deductible-none")}</span>
           )}
         </div>
       </div>
