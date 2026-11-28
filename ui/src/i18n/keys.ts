@@ -2842,6 +2842,9 @@ export interface MessageVariableMap {
   "ben-form-toggle-add": undefined;
   "ben-form-toggle-hide": undefined;
   "ben-form-edit-title": undefined;
+  "ins-renewal-overdue": { days: number };
+  "ins-renewal-today": undefined;
+  "ins-renewal-in-days": { days: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

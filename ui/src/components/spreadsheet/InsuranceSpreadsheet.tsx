@@ -4,6 +4,7 @@ import { getCachedCollator } from "@/i18n/format";
 import type { PolicyRowDto, VehicleRowDto } from "@/ipc/types";
 import { isPolicyInactive } from "../StatusFilterBar";
 import { computeInsuranceKpis } from "../InsuranceKpiStrip";
+import { InsuranceRenewalCountdownPill } from "../InsuranceRenewalCountdownPill";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { ownerAccentColor } from "../formHelpers";
 import {
@@ -313,7 +314,16 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                       {row.term_start ? formatDate(row.term_start) : dash}
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
-                      {row.term_end ? formatDate(row.term_end) : dash}
+                      <span className="spreadsheet-renewal-cell">
+                        <span>{row.term_end ? formatDate(row.term_end) : dash}</span>
+                        <InsuranceRenewalCountdownPill
+                          renewalDate={row.renewal_date}
+                          today={today}
+                          inactive={inactive}
+                          compact
+                          testId={`sheet-ins-renewal-pill-${row.id}`}
+                        />
+                      </span>
                     </td>
                     <td className="spreadsheet-td--num">
                       <MaskedMoneyValue

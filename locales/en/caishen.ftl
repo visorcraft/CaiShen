@@ -3072,3 +3072,8 @@ ben-copied-url = Copied portal URL for { $name }.
 ben-form-toggle-add = Add benefit
 ben-form-toggle-hide = Hide form
 ben-form-edit-title = Edit benefits record
+
+# Insurance policy renewal countdown pills (Wave 17)
+ins-renewal-overdue = Renewal overdue ({ $days }d)
+ins-renewal-today = Renews today
+ins-renewal-in-days = Renews in { $days }d

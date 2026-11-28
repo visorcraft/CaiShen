@@ -14,6 +14,7 @@ import type {
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { InsuranceKpiStrip } from "./InsuranceKpiStrip";
+import { InsuranceRenewalCountdownPill } from "./InsuranceRenewalCountdownPill";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -877,9 +878,17 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                           {formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}
                         </span>
                       </div>
-                      <div className="metric-item">
+                      <div className="metric-item" data-testid={`policy-renewal-${p.id}`}>
                         <span className="metric-label">{t("iv-policy-renewal")}</span>
-                        <span className="mono-num">{formatDate(p.renewal_date)}</span>
+                        <span className="loan-schedule-inline">
+                          <span className="mono-num">{formatDate(p.renewal_date)}</span>
+                          <InsuranceRenewalCountdownPill
+                            renewalDate={p.renewal_date}
+                            today={today}
+                            inactive={isInactive}
+                            testId={`policy-renewal-pill-${p.id}`}
+                          />
+                        </span>
                       </div>
                       <div className="metric-item" data-testid={`policy-next-premium-${p.id}`}>
                         <span className="metric-label">{t("iv-policy-next-premium")}</span>

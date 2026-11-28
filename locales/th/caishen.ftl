@@ -3034,3 +3034,8 @@ ben-copied-url = คัดลอก URL พอร์ทัลสำหรับ 
 ben-form-toggle-add = เพิ่มสิทธิประโยชน์
 ben-form-toggle-hide = ซ่อนแบบฟอร์ม
 ben-form-edit-title = แก้ไขรายการสิทธิประโยชน์
+
+# Insurance policy renewal countdown pills (Wave 17)
+ins-renewal-overdue = เลยกำหนดต่ออายุ ({ $days } วัน)
+ins-renewal-today = ต่ออายุวันนี้
+ins-renewal-in-days = ต่ออายุใน { $days } วัน
