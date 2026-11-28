@@ -25,6 +25,7 @@ import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AboutInfoDto,
+  AccountRowDto,
   AccountStatusDefault,
   AgendaSettingsDto,
   AuditLogEntryDto,
@@ -37,6 +38,7 @@ import type {
   DeviceSettingsDto,
   ExportableRegistersDto,
   McpInfoDto,
+  PersonDto,
   ViewMode,
 } from "@/ipc/types";
 import {
@@ -51,11 +53,23 @@ import {
   type AboutSubView,
 } from "./AboutPages";
 import { BackupExportScreen } from "./BackupExportScreen";
+import {
+  SettingsPeopleBlade,
+  computePersonUsageCounts,
+  type PersonUsageAccountInput,
+  type PersonUsageSummary,
+} from "./SettingsPeopleBlade";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
 import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
+
+export {
+  computePersonUsageCounts,
+  type PersonUsageAccountInput,
+  type PersonUsageSummary,
+};
 
 export type AuditActionCategory = "create" | "update" | "delete" | "security" | "other";
 
@@ -132,6 +146,7 @@ export type SettingsBladeId =
   | "workflow"
   | "language"
   | "ledger-security"
+  | "people"
   | "reminders"
   | "backup-export"
   | "ai-mcp"
@@ -230,6 +245,20 @@ export const SETTINGS_BLADE_KEYWORDS: Record<SettingsBladeId, readonly string[]>
     "lock book",
     "host",
     "connection",
+  ],
+  people: [
+    "people",
+    "household",
+    "members",
+    "owner",
+    "owners",
+    "person",
+    "color",
+    "swatch",
+    "accent",
+    "archive",
+    "unarchive",
+    "relationship",
   ],
   reminders: [
     "reminders",
@@ -335,6 +364,12 @@ const SETTINGS_BLADE_GROUPS: readonly SettingsBladeGroupMeta[] = [
         labelKey: "settings-blade-ledger-security",
         keywordsKey: "settings-blade-keywords-ledger-security",
         testId: "settings-blade-ledger-security",
+      },
+      {
+        id: "people",
+        labelKey: "settings-blade-people",
+        keywordsKey: "settings-blade-keywords-people",
+        testId: "settings-blade-people",
       },
       {
         id: "reminders",
@@ -451,6 +486,8 @@ export interface SettingsPageProps {
   today?: string;
   reportingCurrency?: string;
   currencies?: CurrencyDto[];
+  people?: PersonDto[];
+  accounts?: AccountRowDto[];
   agendaSettings?: AgendaSettingsDto;
   isReadOnlyMismatch?: boolean;
   lockEpoch?: number;
@@ -460,6 +497,7 @@ export interface SettingsPageProps {
   onEnsureAgendaLoaded?: () => Promise<void>;
   onBookSettingsUpdated?: (summary: BookSettingsSummaryDto) => Promise<void> | void;
   onAgendaSettingsUpdated?: () => Promise<void> | void;
+  onPeopleUpdated?: () => Promise<void> | void;
   onLockBook?: () => void;
   onLaunchSetupWizard?: () => void;
   onLockedError?: () => void;
@@ -539,6 +577,8 @@ export const SettingsPage = memo(function SettingsPage({
   today = "",
   reportingCurrency = "USD",
   currencies = [],
+  people,
+  accounts,
   agendaSettings,
   isReadOnlyMismatch = false,
   lockEpoch = 0,
@@ -548,6 +588,7 @@ export const SettingsPage = memo(function SettingsPage({
   onEnsureAgendaLoaded,
   onBookSettingsUpdated,
   onAgendaSettingsUpdated,
+  onPeopleUpdated,
   onLockBook,
   onLaunchSetupWizard,
   onLockedError,
@@ -718,6 +759,7 @@ export const SettingsPage = memo(function SettingsPage({
     if (
       !unlocked &&
       (activeBlade === "ledger-security" ||
+        activeBlade === "people" ||
         activeBlade === "reminders" ||
         activeBlade === "backup-export" ||
         activeBlade === "ai-mcp")
@@ -2835,6 +2877,18 @@ export const SettingsPage = memo(function SettingsPage({
               </section>
             </div>
           </div>
+        )}
+
+        {unlocked && activeBlade === "people" && (
+          <SettingsPeopleBlade
+            client={client}
+            people={people}
+            accounts={accounts}
+            isReadOnlyMismatch={isReadOnlyMismatch}
+            lockEpoch={lockEpoch}
+            onPeopleUpdated={onPeopleUpdated}
+            onLockedError={onLockedError}
+          />
         )}
 
         {unlocked && activeBlade === "reminders" && (

@@ -3136,3 +3136,24 @@ bk-csv-table-count = { $shown } / { $total } ตาราง
 bk-csv-popular-label = ตารางยอดนิยม
 bk-csv-format-safe = UTF-8 CSV · ไม่รวมข้อมูลลับ
 bk-csv-format-secrets = UTF-8 CSV · รวมข้อมูลลับแบบไม่เข้ารหัส
+
+# การตั้งค่าสมาชิกในครัวเรือน ป้ายจำนวนบัญชีที่เชื่อมโยง คำเตือนการเก็บถาวร และตัวเลือกสีประจำตัว (Wave 18)
+settings-blade-people = สมาชิกในครัวเรือน
+settings-blade-keywords-people = สมาชิก, ครัวเรือน, เจ้าของบัญชี, บุคคล, สีประจำตัว, แถบสี, เก็บถาวร, ความสัมพันธ์
+settings-people-subtitle = จัดการสมาชิกในครัวเรือน สีประจำตัวของเจ้าของบัญชี และจำนวนบัญชีที่เชื่อมโยง
+settings-people-active-heading = สมาชิกที่ใช้งานอยู่ ({ $count })
+settings-people-archived-heading = สมาชิกที่เก็บถาวร ({ $count })
+settings-people-empty = ยังไม่มีสมาชิกในครัวเรือน
+settings-people-usage-open = { $count } บัญชีที่เปิดอยู่
+settings-people-usage-closed-only = { $count } บัญชีที่ปิดแล้ว
+settings-people-usage-none = ไม่มีบัญชี
+settings-people-guard-sole-active = เป็นสมาชิกที่ใช้งานอยู่เพียงคนเดียว กรุณาเพิ่มหรือกู้คืนสมาชิกคนอื่นก่อนเก็บถาวร
+settings-people-guard-open-accounts = มีบัญชีที่เปิดอยู่ { $count } บัญชี แนะนำให้โอนย้ายหรือปิดบัญชีก่อนเก็บถาวรเพื่อความเรียบร้อย
+settings-people-edit-color = เปลี่ยนสี
+settings-people-close-color = เสร็จสิ้น
+settings-people-archive-btn = เก็บถาวร
+settings-people-unarchive-btn = กู้คืน
+settings-people-archived-badge = เก็บถาวรแล้ว
+settings-people-color-updated-toast = อัปเดตสีประจำตัวของ { $name } แล้ว
+settings-people-archived-toast = เก็บถาวร { $name } แล้ว
+settings-people-restored-toast = กู้คืน { $name } แล้ว

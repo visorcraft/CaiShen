@@ -16681,3 +16681,138 @@ input[type="checkbox"] {
     border-color: Highlight;
   }
 }
+
+
+/* ============================================================================
+ * Settings -> People Blade: Usage Badges, Archive Guard & Live Color Swatches
+ * ============================================================================ */
+
+.settings-people-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.settings-person-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+}
+
+.settings-person-card--archived {
+  background: var(--surface-1);
+  opacity: 0.88;
+}
+
+.settings-person-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.settings-person-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.settings-person-legal-name,
+.settings-person-relationship {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.settings-person-card-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.settings-person-usage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator-strong);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.settings-person-usage-badge--linked {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--separator));
+  color: var(--text-primary);
+}
+
+.settings-person-usage-badge--closed {
+  background: var(--surface-1);
+  border-color: var(--separator-strong);
+  color: var(--text-secondary);
+}
+
+.settings-person-usage-badge--empty {
+  background: var(--surface-1);
+  border-color: var(--separator);
+  color: var(--text-secondary);
+}
+
+.settings-person-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.settings-person-archive-guard {
+  padding: var(--space-xs) var(--space-s);
+  border-radius: var(--radius-input);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+}
+
+.settings-person-archive-guard--warn {
+  background: var(--status-aging-bg);
+  border: 1px solid var(--status-aging-border);
+  color: var(--status-aging-text);
+}
+
+.settings-person-archive-guard--blocked {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface-0));
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--separator));
+  color: var(--text-primary);
+}
+
+.settings-person-color-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding-top: var(--space-s);
+  border-top: 1px solid var(--separator);
+}
+
+:root[data-contrast="high"] .settings-person-card,
+:root[data-contrast="high"] .settings-person-usage-badge,
+:root[data-contrast="high"] .settings-person-archive-guard {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .settings-person-card,
+  .settings-person-usage-badge,
+  .settings-person-archive-guard {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}

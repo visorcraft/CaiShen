@@ -3175,3 +3175,36 @@ bk-csv-table-count = { $shown } / { $total } tables
 bk-csv-popular-label = Popular tables
 bk-csv-format-safe = UTF-8 CSV · Secrets excluded
 bk-csv-format-secrets = UTF-8 CSV · Plaintext secrets included
+
+# Settings -> People blade: linked account usage badges, archive guard & swatch picker (Wave 18)
+settings-blade-people = People
+settings-blade-keywords-people = people, household, members, owner, owners, person, color, swatch, accent, archive, relationship
+settings-people-subtitle = Manage household members, owner accent colors, and linked account usage.
+settings-people-active-heading = Active members ({ $count })
+settings-people-archived-heading = Archived members ({ $count })
+settings-people-empty = No household members added yet.
+settings-people-usage-open =
+    { $count ->
+        [one] { $count } open account
+       *[other] { $count } open accounts
+    }
+settings-people-usage-closed-only =
+    { $count ->
+        [one] { $count } closed account
+       *[other] { $count } closed accounts
+    }
+settings-people-usage-none = No accounts
+settings-people-guard-sole-active = Sole active household member. Add or restore another person before archiving.
+settings-people-guard-open-accounts =
+    { $count ->
+        [one] Owns { $count } open account. Reassign or close it before archiving if you want a clean handover.
+       *[other] Owns { $count } open accounts. Reassign or close them before archiving if you want a clean handover.
+    }
+settings-people-edit-color = Edit color
+settings-people-close-color = Done
+settings-people-archive-btn = Archive
+settings-people-unarchive-btn = Restore
+settings-people-archived-badge = Archived
+settings-people-color-updated-toast = Updated accent color for { $name }.
+settings-people-archived-toast = Archived { $name }.
+settings-people-restored-toast = Restored { $name }.

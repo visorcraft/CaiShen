@@ -2938,6 +2938,25 @@ export interface MessageVariableMap {
   "bk-csv-popular-label": undefined;
   "bk-csv-format-safe": undefined;
   "bk-csv-format-secrets": undefined;
+  "settings-blade-people": undefined;
+  "settings-blade-keywords-people": undefined;
+  "settings-people-subtitle": undefined;
+  "settings-people-active-heading": { count: number };
+  "settings-people-archived-heading": { count: number };
+  "settings-people-empty": undefined;
+  "settings-people-usage-open": { count: number };
+  "settings-people-usage-closed-only": { count: number };
+  "settings-people-usage-none": undefined;
+  "settings-people-guard-sole-active": undefined;
+  "settings-people-guard-open-accounts": { count: number };
+  "settings-people-edit-color": undefined;
+  "settings-people-close-color": undefined;
+  "settings-people-archive-btn": undefined;
+  "settings-people-unarchive-btn": undefined;
+  "settings-people-archived-badge": undefined;
+  "settings-people-color-updated-toast": { name: string };
+  "settings-people-archived-toast": { name: string };
+  "settings-people-restored-toast": { name: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

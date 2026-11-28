@@ -1095,11 +1095,14 @@ function AppInner({
           sessionGenRef={session.sessionGenRef}
           exportableRegisters={session.exportableRegisters}
           currencies={session.currencies}
+          people={session.people}
+          accounts={paletteAccounts}
           agendaSettings={session.agendaView.settings}
           onEnsureBackupDataLoaded={session.refreshBackupExport}
           onEnsureAgendaLoaded={session.refreshAgenda}
           onBookSettingsUpdated={session.applyBookSettingsSummary}
           onAgendaSettingsUpdated={session.handleAgendaDataUpdated}
+          onPeopleUpdated={session.handleCoreEntityCreated}
           onLockBook={triggerManualLock}
           onLaunchSetupWizard={handleLaunchWizardFromSettings}
           onLockedError={session.handleLockedError}
