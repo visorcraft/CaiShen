@@ -92,12 +92,6 @@ export function classifyEducationFundingSource(
   }
 }
 
-export function getEducationFundingSourceLabelKey(
-  kind: EducationFundingSourceKey,
-): StaticMessageId {
-  return SOURCE_LABEL_KEYS[kind];
-}
-
 /**
  * Filters funding entries by the active source filter (zero extra IPCs).
  */

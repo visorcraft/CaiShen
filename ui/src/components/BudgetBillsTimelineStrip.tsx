@@ -9,12 +9,6 @@ import type { MinorUnitsString } from "@/ipc/types";
 
 export type BudgetBillWindow = "week" | "two_weeks" | "later";
 
-export const BUDGET_BILL_WINDOWS: readonly BudgetBillWindow[] = [
-  "week",
-  "two_weeks",
-  "later",
-] as const;
-
 export const MAX_TIMELINE_CHIPS_PER_WINDOW = 3;
 
 export interface BudgetBillTimelineInput {

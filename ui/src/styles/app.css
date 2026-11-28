@@ -6931,12 +6931,6 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
-@media (max-width: 720px) {
-  .quotes-converter-row {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 980px) {
   .investments-layout {
     grid-template-columns: 1fr;
@@ -10973,11 +10967,6 @@ input[type="checkbox"] {
   border-color: var(--separator-strong);
 }
 
-:root[data-contrast="high"] .command-palette-item--active {
-  border-width: 1.5px;
-  border-color: var(--focus-ring, var(--accent));
-}
-
 :root[data-contrast="high"] .utility-icon-btn--active {
   box-shadow: inset 0 0 0 2px var(--focus-ring, var(--accent));
 }
@@ -11315,12 +11304,6 @@ input[type="checkbox"] {
   border-width: 2px;
 }
 
-:root[data-contrast="high"] .toast-action-btn,
-:root[data-contrast="high"] .toast-dismiss-btn {
-  border-color: currentColor;
-  opacity: 1;
-}
-
 :root[data-contrast="high"] .toast-repeat-badge {
   border-width: 1.5px;
   opacity: 1;
@@ -11617,10 +11600,6 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
-:root[data-contrast="high"] .review-bulk-bar {
-  border-color: var(--focus-ring, var(--accent));
-}
-
 :root[data-contrast="high"] .kpi-card,
 :root[data-contrast="high"] .kpi-tone-badge,
 :root[data-contrast="high"] .loans-summary-bar,
@@ -11675,10 +11654,6 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .drawer-sparkline-area {
   fill-opacity: 0.25;
-}
-
-:root[data-contrast="high"] .skeleton-block {
-  border: 2px solid var(--separator-strong);
 }
 
 /* ---- Windows High Contrast / Forced Colors Accessibility Safeguards ---- */
@@ -14069,13 +14044,6 @@ input[type="checkbox"] {
   color: var(--text-muted);
 }
 
-.custom-col-options-preview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  margin-top: var(--space-xs);
-}
-
 .custom-col-duplicate-hint {
   display: block;
   margin-top: var(--space-xs);
@@ -14592,12 +14560,6 @@ input[type="checkbox"] {
     background: Canvas;
     color: CanvasText;
     border: 1px solid CanvasText;
-  }
-}
-
-@media print {
-  .review-kbd-hint {
-    display: none;
   }
 }
 
@@ -16571,10 +16533,6 @@ input[type="checkbox"] {
 }
 
 @media print {
-  .loy-quick-adjust-row {
-    display: none !important;
-  }
-
   .edu-funding-mix-bar {
     break-inside: avoid;
   }
@@ -18304,18 +18262,6 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .settings-hosted-status-badge,
 :root[data-contrast="high"] .mobile-bottom-nav-badge {
   border: 1.5px solid var(--text-primary);
-}
-
-@media print {
-  .path-picker-copy-btn,
-  .back-to-top-btn,
-  .skip-links,
-  .skip-link,
-  .beneficiary-fill-remaining-btn,
-  .notes-dirty-pill,
-  .notes-char-count {
-    display: none !important;
-  }
 }
 
 /* ---- Beneficiaries Allocation Progress & Account Notes Polish (Wave 19) ---- */
