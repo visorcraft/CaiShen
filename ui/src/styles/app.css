@@ -3936,7 +3936,8 @@ input[type="checkbox"] {
 .card-close-countdown-pill,
 .card-autopay-badge,
 .loan-due-countdown-pill,
-.loan-maturity-countdown-pill {
+.loan-maturity-countdown-pill,
+.contrib-deadline-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3984,7 +3985,8 @@ input[type="checkbox"] {
 .due-countdown-pill--urgent,
 .promo-countdown-pill--expired,
 .promo-countdown-pill--urgent,
-.annual-fee-countdown-pill--urgent {
+.annual-fee-countdown-pill--urgent,
+.contrib-deadline-pill--urgent {
   background: var(--status-stale-bg);
   border-color: var(--status-stale-border);
   color: var(--status-stale-text);
@@ -3997,7 +3999,8 @@ input[type="checkbox"] {
 .card-close-countdown-pill--soon,
 .card-autopay-badge--warning,
 .loan-due-countdown-pill--warning,
-.loan-maturity-countdown-pill--warning {
+.loan-maturity-countdown-pill--warning,
+.contrib-deadline-pill--warning {
   background: var(--status-aging-bg);
   border-color: var(--status-aging-border);
   color: var(--status-aging-text);
@@ -4006,14 +4009,16 @@ input[type="checkbox"] {
 .annual-fee-countdown-pill--info,
 .card-close-countdown-pill--info,
 .loan-due-countdown-pill--info,
-.loan-maturity-countdown-pill--info {
+.loan-maturity-countdown-pill--info,
+.contrib-deadline-pill--info {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--accent);
 }
 
 .promo-countdown-pill--active,
-.card-autopay-badge--positive {
+.card-autopay-badge--positive,
+.contrib-deadline-pill--fresh {
   background: var(--status-fresh-bg);
   border-color: var(--status-fresh-border);
   color: var(--status-fresh-text);
@@ -4023,7 +4028,8 @@ input[type="checkbox"] {
 .annual-fee-countdown-pill--normal,
 .card-close-countdown-pill--normal,
 .loan-due-countdown-pill--neutral,
-.loan-maturity-countdown-pill--neutral {
+.loan-maturity-countdown-pill--neutral,
+.contrib-deadline-pill--neutral {
   background: var(--surface-2);
   border-color: var(--separator-strong);
   color: var(--text-secondary);
@@ -4036,7 +4042,8 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .card-close-countdown-pill,
 :root[data-contrast="high"] .card-autopay-badge,
 :root[data-contrast="high"] .loan-due-countdown-pill,
-:root[data-contrast="high"] .loan-maturity-countdown-pill {
+:root[data-contrast="high"] .loan-maturity-countdown-pill,
+:root[data-contrast="high"] .contrib-deadline-pill {
   border-width: 1.5px;
 }
 
@@ -4044,7 +4051,8 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .annual-fee-countdown-pill--normal,
 :root[data-contrast="high"] .card-close-countdown-pill--normal,
 :root[data-contrast="high"] .loan-due-countdown-pill--neutral,
-:root[data-contrast="high"] .loan-maturity-countdown-pill--neutral {
+:root[data-contrast="high"] .loan-maturity-countdown-pill--neutral,
+:root[data-contrast="high"] .contrib-deadline-pill--neutral {
   border-color: var(--text-primary);
   color: var(--text-primary);
 }
@@ -4052,7 +4060,8 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .annual-fee-countdown-pill--info,
 :root[data-contrast="high"] .card-close-countdown-pill--info,
 :root[data-contrast="high"] .loan-due-countdown-pill--info,
-:root[data-contrast="high"] .loan-maturity-countdown-pill--info {
+:root[data-contrast="high"] .loan-maturity-countdown-pill--info,
+:root[data-contrast="high"] .contrib-deadline-pill--info {
   border-color: var(--accent);
   color: var(--text-primary);
 }

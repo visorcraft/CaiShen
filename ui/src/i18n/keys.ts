@@ -2450,6 +2450,13 @@ export interface MessageVariableMap {
   "contrib-fill-remaining": { amount: string };
   "contrib-fill-remaining-masked": undefined;
   "contrib-logged-toast": { account: string };
+  "contrib-deadline-closed": { filingYear: string };
+  "contrib-deadline-filing-today": undefined;
+  "contrib-deadline-filing-window": { days: number; filingYear: string };
+  "contrib-deadline-year-end-today": { filingYear: string };
+  "contrib-deadline-year-end-in-days": { days: number; filingYear: string };
+  "contrib-deadline-future": { year: string };
+  "contrib-deadline-tooltip": { calendarDate: string; filingDate: string };
   "tax-kpi-aria": undefined;
   "tax-kpi-credited": undefined;
   "tax-kpi-fees": undefined;

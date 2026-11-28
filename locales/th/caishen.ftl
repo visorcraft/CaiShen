@@ -2572,6 +2572,13 @@ contrib-quick-log-aria = บันทึกเงินสมทบสำหร�
 contrib-fill-remaining = เติมยอดคงเหลือ ({ $amount })
 contrib-fill-remaining-masked = เติมยอดคงเหลือ
 contrib-logged-toast = บันทึกเงินสมทบสำหรับ { $account } แล้ว
+contrib-deadline-closed = ปิดรับเงินสมทบแล้ว 15 เม.ย. { $filingYear }
+contrib-deadline-filing-today = วันสุดท้ายสำหรับ IRA/HSA วันนี้!
+contrib-deadline-filing-window = ช่วง IRA/HSA เหลือ { $days } วัน (15 เม.ย. { $filingYear })
+contrib-deadline-year-end-today = สิ้นปีวันนี้ · IRA/HSA ถึง 15 เม.ย. { $filingYear }
+contrib-deadline-year-end-in-days = สิ้นปีใน { $days } วัน · IRA/HSA ถึง 15 เม.ย. { $filingYear }
+contrib-deadline-future = ปีภาษี { $year } เริ่ม 1 ม.ค. { $year }
+contrib-deadline-tooltip = แผนที่ทำงาน (401(k)/403(b)) ปิด { $calendarDate } · กำหนดยื่น IRA/HSA { $filingDate }
 
 ## แถบตัวชี้วัดการชำระภาษีและสถานะรายไตรมาส
 tax-kpi-aria = สรุปการชำระภาษีสำหรับปีที่เลือก

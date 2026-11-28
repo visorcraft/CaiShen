@@ -31,6 +31,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
+import { ContributionDeadlinePill } from "./ContributionDeadlinePill";
 import {
   ContributionsHeaderKpi,
   computeHouseholdContributionMetrics,
@@ -1152,6 +1153,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 {t("contrib-year-current")}
               </button>
             </div>
+            <ContributionDeadlinePill taxYear={taxYear} today={today} />
             <button
               type="button"
               className="btn-primary"

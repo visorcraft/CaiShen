@@ -2595,6 +2595,13 @@ contrib-quick-log-aria = Log contribution for { $person } { $subtype }
 contrib-fill-remaining = Fill remaining ({ $amount })
 contrib-fill-remaining-masked = Fill remaining
 contrib-logged-toast = Contribution logged for { $account }.
+contrib-deadline-closed = Window closed Apr 15, { $filingYear }
+contrib-deadline-filing-today = IRA/HSA deadline today!
+contrib-deadline-filing-window = IRA/HSA window: { $days }d left (Apr 15, { $filingYear })
+contrib-deadline-year-end-today = Year-end today · IRA/HSA until Apr 15, { $filingYear }
+contrib-deadline-year-end-in-days = Year-end in { $days }d · IRA/HSA until Apr 15, { $filingYear }
+contrib-deadline-future = Tax year { $year } starts Jan 1, { $year }
+contrib-deadline-tooltip = Workplace plans (401(k)/403(b)) close { $calendarDate } · IRA/HSA filing deadline { $filingDate }
 
 ## Tax Payments KPI Strip & Quarterly Status Pills
 tax-kpi-aria = Tax payments summary for selected year
