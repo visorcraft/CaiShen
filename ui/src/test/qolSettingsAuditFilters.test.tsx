@@ -304,9 +304,9 @@ describe("Settings Audit Log Action-Type Filter Chips, Quick Search & Color-Code
     await user.type(within(filterBar).getByTestId("audit-search-input"), "streaming");
     expect(within(filterBar).getByTestId("audit-filter-count")).toHaveTextContent("Showing 1 of 6");
 
-    // Increment lockEpoch -> filters reset cleanly
+    // Increment lockEpoch -> purges cached entries & resets filters cleanly, then reloads while unlocked
     rerender(renderAuditSettings(backend.client, 2));
-    expect(screen.getByTestId("audit-search-input")).toHaveValue("");
+    expect(await screen.findByTestId("audit-search-input")).toHaveValue("");
     expect(screen.getByTestId("audit-filter-chip-all")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("audit-filter-count")).toHaveTextContent("Showing 6 of 6");
   });

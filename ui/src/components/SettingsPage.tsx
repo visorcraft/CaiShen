@@ -755,15 +755,24 @@ export const SettingsPage = memo(function SettingsPage({
 
   // Load recent audit log when opening Ledger & Security blade.
   const loadAuditLog = useCallback(async () => {
+    const epochAtStart = lockEpochRef.current;
     setAuditBusy(true);
     try {
       const entries = await client.listAuditLog({ limit: 25 });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setAuditEntries(entries);
       setAuditLoaded(true);
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       handleLedgerError(err);
     } finally {
-      setAuditBusy(false);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        setAuditBusy(false);
+      }
     }
   }, [client, handleLedgerError]);
 
