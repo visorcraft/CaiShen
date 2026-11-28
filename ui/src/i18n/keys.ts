@@ -2271,7 +2271,12 @@ export interface MessageVariableMap {
   "bank-kpi-unknown-excluded": { count: number };
   "bank-kpi-no-apy": undefined;
   "bank-filter-kind-aria": undefined;
+  "bank-filter-yield-aria": undefined;
   "bank-filter-all": undefined;
+  "bank-filter-yield-all": undefined;
+  "bank-filter-high-yield": undefined;
+  "bank-filter-promo-active": undefined;
+  "bank-filter-promo-expiring": undefined;
   "bank-filter-showing-count": { shown: number; total: number };
   "bank-filter-clear": undefined;
   "bank-filter-empty": undefined;

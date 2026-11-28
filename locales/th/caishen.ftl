@@ -2359,9 +2359,14 @@ bank-kpi-accounts-counted = { $count } บัญชี
 bank-kpi-unknown-excluded = ไม่รวม { $count } บัญชี
 bank-kpi-no-apy = ยังไม่ระบุ APY
 
-## ตัวกรองประเภทบัญชีธนาคาร
+## ตัวกรองประเภทและดอกเบี้ยบัญชีธนาคาร
 bank-filter-kind-aria = กรองบัญชีธนาคารตามประเภท
+bank-filter-yield-aria = กรองบัญชีธนาคารตามดอกเบี้ยหรือโปรโมชัน
 bank-filter-all = ทั้งหมด
+bank-filter-yield-all = ทุกอัตราดอกเบี้ย
+bank-filter-high-yield = ดอกเบี้ยสูง (>= 3%)
+bank-filter-promo-active = มีโปรโมชัน
+bank-filter-promo-expiring = โปรใกล้หมดอายุ <= 30 วัน
 bank-filter-showing-count = แสดง { $shown } จาก { $total }
 bank-filter-clear = ล้างตัวกรอง
 bank-filter-empty = ไม่มีบัญชีธนาคารที่ตรงกับตัวกรองปัจจุบัน

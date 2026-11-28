@@ -2382,9 +2382,14 @@ bank-kpi-accounts-counted = { $count } accounts
 bank-kpi-unknown-excluded = { $count } excluded
 bank-kpi-no-apy = No APY set
 
-## Bank Accounts Kind Filters
+## Bank Accounts Kind & Yield Filters
 bank-filter-kind-aria = Filter bank accounts by type
+bank-filter-yield-aria = Filter bank accounts by yield or promo
 bank-filter-all = All
+bank-filter-yield-all = All rates
+bank-filter-high-yield = High-yield (>= 3%)
+bank-filter-promo-active = Promo active
+bank-filter-promo-expiring = Promo expiring <= 30d
 bank-filter-showing-count = Showing { $shown } of { $total }
 bank-filter-clear = Clear filters
 bank-filter-empty = No bank accounts match the current filter.

@@ -3,11 +3,16 @@
 
 import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { civilDaysBetween } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CashAccountRowDto } from "@/ipc/types";
 
+export const HIGH_YIELD_MIN_BPS = 300;
+export const PROMO_EXPIRING_WINDOW_DAYS = 30;
+
 export type BankAccountKind = "checking" | "savings" | "gift_card" | "cash";
 export type BankKindFilter = "all" | BankAccountKind;
+export type BankYieldFilter = "all" | "high-yield" | "promo-active" | "promo-expiring";
 
 export const BANK_ACCOUNT_KINDS: readonly {
   readonly kind: BankAccountKind;
@@ -25,6 +30,13 @@ export interface BankKindFilterCounts {
   readonly savings: number;
   readonly gift_card: number;
   readonly cash: number;
+}
+
+export interface BankYieldFilterCounts {
+  readonly all: number;
+  readonly highYield: number;
+  readonly promoActive: number;
+  readonly promoExpiring: number;
 }
 
 /**
@@ -90,6 +102,79 @@ export function computeBankKindFilterCounts(
 }
 
 /**
+ * Pure integer basis-points check for high-yield bank accounts (`apy_bps >= 300`, i.e. 3.00% APY).
+ * Never uses floating-point math.
+ */
+export function isBankHighYield(row: CashAccountRowDto): boolean {
+  return (
+    row.apy_bps != null && Number.isInteger(row.apy_bps) && row.apy_bps >= HIGH_YIELD_MIN_BPS
+  );
+}
+
+/**
+ * Strict UTC civil-date check for whether a bank account has an active promo as of `today`.
+ * - When `promo_ends_on` is set: active iff it is a valid civil date and `promo_ends_on >= today`.
+ * - When `promo_ends_on` is absent: active iff `promo_text` is non-empty after trimming.
+ */
+export function isBankPromoActive(row: CashAccountRowDto, today: string): boolean {
+  const endsOn = row.promo_ends_on?.trim() ?? "";
+  if (endsOn.length > 0) {
+    const daysRemaining = civilDaysBetween(today, endsOn);
+    return daysRemaining !== null && daysRemaining >= 0;
+  }
+  return (row.promo_text?.trim().length ?? 0) > 0;
+}
+
+/**
+ * Strict `Date.UTC` civil-date check for whether a bank account promo expires within
+ * `0..=windowDays` days (inclusive) of `today` (default 30 days). Never uses local device timezone.
+ */
+export function isBankPromoExpiringSoon(
+  row: CashAccountRowDto,
+  today: string,
+  windowDays = PROMO_EXPIRING_WINDOW_DAYS,
+): boolean {
+  const endsOn = row.promo_ends_on?.trim() ?? "";
+  if (endsOn.length === 0 || !today || !Number.isInteger(windowDays) || windowDays < 0) {
+    return false;
+  }
+  const daysRemaining = civilDaysBetween(today, endsOn);
+  return daysRemaining !== null && daysRemaining >= 0 && daysRemaining <= windowDays;
+}
+
+/**
+ * Computes live pill counts for the Bank Accounts yield & promo quick-filter bar
+ * against the status/person-filtered bank accounts list (zero extra IPC calls).
+ */
+export function computeBankYieldFilterCounts(
+  rows: readonly CashAccountRowDto[],
+  today: string,
+): BankYieldFilterCounts {
+  let highYield = 0;
+  let promoActive = 0;
+  let promoExpiring = 0;
+
+  for (const row of rows) {
+    if (isBankHighYield(row)) {
+      highYield += 1;
+    }
+    if (isBankPromoActive(row, today)) {
+      promoActive += 1;
+    }
+    if (isBankPromoExpiringSoon(row, today)) {
+      promoExpiring += 1;
+    }
+  }
+
+  return {
+    all: rows.length,
+    highYield,
+    promoActive,
+    promoExpiring,
+  };
+}
+
+/**
  * Pure filter helper applying the selected Bank Accounts kind pill
  * with zero extra IPC calls.
  */
@@ -103,26 +188,67 @@ export function filterBankAccountsByKind(
   return rows.filter((row) => normalizeBankAccountKind(row.account.kind) === kindFilter);
 }
 
+/**
+ * Pure combined filter helper applying BOTH kind filter and yield/promo filter
+ * with zero extra IPC calls.
+ */
+export function filterBankAccounts(
+  rows: readonly CashAccountRowDto[],
+  kindFilter: BankKindFilter,
+  yieldFilter: BankYieldFilter,
+  today: string,
+): CashAccountRowDto[] {
+  if (kindFilter === "all" && yieldFilter === "all") {
+    return [...rows];
+  }
+  return rows.filter((row) => {
+    if (kindFilter !== "all" && normalizeBankAccountKind(row.account.kind) !== kindFilter) {
+      return false;
+    }
+    switch (yieldFilter) {
+      case "high-yield":
+        return isBankHighYield(row);
+      case "promo-active":
+        return isBankPromoActive(row, today);
+      case "promo-expiring":
+        return isBankPromoExpiringSoon(row, today);
+      case "all":
+      default:
+        return true;
+    }
+  });
+}
+
 export interface BankAccountsFilterBarProps {
   /** Status- and person-filtered bank/cash account rows (source of live pill counts). */
   rows: readonly CashAccountRowDto[];
   filteredCount: number;
+  today: string;
   kindFilter: BankKindFilter;
   onKindFilterChange: (next: BankKindFilter) => void;
+  yieldFilter: BankYieldFilter;
+  onYieldFilterChange: (next: BankYieldFilter) => void;
   onClearFilters: () => void;
 }
 
 export const BankAccountsFilterBar = memo(function BankAccountsFilterBar({
   rows,
   filteredCount,
+  today,
   kindFilter,
   onKindFilterChange,
+  yieldFilter,
+  onYieldFilterChange,
   onClearFilters,
 }: BankAccountsFilterBarProps) {
   const { t, formatInt } = useI18n();
 
   const counts = useMemo(() => computeBankKindFilterCounts(rows), [rows]);
-  const hasActiveFilters = kindFilter !== "all";
+  const yieldCounts = useMemo(
+    () => computeBankYieldFilterCounts(rows, today),
+    [rows, today],
+  );
+  const hasActiveFilters = kindFilter !== "all" || yieldFilter !== "all";
 
   if (rows.length === 0 && !hasActiveFilters) {
     return null;
@@ -139,6 +265,21 @@ export const BankAccountsFilterBar = memo(function BankAccountsFilterBar({
       labelKey: entry.labelKey,
       count: counts[entry.kind],
     })),
+  ];
+
+  const yieldChips: readonly {
+    readonly id: BankYieldFilter;
+    readonly labelKey: StaticMessageId;
+    readonly count: number;
+  }[] = [
+    { id: "all", labelKey: "bank-filter-yield-all", count: yieldCounts.all },
+    { id: "high-yield", labelKey: "bank-filter-high-yield", count: yieldCounts.highYield },
+    { id: "promo-active", labelKey: "bank-filter-promo-active", count: yieldCounts.promoActive },
+    {
+      id: "promo-expiring",
+      labelKey: "bank-filter-promo-expiring",
+      count: yieldCounts.promoExpiring,
+    },
   ];
 
   return (
@@ -165,6 +306,35 @@ export const BankAccountsFilterBar = memo(function BankAccountsFilterBar({
                 <span
                   className="sub-filter-count mono-num"
                   data-testid={`bank-kind-filter-${chip.id}-count`}
+                >
+                  {formatInt(chip.count)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className="budget-filter-group"
+          role="group"
+          aria-label={t("bank-filter-yield-aria")}
+          data-testid="bank-yield-filter"
+        >
+          {yieldChips.map((chip) => {
+            const active = yieldFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                className={active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"}
+                aria-pressed={active}
+                data-testid={`bank-yield-filter-${chip.id}`}
+                onClick={() => onYieldFilterChange(chip.id)}
+              >
+                <span>{t(chip.labelKey)}</span>
+                <span
+                  className="sub-filter-count mono-num"
+                  data-testid={`bank-yield-filter-${chip.id}-count`}
                 >
                   {formatInt(chip.count)}
                 </span>

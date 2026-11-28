@@ -33,8 +33,9 @@ import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { AnnualFeeCountdownPill } from "./AnnualFeeCountdownPill";
 import {
   BankAccountsFilterBar,
-  filterBankAccountsByKind,
+  filterBankAccounts,
   type BankKindFilter,
+  type BankYieldFilter,
 } from "./BankAccountsFilterBar";
 import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
@@ -450,24 +451,42 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   const handleClearCardFilters = useCallback(() => {
     setCardFilterState({ epoch: lockEpoch, quickFilter: "all", networkKey: null });
   }, [lockEpoch]);
-  const [bankKindFilterState, setBankKindFilterState] = useState<{
+  const [bankFilterState, setBankFilterState] = useState<{
     epoch: number;
     kindFilter: BankKindFilter;
+    yieldFilter: BankYieldFilter;
   }>({
     epoch: lockEpoch,
     kindFilter: "all",
+    yieldFilter: "all",
   });
   const bankKindFilter: BankKindFilter =
-    bankKindFilterState.epoch === lockEpoch ? bankKindFilterState.kindFilter : "all";
-  const hasActiveBankKindFilter = bankKindFilter !== "all";
+    bankFilterState.epoch === lockEpoch ? bankFilterState.kindFilter : "all";
+  const bankYieldFilter: BankYieldFilter =
+    bankFilterState.epoch === lockEpoch ? bankFilterState.yieldFilter : "all";
+  const hasActiveBankFilters = bankKindFilter !== "all" || bankYieldFilter !== "all";
   const handleBankKindFilterChange = useCallback(
     (next: BankKindFilter) => {
-      setBankKindFilterState({ epoch: lockEpoch, kindFilter: next });
+      setBankFilterState((prev) => ({
+        epoch: lockEpoch,
+        kindFilter: next,
+        yieldFilter: prev.epoch === lockEpoch ? prev.yieldFilter : "all",
+      }));
     },
     [lockEpoch],
   );
-  const handleClearBankKindFilters = useCallback(() => {
-    setBankKindFilterState({ epoch: lockEpoch, kindFilter: "all" });
+  const handleBankYieldFilterChange = useCallback(
+    (next: BankYieldFilter) => {
+      setBankFilterState((prev) => ({
+        epoch: lockEpoch,
+        kindFilter: prev.epoch === lockEpoch ? prev.kindFilter : "all",
+        yieldFilter: next,
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleClearBankFilters = useCallback(() => {
+    setBankFilterState({ epoch: lockEpoch, kindFilter: "all", yieldFilter: "all" });
   }, [lockEpoch]);
   const [editingCardState, setEditingCardState] = useState<{ epoch: number; id: number | null }>({
     epoch: lockEpoch,
@@ -489,7 +508,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   useEffect(() => {
     setSelectedPersonId(null);
     setCardFilterState({ epoch: lockEpoch, quickFilter: "all", networkKey: null });
-    setBankKindFilterState({ epoch: lockEpoch, kindFilter: "all" });
+    setBankFilterState({ epoch: lockEpoch, kindFilter: "all", yieldFilter: "all" });
     setEditingCardState({ epoch: lockEpoch, id: null });
     setEditingCashState({ epoch: lockEpoch, id: null });
   }, [lockEpoch]);
@@ -640,8 +659,8 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     [cashBeforePersonFilter, selectedPersonId],
   );
   const displayedCash = useMemo(
-    () => filterBankAccountsByKind(cashAfterPersonFilter, bankKindFilter),
-    [bankKindFilter, cashAfterPersonFilter],
+    () => filterBankAccounts(cashAfterPersonFilter, bankKindFilter, bankYieldFilter, today),
+    [bankKindFilter, bankYieldFilter, cashAfterPersonFilter, today],
   );
   const hiddenZeroCashCount = useMemo(() => {
     if (showZeroBalances) {
@@ -667,12 +686,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
     return signupBonuses.filter((b) => visibleIds.has(b.account_id));
   }, [displayedCards, hasActiveCardFilters, selectedPersonId, signupBonuses]);
   const visibleCashSignupBonuses = useMemo(() => {
-    if (selectedPersonId === null && !hasActiveBankKindFilter) {
+    if (selectedPersonId === null && !hasActiveBankFilters) {
       return signupBonuses;
     }
     const visibleIds = new Set(displayedCash.map((r) => r.account.id));
     return signupBonuses.filter((b) => visibleIds.has(b.account_id));
-  }, [displayedCash, hasActiveBankKindFilter, selectedPersonId, signupBonuses]);
+  }, [displayedCash, hasActiveBankFilters, selectedPersonId, signupBonuses]);
   const cardAccountRows = useMemo(() => displayedCards.map((r) => r.account), [displayedCards]);
   const cashAccountRows = useMemo(() => displayedCash.map((r) => r.account), [displayedCash]);
   const effectiveCardsFooter = useMemo(
@@ -705,7 +724,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       effectiveCashStatus === "closed" ||
       !showZeroBalances ||
       selectedPersonId !== null ||
-      hasActiveBankKindFilter
+      hasActiveBankFilters
         ? computeFilteredFooter(
             cashAccountRows,
             cashView.footer,
@@ -718,7 +737,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       cashAccountRows,
       cashView.footer,
       effectiveCashStatus,
-      hasActiveBankKindFilter,
+      hasActiveBankFilters,
       reportingCurrency,
       selectedPersonId,
       showZeroBalances,
@@ -2440,9 +2459,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           <BankAccountsFilterBar
             rows={cashAfterPersonFilter}
             filteredCount={displayedCash.length}
+            today={today}
             kindFilter={bankKindFilter}
             onKindFilterChange={handleBankKindFilterChange}
-            onClearFilters={handleClearBankKindFilters}
+            yieldFilter={bankYieldFilter}
+            onYieldFilterChange={handleBankYieldFilterChange}
+            onClearFilters={handleClearBankFilters}
           />
 
           <BankAccountsKpiStrip
@@ -2463,7 +2485,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               onAction={() => setSelectedPersonId(null)}
               actionTestId="cards-cash-clear-person-filter"
             />
-          ) : hasActiveBankKindFilter &&
+          ) : hasActiveBankFilters &&
           displayedCash.length === 0 &&
           cashAfterPersonFilter.length > 0 ? (
             <EmptyState
@@ -2471,7 +2493,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               testId="bank-filter-empty"
               message={t("bank-filter-empty")}
               actionLabel={t("bank-filter-clear")}
-              onAction={handleClearBankKindFilters}
+              onAction={handleClearBankFilters}
               actionTestId="bank-filter-empty-clear"
             />
           ) : viewMode === "spreadsheet" ? (
@@ -2932,7 +2954,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               effectiveCashStatus !== "open" ||
               !showZeroBalances ||
               selectedPersonId !== null ||
-              hasActiveBankKindFilter
+              hasActiveBankFilters
             }
             showCardTotals={false}
             today={today}
