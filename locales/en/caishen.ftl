@@ -2982,3 +2982,12 @@ budget-income-cadence-aria = Filter income by cadence
 budget-income-empty-filtered = No income lines match the current search or filters.
 bgt-form-hide = Hide form
 bgt-inc-add-toggle = + Add income
+
+# Contributions person and bucket filters
+contrib-filter-bucket-aria = Filter contributions by bucket
+contrib-filter-all = All
+contrib-filter-showing-count = Showing { $shown } of { $total }
+contrib-filter-clear = Clear filters
+contrib-filter-rooms-empty = No contribution rooms match the current filters.
+contrib-filter-limits-empty = No contribution limits match the current filters.
+contrib-filter-entries-empty = No contribution entries match the current filters.

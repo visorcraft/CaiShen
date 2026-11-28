@@ -2944,3 +2944,12 @@ budget-income-cadence-aria = กรองรายได้ตามรอบค
 budget-income-empty-filtered = ไม่มีรายการรายได้ที่ตรงกับการค้นหาหรือตัวกรองปัจจุบัน
 bgt-form-hide = ซ่อนแบบฟอร์ม
 bgt-inc-add-toggle = + เพิ่มรายได้
+
+# ตัวกรองบุคคลและประเภทบัญชีเงินสมทบ
+contrib-filter-bucket-aria = กรองเงินสมทบตามประเภทบัญชี
+contrib-filter-all = ทั้งหมด
+contrib-filter-showing-count = แสดง { $shown } จาก { $total } รายการ
+contrib-filter-clear = ล้างตัวกรอง
+contrib-filter-rooms-empty = ไม่มีวงเงินสมทบที่ตรงกับตัวกรองปัจจุบัน
+contrib-filter-limits-empty = ไม่มีเพดานเงินสมทบที่ตรงกับตัวกรองปัจจุบัน
+contrib-filter-entries-empty = ไม่มีรายการเงินสมทบที่ตรงกับตัวกรองปัจจุบัน

@@ -37,12 +37,40 @@ import {
 } from "./ContributionsHeaderKpi";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
+import {
+  computeContributionBucketCounts,
+  computeContributionPersonCounts,
+  filterContributionEntries,
+  filterContributionLimits,
+  filterContributionRooms,
+  getRoomBucketKey,
+  matchesContributionBucket,
+  normalizeContributionBucketKey,
+  type ContributionBucketCounts,
+  type ContributionBucketFilter,
+  type ContributionBucketOption,
+} from "./contributionsFilters";
 import { confirmDeleteAction, formatBpsPercent } from "./formHelpers";
+
+export {
+  computeContributionBucketCounts,
+  computeContributionPersonCounts,
+  filterContributionEntries,
+  filterContributionLimits,
+  filterContributionRooms,
+  getRoomBucketKey,
+  matchesContributionBucket,
+  normalizeContributionBucketKey,
+  type ContributionBucketCounts,
+  type ContributionBucketFilter,
+  type ContributionBucketOption,
+};
 import {
   MaskedMoneyValue,
   SortableHeader,
@@ -180,13 +208,49 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   onDataUpdated,
   onLockedError,
 }: ContributionsScreenProps) {
-  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { locale, t, formatInt, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const { pushToast } = useToast();
   const entryFormRef = useRef<HTMLFormElement | null>(null);
   const entryAmountInputRef = useRef<HTMLInputElement | null>(null);
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const [filterState, setFilterState] = useState<{
+    epoch: number;
+    personId: number | null;
+    bucketFilter: ContributionBucketFilter;
+  }>(() => ({
+    epoch: lockEpoch,
+    personId: null,
+    bucketFilter: "all",
+  }));
+  const selectedPersonId = filterState.epoch === lockEpoch ? filterState.personId : null;
+  const bucketFilter: ContributionBucketFilter =
+    filterState.epoch === lockEpoch ? filterState.bucketFilter : "all";
+  const hasActiveFilters = selectedPersonId !== null || bucketFilter !== "all";
+  const handleSelectPerson = useCallback(
+    (nextPersonId: number | null) => {
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: nextPersonId,
+        bucketFilter: prev.epoch === lockEpoch ? prev.bucketFilter : "all",
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleSelectBucket = useCallback(
+    (nextBucket: ContributionBucketFilter) => {
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        bucketFilter: nextBucket,
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleClearFilters = useCallback(() => {
+    setFilterState({ epoch: lockEpoch, personId: null, bucketFilter: "all" });
+  }, [lockEpoch]);
   const [roomsQuery, setRoomsQuery] = useState("");
   const [limitsQuery, setLimitsQuery] = useState("");
   const [entriesQuery, setEntriesQuery] = useState("");
@@ -243,6 +307,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    setFilterState({ epoch: lockEpoch, personId: null, bucketFilter: "all" });
     setRoomsQuery("");
     setLimitsQuery("");
     setEntriesQuery("");
@@ -513,10 +578,49 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     }
   };
 
+  const personCounts = useMemo(
+    () => computeContributionPersonCounts(overview.rooms),
+    [overview.rooms],
+  );
+
+  const filterPeople = useMemo(
+    () =>
+      people.filter(
+        (p) => (!p.archived && p.kind !== "entity") || personCounts.has(p.id),
+      ),
+    [people, personCounts],
+  );
+
+  const personFilteredRooms = useMemo(
+    () => filterContributionRooms(overview.rooms, selectedPersonId, "all"),
+    [overview.rooms, selectedPersonId],
+  );
+
+  const bucketCounts = useMemo(
+    () => computeContributionBucketCounts(personFilteredRooms, overview.rooms),
+    [overview.rooms, personFilteredRooms],
+  );
+
+  const filteredRooms = useMemo(
+    () => filterContributionRooms(overview.rooms, selectedPersonId, bucketFilter),
+    [bucketFilter, overview.rooms, selectedPersonId],
+  );
+
+  const filteredLimits = useMemo(
+    () => filterContributionLimits(overview.limits, selectedPersonId, bucketFilter),
+    [bucketFilter, overview.limits, selectedPersonId],
+  );
+
+  const filteredEntries = useMemo(
+    () =>
+      filterContributionEntries(overview.entries, overview.rooms, selectedPersonId, bucketFilter),
+    [bucketFilter, overview.entries, overview.rooms, selectedPersonId],
+  );
+
   const personDashboards = useMemo<PersonContributionSummary[]>(() => {
     const peopleById = new Map(people.map((p) => [p.id, p]));
     const grouped = new Map<number, ContributionRoomDto[]>();
-    for (const room of overview.rooms) {
+    for (const room of filteredRooms) {
       const list = grouped.get(room.person_id);
       if (list) {
         list.push(room);
@@ -576,7 +680,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       });
     }
     return result;
-  }, [overview.rooms, people]);
+  }, [filteredRooms, people]);
 
   const activeEntryRoom = useMemo<ContributionRoomDto | null>(() => {
     if (quickLogRoomKey) {
@@ -720,7 +824,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
   const sheetRooms = useMemo(() => {
     const q = roomsQuery.trim().toLowerCase();
-    const filtered = overview.rooms.filter((r) => {
+    const filtered = filteredRooms.filter((r) => {
       if (!q) return true;
       return [r.person_name, r.subtype_label, r.account_kind, r.limit_note ?? ""]
         .join(" ")
@@ -765,11 +869,11 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, overview.rooms, roomsQuery, roomsSort.sortCol, roomsSort.sortDir, t]);
+  }, [collator, filteredRooms, roomsQuery, roomsSort.sortCol, roomsSort.sortDir, t]);
 
   const sheetLimits = useMemo(() => {
     const q = limitsQuery.trim().toLowerCase();
-    const filtered = overview.limits.filter((lim) => {
+    const filtered = filteredLimits.filter((lim) => {
       if (!q) return true;
       return [lim.person_name, lim.subtype_label, lim.account_kind, lim.note ?? ""]
         .join(" ")
@@ -802,11 +906,11 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, limitsQuery, limitsSort.sortCol, limitsSort.sortDir, overview.limits, t]);
+  }, [collator, filteredLimits, limitsQuery, limitsSort.sortCol, limitsSort.sortDir, t]);
 
   const sheetEntries = useMemo(() => {
     const q = entriesQuery.trim().toLowerCase();
-    const filtered = overview.entries.filter((entry) => {
+    const filtered = filteredEntries.filter((entry) => {
       if (!q) return true;
       return [
         entry.contributed_on,
@@ -852,7 +956,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, entriesQuery, entriesSort.sortCol, entriesSort.sortDir, overview.entries]);
+  }, [collator, entriesQuery, entriesSort.sortCol, entriesSort.sortDir, filteredEntries]);
 
   const sheetRoomsMetrics = useMemo(
     () => computeHouseholdContributionMetrics(sheetRooms),
@@ -1085,8 +1189,103 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
 
+      {filterPeople.length > 0 && (
+        <div className="screen-filter-bar" data-testid="contrib-person-filter-bar">
+          <PersonFilterBar
+            people={filterPeople}
+            selectedPersonId={selectedPersonId}
+            allLabel={t("register-person-all")}
+            ariaLabel={t("nav-people")}
+            toggleOffOnReselect={true}
+            chipDataAttr="person"
+            testId="contrib-person-filter"
+            totalCount={overview.rooms.length}
+            countsByPersonId={personCounts}
+            onSelectPerson={handleSelectPerson}
+          />
+        </div>
+      )}
+
+      {(bucketCounts.buckets.length > 0 || bucketFilter !== "all") && (
+        <div className="budget-bills-filter-bar" data-testid="contrib-bucket-filter-bar">
+          <div className="budget-bills-filter-controls">
+            <div
+              className="budget-filter-group"
+              role="group"
+              aria-label={t("contrib-filter-bucket-aria")}
+              data-testid="contrib-bucket-filter"
+            >
+              <button
+                type="button"
+                className={
+                  bucketFilter === "all"
+                    ? "sub-filter-pill sub-filter-pill--active"
+                    : "sub-filter-pill"
+                }
+                aria-pressed={bucketFilter === "all"}
+                data-testid="contrib-bucket-filter-all"
+                onClick={() => handleSelectBucket("all")}
+              >
+                <span>{t("contrib-filter-all")}</span>
+                <span
+                  className="sub-filter-count mono-num"
+                  data-testid="contrib-bucket-filter-all-count"
+                >
+                  {formatInt(bucketCounts.all)}
+                </span>
+              </button>
+              {bucketCounts.buckets.map((bucket) => {
+                const active = bucketFilter === bucket.key;
+                return (
+                  <button
+                    key={bucket.key}
+                    type="button"
+                    className={
+                      active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                    }
+                    aria-pressed={active}
+                    data-testid={`contrib-bucket-filter-${bucket.key}`}
+                    onClick={() => handleSelectBucket(active ? "all" : bucket.key)}
+                  >
+                    <span>{bucket.label}</span>
+                    <span
+                      className="sub-filter-count mono-num"
+                      data-testid={`contrib-bucket-filter-${bucket.key}-count`}
+                    >
+                      {formatInt(bucket.count)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {hasActiveFilters && (
+            <div className="budget-bills-filter-meta" data-testid="contrib-filter-meta">
+              <span
+                className="budget-bills-count mono-num"
+                data-testid="contrib-filter-showing-count"
+              >
+                {t("contrib-filter-showing-count", {
+                  shown: filteredRooms.length,
+                  total: overview.rooms.length,
+                })}
+              </span>
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="contrib-clear-filters"
+                onClick={handleClearFilters}
+              >
+                {t("contrib-filter-clear")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <ContributionsHeaderKpi
-        rooms={overview.rooms}
+        rooms={filteredRooms}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
@@ -1096,9 +1295,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         ariaLabel={t("ctr-title")}
         activeTab={tab}
         tabs={[
-          { id: "rooms" as const, label: t("ctr-tab-rooms"), count: overview.rooms.length },
-          { id: "limits" as const, label: t("ctr-tab-limits"), count: overview.limits.length },
-          { id: "entries" as const, label: t("ctr-tab-entries"), count: overview.entries.length },
+          { id: "rooms" as const, label: t("ctr-tab-rooms"), count: filteredRooms.length },
+          { id: "limits" as const, label: t("ctr-tab-limits"), count: filteredLimits.length },
+          { id: "entries" as const, label: t("ctr-tab-entries"), count: filteredEntries.length },
         ]}
         onSelect={setTab}
       />
@@ -1106,8 +1305,17 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       <div className="nw-scroll">
         {tab === "rooms" && (
           <>
-            {personDashboards.length === 0 ? (
+            {overview.rooms.length === 0 ? (
               <EmptyState message={t("ctr-rooms-empty")} />
+            ) : filteredRooms.length === 0 ? (
+              <EmptyState
+                variant="filtered"
+                testId="contrib-rooms-filter-empty"
+                message={t("contrib-filter-rooms-empty")}
+                actionLabel={t("contrib-filter-clear")}
+                actionTestId="contrib-rooms-empty-clear-filters"
+                onAction={handleClearFilters}
+              />
             ) : viewMode === "spreadsheet" ? (
               <div className="spreadsheet-section" data-testid="contributions-rooms-spreadsheet">
                 <SpreadsheetToolbar
@@ -1730,6 +1938,15 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
             {overview.limits.length === 0 ? (
               <EmptyState message={t("ctr-limits-empty", { year: taxYear })} />
+            ) : filteredLimits.length === 0 ? (
+              <EmptyState
+                variant="filtered"
+                testId="contrib-limits-filter-empty"
+                message={t("contrib-filter-limits-empty")}
+                actionLabel={t("contrib-filter-clear")}
+                actionTestId="contrib-limits-empty-clear-filters"
+                onAction={handleClearFilters}
+              />
             ) : viewMode === "spreadsheet" ? (
               <div className="spreadsheet-section" data-testid="contributions-limits-spreadsheet">
                 <SpreadsheetToolbar
@@ -1830,7 +2047,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 </SpreadsheetScrollFrame>
               </div>
             ) : (
-              overview.limits.map((lim) => (
+              filteredLimits.map((lim) => (
                 <article
                   key={lim.id}
                   className="inv-card"
@@ -1998,6 +2215,15 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
             {overview.entries.length === 0 ? (
               <EmptyState message={t("ctr-entries-empty", { year: taxYear })} />
+            ) : filteredEntries.length === 0 ? (
+              <EmptyState
+                variant="filtered"
+                testId="contrib-entries-filter-empty"
+                message={t("contrib-filter-entries-empty")}
+                actionLabel={t("contrib-filter-clear")}
+                actionTestId="contrib-entries-empty-clear-filters"
+                onAction={handleClearFilters}
+              />
             ) : viewMode === "spreadsheet" ? (
               <div className="spreadsheet-section" data-testid="contributions-entries-spreadsheet">
                 <SpreadsheetToolbar
@@ -2124,7 +2350,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 </SpreadsheetScrollFrame>
               </div>
             ) : (
-              overview.entries.map((entry) => (
+              filteredEntries.map((entry) => (
                 <article
                   key={entry.id}
                   className="inv-card"

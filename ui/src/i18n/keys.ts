@@ -2764,6 +2764,13 @@ export interface MessageVariableMap {
   "budget-income-empty-filtered": undefined;
   "bgt-form-hide": undefined;
   "bgt-inc-add-toggle": undefined;
+  "contrib-filter-bucket-aria": undefined;
+  "contrib-filter-all": undefined;
+  "contrib-filter-showing-count": { shown: number; total: number };
+  "contrib-filter-clear": undefined;
+  "contrib-filter-rooms-empty": undefined;
+  "contrib-filter-limits-empty": undefined;
+  "contrib-filter-entries-empty": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
