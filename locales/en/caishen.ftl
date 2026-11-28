@@ -2843,3 +2843,25 @@ nw-bucket-bar-aria = Net worth asset mix breakdown
 nw-bucket-debt-ratio = Debt-to-assets: { $pct }
 nw-bucket-debt-only = Liabilities only
 nw-bucket-nav-hint = Open { $bucket }
+
+# Net worth snapshot comparison panel
+nw-compare-toggle = Compare snapshots
+nw-compare-title = Snapshot comparison
+nw-compare-aria = Net worth snapshot comparison
+nw-compare-from = From
+nw-compare-to = To
+nw-compare-swap = Swap
+nw-compare-close = Close
+nw-compare-col-category = Category
+nw-compare-col-from = From
+nw-compare-col-to = To
+nw-compare-col-delta = Change
+nw-compare-col-pct = % Change
+nw-compare-row-net-worth = Net worth
+nw-compare-span-days = { $days ->
+    [one] { $days } day
+   *[other] { $days } days
+}
+nw-compare-same-day = Same day
+nw-compare-liability-down = Debt reduced
+nw-compare-liability-up = Debt increased

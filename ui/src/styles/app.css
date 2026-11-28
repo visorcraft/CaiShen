@@ -14268,3 +14268,169 @@ input[type="checkbox"] {
     print-color-adjust: exact;
   }
 }
+
+/* ============================================================================
+ * Net Worth Snapshot Comparison Panel
+ * ============================================================================ */
+
+.nw-compare-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.nw-compare-toggle-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.nw-compare-panel {
+  background: var(--surface-card);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-card);
+  padding: var(--space-m) var(--space-l);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.nw-compare-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.nw-compare-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.nw-compare-title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.nw-compare-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.nw-compare-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.nw-compare-picker-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nw-compare-select {
+  background: var(--surface-1);
+  color: var(--text-primary);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-input);
+  padding: 4px 8px;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-compare-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.nw-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-compare-table th,
+.nw-compare-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--separator);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.nw-compare-table thead th {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--separator-strong);
+}
+
+.nw-compare-th--num,
+.nw-compare-td--num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-compare-row--total td {
+  font-weight: 700;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--separator-strong);
+}
+
+.nw-compare-cell-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  color: var(--text-primary);
+}
+
+.nw-compare-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.nw-compare-hint {
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+:root[data-contrast="high"] .nw-compare-panel,
+:root[data-contrast="high"] .nw-compare-select {
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .nw-compare-table th,
+:root[data-contrast="high"] .nw-compare-table td {
+  border-bottom-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .nw-compare-panel,
+  .nw-compare-select {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .nw-compare-dot {
+    forced-color-adjust: none;
+  }
+}
+
+@media print {
+  .nw-compare-panel {
+    break-inside: avoid;
+  }
+
+  .nw-compare-dot {
+    print-color-adjust: exact;
+  }
+}

@@ -2817,3 +2817,22 @@ nw-bucket-bar-aria = รายละเอียดสัดส่วนสิ�
 nw-bucket-debt-ratio = หนี้สินต่อสินทรัพย์: { $pct }
 nw-bucket-debt-only = มีเฉพาะหนี้สิน
 nw-bucket-nav-hint = เปิดหมวด{ $bucket }
+
+# Net worth snapshot comparison panel
+nw-compare-toggle = เปรียบเทียบสแนปช็อต
+nw-compare-title = เปรียบเทียบสแนปช็อต
+nw-compare-aria = การเปรียบเทียบสแนปช็อตมูลค่าสุทธิ
+nw-compare-from = จากวันที่
+nw-compare-to = ถึงวันที่
+nw-compare-swap = สลับ
+nw-compare-close = ปิด
+nw-compare-col-category = หมวดหมู่
+nw-compare-col-from = เริ่มต้น
+nw-compare-col-to = สิ้นสุด
+nw-compare-col-delta = ส่วนต่าง
+nw-compare-col-pct = เปลี่ยนแปลง (%)
+nw-compare-row-net-worth = มูลค่าสุทธิ
+nw-compare-span-days = { $days } วัน
+nw-compare-same-day = วันเดียวกัน
+nw-compare-liability-down = หนี้สินลดลง
+nw-compare-liability-up = หนี้สินเพิ่มขึ้น

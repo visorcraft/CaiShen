@@ -25,6 +25,7 @@ import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { NetWorthBucketBar } from "./NetWorthBucketBar";
 import { NetWorthDeltaKpiStrip } from "./NetWorthDeltaKpiStrip";
+import { NetWorthSnapshotCompare } from "./NetWorthSnapshotCompare";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeSnapshotBucket } from "./StalenessBadge";
@@ -736,7 +737,16 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [showChartInSheet, setShowChartInSheet] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   const [timeframe, setTimeframe] = useState<NetWorthTimeframe>("all");
+
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    if (compareOpen) {
+      setCompareOpen(false);
+    }
+  }
   const { handleError } = useScreenActions({
     client,
     onLockedError,
@@ -1043,6 +1053,18 @@ export const NetWorthScreen = memo(function NetWorthScreen({
                 {showChartInSheet ? t("nw-hide-chart") : t("nw-show-chart")}
               </button>
             )}
+            {overview.snapshots.length >= 2 && (
+              <button
+                type="button"
+                className="btn-sm btn-subtle"
+                data-testid="nw-compare-toggle-btn"
+                aria-expanded={compareOpen}
+                aria-controls="nw-snapshot-compare-panel"
+                onClick={() => setCompareOpen((prev) => !prev)}
+              >
+                {t("nw-compare-toggle")}
+              </button>
+            )}
             <button
               type="button"
               className="btn-primary"
@@ -1113,6 +1135,19 @@ export const NetWorthScreen = memo(function NetWorthScreen({
           lockEpoch={lockEpoch}
           onNavigateToScreen={onNavigateToScreen}
         />
+
+        {overview.snapshots.length >= 2 && (
+          <NetWorthSnapshotCompare
+            snapshots={overview.snapshots}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
+            open={compareOpen}
+            onOpenChange={setCompareOpen}
+            hideToggleButton={true}
+          />
+        )}
 
         {viewMode === "spreadsheet" && (
           <NetWorthSpreadsheet

@@ -2659,6 +2659,23 @@ export interface MessageVariableMap {
   "nw-bucket-debt-ratio": { pct: string };
   "nw-bucket-debt-only": undefined;
   "nw-bucket-nav-hint": { bucket: string };
+  "nw-compare-toggle": undefined;
+  "nw-compare-title": undefined;
+  "nw-compare-aria": undefined;
+  "nw-compare-from": undefined;
+  "nw-compare-to": undefined;
+  "nw-compare-swap": undefined;
+  "nw-compare-close": undefined;
+  "nw-compare-col-category": undefined;
+  "nw-compare-col-from": undefined;
+  "nw-compare-col-to": undefined;
+  "nw-compare-col-delta": undefined;
+  "nw-compare-col-pct": undefined;
+  "nw-compare-row-net-worth": undefined;
+  "nw-compare-span-days": { days: number };
+  "nw-compare-same-day": undefined;
+  "nw-compare-liability-down": undefined;
+  "nw-compare-liability-up": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
