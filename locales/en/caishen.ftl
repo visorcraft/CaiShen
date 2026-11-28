@@ -2974,3 +2974,11 @@ budget-bills-timeline-in-days = in { $days }d
 budget-bills-timeline-more = +{ $count } more
 budget-bills-timeline-none = No bills due
 budget-bills-timeline-foreign-note = +{ $count } other currency
+
+# Budget income quick search, cadence filter & collapsible forms
+budget-income-search-placeholder = Search income, person, cadence, notes...
+budget-income-search-clear = Clear income search
+budget-income-cadence-aria = Filter income by cadence
+budget-income-empty-filtered = No income lines match the current search or filters.
+bgt-form-hide = Hide form
+bgt-inc-add-toggle = + Add income

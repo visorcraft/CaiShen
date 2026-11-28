@@ -66,7 +66,9 @@ export {
   type InsuranceSpreadsheetProps,
 } from "./InsuranceSpreadsheet";
 export {
+  BudgetIncomeSpreadsheet,
   BudgetSpreadsheet,
+  type BudgetIncomeSpreadsheetProps,
   type BudgetSpreadsheetProps,
 } from "./BudgetSpreadsheet";
 export {

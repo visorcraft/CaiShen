@@ -2936,3 +2936,11 @@ budget-bills-timeline-in-days = ใน { $days } วัน
 budget-bills-timeline-more = +{ $count } รายการเพิ่มเติม
 budget-bills-timeline-none = ไม่มีบิลครบกำหนด
 budget-bills-timeline-foreign-note = +{ $count } สกุลเงินอื่น
+
+# การค้นหารายได้ ตัวกรองรอบความถี่ และแบบฟอร์มแบบพับเก็บได้
+budget-income-search-placeholder = ค้นหารายได้ สมาชิก รอบความถี่ หรือบันทึก...
+budget-income-search-clear = ล้างการค้นหารายได้
+budget-income-cadence-aria = กรองรายได้ตามรอบความถี่
+budget-income-empty-filtered = ไม่มีรายการรายได้ที่ตรงกับการค้นหาหรือตัวกรองปัจจุบัน
+bgt-form-hide = ซ่อนแบบฟอร์ม
+bgt-inc-add-toggle = + เพิ่มรายได้

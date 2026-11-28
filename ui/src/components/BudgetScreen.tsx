@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -30,11 +30,12 @@ import {
 } from "./BudgetBillsTimelineStrip";
 import { BudgetCashflowKpiStrip } from "./BudgetCashflowKpiStrip";
 import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
-import { BudgetSpreadsheet, ViewModeToggle } from "./spreadsheet";
+import { BudgetIncomeSpreadsheet, BudgetSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
   bpsToEditablePercent,
@@ -176,6 +177,83 @@ export function classifyBillCadence(cadence: string): "monthly" | "annual" | "ot
   return "other";
 }
 
+export interface IncomeCadenceCount {
+  readonly cadence: string;
+  readonly count: number;
+}
+
+export interface IncomeCadenceCounts {
+  readonly total: number;
+  readonly byCadence: Readonly<Record<string, number>>;
+  readonly populated: readonly IncomeCadenceCount[];
+}
+
+export function computeIncomeCadenceCounts(
+  incomes: readonly IncomeLineDto[],
+): IncomeCadenceCounts {
+  const counts: Record<string, number> = {};
+  for (const inc of incomes) {
+    const key = inc.cadence.trim().toLowerCase();
+    if (!key) continue;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  const canonicalOrder: readonly string[] = BUDGET_CADENCES.map((c) => c.code);
+  const seen = new Set<string>();
+  const populated: IncomeCadenceCount[] = [];
+  for (const code of canonicalOrder) {
+    const count = counts[code];
+    if (count && count > 0) {
+      populated.push({ cadence: code, count });
+      seen.add(code);
+    }
+  }
+  const extras = Object.keys(counts)
+    .filter((k) => !seen.has(k) && (counts[k] ?? 0) > 0)
+    .sort();
+  for (const code of extras) {
+    populated.push({ cadence: code, count: counts[code]! });
+  }
+  return {
+    total: incomes.length,
+    byCadence: counts,
+    populated,
+  };
+}
+
+export function filterBudgetIncomes(
+  incomes: readonly IncomeLineDto[],
+  query: string,
+  cadenceFilter: string,
+): IncomeLineDto[] {
+  const normalizedCadence = cadenceFilter.trim().toLowerCase();
+  const trimmedQuery = query.trim().toLowerCase();
+  const hasCadenceFilter = normalizedCadence.length > 0 && normalizedCadence !== "all";
+  if (!hasCadenceFilter && !trimmedQuery) {
+    return [...incomes];
+  }
+  return incomes.filter((inc) => {
+    const incCadence = inc.cadence.trim().toLowerCase();
+    if (hasCadenceFilter && incCadence !== normalizedCadence) {
+      return false;
+    }
+    if (trimmedQuery) {
+      const haystack = [
+        inc.name,
+        inc.person_name ?? "",
+        inc.notes ?? "",
+        incCadence,
+        incCadence.replace(/_/g, " "),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(trimmedQuery)) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
 export interface BudgetScreenProps {
   client: CaiShenClient;
   view: BudgetViewDto;
@@ -300,33 +378,41 @@ export const BudgetScreen = memo(function BudgetScreen({
   const [cadenceFilter, setCadenceFilter] = useState<BillCadenceFilter>("all");
   const [autopayFilter, setAutopayFilter] = useState<BillAutopayFilter>("all");
   const [dueWindowFilter, setDueWindowFilter] = useState<BudgetBillWindow | null>(null);
+  const [incomeSearchQuery, setIncomeSearchQuery] = useState("");
+  const [incomeCadenceFilter, setIncomeCadenceFilter] = useState<string>("all");
   const [activeBillsForm, setActiveBillsForm] = useState<"line" | "service">("line");
-  const [prevTimelineLockEpoch, setPrevTimelineLockEpoch] = useState(lockEpoch);
-  if (prevTimelineLockEpoch !== lockEpoch) {
-    setPrevTimelineLockEpoch(lockEpoch);
-    if (dueWindowFilter !== null) {
-      setDueWindowFilter(null);
-    }
-  }
-  const prevLockEpochRef = useRef(lockEpoch);
+  const [lineFormOverride, setLineFormOverride] = useState<{
+    epoch: number;
+    open: boolean;
+  } | null>(null);
+  const [incFormOverride, setIncFormOverride] = useState<{
+    epoch: number;
+    open: boolean;
+  } | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
-
-  useEffect(() => {
-    if (prevLockEpochRef.current === lockEpoch) {
-      return;
-    }
-    prevLockEpochRef.current = lockEpoch;
-    setBillsFilter("all");
-    setBillsSearchQuery("");
-    setCadenceFilter("all");
-    setAutopayFilter("all");
-    setDueWindowFilter(null);
-    setBanner(null);
-  }, [lockEpoch]);
 
   const upcomingBillsTimeline = useMemo(
     () => computeUpcomingBillsTimeline(view.lines, today, reportingCurrency),
     [reportingCurrency, today, view.lines],
+  );
+
+  const incomeCadenceCounts = useMemo(
+    () => computeIncomeCadenceCounts(view.income_lines),
+    [view.income_lines],
+  );
+
+  const trimmedIncomeQuery = incomeSearchQuery.trim().toLowerCase();
+  const hasActiveIncomeFilters =
+    trimmedIncomeQuery.length > 0 || incomeCadenceFilter !== "all";
+
+  const clearIncomeFilters = useCallback(() => {
+    setIncomeSearchQuery("");
+    setIncomeCadenceFilter("all");
+  }, []);
+
+  const filteredIncomeLines = useMemo(
+    () => filterBudgetIncomes(view.income_lines, incomeSearchQuery, incomeCadenceFilter),
+    [incomeCadenceFilter, incomeSearchQuery, view.income_lines],
   );
 
   const trimmedBillsQuery = billsSearchQuery.trim().toLowerCase();
@@ -581,6 +667,38 @@ export const BudgetScreen = memo(function BudgetScreen({
   const [svcNotes, setSvcNotes] = useState("");
   const [svcBusy, setSvcBusy] = useState(false);
 
+  // Synchronously reset filters, banners, and collapsible form state on lockEpoch change
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    if (billsFilter !== "all") setBillsFilter("all");
+    if (billsSearchQuery !== "") setBillsSearchQuery("");
+    if (cadenceFilter !== "all") setCadenceFilter("all");
+    if (autopayFilter !== "all") setAutopayFilter("all");
+    if (dueWindowFilter !== null) setDueWindowFilter(null);
+    if (incomeSearchQuery !== "") setIncomeSearchQuery("");
+    if (incomeCadenceFilter !== "all") setIncomeCadenceFilter("all");
+    if (lineFormOverride !== null) setLineFormOverride(null);
+    if (incFormOverride !== null) setIncFormOverride(null);
+    if (editingLineId !== null) setEditingLineId(null);
+    if (editingIncId !== null) setEditingIncId(null);
+    if (banner !== null) setBanner(null);
+  }
+
+  const lineFormExpanded =
+    editingLineId !== null
+      ? true
+      : lineFormOverride !== null && lineFormOverride.epoch === lockEpoch
+        ? lineFormOverride.open
+        : view.lines.length === 0;
+
+  const incFormExpanded =
+    editingIncId !== null
+      ? true
+      : incFormOverride !== null && incFormOverride.epoch === lockEpoch
+        ? incFormOverride.open
+        : view.income_lines.length === 0;
+
   useEffect(() => {
     if (
       prevStatedIncomeRef.current.val === view.stated_annual_after_tax_income_minor &&
@@ -705,6 +823,13 @@ export const BudgetScreen = memo(function BudgetScreen({
     setLineNotes("");
   };
 
+  const handleLineFormExpandedChange = (next: boolean) => {
+    if (!next && editingLineId !== null) {
+      resetLineForm();
+    }
+    setLineFormOverride({ epoch: lockEpoch, open: next });
+  };
+
   const startEditLine = (line: BudgetLineDto) => {
     setTab("bills");
     setActiveBillsForm("line");
@@ -788,6 +913,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         setBanner({ kind: "success", text: t("bgt-line-updated", { name: updated.name }) });
       } else {
         const created = await client.createBudgetLine(payload);
+        setLineFormOverride({ epoch: lockEpoch, open: true });
         await onDataUpdated();
         resetLineForm();
         setBanner({ kind: "success", text: t("bgt-line-created", { name: created.name }) });
@@ -1041,7 +1167,15 @@ export const BudgetScreen = memo(function BudgetScreen({
     setIncNotes("");
   };
 
+  const handleIncFormExpandedChange = (next: boolean) => {
+    if (!next && editingIncId !== null) {
+      resetIncForm();
+    }
+    setIncFormOverride({ epoch: lockEpoch, open: next });
+  };
+
   const startEditInc = (line: IncomeLineDto) => {
+    setTab("income");
     setEditingIncId(line.id);
     setEditingIncVersion(line.version);
     setIncName(line.name);
@@ -1086,6 +1220,7 @@ export const BudgetScreen = memo(function BudgetScreen({
         setBanner({ kind: "success", text: t("bgt-inc-updated", { name: updated.name }) });
       } else {
         const created = await client.createIncomeLine(payload);
+        setIncFormOverride({ epoch: lockEpoch, open: true });
         await onDataUpdated();
         resetIncForm();
         setBanner({ kind: "success", text: t("bgt-inc-created", { name: created.name }) });
@@ -1530,6 +1665,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                   data-testid="bgt-add-bill-btn"
                   onClick={() => {
                     setActiveBillsForm("line");
+                    setLineFormOverride({ epoch: lockEpoch, open: true });
                     if (viewMode === "spreadsheet") {
                       onChangeViewMode?.("boxes");
                     }
@@ -1746,14 +1882,20 @@ export const BudgetScreen = memo(function BudgetScreen({
             ) : (
               <>
                 {activeBillsForm === "line" ? (
+            <CollapsibleFormCard
+              title={editingLineId !== null ? t("bgt-line-edit-title") : t("bgt-line-add-title")}
+              toggleLabel={lineFormExpanded ? t("bgt-form-hide") : t("bgt-add-bill-btn")}
+              expanded={lineFormExpanded}
+              onExpandedChange={handleLineFormExpandedChange}
+              testId="budget-line-form-card"
+              toggleTestId="toggle-add-bill-form"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
+            >
             <form
-              className="nw-chart-card"
               onSubmit={(e) => void handleSubmitLine(e)}
               data-testid="budget-line-form"
             >
-              <strong>
-                {editingLineId !== null ? t("bgt-line-edit-title") : t("bgt-line-add-title")}
-              </strong>
               <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-line-name">{t("bgt-line-name")}</label>
@@ -2072,6 +2214,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                 )}
               </div>
             </form>
+            </CollapsibleFormCard>
                 ) : (
             <form
               className="nw-chart-card"
@@ -2613,6 +2756,136 @@ export const BudgetScreen = memo(function BudgetScreen({
 
         {tab === "income" && (
           <>
+            {view.income_lines.length > 0 && (
+              <div className="budget-bills-filter-bar" data-testid="budget-income-filter-bar">
+                <div className="budget-bills-filter-controls">
+                  <div className="register-quick-search-wrap">
+                    <input
+                      type="search"
+                      className={
+                        incomeSearchQuery
+                          ? "register-quick-search-input register-quick-search-input--has-clear"
+                          : "register-quick-search-input"
+                      }
+                      value={incomeSearchQuery}
+                      placeholder={t("budget-income-search-placeholder")}
+                      aria-label={t("budget-income-search-placeholder")}
+                      data-testid="budget-income-search-input"
+                      data-screen-filter-input="true"
+                      onChange={(e) => setIncomeSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape" && incomeSearchQuery) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIncomeSearchQuery("");
+                        }
+                      }}
+                    />
+                    {incomeSearchQuery && (
+                      <button
+                        type="button"
+                        className="register-quick-search-clear"
+                        aria-label={t("budget-income-search-clear")}
+                        title={t("budget-income-search-clear")}
+                        data-testid="budget-income-search-clear"
+                        onClick={() => setIncomeSearchQuery("")}
+                      >
+                        &times;
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    className="budget-filter-group"
+                    role="group"
+                    aria-label={t("budget-income-cadence-aria")}
+                    data-testid="budget-income-cadence-filter"
+                  >
+                    <button
+                      type="button"
+                      className={
+                        incomeCadenceFilter === "all"
+                          ? "sub-filter-pill sub-filter-pill--active"
+                          : "sub-filter-pill"
+                      }
+                      aria-pressed={incomeCadenceFilter === "all"}
+                      data-testid="budget-income-cadence-all"
+                      onClick={() => setIncomeCadenceFilter("all")}
+                    >
+                      <span>{t("budget-filter-cadence-all")}</span>
+                      <span className="sub-filter-count mono-num">
+                        {incomeCadenceCounts.total}
+                      </span>
+                    </button>
+                    {incomeCadenceCounts.populated.map((item) => (
+                      <button
+                        key={item.cadence}
+                        type="button"
+                        className={
+                          incomeCadenceFilter === item.cadence
+                            ? "sub-filter-pill sub-filter-pill--active"
+                            : "sub-filter-pill"
+                        }
+                        aria-pressed={incomeCadenceFilter === item.cadence}
+                        data-testid={`budget-income-cadence-${item.cadence}`}
+                        onClick={() => setIncomeCadenceFilter(item.cadence)}
+                      >
+                        <span>{localizeCadence(item.cadence)}</span>
+                        <span className="sub-filter-count mono-num">{item.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {hasActiveIncomeFilters && (
+                  <div className="budget-bills-filter-meta">
+                    <span
+                      className="budget-bills-count mono-num"
+                      data-testid="budget-income-count"
+                    >
+                      {t("budget-bills-showing-count", {
+                        shown: filteredIncomeLines.length,
+                        total: view.income_lines.length,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      data-testid="budget-income-clear-filters"
+                      onClick={clearIncomeFilters}
+                    >
+                      {t("budget-bills-clear-filters")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {viewMode === "spreadsheet" ? (
+              <div data-testid="budget-income-spreadsheet-wrap">
+                <BudgetIncomeSpreadsheet
+                  client={client}
+                  incomes={filteredIncomeLines}
+                  emptyMessage={
+                    hasActiveIncomeFilters ? t("budget-income-empty-filtered") : undefined
+                  }
+                  onClearFilters={hasActiveIncomeFilters ? clearIncomeFilters : undefined}
+                  reportingCurrency={reportingCurrency}
+                  reportingScale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  enterAdvancesRow={enterAdvancesRow}
+                  onDataUpdated={onDataUpdated}
+                  onLockedError={onLockedError}
+                  onBanner={setBanner}
+                  onEditIncome={(inc) => {
+                    startEditInc(inc);
+                    onChangeViewMode?.("boxes");
+                  }}
+                  onDeleteIncome={handleDeleteInc}
+                />
+              </div>
+            ) : (
+              <>
             {/* Employment form & list */}
             <form
               className="nw-chart-card"
@@ -3045,14 +3318,20 @@ export const BudgetScreen = memo(function BudgetScreen({
             )}
 
             {/* Non-paycheck income lines */}
+            <CollapsibleFormCard
+              title={editingIncId !== null ? t("bgt-inc-edit-title") : t("bgt-inc-add-title")}
+              toggleLabel={incFormExpanded ? t("bgt-form-hide") : t("bgt-inc-add-toggle")}
+              expanded={incFormExpanded}
+              onExpandedChange={handleIncFormExpandedChange}
+              testId="budget-income-form-card"
+              toggleTestId="toggle-add-income-form"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
+            >
             <form
-              className="nw-chart-card"
               onSubmit={(e) => void handleSubmitInc(e)}
               data-testid="budget-income-line-form"
             >
-              <strong>
-                {editingIncId !== null ? t("bgt-inc-edit-title") : t("bgt-inc-add-title")}
-              </strong>
               <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="bgt-inc-name">{t("bgt-inc-name")}</label>
@@ -3134,11 +3413,22 @@ export const BudgetScreen = memo(function BudgetScreen({
                 )}
               </div>
             </form>
+            </CollapsibleFormCard>
 
             {view.income_lines.length === 0 ? (
               <EmptyState message={t("bgt-inc-empty")} />
+            ) : filteredIncomeLines.length === 0 && hasActiveIncomeFilters ? (
+              <EmptyState
+                compact={true}
+                variant="filtered"
+                testId="budget-income-empty-filtered"
+                message={t("budget-income-empty-filtered")}
+                actionLabel={t("budget-bills-clear-filters")}
+                onAction={clearIncomeFilters}
+                actionTestId="budget-income-empty-clear"
+              />
             ) : (
-              view.income_lines.map((inc) => (
+              filteredIncomeLines.map((inc) => (
                 <article
                   key={inc.id}
                   className="inv-card"
@@ -3172,13 +3462,15 @@ export const BudgetScreen = memo(function BudgetScreen({
                   <div className="inv-amounts-row">
                     <div>
                       <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                      <div className="mono-num text-strong">
+                      <div className={amountStrongClass}>
                         {formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale)}
                       </div>
                     </div>
                   </div>
                 </article>
               ))
+            )}
+              </>
             )}
           </>
         )}

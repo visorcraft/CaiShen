@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
-import type { BudgetLineDto, MinorUnitsString, ServiceDto } from "@/ipc/types";
+import type { BudgetLineDto, IncomeLineDto, MinorUnitsString, ServiceDto } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import {
@@ -674,6 +674,450 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                   />
                 </td>
                 <td colSpan={4} className="spreadsheet-td--num mono-num">
+                  <span className="spreadsheet-total-inline">
+                    <strong>{t("sheet-total-annual")}:</strong>{" "}
+                    <MaskedMoneyValue
+                      valueMinor={annualTotalMinor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                    />
+                  </span>
+                </td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </SpreadsheetScrollFrame>
+    </div>
+  );
+});
+
+type BudgetIncomeSortCol =
+  | "name"
+  | "person"
+  | "amount"
+  | "cadence"
+  | "monthly"
+  | "included"
+  | "notes";
+
+export interface BudgetIncomeSpreadsheetProps {
+  client: CaiShenClient;
+  incomes: readonly IncomeLineDto[];
+  emptyMessage?: string;
+  onClearFilters?: () => void;
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+  onBanner?: (banner: BannerMessage | null) => void;
+  onEditIncome?: (income: IncomeLineDto) => void;
+  onDeleteIncome?: (id: number) => void | Promise<void>;
+}
+
+function buildUpdateIncomeReq(
+  inc: IncomeLineDto,
+  overrides: {
+    amount_minor?: MinorUnitsString;
+    included?: boolean;
+    notes?: string | null;
+  },
+) {
+  return {
+    id: inc.id,
+    expected_version: inc.version,
+    name: inc.name,
+    person_id: inc.person_id ?? null,
+    amount_minor: overrides.amount_minor ?? inc.amount_minor,
+    cadence: inc.cadence,
+    times_per_year: inc.times_per_year ?? null,
+    included: overrides.included ?? inc.included,
+    notes: overrides.notes !== undefined ? overrides.notes : (inc.notes ?? null),
+  };
+}
+
+export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
+  client,
+  incomes,
+  emptyMessage,
+  onClearFilters,
+  reportingCurrency,
+  reportingScale,
+  maskAmounts = false,
+  enterAdvancesRow = true,
+  onDataUpdated,
+  onLockedError,
+  onBanner,
+  onEditIncome,
+  onDeleteIncome,
+}: BudgetIncomeSpreadsheetProps) {
+  const { locale, t, formatError, formatMoney } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const [query, setQuery] = useState("");
+  const [busyIncId, setBusyIncId] = useState<number | null>(null);
+  const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetIncomeSortCol>("name");
+  const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const dash = t("balance-unknown-dash");
+
+  const saveIncomeAmount = useCallback(
+    async (inc: IncomeLineDto, nextMinor: MinorUnitsString | null) => {
+      if (!nextMinor) {
+        return;
+      }
+      try {
+        await client.updateIncomeLine(buildUpdateIncomeReq(inc, { amount_minor: nextMinor }));
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const toggleIncomeIncluded = useCallback(
+    async (inc: IncomeLineDto) => {
+      setBusyIncId(inc.id);
+      try {
+        await client.updateIncomeLine(buildUpdateIncomeReq(inc, { included: !inc.included }));
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+      } finally {
+        setBusyIncId(null);
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const saveIncomeNotes = useCallback(
+    async (inc: IncomeLineDto, nextNotes: string | null) => {
+      try {
+        await client.updateIncomeLine(buildUpdateIncomeReq(inc, { notes: nextNotes }));
+        await onDataUpdated();
+      } catch (err) {
+        if (isLockedIpcError(err)) {
+          onLockedError();
+        } else {
+          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
+        }
+        throw err;
+      }
+    },
+    [client, formatError, onBanner, onDataUpdated, onLockedError],
+  );
+
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? incomes.filter((inc) => {
+          const hay = [
+            inc.name,
+            inc.person_name ?? "",
+            inc.cadence,
+            inc.notes ?? "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(q);
+        })
+      : [...incomes];
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      switch (sortCol) {
+        case "name":
+          cmp = compareStrings(a.name, b.name, collator);
+          break;
+        case "person":
+          cmp = compareStrings(a.person_name, b.person_name, collator);
+          break;
+        case "amount":
+          cmp = compareMinorUnits(a.amount_minor, b.amount_minor);
+          break;
+        case "cadence":
+          cmp = compareStrings(a.cadence, b.cadence, collator);
+          break;
+        case "monthly":
+          cmp = compareMinorUnits(a.effective_monthly_minor, b.effective_monthly_minor);
+          break;
+        case "included":
+          cmp = Number(a.included) - Number(b.included);
+          break;
+        case "notes":
+          cmp = compareStrings(a.notes, b.notes, collator);
+          break;
+      }
+      if (cmp === 0) {
+        cmp = compareStrings(a.name, b.name, collator);
+      }
+      return cmp * dir;
+    });
+    return filtered;
+  }, [collator, incomes, query, sortCol, sortDir]);
+
+  const { monthlyTotalMinor, annualTotalMinor } = useMemo(() => {
+    const monthlyMinor = sumMinorUnits(
+      visibleRows.map((inc) => (inc.included ? inc.effective_monthly_minor : null)),
+    );
+    const parsedMonthly = parseStrictBigInt(monthlyMinor) ?? 0n;
+    return {
+      monthlyTotalMinor: monthlyMinor,
+      annualTotalMinor: (parsedMonthly * 12n).toString(),
+    };
+  }, [visibleRows]);
+
+  const buildTsv = useCallback(
+    () => ({
+      headers: [
+        t("sheet-col-name"),
+        t("sheet-col-person"),
+        t("sheet-col-amount"),
+        t("sheet-col-cadence"),
+        t("sheet-col-monthly"),
+        t("sheet-col-included"),
+        t("sheet-col-notes"),
+      ],
+      rows: visibleRows.map((inc) => [
+        inc.name,
+        inc.person_name || dash,
+        formatMoney(inc.amount_minor, reportingCurrency, reportingScale),
+        localizeSheetCadence(inc.cadence, t),
+        formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale),
+        inc.included ? t("ccol-bool-true") : t("ccol-bool-false"),
+        (inc.notes ?? "").trim() || dash,
+      ]),
+    }),
+    [dash, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+  );
+
+  return (
+    <div className="spreadsheet-section" data-testid="budget-income-spreadsheet">
+      <SpreadsheetToolbar
+        query={query}
+        onQueryChange={setQuery}
+        rowCount={visibleRows.length}
+        totalCount={incomes.length}
+        onCopyTsv={buildTsv}
+        maskAmounts={maskAmounts}
+        testId="budget-income-sheet-toolbar"
+      />
+      <SpreadsheetScrollFrame>
+        <table className="spreadsheet-table" data-spreadsheet-table="budget-income">
+          <thead>
+            <tr>
+              <SortableHeader
+                column="name"
+                label={t("sheet-col-name")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                className="spreadsheet-col-sticky"
+              />
+              <SortableHeader
+                column="person"
+                label={t("sheet-col-person")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+              />
+              <SortableHeader
+                column="amount"
+                label={t("sheet-col-amount")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="cadence"
+                label={t("sheet-col-cadence")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+              />
+              <SortableHeader
+                column="monthly"
+                label={t("sheet-col-monthly")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
+                column="included"
+                label={t("sheet-col-included")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+              />
+              <SortableHeader
+                column="notes"
+                label={t("sheet-col-notes")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+              />
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="spreadsheet-empty-cell">
+                  <div>{emptyMessage ?? t("sheet-empty")}</div>
+                  {onClearFilters && (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      style={{ marginTop: "8px" }}
+                      data-testid="budget-income-sheet-clear-filters"
+                      onClick={onClearFilters}
+                    >
+                      {t("budget-bills-clear-filters")}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((inc, idx) => (
+                <tr
+                  key={inc.id}
+                  className={
+                    inc.included
+                      ? "spreadsheet-row"
+                      : "spreadsheet-row spreadsheet-row--closed"
+                  }
+                  data-testid={`bgt-sheet-inc-${inc.id}`}
+                  onContextMenu={(e) => {
+                    const entries: ContextMenuEntry[] = [];
+                    if (onEditIncome) {
+                      entries.push({
+                        id: "edit",
+                        label: t("ctx-edit"),
+                        onSelect: () => onEditIncome(inc),
+                      });
+                    }
+                    entries.push({
+                      id: "copy",
+                      label: t("ctx-copy"),
+                      onSelect: () => {
+                        void copyPlainText(
+                          maskAmounts
+                            ? inc.name
+                            : `${inc.name}: ${formatMoney(inc.amount_minor, reportingCurrency, reportingScale)}`,
+                        );
+                      },
+                    });
+                    if (onDeleteIncome) {
+                      entries.push({ id: "div-del", kind: "divider" });
+                      entries.push({
+                        id: "delete",
+                        label: t("ctx-delete"),
+                        danger: true,
+                        onSelect: () => onDeleteIncome(inc.id),
+                      });
+                    }
+                    openContextMenu(e, entries);
+                  }}
+                >
+                  <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                    <button
+                      type="button"
+                      className="spreadsheet-link-btn"
+                      title={t("sheet-edit-row")}
+                      onClick={() => onEditIncome?.(inc)}
+                    >
+                      <span className="spreadsheet-name-text">{inc.name}</span>
+                    </button>
+                  </td>
+                  <td className="spreadsheet-cell-nowrap">
+                    {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
+                  </td>
+                  <td className="spreadsheet-td--editable spreadsheet-td--num">
+                    <InlineMoneyCell
+                      valueMinor={inc.amount_minor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      allowEmpty={false}
+                      ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
+                      maskAmounts={maskAmounts}
+                      enterAdvancesRow={enterAdvancesRow}
+                      sheetCol="amount"
+                      rowIndex={idx}
+                      testId={`bgt-sheet-inc-amount-${inc.id}`}
+                      onSave={(nextMinor) => saveIncomeAmount(inc, nextMinor)}
+                    />
+                  </td>
+                  <td className="spreadsheet-cell-nowrap">
+                    {localizeSheetCadence(inc.cadence, t)}
+                  </td>
+                  <td className="spreadsheet-td--num">
+                    <MaskedMoneyValue
+                      valueMinor={inc.effective_monthly_minor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                    />
+                  </td>
+                  <td className="spreadsheet-td--center">
+                    <input
+                      type="checkbox"
+                      checked={inc.included}
+                      disabled={busyIncId === inc.id}
+                      aria-label={`${inc.name} ${t("sheet-col-included")}`}
+                      data-testid={`bgt-sheet-inc-included-${inc.id}`}
+                      onChange={() => void toggleIncomeIncluded(inc)}
+                    />
+                  </td>
+                  <td className="spreadsheet-td--editable">
+                    <InlineNotesCell
+                      value={inc.notes}
+                      ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
+                      enterAdvancesRow={enterAdvancesRow}
+                      sheetCol="notes"
+                      rowIndex={idx}
+                      testId={`bgt-sheet-inc-notes-${inc.id}`}
+                      onSave={(nextNotes) => saveIncomeNotes(inc, nextNotes)}
+                    />
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot className="spreadsheet-tfoot" data-testid="budget-income-sheet-tfoot">
+              <tr className="spreadsheet-totals-row" data-testid="bgt-income-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={4}>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                </td>
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="budget-income-sheet-total-monthly"
+                >
+                  <MaskedMoneyValue
+                    valueMinor={monthlyTotalMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td
+                  colSpan={2}
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="budget-income-sheet-total-annual"
+                >
                   <span className="spreadsheet-total-inline">
                     <strong>{t("sheet-total-annual")}:</strong>{" "}
                     <MaskedMoneyValue

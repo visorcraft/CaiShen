@@ -2758,6 +2758,12 @@ export interface MessageVariableMap {
   "budget-bills-timeline-more": { count: number };
   "budget-bills-timeline-none": undefined;
   "budget-bills-timeline-foreign-note": { count: number };
+  "budget-income-search-placeholder": undefined;
+  "budget-income-search-clear": undefined;
+  "budget-income-cadence-aria": undefined;
+  "budget-income-empty-filtered": undefined;
+  "bgt-form-hide": undefined;
+  "bgt-inc-add-toggle": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
