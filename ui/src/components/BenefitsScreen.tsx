@@ -351,12 +351,12 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                           <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
                             {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                           </td>
-                          <td className="spreadsheet-cell-nowrap">
-                            <div className="btn-row">
+                          <td className="spreadsheet-td--actions">
+                            <div className="spreadsheet-action-group">
                               {b.login_url && (
                                 <button
                                   type="button"
-                                  className="btn-sm btn-subtle"
+                                  className="spreadsheet-action-btn"
                                   onClick={() => void handleOpenLogin(b.login_url!)}
                                 >
                                   {t("register-open-login")}
@@ -364,14 +364,14 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                               )}
                               <button
                                 type="button"
-                                className="btn-sm"
+                                className="spreadsheet-action-btn"
                                 onClick={() => startEditBenefit(b)}
                               >
                                 {t("ret-benefits-edit")}
                               </button>
                               <button
                                 type="button"
-                                className="btn-sm btn-danger"
+                                className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                 onClick={() => void handleDeleteBenefit(b.id)}
                               >
                                 {t("ret-benefits-delete")}

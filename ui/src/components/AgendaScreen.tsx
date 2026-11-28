@@ -846,16 +846,18 @@ export const AgendaScreen = memo(function AgendaScreen({
                                 )}
                               </td>
                               {onNavigateToScreen && (
-                                <td className="spreadsheet-cell-nowrap">
+                                <td className="spreadsheet-td--actions">
                                   {targetScreen && (
-                                    <button
-                                      type="button"
-                                      className="btn-sm btn-subtle"
-                                      data-testid={`ag-open-${item.item_key}`}
-                                      onClick={() => onNavigateToScreen(targetScreen)}
-                                    >
-                                      {t("ag-open-source")}
-                                    </button>
+                                    <div className="spreadsheet-action-group">
+                                      <button
+                                        type="button"
+                                        className="spreadsheet-action-btn"
+                                        data-testid={`ag-open-${item.item_key}`}
+                                        onClick={() => onNavigateToScreen(targetScreen)}
+                                      >
+                                        {t("ag-open-source")}
+                                      </button>
+                                    </div>
                                   )}
                                 </td>
                               )}

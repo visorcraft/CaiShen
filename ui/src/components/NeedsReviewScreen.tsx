@@ -32,6 +32,7 @@ import { ownerAccentColor } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
+import { isClosedOnDate } from "./StatusFilterBar";
 import {
   MaskedMoneyValue,
   SortableHeader,
@@ -75,6 +76,7 @@ function buildReviewDrafts(
 
 interface NeedsReviewRowCardProps {
   row: AccountRowDto;
+  today: string;
   draftValue: string;
   errorText: string | undefined;
   isBusy: boolean;
@@ -85,6 +87,8 @@ interface NeedsReviewRowCardProps {
   onPaste: (row: AccountRowDto, e: ClipboardEvent<HTMLInputElement>) => void;
   onSave: (row: AccountRowDto, forceClear?: boolean) => void;
   onConfirmUnchanged: (row: AccountRowDto) => void;
+  onCloseAccount: (row: AccountRowDto) => void;
+  onReopenAccount: (row: AccountRowDto) => void;
   onOpenLogin: (url: string) => void;
   onSelectRow: (row: AccountRowDto) => void;
   onContextMenu: (e: ReactMouseEvent, row: AccountRowDto) => void;
@@ -92,6 +96,7 @@ interface NeedsReviewRowCardProps {
 
 const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   row,
+  today,
   draftValue,
   errorText,
   isBusy,
@@ -102,6 +107,8 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   onPaste,
   onSave,
   onConfirmUnchanged,
+  onCloseAccount,
+  onReopenAccount,
   onOpenLogin,
   onSelectRow,
   onContextMenu,
@@ -110,6 +117,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
   const accentColor = ownerAccentColor(row.is_joint, row.primary_owner_color);
   const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
+  const isClosed = isClosedOnDate(row.closed_on, today);
 
   return (
     <article
@@ -210,6 +218,27 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
           >
             {t("register-inspect-row")}
           </button>
+          {isClosed ? (
+            <button
+              type="button"
+              className="btn-sm btn-subtle"
+              disabled={isBusy || readOnly}
+              data-testid={`review-reopen-account-${row.id}`}
+              onClick={() => onReopenAccount(row)}
+            >
+              {t("review-reopen-account")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-sm btn-danger"
+              disabled={isBusy || readOnly}
+              data-testid={`review-close-account-${row.id}`}
+              onClick={() => onCloseAccount(row)}
+            >
+              {t("review-mark-closed")}
+            </button>
+          )}
         </div>
         {errorText && (
           <div
@@ -257,7 +286,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   onSelectRow,
 }: NeedsReviewScreenProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [sheetQuery, setSheetQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<ReviewSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -567,61 +596,84 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 
   const handleCloseAccount = useCallback(
     async (row: AccountRowDto) => {
-      if (readOnly) {
+      if (readOnly || inFlightRowsRef.current.has(row.id)) {
         return;
       }
+      inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
       setBanner(null);
       try {
         await client.closeAccount(row.id, data.today, row.version);
+        setBanner({
+          kind: "success",
+          text: t("review-closed-success", { name: row.name }),
+        });
         await onDataUpdated();
       } catch (err) {
         handleError(err);
       } finally {
+        inFlightRowsRef.current.delete(row.id);
         setBusyRowId(null);
       }
     },
-    [client, data.today, handleError, onDataUpdated, readOnly],
+    [client, data.today, handleError, onDataUpdated, readOnly, t],
   );
 
   const handleReopenAccount = useCallback(
     async (row: AccountRowDto) => {
-      if (readOnly) {
+      if (readOnly || inFlightRowsRef.current.has(row.id)) {
         return;
       }
+      inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
       setBanner(null);
       try {
         await client.reopenAccount(row.id, row.version);
+        setBanner({
+          kind: "success",
+          text: t("review-reopened-success", { name: row.name }),
+        });
         await onDataUpdated();
       } catch (err) {
         handleError(err);
       } finally {
+        inFlightRowsRef.current.delete(row.id);
         setBusyRowId(null);
       }
     },
-    [client, handleError, onDataUpdated, readOnly],
+    [client, handleError, onDataUpdated, readOnly, t],
   );
 
-  const handleRowContextMenu = useCallback(
-    (e: ReactMouseEvent, row: AccountRowDto) => {
-      openContextMenu(
-        e,
-        buildAccountContextMenuEntries({
-          account: row,
-          today: data.today,
-          readOnly,
-          formatMoney,
-          t,
-          onConfirmUnchanged: () => handleConfirmUnchanged(row),
-          onClearBalance: () => handleSave(row, true),
-          onOpenDetails: () => onSelectRow(row),
-          onOpenLogin: handleOpenLogin,
-          onCloseAccount: () => handleCloseAccount(row),
-          onReopenAccount: () => handleReopenAccount(row),
-        }),
-      );
+  const handleCloseCard = useCallback(
+    (row: AccountRowDto) => {
+      void handleCloseAccount(row);
     },
+    [handleCloseAccount],
+  );
+
+  const handleReopenCard = useCallback(
+    (row: AccountRowDto) => {
+      void handleReopenAccount(row);
+    },
+    [handleReopenAccount],
+  );
+
+  const buildRowMenuEntries = useCallback(
+    (row: AccountRowDto) =>
+      buildAccountContextMenuEntries({
+        account: row,
+        today: data.today,
+        readOnly,
+        formatMoney,
+        t,
+        onSaveBalance: () => handleSave(row, false),
+        onConfirmUnchanged: () => handleConfirmUnchanged(row),
+        onClearBalance: () => handleSave(row, true),
+        onOpenDetails: () => onSelectRow(row),
+        onOpenLogin: handleOpenLogin,
+        onCloseAccount: () => handleCloseAccount(row),
+        onReopenAccount: () => handleReopenAccount(row),
+      }),
     [
       data.today,
       formatMoney,
@@ -631,10 +683,23 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       handleReopenAccount,
       handleSave,
       onSelectRow,
-      openContextMenu,
       readOnly,
       t,
     ],
+  );
+
+  const handleRowContextMenu = useCallback(
+    (e: ReactMouseEvent, row: AccountRowDto) => {
+      openContextMenu(e, buildRowMenuEntries(row));
+    },
+    [buildRowMenuEntries, openContextMenu],
+  );
+
+  const handleOpenRowMenuAtButton = useCallback(
+    (anchor: HTMLElement, row: AccountRowDto) => {
+      openMenuAtElement(anchor, buildRowMenuEntries(row));
+    },
+    [buildRowMenuEntries, openMenuAtElement],
   );
 
   const visibleSheetRows = useMemo(() => {
@@ -789,6 +854,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                       const errorText = rowErrors[row.id];
                       const isBusy = busyRowId === row.id;
                       const accent = ownerAccentColor(row.is_joint, row.primary_owner_color);
+                      const isClosed = isClosedOnDate(row.closed_on, data.today);
 
                       return (
                         <tr
@@ -885,47 +951,63 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                               )}
                             </div>
                           </td>
-                          <td className="spreadsheet-cell-nowrap">
-                            <div className="btn-row">
+                          <td className="spreadsheet-td--actions">
+                            <div className="spreadsheet-action-group">
                               <button
                                 type="button"
-                                className="btn-primary btn-sm"
+                                className="spreadsheet-action-btn spreadsheet-action-btn--primary"
                                 disabled={isBusy || readOnly}
+                                data-testid={`review-sheet-save-${row.id}`}
                                 onClick={() => handleSaveCard(row, false)}
                               >
                                 {t("review-save")}
                               </button>
                               <button
                                 type="button"
-                                className="btn-sm"
+                                className="spreadsheet-action-btn spreadsheet-action-btn--icon"
                                 disabled={isBusy || readOnly}
+                                title={t("review-confirm-unchanged")}
+                                aria-label={t("review-confirm-unchanged")}
+                                data-testid={`review-sheet-confirm-${row.id}`}
                                 onClick={() => handleConfirmCard(row)}
                               >
-                                {t("review-confirm-unchanged")}
+                                ✓
                               </button>
-                              <button
-                                type="button"
-                                className="btn-sm btn-subtle"
-                                disabled={isBusy || readOnly}
-                                onClick={() => handleSaveCard(row, true)}
-                              >
-                                {t("review-clear-balance")}
-                              </button>
-                              {row.login_url && (
+                              {isClosed ? (
                                 <button
                                   type="button"
-                                  className="btn-sm btn-subtle"
-                                  onClick={() => handleOpenLoginCard(row.login_url!)}
+                                  className="spreadsheet-action-btn"
+                                  disabled={isBusy || readOnly}
+                                  title={t("review-reopen-account")}
+                                  aria-label={`${row.name} ${t("review-reopen-account")}`}
+                                  data-testid={`review-sheet-reopen-${row.id}`}
+                                  onClick={() => handleReopenCard(row)}
                                 >
-                                  {t("register-open-login")}
+                                  {t("review-sheet-reopen")}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn"
+                                  disabled={isBusy || readOnly}
+                                  title={t("review-mark-closed")}
+                                  aria-label={`${row.name} ${t("review-mark-closed")}`}
+                                  data-testid={`review-sheet-close-${row.id}`}
+                                  onClick={() => handleCloseCard(row)}
+                                >
+                                  {t("review-sheet-close")}
                                 </button>
                               )}
                               <button
                                 type="button"
-                                className="btn-sm btn-subtle"
-                                onClick={() => onSelectRow(row)}
+                                className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                title={t("sheet-more-actions")}
+                                aria-label={`${row.name} ${t("sheet-more-actions")}`}
+                                aria-haspopup="menu"
+                                data-testid={`review-sheet-more-${row.id}`}
+                                onClick={(e) => handleOpenRowMenuAtButton(e.currentTarget, row)}
                               >
-                                {t("register-inspect-row")}
+                                ⋯
                               </button>
                             </div>
                           </td>
@@ -947,6 +1029,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
               <NeedsReviewRowCard
                 key={row.id}
                 row={row}
+                today={data.today}
                 draftValue={draftValue}
                 errorText={rowErrors[row.id]}
                 isBusy={busyRowId === row.id}
@@ -957,6 +1040,8 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                 onPaste={handlePaste}
                 onSave={handleSaveCard}
                 onConfirmUnchanged={handleConfirmCard}
+                onCloseAccount={handleCloseCard}
+                onReopenAccount={handleReopenCard}
                 onOpenLogin={handleOpenLoginCard}
                 onSelectRow={onSelectRow}
                 onContextMenu={handleRowContextMenu}

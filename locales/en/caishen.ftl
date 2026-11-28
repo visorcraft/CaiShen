@@ -139,12 +139,18 @@ review-balance-placeholder = Blank clears to unknown
 review-save = Save
 review-confirm-unchanged = Confirm unchanged
 review-clear-balance = Clear to unknown
+review-mark-closed = Mark closed
+review-reopen-account = Reopen
+review-sheet-close = Close
+review-sheet-reopen = Reopen
 review-last-checked = Last checked: { $date }
 review-never-checked = Never checked
 review-saved-applied = Updated balance for { $name }.
 review-saved-confirmed = Confirmed unchanged for { $name }.
 review-saved-cleared = Cleared balance to unknown for { $name }.
 review-saved-replay = Duplicate submission ignored; preserved balance for { $name }.
+review-closed-success = Marked { $name } as closed.
+review-reopened-success = Reopened { $name }.
 
 ## Register Grid & Controls
 register-title = Accounts register
@@ -233,6 +239,10 @@ snapshot-bucket-unallocated = Unallocated
 ## Row Detail Drawer & Secrets
 detail-title = Account details
 detail-close = Close details
+detail-mark-closed = Mark closed
+detail-reopen-account = Reopen account
+detail-closed-success = Marked { $name } as closed.
+detail-reopened-success = Reopened { $name }.
 detail-owners = Owners
 detail-currency = Currency
 detail-version = Version
@@ -1889,6 +1899,7 @@ sheet-col-timing = Timing
 sheet-col-title = Title
 sheet-col-used-pct = Used %
 sheet-col-new-balance = Update balance
+sheet-more-actions = More actions
 nw-show-chart = Show chart
 nw-hide-chart = Hide chart
 
@@ -1904,6 +1915,7 @@ ctx-switch-boxes = Switch to Boxes view
 ctx-add-account = Add account
 ctx-settings = Settings
 ctx-lock-ledger = Lock ledger
+ctx-save-balance = Save balance
 ctx-confirm-unchanged = Confirm unchanged
 ctx-clear-unknown = Clear to unknown
 ctx-open-details = Open details

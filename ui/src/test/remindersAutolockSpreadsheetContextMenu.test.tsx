@@ -4,9 +4,26 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { App } from "@/App";
+import { RowDetailDrawer } from "@/components/RowDetailDrawer";
+import { DEFAULT_SETTINGS } from "@/hooks/appDefaults";
+import { useBookSession } from "@/hooks/useBookSession";
 import { useIdleLock } from "@/hooks/useIdleLock";
+import { I18nProvider } from "@/i18n/I18nProvider";
+import { createClient, type IpcTransport } from "@/ipc/client";
+import type { AccountRowDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
+
+function deferred<T>() {
+  let resolve!: (val: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe("Items 1-4: Reminders rename, Never auto-lock, Spreadsheet views, and Right-Click Context Menu", () => {
   it("Item 1: renames Agenda to Reminders in nav, heading, exclusion note, and Thai locale while preserving internal testids", async () => {
@@ -760,5 +777,457 @@ describe("Items 1-4: Reminders rename, Never auto-lock, Spreadsheet views, and R
     await screen.findByTestId("agenda-screen");
     const agList = screen.getByTestId("ag-list");
     expect(agList.querySelector(".amount-masked")).not.toBeNull();
+  });
+
+  it("Spreadsheet single-line Actions & close/reopen UX: Needs Review Spreadsheet/Boxes, RowDetailDrawer, and all spreadsheet tables use compact single-line actions", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      settings: {
+        view_mode: "spreadsheet",
+      },
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "qa-verify-stale-checking",
+          kind: "checking",
+          bucket: "cash",
+          balance_minor: "1000000",
+          converted_balance_minor: "1000000",
+          last_checked: "2026-09-01",
+          staleness: "stale",
+          login_url: "https://example.com/checking",
+          credit_limit_minor: null,
+          annual_fee_minor: null,
+        }),
+        makeQaRow({
+          id: 2,
+          name: "qa-verify-stale-card",
+          kind: "credit_card",
+          bucket: "liability",
+          balance_minor: "25000",
+          converted_balance_minor: "25000",
+          last_checked: "2026-09-05",
+          staleness: "stale",
+        }),
+        makeQaRow({
+          id: 3,
+          name: "qa-verify-stale-savings",
+          kind: "savings",
+          bucket: "cash",
+          balance_minor: "500000",
+          converted_balance_minor: "500000",
+          last_checked: "2026-09-10",
+          staleness: "stale",
+          credit_limit_minor: null,
+          annual_fee_minor: null,
+        }),
+      ],
+      snapshots: [
+        {
+          id: 10,
+          as_of: "2026-06-01",
+          origin: "computed",
+          revised: false,
+          include_entities: true,
+          unallocated_minor: "0",
+          buckets: [{ bucket: "cash", total_minor: "1500000" }],
+          total_minor: "1500000",
+          gaps: [],
+        },
+      ],
+      benefits: [
+        {
+          id: 1,
+          person_id: 1,
+          person_name: "qa-verify-adult-1",
+          program_name: "Social Security",
+          login_url: "https://example.com/ssa",
+          login_username: "qa-user",
+          notes: "Annual statement",
+          version: 1,
+        },
+      ],
+    });
+
+    await backend.client.createIdentityDocument({
+      person_id: 1,
+      doc_type: "driver_license",
+      issuing_region: "WA",
+      expires_on: "2027-01-15",
+    });
+    await backend.client.addCreditScore({
+      person_id: 1,
+      bureau: "Experian",
+      score: 790,
+      recorded_on: "2026-11-20",
+    });
+    await backend.client.upsertContributionLimit({
+      person_id: 1,
+      subtype_id: 2,
+      tax_year: 2026,
+      limit_amount_minor: "700000",
+    });
+
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // 1. Needs Review Spreadsheet uses compact single-line .spreadsheet-action-group inside td.spreadsheet-td--actions (zero .btn-row)
+    const reviewSheet = await screen.findByTestId("needs-review-spreadsheet");
+    expect(reviewSheet.querySelector("td .btn-row")).toBeNull();
+    const row1 = screen.getByTestId("review-row-1");
+    const actionsTd = row1.querySelector("td.spreadsheet-td--actions");
+    expect(actionsTd).not.toBeNull();
+    expect(actionsTd?.querySelector(".spreadsheet-action-group")).not.toBeNull();
+    expect(screen.getByTestId("review-sheet-save-1")).toHaveClass(
+      "spreadsheet-action-btn",
+      "spreadsheet-action-btn--primary",
+    );
+    expect(screen.getByTestId("review-sheet-confirm-1")).toHaveClass(
+      "spreadsheet-action-btn",
+      "spreadsheet-action-btn--icon",
+    );
+    expect(screen.getByTestId("review-sheet-close-1")).toHaveClass("spreadsheet-action-btn");
+    expect(screen.getByTestId("review-sheet-more-1")).toHaveClass(
+      "spreadsheet-action-btn",
+      "spreadsheet-action-btn--icon",
+    );
+
+    // 2. Clicking [...] opens the full Grexa ContextMenu anchored to the button
+    await user.click(screen.getByTestId("review-sheet-more-1"));
+    const moreMenu = await screen.findByTestId("context-menu");
+    expect(within(moreMenu).getByTestId("ctx-item-save-balance")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-confirm-unchanged")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-clear-unknown")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-open-login")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-open-details")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-copy-account-name")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-copy-balance")).toBeInTheDocument();
+    expect(within(moreMenu).getByTestId("ctx-item-close-account")).toBeInTheDocument();
+
+    // 3. Open Details from [...] menu -> test RowDetailDrawer Mark closed & Reopen account!
+    await user.click(within(moreMenu).getByTestId("ctx-item-open-details"));
+    const drawer = await screen.findByTestId("row-detail-drawer");
+    const detailCloseBtn = within(drawer).getByTestId("detail-close-account-btn");
+    expect(detailCloseBtn).toHaveTextContent("Mark closed");
+    await user.click(detailCloseBtn);
+
+    await waitFor(() => {
+      expect(
+        backend.calls.some(
+          (c) =>
+            c.command === "close_account" &&
+            c.args?.account_id === 1 &&
+            c.args?.closed_on === "2026-11-26",
+        ),
+      ).toBe(true);
+    });
+    expect(await within(drawer).findByTestId("detail-lifecycle-notice")).toHaveTextContent(
+      /Marked qa-verify-stale-checking as closed/i,
+    );
+    expect(within(drawer).getByTestId("detail-closed-badge")).toBeInTheDocument();
+    const detailReopenBtn = within(drawer).getByTestId("detail-reopen-account-btn");
+    expect(detailReopenBtn).toHaveTextContent("Reopen account");
+
+    // Reopen account from RowDetailDrawer
+    await user.click(detailReopenBtn);
+    await waitFor(() => {
+      expect(
+        backend.calls.some(
+          (c) => c.command === "reopen_account" && c.args?.account_id === 1,
+        ),
+      ).toBe(true);
+    });
+    expect(await within(drawer).findByTestId("detail-lifecycle-notice")).toHaveTextContent(
+      /Reopened qa-verify-stale-checking/i,
+    );
+    expect(within(drawer).getByTestId("detail-close-account-btn")).toBeInTheDocument();
+
+    // Close the drawer
+    await user.click(within(drawer).getByRole("button", { name: "Close details" }));
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+
+    // 4. Direct 1-click Close button in Needs Review Spreadsheet calls close_account with today
+    await user.click(screen.getByTestId("review-sheet-close-2"));
+    await waitFor(() => {
+      expect(
+        backend.calls.some(
+          (c) =>
+            c.command === "close_account" &&
+            c.args?.account_id === 2 &&
+            c.args?.closed_on === "2026-11-26",
+        ),
+      ).toBe(true);
+    });
+
+    // 5. Switch Needs Review to Boxes mode -> visible Mark closed button calls close_account with today
+    await user.click(screen.getByTestId("needs-review-view-mode-boxes"));
+    const boxCloseBtn = await screen.findByTestId("review-close-account-3");
+    expect(boxCloseBtn).toHaveTextContent("Mark closed");
+    await user.click(boxCloseBtn);
+    await waitFor(() => {
+      expect(
+        backend.calls.some(
+          (c) =>
+            c.command === "close_account" &&
+            c.args?.account_id === 3 &&
+            c.args?.closed_on === "2026-11-26",
+        ),
+      ).toBe(true);
+    });
+
+    // 6. Switch back to Spreadsheet mode and verify zero td .btn-row across Net Worth, Benefits, Contributions, Identity, and Reminders
+    await user.click(screen.getByTestId("needs-review-view-mode-spreadsheet"));
+
+    await user.click(screen.getByRole("button", { name: /^Net worth/i }));
+    const nwSheet = await screen.findByTestId("net-worth-spreadsheet");
+    expect(nwSheet.querySelector("td .btn-row")).toBeNull();
+    expect(nwSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Benefits/i }));
+    const benSheet = await screen.findByTestId("benefits-spreadsheet");
+    expect(benSheet.querySelector("td .btn-row")).toBeNull();
+    expect(benSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Contributions/i }));
+    const ctrRoomsSheet = await screen.findByTestId("contributions-rooms-spreadsheet");
+    expect(ctrRoomsSheet.querySelector("td .btn-row")).toBeNull();
+    expect(
+      ctrRoomsSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group"),
+    ).not.toBeNull();
+    await user.click(screen.getByRole("tab", { name: /Limits/i }));
+    const ctrLimitsSheet = await screen.findByTestId("contributions-limits-spreadsheet");
+    expect(ctrLimitsSheet.querySelector("td .btn-row")).toBeNull();
+    expect(
+      ctrLimitsSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group"),
+    ).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Identity & scores/i }));
+    const docsSheet = await screen.findByTestId("identity-docs-spreadsheet");
+    expect(docsSheet.querySelector("td .btn-row")).toBeNull();
+    expect(docsSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();
+    await user.click(screen.getByRole("tab", { name: /Credit scores/i }));
+    const scoresSheet = await screen.findByTestId("identity-scores-spreadsheet");
+    expect(scoresSheet.querySelector("td .btn-row")).toBeNull();
+    expect(
+      scoresSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group"),
+    ).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Reminders/i }));
+    const agSheet = await screen.findByTestId("agenda-spreadsheet");
+    expect(agSheet.querySelector("td .btn-row")).toBeNull();
+    expect(agSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();
+  });
+
+  it("Security regression: locking while RowDetailDrawer close_account is in-flight drops stale completion without leaking row data or triggering onDataUpdated", async () => {
+    const user = userEvent.setup();
+    const row1 = makeQaRow({
+      id: 1,
+      name: "qa-verify-race-checking",
+      kind: "checking",
+      bucket: "cash",
+      balance_minor: "777000",
+      converted_balance_minor: "777000",
+      last_checked: "2026-09-01",
+      staleness: "stale",
+      login_username: "qa-race-user",
+      notes: "qa-verify-race-note",
+      credit_limit_minor: null,
+      annual_fee_minor: null,
+    });
+    const row2 = makeQaRow({
+      id: 2,
+      name: "qa-verify-race-savings",
+      kind: "savings",
+      bucket: "cash",
+      balance_minor: "333000",
+      converted_balance_minor: "333000",
+      last_checked: "2026-09-02",
+      staleness: "stale",
+      credit_limit_minor: null,
+      annual_fee_minor: null,
+    });
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      settings: { view_mode: "spreadsheet" },
+      accounts: [row1, row2],
+    });
+
+    const closeGate = deferred<void>();
+    let closeStarted = false;
+    let lockedTriggered = false;
+    const postLockCommands: string[] = [];
+
+    const wrappedTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (lockedTriggered && command !== "lock_book" && command !== "book_status") {
+          postLockCommands.push(command);
+        }
+        if (command === "close_account") {
+          const result = await backend.transport.invoke<T>(command, args);
+          closeStarted = true;
+          await closeGate.promise;
+          return result;
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const wrappedClient = createClient(wrappedTransport);
+
+    // 1. Full App flow: open RowDetailDrawer -> click Mark closed -> lock while in-flight -> resolve deferred promise.
+    const { unmount } = render(<App client={wrappedClient} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    await user.click(await screen.findByTestId("review-sheet-more-1"));
+    const menu = await screen.findByTestId("context-menu");
+    await user.click(within(menu).getByTestId("ctx-item-open-details"));
+
+    const drawer = await screen.findByTestId("row-detail-drawer");
+    expect(within(drawer).getByText("qa-verify-race-checking")).toBeInTheDocument();
+
+    const closeBtn = within(drawer).getByTestId("detail-close-account-btn");
+    fireEvent.click(closeBtn);
+    await waitFor(() => {
+      expect(closeStarted).toBe(true);
+    });
+
+    // Lock book via Ctrl+Shift+L while close_account is still in-flight.
+    lockedTriggered = true;
+    fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
+
+    await screen.findByTestId("lock-privacy-curtain");
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+    expect(screen.queryByText("qa-verify-race-checking")).not.toBeInTheDocument();
+    expect(screen.queryByText("qa-verify-race-note")).not.toBeInTheDocument();
+
+    // Resolve the pre-lock close_account response after lock.
+    await act(async () => {
+      closeGate.resolve();
+      await Promise.resolve();
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Drawer must stay closed, zero unlocked row strings in DOM, and zero post-lock onDataUpdated refreshes.
+    expect(screen.getByTestId("lock-privacy-curtain")).toBeInTheDocument();
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+    expect(screen.queryByText("qa-verify-race-checking")).not.toBeInTheDocument();
+    expect(screen.queryByText("qa-verify-race-note")).not.toBeInTheDocument();
+    expect(screen.queryByText("qa-race-user")).not.toBeInTheDocument();
+    expect(postLockCommands).toEqual([]);
+    unmount();
+
+    // 2. Direct RowDetailDrawer scope-fence & synchronous double-click guard check.
+    const directGate = deferred<AccountRowDto>();
+    const closeAccountSpy = vi.fn(() => directGate.promise);
+    const directClient = {
+      ...backend.client,
+      closeAccount: closeAccountSpy,
+    };
+    const onRowUpdated = vi.fn();
+    const onDataUpdated = vi.fn(async () => {});
+    const { rerender, unmount: unmountDrawer } = render(
+      <I18nProvider initialLocale="en">
+        <RowDetailDrawer
+          client={directClient}
+          row={row1}
+          today="2026-11-26"
+          lockEpoch={1}
+          onRowUpdated={onRowUpdated}
+          onDataUpdated={onDataUpdated}
+          onClose={vi.fn()}
+          onLockedError={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    const directBtn = screen.getByTestId("detail-close-account-btn");
+    // Rapid double-click must be blocked synchronously by lifecycleInFlightRef.
+    fireEvent.click(directBtn);
+    fireEvent.click(directBtn);
+    expect(closeAccountSpy).toHaveBeenCalledTimes(1);
+
+    // Bump lockEpoch while request is in-flight (simulates lock while mounted).
+    rerender(
+      <I18nProvider initialLocale="en">
+        <RowDetailDrawer
+          client={directClient}
+          row={row1}
+          today="2026-11-26"
+          lockEpoch={2}
+          onRowUpdated={onRowUpdated}
+          onDataUpdated={onDataUpdated}
+          onClose={vi.fn()}
+          onLockedError={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    await act(async () => {
+      directGate.resolve({ ...row1, closed_on: "2026-11-26", version: row1.version + 1 });
+      await Promise.resolve();
+    });
+
+    expect(onRowUpdated).not.toHaveBeenCalled();
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("detail-lifecycle-notice")).not.toBeInTheDocument();
+    unmountDrawer();
+
+    // 3. Direct useBookSession guard check: handleSelectedRowUpdated ignores locked or mismatched-row updates.
+    const hookBackend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      accounts: [row1, row2],
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <I18nProvider initialLocale="en">{children}</I18nProvider>
+    );
+    const { result, unmount: unmountHook } = renderHook(
+      () =>
+        useBookSession({
+          client: hookBackend.client,
+          settings: DEFAULT_SETTINGS,
+          onFlushSettingsSave: vi.fn(),
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.bookStatus.unlocked).toBe(true);
+    });
+
+    act(() => {
+      result.current.handleSelectRow(row1);
+    });
+    await waitFor(() => {
+      expect(result.current.selectedRow?.id).toBe(1);
+    });
+
+    // Stale update for another row id is ignored.
+    act(() => {
+      result.current.handleSelectedRowUpdated({
+        ...row2,
+        closed_on: "2026-11-26",
+        version: row2.version + 1,
+      });
+    });
+    expect(result.current.selectedRow?.id).toBe(1);
+
+    // Lock synchronously clears selection and blocks subsequent stale handleSelectedRowUpdated.
+    await act(async () => {
+      await result.current.performLock("manual");
+    });
+    expect(result.current.selectedRow).toBeNull();
+
+    act(() => {
+      result.current.handleSelectedRowUpdated({
+        ...row1,
+        closed_on: "2026-11-26",
+        version: row1.version + 1,
+      });
+    });
+    expect(result.current.selectedRow).toBeNull();
+    unmountHook();
   });
 });

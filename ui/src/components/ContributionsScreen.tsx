@@ -903,11 +903,11 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                                   <span className="badge badge--fresh">{t("ctr-dash-status-room-left")}</span>
                                 )}
                               </td>
-                              <td className="spreadsheet-cell-nowrap">
-                                <div className="btn-row">
+                              <td className="spreadsheet-td--actions">
+                                <div className="spreadsheet-action-group">
                                   <button
                                     type="button"
-                                    className="btn-sm"
+                                    className="spreadsheet-action-btn"
                                     disabled={eligibleAccounts.length === 0}
                                     data-testid={`ctr-room-log-${roomKey}`}
                                     onClick={() => handleQuickLogContribution(room.person_id, room)}
@@ -916,7 +916,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                                   </button>
                                   <button
                                     type="button"
-                                    className="btn-sm"
+                                    className="spreadsheet-action-btn"
                                     data-testid={`ctr-room-edit-limit-${roomKey}`}
                                     onClick={() => handleQuickEditLimit(room)}
                                   >
@@ -1434,14 +1434,18 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                             <td className="spreadsheet-cell-truncate" title={lim.note ?? undefined}>
                               {lim.note?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                             </td>
-                            <td className="spreadsheet-cell-nowrap">
-                              <div className="btn-row">
-                                <button type="button" className="btn-sm" onClick={() => startEditLimit(lim)}>
+                            <td className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn"
+                                  onClick={() => startEditLimit(lim)}
+                                >
                                   {t("lp-prop-edit-btn")}
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn-sm btn-danger"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                   disabled={limitBusy}
                                   onClick={() => void handleDeleteLimit(lim.id)}
                                 >
@@ -1675,14 +1679,18 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                             <td className="spreadsheet-cell-truncate" title={entry.notes ?? undefined}>
                               {entry.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                             </td>
-                            <td className="spreadsheet-cell-nowrap">
-                              <div className="btn-row">
-                                <button type="button" className="btn-sm" onClick={() => startEditEntry(entry)}>
+                            <td className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn"
+                                  onClick={() => startEditEntry(entry)}
+                                >
                                   {t("lp-prop-edit-btn")}
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn-sm btn-danger"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                   disabled={entryBusy}
                                   onClick={() => void handleDeleteEntry(entry.id)}
                                 >

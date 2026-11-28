@@ -53,12 +53,23 @@ export interface ContextMenuController {
     entries: readonly ContextMenuEntry[],
     options?: OpenContextMenuOptions,
   ) => void;
+  openContextMenuAt: (
+    x: number,
+    y: number,
+    entries: readonly ContextMenuEntry[],
+  ) => void;
+  openMenuAtElement: (
+    anchor: HTMLElement,
+    entries: readonly ContextMenuEntry[],
+  ) => void;
   closeContextMenu: () => void;
   setPageMenuBuilder: (builder: PageContextMenuBuilder | null) => void;
 }
 
 const NOOP_CONTROLLER: ContextMenuController = {
   openContextMenu: () => {},
+  openContextMenuAt: () => {},
+  openMenuAtElement: () => {},
   closeContextMenu: () => {},
   setPageMenuBuilder: () => {},
 };
@@ -224,6 +235,7 @@ export interface BuildAccountContextMenuOptions {
     scale: number,
   ) => string;
   t: TranslateFn;
+  onSaveBalance?: () => void | Promise<void>;
   onConfirmUnchanged?: () => void | Promise<void>;
   onClearBalance?: () => void | Promise<void>;
   onOpenDetails?: () => void;
@@ -244,6 +256,7 @@ export function buildAccountContextMenuEntries({
   readOnly = false,
   formatMoney,
   t,
+  onSaveBalance,
   onConfirmUnchanged,
   onClearBalance,
   onOpenDetails,
@@ -257,6 +270,14 @@ export function buildAccountContextMenuEntries({
   const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
   const closed = isClosedOnDate(account.closed_on, today);
 
+  if (onSaveBalance) {
+    entries.push({
+      id: "save-balance",
+      label: t("ctx-save-balance"),
+      disabled: readOnly,
+      onSelect: onSaveBalance,
+    });
+  }
   if (onConfirmUnchanged) {
     entries.push({
       id: "confirm-unchanged",
@@ -343,9 +364,17 @@ export function buildAccountContextMenuEntries({
   return normalizeEntries(entries);
 }
 
+interface AnchorRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
 interface OpenMenuState {
   readonly x: number;
   readonly y: number;
+  readonly anchorRect?: AnchorRect;
   readonly entries: readonly ContextMenuEntry[];
   readonly kind: "custom" | "editable" | "page";
 }
@@ -394,6 +423,51 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
       setMenu({
         x: e.clientX,
         y: e.clientY,
+        entries: normalized,
+        kind: "custom",
+      });
+    },
+    [],
+  );
+
+  const openContextMenuAt = useCallback(
+    (x: number, y: number, entries: readonly ContextMenuEntry[]) => {
+      const normalized = normalizeEntries(entries);
+      if (normalized.length === 0) {
+        setMenu(null);
+        return;
+      }
+      setPosition({ x, y });
+      setMenu({
+        x,
+        y,
+        entries: normalized,
+        kind: "custom",
+      });
+    },
+    [],
+  );
+
+  const openMenuAtElement = useCallback(
+    (anchor: HTMLElement, entries: readonly ContextMenuEntry[]) => {
+      const normalized = normalizeEntries(entries);
+      if (normalized.length === 0) {
+        setMenu(null);
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      const x = rect.left;
+      const y = rect.bottom + 4;
+      setPosition({ x, y });
+      setMenu({
+        x,
+        y,
+        anchorRect: {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        },
         entries: normalized,
         kind: "custom",
       });
@@ -538,8 +612,24 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
     const vh = window.innerHeight || 768;
     const menuWidth = rect.width > 0 ? rect.width : 220;
     const menuHeight = rect.height > 0 ? rect.height : 200;
-    const clampedX = Math.max(8, Math.min(menu.x, Math.max(8, vw - menuWidth - 8)));
-    const clampedY = Math.max(8, Math.min(menu.y, Math.max(8, vh - menuHeight - 8)));
+    let targetX = menu.x;
+    let targetY = menu.y;
+    if (menu.anchorRect) {
+      const ar = menu.anchorRect;
+      // Right-align beneath anchor when it fits comfortably in the viewport (ideal for right-edge Actions buttons).
+      if (ar.right > 0 && ar.right - menuWidth >= 8) {
+        targetX = ar.right - menuWidth;
+      } else {
+        targetX = ar.left;
+      }
+      if (ar.bottom + 4 + menuHeight > vh - 8 && ar.top - 4 - menuHeight >= 8) {
+        targetY = ar.top - menuHeight - 4;
+      } else {
+        targetY = ar.bottom + 4;
+      }
+    }
+    const clampedX = Math.max(8, Math.min(targetX, Math.max(8, vw - menuWidth - 8)));
+    const clampedY = Math.max(8, Math.min(targetY, Math.max(8, vh - menuHeight - 8)));
     setPosition({ x: clampedX, y: clampedY });
 
     const firstEnabled = el.querySelector<HTMLButtonElement>(
@@ -642,10 +732,12 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
   const controller = useMemo<ContextMenuController>(
     () => ({
       openContextMenu,
+      openContextMenuAt,
+      openMenuAtElement,
       closeContextMenu,
       setPageMenuBuilder,
     }),
-    [closeContextMenu, openContextMenu, setPageMenuBuilder],
+    [closeContextMenu, openContextMenu, openContextMenuAt, openMenuAtElement, setPageMenuBuilder],
   );
 
   return (

@@ -130,12 +130,18 @@ export interface MessageVariableMap {
   "review-save": undefined;
   "review-confirm-unchanged": undefined;
   "review-clear-balance": undefined;
+  "review-mark-closed": undefined;
+  "review-reopen-account": undefined;
+  "review-sheet-close": undefined;
+  "review-sheet-reopen": undefined;
   "review-last-checked": { date: string };
   "review-never-checked": undefined;
   "review-saved-applied": { name: string };
   "review-saved-confirmed": { name: string };
   "review-saved-cleared": { name: string };
   "review-saved-replay": { name: string };
+  "review-closed-success": { name: string };
+  "review-reopened-success": { name: string };
 
   "register-title": undefined;
   "register-all-accounts": undefined;
@@ -211,6 +217,10 @@ export interface MessageVariableMap {
 
   "detail-title": undefined;
   "detail-close": undefined;
+  "detail-mark-closed": undefined;
+  "detail-reopen-account": undefined;
+  "detail-closed-success": { name: string };
+  "detail-reopened-success": { name: string };
   "detail-owners": undefined;
   "detail-currency": undefined;
   "detail-version": undefined;
@@ -1833,6 +1843,7 @@ export interface MessageVariableMap {
   "sheet-col-title": undefined;
   "sheet-col-used-pct": undefined;
   "sheet-col-new-balance": undefined;
+  "sheet-more-actions": undefined;
   "nw-show-chart": undefined;
   "nw-hide-chart": undefined;
   "ctx-menu-label": undefined;
@@ -1846,6 +1857,7 @@ export interface MessageVariableMap {
   "ctx-add-account": undefined;
   "ctx-settings": undefined;
   "ctx-lock-ledger": undefined;
+  "ctx-save-balance": undefined;
   "ctx-confirm-unchanged": undefined;
   "ctx-clear-unknown": undefined;
   "ctx-open-details": undefined;

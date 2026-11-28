@@ -162,6 +162,7 @@ export interface UseBookSessionResult {
   exportableRegisters: ExportableRegistersDto;
   selectedRow: AccountRowDto | null;
   clearSelectedRow: () => void;
+  handleSelectedRowUpdated: (row: AccountRowDto) => void;
   highlightedRowId: number | null;
   addPersonOpen: boolean;
   setAddPersonOpen: Dispatch<SetStateAction<boolean>>;
@@ -290,6 +291,9 @@ export function useBookSession({
   }, []);
 
   const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
+  const selectedRowIdRef = useRef<number | null>(selectedRowId);
+  selectedRowIdRef.current = selectedRowId;
+  const [selectedRowOverride, setSelectedRowOverride] = useState<AccountRowDto | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
   const [addPersonOpen, setAddPersonOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
@@ -480,7 +484,10 @@ export function useBookSession({
     setNetWorthFilter({});
     setBudgetMonth(null);
     setContributionTaxYear(null);
+    bookUnlockedRef.current = false;
+    selectedRowIdRef.current = null;
     setSelectedRowId(null);
+    setSelectedRowOverride(null);
     setHighlightedRowId(null);
     setAddPersonOpen(false);
     setAddAccountOpen(false);
@@ -646,6 +653,9 @@ export function useBookSession({
 
   // Scoped mutation handlers.
   const handleActiveScreenMutation = useCallback(async () => {
+    if (!bookUnlockedRef.current) {
+      return;
+    }
     markDirty();
     await Promise.all([
       refreshScreen(screenRef.current, { force: true }),
@@ -1012,18 +1022,37 @@ export function useBookSession({
   const reportingScale = bookStatus.reporting_scale ?? defaultCurrencyScale(reportingCurrency);
   const today = data.reviewData.today || bookStatus.today || "";
 
-  const selectedRow = useMemo(
-    () => findSelectedAccountRow(data, selectedRowId),
-    [data, selectedRowId],
-  );
+  const selectedRow = useMemo(() => {
+    if (selectedRowId === null) {
+      return null;
+    }
+    const fromStore = findSelectedAccountRow(data, selectedRowId);
+    if (selectedRowOverride && selectedRowOverride.id === selectedRowId) {
+      if (!fromStore || selectedRowOverride.version >= fromStore.version) {
+        return selectedRowOverride;
+      }
+    }
+    return fromStore;
+  }, [data, selectedRowId, selectedRowOverride]);
 
   const clearSelectedRow = useCallback(() => {
+    selectedRowIdRef.current = null;
     setSelectedRowId(null);
+    setSelectedRowOverride(null);
+  }, []);
+
+  const handleSelectedRowUpdated = useCallback((row: AccountRowDto) => {
+    if (!bookUnlockedRef.current || selectedRowIdRef.current !== row.id) {
+      return;
+    }
+    setSelectedRowOverride(row);
   }, []);
 
   const handleSelectRow = useCallback(
     (row: AccountRowDto) => {
+      selectedRowIdRef.current = row.id;
       setSelectedRowId(row.id);
+      setSelectedRowOverride(null);
       if (!isAreaLoaded("register-meta")) {
         void refreshRegisterMeta();
       }
@@ -1047,7 +1076,9 @@ export function useBookSession({
   }, []);
 
   const handleOpenRowAttachmentsFromDrawer = useCallback((row: AccountRowDto) => {
+    selectedRowIdRef.current = null;
     setSelectedRowId(null);
+    setSelectedRowOverride(null);
     setAttachmentTarget({
       recordTable: "account",
       recordId: row.id,
@@ -1075,10 +1106,15 @@ export function useBookSession({
           filter_value: null,
         }));
         setHighlightedRowId(hit.record_id);
+        selectedRowIdRef.current = hit.record_id;
         setSelectedRowId(hit.record_id);
+        setSelectedRowOverride(null);
         navigateToScreen("register", { accountsFilterOverride: nextBackendFilter });
         return;
       }
+      selectedRowIdRef.current = null;
+      setSelectedRowId(null);
+      setSelectedRowOverride(null);
       if (hit.table === "person") {
         const nextBackendFilter: RegisterFilterDto = {
           ...accountsBackendFilterRef.current,
@@ -1165,6 +1201,10 @@ export function useBookSession({
       userNavigatedRef.current = false;
       sessionGenRef.current += 1;
       resetFetchTracking();
+      selectedRowIdRef.current = null;
+      setSelectedRowId(null);
+      setSelectedRowOverride(null);
+      bookUnlockedRef.current = status.unlocked;
       applyDefaultAccountStatusToAll(nextStatusDefault);
       setBookStatus(status);
       if (status.path) {
@@ -1263,6 +1303,7 @@ export function useBookSession({
     exportableRegisters: data.exportableRegisters,
     selectedRow,
     clearSelectedRow,
+    handleSelectedRowUpdated,
     highlightedRowId,
     addPersonOpen,
     setAddPersonOpen,

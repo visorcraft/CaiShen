@@ -1,11 +1,12 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale } from "@/i18n/format";
+import { defaultCurrencyScale, localTodayIsoDate } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, SecretFieldReq } from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { isClosedOnDate } from "./StatusFilterBar";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
@@ -13,9 +14,13 @@ import { useSecretActions } from "./useSecretActions";
 export interface RowDetailDrawerProps {
   client: CaiShenClient;
   row: AccountRowDto | null;
+  today?: string;
+  readOnly?: boolean;
   lockEpoch: number;
   attachmentCount?: number;
   onOpenAttachments?: (row: AccountRowDto) => void;
+  onDataUpdated?: () => Promise<void>;
+  onRowUpdated?: (row: AccountRowDto) => void;
   onClose: () => void;
   onLockedError: () => void;
 }
@@ -23,17 +28,32 @@ export interface RowDetailDrawerProps {
 export const RowDetailDrawer = memo(function RowDetailDrawer({
   client,
   row,
+  today,
+  readOnly = false,
   lockEpoch,
   attachmentCount = 0,
   onOpenAttachments,
+  onDataUpdated,
+  onRowUpdated,
   onClose,
   onLockedError,
 }: RowDetailDrawerProps) {
   const { t, formatMoney, formatDate } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const nextRowId = row?.id ?? null;
+  const scopeRef = useRef<{ lockEpoch: number; rowId: number | null }>({
+    lockEpoch,
+    rowId: nextRowId,
+  });
+  const lifecycleInFlightRef = useRef(false);
+  const lifecycleReqGenRef = useRef(0);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
+  const [lifecycleNotice, setLifecycleNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const { openExternalUrl } = useScreenActions({
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [localRowOverride, setLocalRowOverride] = useState<AccountRowDto | null>(null);
+  const { handleError, openExternalUrl } = useScreenActions({
     client,
     onLockedError,
     onErrorText: setErrorText,
@@ -42,7 +62,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const secretActions = useSecretActions({
     client,
     lockEpoch,
-    contextKey: row?.id ?? null,
+    contextKey: nextRowId,
     onLockedError,
     onNotice: setClipboardNotice,
     onError: setErrorText,
@@ -54,17 +74,44 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     onClose,
   });
 
-  // Immediately clear transient notices whenever row changes or book locks.
   useEffect(() => {
-    setClipboardNotice(null);
-    setErrorText(null);
-  }, [row?.id, lockEpoch]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      lifecycleInFlightRef.current = false;
+      lifecycleReqGenRef.current += 1;
+    };
+  }, []);
+
+  // Immediately clear transient notices and fence in-flight lifecycle mutations
+  // whenever the active row changes or the book locks.
+  useLayoutEffect(() => {
+    const prevScope = scopeRef.current;
+    if (prevScope.lockEpoch !== lockEpoch || prevScope.rowId !== nextRowId) {
+      scopeRef.current = { lockEpoch, rowId: nextRowId };
+      lifecycleReqGenRef.current += 1;
+      lifecycleInFlightRef.current = false;
+      setClipboardNotice(null);
+      setLifecycleNotice(null);
+      setErrorText(null);
+      setLifecycleBusy(false);
+      setLocalRowOverride(null);
+    }
+  }, [nextRowId, lockEpoch]);
 
   if (!row) {
     return null;
   }
 
-  const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+  const effectiveRow =
+    localRowOverride &&
+    localRowOverride.id === row.id &&
+    localRowOverride.version >= row.version
+      ? localRowOverride
+      : row;
+  const effectiveToday = today || localTodayIsoDate();
+  const isClosed = isClosedOnDate(effectiveRow.closed_on, effectiveToday);
+  const scale = effectiveRow.currency_scale ?? defaultCurrencyScale(effectiveRow.currency);
 
   const handleCopy = (req: SecretFieldReq) => {
     setClipboardNotice(null);
@@ -73,14 +120,120 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
 
   const handleOpenLogin = (url: string) => openExternalUrl(url);
 
+  const isLifecycleScopeActive = (
+    targetEpoch: number,
+    targetRowId: number,
+    reqGen: number,
+  ): boolean =>
+    mountedRef.current &&
+    scopeRef.current.lockEpoch === targetEpoch &&
+    scopeRef.current.rowId === targetRowId &&
+    lifecycleReqGenRef.current === reqGen;
+
+  const handleCloseAccount = async () => {
+    if (readOnly || lifecycleInFlightRef.current) {
+      return;
+    }
+    const activeRow = effectiveRow;
+    const targetEpoch = lockEpoch;
+    const targetRowId = activeRow.id;
+    const reqGen = lifecycleReqGenRef.current + 1;
+    lifecycleReqGenRef.current = reqGen;
+    lifecycleInFlightRef.current = true;
+    setLifecycleBusy(true);
+    setErrorText(null);
+    setLifecycleNotice(null);
+    try {
+      const updated = await client.closeAccount(
+        activeRow.id,
+        effectiveToday,
+        activeRow.version,
+      );
+      if (!isLifecycleScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      setLocalRowOverride(updated);
+      onRowUpdated?.(updated);
+      setLifecycleNotice({
+        kind: "success",
+        text: t("detail-closed-success", { name: updated.name }),
+      });
+      if (onDataUpdated) {
+        await onDataUpdated();
+      }
+    } catch (err) {
+      if (!isLifecycleScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      handleError(err);
+    } finally {
+      if (
+        lifecycleReqGenRef.current === reqGen &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.rowId === targetRowId
+      ) {
+        lifecycleInFlightRef.current = false;
+        if (mountedRef.current) {
+          setLifecycleBusy(false);
+        }
+      }
+    }
+  };
+
+  const handleReopenAccount = async () => {
+    if (readOnly || lifecycleInFlightRef.current) {
+      return;
+    }
+    const activeRow = effectiveRow;
+    const targetEpoch = lockEpoch;
+    const targetRowId = activeRow.id;
+    const reqGen = lifecycleReqGenRef.current + 1;
+    lifecycleReqGenRef.current = reqGen;
+    lifecycleInFlightRef.current = true;
+    setLifecycleBusy(true);
+    setErrorText(null);
+    setLifecycleNotice(null);
+    try {
+      const updated = await client.reopenAccount(activeRow.id, activeRow.version);
+      if (!isLifecycleScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      setLocalRowOverride(updated);
+      onRowUpdated?.(updated);
+      setLifecycleNotice({
+        kind: "success",
+        text: t("detail-reopened-success", { name: updated.name }),
+      });
+      if (onDataUpdated) {
+        await onDataUpdated();
+      }
+    } catch (err) {
+      if (!isLifecycleScopeActive(targetEpoch, targetRowId, reqGen)) {
+        return;
+      }
+      handleError(err);
+    } finally {
+      if (
+        lifecycleReqGenRef.current === reqGen &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.rowId === targetRowId
+      ) {
+        lifecycleInFlightRef.current = false;
+        if (mountedRef.current) {
+          setLifecycleBusy(false);
+        }
+      }
+    }
+  };
+
   const loginPasswordReq: SecretFieldReq | null =
-    row.login_id !== null && row.login_id !== undefined
-      ? { entity: "login", id: row.login_id, field: "password" }
+    effectiveRow.login_id !== null && effectiveRow.login_id !== undefined
+      ? { entity: "login", id: effectiveRow.login_id, field: "password" }
       : null;
 
   const secretNoteReq: SecretFieldReq = {
     entity: "account",
-    id: row.id,
+    id: effectiveRow.id,
     field: "secret_note",
   };
 
@@ -102,9 +255,10 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       <aside className="drawer-panel">
         <div className="modal-header">
           <div>
-            <h2 id="detail-drawer-title">{row.name}</h2>
+            <h2 id="detail-drawer-title">{effectiveRow.name}</h2>
             <div className="field-hint">
-              {t("detail-title")} · {localizeKind(row.kind, t)} · {localizeBucket(row.bucket, t)}
+              {t("detail-title")} · {localizeKind(effectiveRow.kind, t)} ·{" "}
+              {localizeBucket(effectiveRow.bucket, t)}
             </div>
           </div>
           <button type="button" onClick={onClose}>
@@ -113,53 +267,98 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <StalenessBadge staleness={row.staleness} />
-          {row.is_joint && <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>}
-          {row.business && <span className="tag-badge">{t("badge-business")}</span>}
-          {row.closed_on && <span className="tag-badge">{t("badge-closed")}</span>}
-          {onOpenAttachments && (
-            <button
-              type="button"
-              className="btn-sm"
-              style={{ marginLeft: "auto" }}
-              data-testid="detail-open-attachments-btn"
-              onClick={() => onOpenAttachments(row)}
-            >
-              {attachmentCount > 0
-                ? t("att-open-button-count", { count: attachmentCount })
-                : t("att-open-button")}
-            </button>
+          <StalenessBadge staleness={effectiveRow.staleness} />
+          {effectiveRow.is_joint && (
+            <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
           )}
+          {effectiveRow.business && <span className="tag-badge">{t("badge-business")}</span>}
+          {isClosed && (
+            <span className="tag-badge tag-badge--closed" data-testid="detail-closed-badge">
+              {effectiveRow.closed_on
+                ? t("badge-closed-on", { date: formatDate(effectiveRow.closed_on) })
+                : t("badge-closed")}
+            </span>
+          )}
+          <div
+            style={{
+              marginLeft: "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              flexWrap: "wrap",
+            }}
+          >
+            {isClosed ? (
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={lifecycleBusy || readOnly}
+                data-testid="detail-reopen-account-btn"
+                onClick={() => void handleReopenAccount()}
+              >
+                {t("detail-reopen-account")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-sm btn-danger"
+                disabled={lifecycleBusy || readOnly}
+                data-testid="detail-close-account-btn"
+                onClick={() => void handleCloseAccount()}
+              >
+                {t("detail-mark-closed")}
+              </button>
+            )}
+            {onOpenAttachments && (
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="detail-open-attachments-btn"
+                onClick={() => onOpenAttachments(effectiveRow)}
+              >
+                {attachmentCount > 0
+                  ? t("att-open-button-count", { count: attachmentCount })
+                  : t("att-open-button")}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="secret-box">
           <div className="secret-row">
             <span className="field-label">{t("col-balance")}</span>
             <strong className="mono-num">
-              {formatMoney(row.balance_minor, row.currency, scale)}
+              {formatMoney(effectiveRow.balance_minor, effectiveRow.currency, scale)}
             </strong>
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-owners")}</span>
-            <span>{row.owner_names.join(", ")}</span>
+            <span>{effectiveRow.owner_names.join(", ")}</span>
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-currency")}</span>
-            <span className="mono-num">{row.currency}</span>
+            <span className="mono-num">{effectiveRow.currency}</span>
           </div>
           <div className="secret-row">
             <span className="field-label">{t("col-last-checked")}</span>
-            <span className="mono-num">{formatDate(row.last_checked)}</span>
+            <span className="mono-num">{formatDate(effectiveRow.last_checked)}</span>
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-version")}</span>
-            <span className="mono-num">v{row.version}</span>
+            <span className="mono-num">v{effectiveRow.version}</span>
           </div>
         </div>
 
         {errorText && (
           <StatusBanner banner={{ kind: "error", text: errorText }} />
         )}
+
+        <StatusBanner
+          banner={lifecycleNotice}
+          onDismiss={() => setLifecycleNotice(null)}
+          testId="detail-lifecycle-notice"
+          role="status"
+        />
 
         <StatusBanner
           banner={clipboardNotice}
@@ -172,11 +371,11 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           <strong>{t("detail-login-section")}</strong>
           <div className="secret-row">
             <span className="field-label">{t("detail-login-url")}</span>
-            {row.login_url ? (
+            {effectiveRow.login_url ? (
               <button
                 type="button"
                 className="btn-sm"
-                onClick={() => void handleOpenLogin(row.login_url!)}
+                onClick={() => void handleOpenLogin(effectiveRow.login_url!)}
               >
                 {t("register-open-login")}
               </button>
@@ -186,7 +385,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-login-username")}</span>
-            <span className="mono-num">{row.login_username ?? t("balance-unknown-dash")}</span>
+            <span className="mono-num">{effectiveRow.login_username ?? t("balance-unknown-dash")}</span>
           </div>
           {loginPasswordReq && (
             <SecretFieldControl
@@ -209,14 +408,16 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         <section className="secret-box">
           <strong>{t("detail-notes-section")}</strong>
           <div style={{ whiteSpace: "pre-wrap" }}>
-            {row.notes && row.notes.trim().length > 0 ? row.notes : t("detail-notes-empty")}
+            {effectiveRow.notes && effectiveRow.notes.trim().length > 0
+              ? effectiveRow.notes
+              : t("detail-notes-empty")}
           </div>
         </section>
 
         {/* Secret Note */}
         <section className="secret-box">
           <strong>{t("detail-secret-note-section")}</strong>
-          {row.has_secret_note ? (
+          {effectiveRow.has_secret_note ? (
             <>
               <div className="field-hint">{t("detail-secret-note-present")}</div>
               <SecretFieldControl

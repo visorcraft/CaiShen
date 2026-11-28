@@ -3781,6 +3781,113 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.spreadsheet-table tbody td.spreadsheet-td--actions,
+.spreadsheet-td--actions {
+  white-space: nowrap;
+  width: 1%;
+  padding: 2px 6px !important;
+}
+
+.spreadsheet-action-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.spreadsheet-action-btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-button);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-snap) var(--easing-standard),
+    border-color var(--duration-snap) var(--easing-standard),
+    color var(--duration-snap) var(--easing-standard);
+}
+
+.spreadsheet-action-btn:hover:not(:disabled) {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.spreadsheet-action-btn:active:not(:disabled) {
+  background: var(--surface-row-active);
+  color: var(--text-primary);
+}
+
+.spreadsheet-action-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
+.spreadsheet-action-btn:disabled {
+  opacity: 1;
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  border-color: var(--separator);
+  cursor: not-allowed;
+}
+
+.spreadsheet-action-btn--icon {
+  min-width: 26px;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.spreadsheet-action-btn--primary {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.spreadsheet-action-btn--primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--color-on-accent);
+  border-color: var(--accent-hover);
+}
+
+.spreadsheet-action-btn--primary:active:not(:disabled) {
+  background: var(--accent-pressed);
+  color: var(--color-on-accent);
+  border-color: var(--accent-pressed);
+}
+
+.spreadsheet-action-btn--primary:disabled {
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  border-color: var(--separator-strong);
+}
+
+.spreadsheet-action-btn--danger {
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+  border-color: var(--status-stale-border);
+}
+
+.spreadsheet-action-btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-stale-border) 18%, var(--status-stale-bg));
+  color: var(--status-stale-text);
+  border-color: var(--status-stale-border);
+}
+
 .spreadsheet-td--editable {
   padding: 0 !important;
   min-width: 96px;
@@ -4449,6 +4556,24 @@ input[type="checkbox"] {
   border-color: var(--status-stale-border);
 }
 
+:root[data-contrast="high"] .spreadsheet-action-btn {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .spreadsheet-action-btn--primary {
+  border-color: var(--accent);
+}
+
+:root[data-contrast="high"] .spreadsheet-action-btn--danger {
+  border-color: var(--status-stale-border);
+}
+
+:root[data-contrast="high"] .spreadsheet-action-btn:hover:not(:disabled),
+:root[data-contrast="high"] .spreadsheet-action-btn:focus-visible:not(:disabled) {
+  border-color: var(--focus-ring, var(--accent));
+}
+
 :root[data-motion="reduced"] .context-menu {
   animation: none;
 }
@@ -4513,6 +4638,7 @@ input[type="checkbox"] {
   }
 
   .btn-primary,
+  .spreadsheet-action-btn--primary,
   .auth-tab[aria-selected="true"],
   .tab-btn[aria-selected="true"],
   .chip[aria-pressed="true"],
@@ -4578,7 +4704,8 @@ input[type="checkbox"] {
   }
 
   .spreadsheet-inline-input,
-  .spreadsheet-confirm-btn {
+  .spreadsheet-confirm-btn,
+  .spreadsheet-action-btn {
     border: 1px solid ButtonBorder;
   }
 

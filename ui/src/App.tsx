@@ -1141,9 +1141,13 @@ function AppInner({
         <RowDetailDrawer
           client={client}
           row={selectedRow}
+          today={today}
+          readOnly={isReadOnlyMismatch}
           lockEpoch={lockEpoch}
           attachmentCount={selectedRowAttachmentCount}
           onOpenAttachments={session.handleOpenRowAttachmentsFromDrawer}
+          onDataUpdated={session.handleActiveScreenMutation}
+          onRowUpdated={session.handleSelectedRowUpdated}
           onClose={session.clearSelectedRow}
           onLockedError={session.handleLockedError}
         />

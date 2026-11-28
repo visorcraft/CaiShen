@@ -793,14 +793,18 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                               <td className="spreadsheet-cell-truncate" title={doc.notes ?? undefined}>
                                 {doc.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                               </td>
-                              <td className="spreadsheet-cell-nowrap">
-                                <div className="btn-row">
-                                  <button type="button" className="btn-sm" onClick={() => startEditDoc(doc)}>
+                              <td className="spreadsheet-td--actions">
+                                <div className="spreadsheet-action-group">
+                                  <button
+                                    type="button"
+                                    className="spreadsheet-action-btn"
+                                    onClick={() => startEditDoc(doc)}
+                                  >
                                     {t("lp-prop-edit-btn")}
                                   </button>
                                   <button
                                     type="button"
-                                    className="btn-sm btn-danger"
+                                    className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                     disabled={docBusy}
                                     onClick={() => void handleDeleteDoc(doc.id)}
                                   >
@@ -1091,14 +1095,18 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                                 <td className="spreadsheet-cell-truncate" title={s.notes ?? undefined}>
                                   {s.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                                 </td>
-                                <td className="spreadsheet-cell-nowrap">
-                                  <div className="btn-row">
-                                    <button type="button" className="btn-sm" onClick={() => startEditScore(s)}>
+                                <td className="spreadsheet-td--actions">
+                                  <div className="spreadsheet-action-group">
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-action-btn"
+                                      onClick={() => startEditScore(s)}
+                                    >
                                       {t("lp-prop-edit-btn")}
                                     </button>
                                     <button
                                       type="button"
-                                      className="btn-sm btn-danger"
+                                      className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                       disabled={scoreBusy}
                                       onClick={() => void handleDeleteScore(s.id)}
                                     >

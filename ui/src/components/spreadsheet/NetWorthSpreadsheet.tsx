@@ -561,11 +561,11 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         <span className="spreadsheet-muted">0</span>
                       )}
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      <div className="btn-row">
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
                         <button
                           type="button"
-                          className="btn-sm"
+                          className="spreadsheet-action-btn"
                           disabled={busy}
                           onClick={() => void onRevise(snap.as_of)}
                         >
@@ -573,7 +573,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         </button>
                         <button
                           type="button"
-                          className="btn-sm btn-danger"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                           disabled={busy}
                           onClick={() => void onDelete(snap)}
                         >

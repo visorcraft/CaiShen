@@ -137,12 +137,18 @@ review-balance-placeholder = เว้นว่างเพื่อตั้ง
 review-save = บันทึก
 review-confirm-unchanged = ยืนยันว่ายอดไม่เปลี่ยนแปลง
 review-clear-balance = ล้างเป็นไม่ทราบยอด
+review-mark-closed = ทำเครื่องหมายว่าปิดแล้ว
+review-reopen-account = เปิดบัญชีอีกครั้ง
+review-sheet-close = ปิด
+review-sheet-reopen = เปิดใหม่
 review-last-checked = ตรวจสอบล่าสุด: { $date }
 review-never-checked = ยังไม่เคยตรวจสอบ
 review-saved-applied = อัปเดตยอดคงเหลือของ { $name } แล้ว
 review-saved-confirmed = ยืนยันว่ายอดของ { $name } ไม่เปลี่ยนแปลงแล้ว
 review-saved-cleared = ล้างยอดคงเหลือของ { $name } เป็นไม่ทราบยอดแล้ว
 review-saved-replay = ข้ามการส่งซ้ำ โดยคงยอดเดิมของ { $name } ไว้
+review-closed-success = ทำเครื่องหมายว่าปิดบัญชี { $name } แล้ว
+review-reopened-success = เปิดบัญชี { $name } อีกครั้งแล้ว
 
 ## Register Grid & Controls
 register-title = ทะเบียนบัญชี
@@ -228,6 +234,10 @@ snapshot-bucket-unallocated = ยังไม่จัดหมวด
 ## Row Detail Drawer & Secrets
 detail-title = รายละเอียดบัญชี
 detail-close = ปิดรายละเอียด
+detail-mark-closed = ทำเครื่องหมายว่าปิดแล้ว
+detail-reopen-account = เปิดบัญชีอีกครั้ง
+detail-closed-success = ทำเครื่องหมายว่าปิดบัญชี { $name } แล้ว
+detail-reopened-success = เปิดบัญชี { $name } อีกครั้งแล้ว
 detail-owners = เจ้าของบัญชี
 detail-currency = สกุลเงิน
 detail-version = เวอร์ชัน
@@ -1883,6 +1893,7 @@ sheet-col-timing = ระยะเวลา
 sheet-col-title = หัวข้อ
 sheet-col-used-pct = ใช้ไป %
 sheet-col-new-balance = อัปเดตยอดคงเหลือ
+sheet-more-actions = การดำเนินการเพิ่มเติม
 nw-show-chart = แสดงกราฟ
 nw-hide-chart = ซ่อนกราฟ
 
@@ -1898,6 +1909,7 @@ ctx-switch-boxes = สลับเป็นมุมมองกล่องข�
 ctx-add-account = เพิ่มบัญชี
 ctx-settings = ตั้งค่า
 ctx-lock-ledger = ล็อกสมุดบัญชี
+ctx-save-balance = บันทึกยอดคงเหลือ
 ctx-confirm-unchanged = ยืนยันยอดไม่เปลี่ยนแปลง
 ctx-clear-unknown = ล้างเป็นไม่ทราบยอด
 ctx-open-details = เปิดรายละเอียด
