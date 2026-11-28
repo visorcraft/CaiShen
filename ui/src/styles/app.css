@@ -16070,6 +16070,155 @@ input[type="checkbox"] {
   border-top-color: var(--text-primary);
 }
 
+/* ---- Credit Score Trend Sparkline Strip (Wave 17) ---- */
+.credit-score-sparkline-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.credit-sparkline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-s);
+}
+
+.credit-sparkline-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-s);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  border-left: 3px solid var(--row-owner-accent, var(--accent));
+  background: var(--surface-0);
+}
+
+.credit-sparkline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.credit-sparkline-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.credit-sparkline-person {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.credit-sparkline-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.credit-sparkline-score-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 64px;
+}
+
+.credit-sparkline-score {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.credit-sparkline-svg {
+  width: 150px;
+  height: 40px;
+  flex: 1 1 auto;
+  max-width: 180px;
+  overflow: visible;
+}
+
+.credit-sparkline-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.credit-sparkline-dot {
+  fill: var(--accent);
+}
+
+.credit-sparkline-svg--up .credit-sparkline-line {
+  stroke: var(--status-fresh-text);
+}
+
+.credit-sparkline-svg--up .credit-sparkline-dot {
+  fill: var(--status-fresh-text);
+}
+
+.credit-sparkline-svg--down .credit-sparkline-line {
+  stroke: var(--status-stale-text);
+}
+
+.credit-sparkline-svg--down .credit-sparkline-dot {
+  fill: var(--status-stale-text);
+}
+
+.credit-sparkline-svg--flat .credit-sparkline-line {
+  stroke: var(--text-secondary);
+}
+
+.credit-sparkline-svg--flat .credit-sparkline-dot {
+  fill: var(--text-secondary);
+}
+
+.credit-sparkline-masked {
+  flex: 1 1 auto;
+  padding: 6px var(--space-s);
+  border-radius: var(--radius-button);
+  border: 1px dashed var(--separator-strong);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+
+.credit-sparkline-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+:root[data-contrast="high"] .credit-sparkline-card {
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .credit-sparkline-card,
+  .credit-sparkline-masked {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .credit-sparkline-line {
+    stroke: CanvasText;
+  }
+
+  .credit-sparkline-dot {
+    fill: CanvasText;
+  }
+}
+
 @media print {
   .loy-quick-adjust-row {
     display: none !important;
@@ -16091,5 +16240,10 @@ input[type="checkbox"] {
   .tax-jurisdiction-chip {
     box-shadow: none;
     border-color: var(--separator-strong);
+  }
+
+  .credit-score-sparkline-strip,
+  .credit-sparkline-card {
+    break-inside: avoid;
   }
 }

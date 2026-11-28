@@ -1972,6 +1972,7 @@ function AppInner({
                 people={session.people}
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
+                maskAmounts={maskAmounts}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}

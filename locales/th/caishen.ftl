@@ -1260,6 +1260,11 @@ score-delta-flat-label = ไม่เปลี่ยนแปลง
 score-band-strong = ดีมาก
 score-band-good = ดี
 score-band-fair = พอใช้
+id-score-trends-title = แนวโน้มคะแนนเครดิต
+id-score-sparkline-aria = แนวโน้มคะแนนเครดิตของ { $person } จาก { $bureau } จำนวน { $count } รายการ จาก { $earliest } ถึง { $latest } (ช่วง { $min } ถึง { $max })
+id-score-sparkline-range = ช่วง { $min } - { $max }
+id-score-sparkline-obs-count = { $count } รายการ
+id-score-sparkline-masked = ซ่อนแนวโน้มคะแนนขณะปิดบังตัวเลข
 
 ## Reminders & OS Notifications
 ag-title = เตือนความจำ

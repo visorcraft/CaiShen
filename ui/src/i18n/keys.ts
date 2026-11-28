@@ -1216,6 +1216,19 @@ export interface MessageVariableMap {
   "score-band-strong": undefined;
   "score-band-good": undefined;
   "score-band-fair": undefined;
+  "id-score-trends-title": undefined;
+  "id-score-sparkline-aria": {
+    person: string;
+    bureau: string;
+    count: number;
+    earliest: string;
+    latest: string;
+    min: number;
+    max: number;
+  };
+  "id-score-sparkline-range": { min: number; max: number };
+  "id-score-sparkline-obs-count": { count: number };
+  "id-score-sparkline-masked": undefined;
 
   "ag-title": undefined;
   "ag-subtitle": undefined;

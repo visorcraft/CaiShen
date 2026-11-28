@@ -1274,6 +1274,11 @@ score-delta-flat-label = No change
 score-band-strong = Strong
 score-band-good = Good
 score-band-fair = Fair
+id-score-trends-title = Score trends
+id-score-sparkline-aria = { $person } { $bureau } credit score trend across { $count } observations from { $earliest } to { $latest } (range { $min } to { $max })
+id-score-sparkline-range = Range { $min } - { $max }
+id-score-sparkline-obs-count = { $count } entries
+id-score-sparkline-masked = Score trend hidden while amounts are masked
 
 ## Reminders & OS Notifications
 ag-title = Reminders

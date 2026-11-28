@@ -19,6 +19,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
+import { CreditScoreSparklineStrip } from "./CreditScoreSparkline";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import {
@@ -73,6 +74,7 @@ export interface IdentityScoresScreenProps {
   people: PersonDto[];
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
@@ -88,6 +90,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   people,
   viewMode = "boxes",
   onChangeViewMode,
+  maskAmounts = false,
   confirmBeforeDelete = true,
   today,
   lockEpoch,
@@ -1298,6 +1301,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                 </div>
               )}
             </div>
+
+            {/* Inline SVG credit score trends (series with >= 2 observations) */}
+            <CreditScoreSparklineStrip
+              scores={visibleScoreHistory}
+              peopleById={peopleById}
+              maskAmounts={maskAmounts}
+            />
 
             {/* Full score history */}
             <div className="nw-chart-card" data-testid="id-scores-history">
