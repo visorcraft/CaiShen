@@ -23,6 +23,16 @@ encrypted, typed ledger (schema v18) backed by `mongreldb-kit` (`0.67.1`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
 
+## Screenshots
+
+Click any screenshot to view full size (captured from a synthetic demo ledger):
+
+| | | |
+| :---: | :---: | :---: |
+| [![Net Worth & Stacked History](docs/screenshots/01-net-worth.png)](docs/screenshots/01-net-worth.png)<br>**Net Worth & Stacked History** | [![Unified Register (Spreadsheet Mode)](docs/screenshots/02-register-spreadsheet.png)](docs/screenshots/02-register-spreadsheet.png)<br>**Unified Register (Spreadsheet Mode)** | [![Credit Cards & Sign-Up Bonuses](docs/screenshots/03-credit-cards.png)](docs/screenshots/03-credit-cards.png)<br>**Credit Cards & Sign-Up Bonuses** |
+| [![Retirement & Tax-Treatment Mix](docs/screenshots/04-retirement.png)](docs/screenshots/04-retirement.png)<br>**Retirement & Tax-Treatment Mix** | [![Assets, Property & Equity](docs/screenshots/05-property-loans.png)](docs/screenshots/05-property-loans.png)<br>**Assets, Property & Equity** | [![Budget & Upcoming Bills Timeline](docs/screenshots/06-budget.png)](docs/screenshots/06-budget.png)<br>**Budget & Upcoming Bills Timeline** |
+| [![Identity & Credit Score Trends](docs/screenshots/07-identity-scores.png)](docs/screenshots/07-identity-scores.png)<br>**Identity & Credit Score Trends** | [![Reminders & Upcoming Deadlines](docs/screenshots/08-reminders.png)](docs/screenshots/08-reminders.png)<br>**Reminders & Upcoming Deadlines** | [![Settings & 13 Grexa Themes](docs/screenshots/09-appearance-themes.png)](docs/screenshots/09-appearance-themes.png)<br>**Settings & 13 Grexa Themes (Light Mode)** |
+
 ## Why CaiShen?
 
 - **Always-on encryption**: every book is sealed with Argon2id key derivation
