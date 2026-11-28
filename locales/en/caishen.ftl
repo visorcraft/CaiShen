@@ -2526,3 +2526,18 @@ settings-blade-keywords-reminders = reminders, alerts, notifications, desktop, o
 settings-blade-keywords-backup-export = backup, export, csv, encrypted, argon2, aes, plaintext, secrets, server backup, restore, archive, download
 settings-blade-keywords-ai-mcp = ai, mcp, model context protocol, claude, chatgpt, gemini, grok, oauth, pkce, scopes, tools, resources, prompts, stdio, streamable http, remote, tls, bearer token, endpoint
 settings-blade-keywords-about = about, version, license, gpl, open source, credits, attributions, runtime, system info, shortcuts, support
+
+# Settings Appearance live density preview
+settings-density-preview-title = Live row density preview
+settings-density-preview-pill-compact = Compact · Tight rows (30px)
+settings-density-preview-pill-normal = Normal · Balanced (44px)
+settings-density-preview-pill-spacious = Spacious · Extra breathing room (60px)
+settings-density-preview-col-account = Account
+settings-density-preview-col-type = Type
+settings-density-preview-col-balance = Balance
+settings-density-preview-sample-checking = Sample Checking
+settings-density-preview-sample-savings = Sample Savings
+settings-density-preview-sample-card = Sample Credit Card
+settings-density-preview-type-checking = Checking
+settings-density-preview-type-savings = Savings
+settings-density-preview-type-card = Credit card

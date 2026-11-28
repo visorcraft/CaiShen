@@ -2514,3 +2514,18 @@ settings-blade-keywords-reminders = การแจ้งเตือน, เต
 settings-blade-keywords-backup-export = สำรองข้อมูล, ส่งออก, ซีเอสวี, เข้ารหัส, ความลับ, เซิร์ฟเวอร์
 settings-blade-keywords-ai-mcp = เอไอ, โอออท, สิทธิ์การเข้าถึง, เครื่องมือ, พรอมต์, เซิร์ฟเวอร์ระยะไกล
 settings-blade-keywords-about = เกี่ยวกับ, เวอร์ชัน, สัญญาอนุญาต, โอเพนซอร์ส, เครดิต, คีย์ลัด, ข้อมูลระบบ
+
+# Settings Appearance live density preview
+settings-density-preview-title = ตัวอย่างความหนาแน่นของแถวแบบสด
+settings-density-preview-pill-compact = กะทัดรัด · แถวกระชับ (30px)
+settings-density-preview-pill-normal = ปกติ · สมดุล (44px)
+settings-density-preview-pill-spacious = กว้างขวาง · มีพื้นที่ว่างมากขึ้น (60px)
+settings-density-preview-col-account = บัญชี
+settings-density-preview-col-type = ประเภท
+settings-density-preview-col-balance = ยอดคงเหลือ
+settings-density-preview-sample-checking = บัญชีกระแสรายวันตัวอย่าง
+settings-density-preview-sample-savings = บัญชีออมทรัพย์ตัวอย่าง
+settings-density-preview-sample-card = บัตรเครดิตตัวอย่าง
+settings-density-preview-type-checking = กระแสรายวัน
+settings-density-preview-type-savings = ออมทรัพย์
+settings-density-preview-type-card = บัตรเครดิต

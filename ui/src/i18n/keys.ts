@@ -2388,6 +2388,19 @@ export interface MessageVariableMap {
   "settings-blade-keywords-backup-export": undefined;
   "settings-blade-keywords-ai-mcp": undefined;
   "settings-blade-keywords-about": undefined;
+  "settings-density-preview-title": undefined;
+  "settings-density-preview-pill-compact": undefined;
+  "settings-density-preview-pill-normal": undefined;
+  "settings-density-preview-pill-spacious": undefined;
+  "settings-density-preview-col-account": undefined;
+  "settings-density-preview-col-type": undefined;
+  "settings-density-preview-col-balance": undefined;
+  "settings-density-preview-sample-checking": undefined;
+  "settings-density-preview-sample-savings": undefined;
+  "settings-density-preview-sample-card": undefined;
+  "settings-density-preview-type-checking": undefined;
+  "settings-density-preview-type-savings": undefined;
+  "settings-density-preview-type-card": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

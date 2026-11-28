@@ -41,6 +41,7 @@ import type {
 } from "@/ipc/types";
 import {
   GREXA_THEMES,
+  normalizeDensity,
   type DensityMode,
   type ThemeId,
 } from "@/themes/themes";
@@ -459,7 +460,8 @@ export const SettingsPage = memo(function SettingsPage({
   onLaunchSetupWizard,
   onLockedError,
 }: SettingsPageProps) {
-  const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatError } = useI18n();
+  const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatMoney, formatError } =
+    useI18n();
   const [activeBlade, setActiveBlade] = useState<SettingsBladeId>(initialBlade);
   const [bladeSearchQuery, setBladeSearchQuery] = useState("");
   const [aboutSubView, setAboutSubView] = useState<AboutSubView>("about");
@@ -1467,18 +1469,153 @@ export const SettingsPage = memo(function SettingsPage({
                   <label className="field-label" htmlFor="settings-density-select">
                     {t("settings-density")}
                   </label>
-                  <select
-                    id="settings-density-select"
-                    value={settings.density}
-                    onChange={(e) =>
-                      updateDeviceSetting({ density: e.target.value as DensityMode })
-                    }
-                  >
-                    <option value="compact">{t("settings-density-compact")}</option>
-                    <option value="normal">{t("settings-density-normal")}</option>
-                    <option value="spacious">{t("settings-density-spacious")}</option>
-                  </select>
+                  <div className="density-control-row">
+                    <div
+                      className="density-segmented"
+                      role="group"
+                      aria-label={t("settings-density")}
+                    >
+                      {(
+                        [
+                          { id: "compact", labelKey: "settings-density-compact" },
+                          { id: "normal", labelKey: "settings-density-normal" },
+                          { id: "spacious", labelKey: "settings-density-spacious" },
+                        ] as const
+                      ).map((opt) => {
+                        const activeDensity = normalizeDensity(settings.density);
+                        const isActive = activeDensity === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={
+                              isActive
+                                ? "density-segmented-btn density-segmented-btn--active"
+                                : "density-segmented-btn"
+                            }
+                            aria-pressed={isActive}
+                            data-testid={`settings-density-option-${opt.id}`}
+                            onClick={() => updateDeviceSetting({ density: opt.id })}
+                          >
+                            {t(opt.labelKey)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <select
+                      id="settings-density-select"
+                      value={normalizeDensity(settings.density)}
+                      onChange={(e) =>
+                        updateDeviceSetting({ density: e.target.value as DensityMode })
+                      }
+                    >
+                      <option value="compact">{t("settings-density-compact")}</option>
+                      <option value="normal">{t("settings-density-normal")}</option>
+                      <option value="spacious">{t("settings-density-spacious")}</option>
+                    </select>
+                  </div>
                 </div>
+
+                {(() => {
+                  const activeDensity = normalizeDensity(settings.density);
+                  const pillKey: StaticMessageId =
+                    activeDensity === "compact"
+                      ? "settings-density-preview-pill-compact"
+                      : activeDensity === "spacious"
+                        ? "settings-density-preview-pill-spacious"
+                        : "settings-density-preview-pill-normal";
+                  const maskAmounts = settings.mask_amounts ?? false;
+                  const sampleRows: ReadonlyArray<{
+                    id: string;
+                    nameKey: StaticMessageId;
+                    typeKey: StaticMessageId;
+                    minorUnits: string;
+                    isDebt: boolean;
+                  }> = [
+                    {
+                      id: "checking",
+                      nameKey: "settings-density-preview-sample-checking",
+                      typeKey: "settings-density-preview-type-checking",
+                      minorUnits: "425000",
+                      isDebt: false,
+                    },
+                    {
+                      id: "savings",
+                      nameKey: "settings-density-preview-sample-savings",
+                      typeKey: "settings-density-preview-type-savings",
+                      minorUnits: "1850000",
+                      isDebt: false,
+                    },
+                    {
+                      id: "card",
+                      nameKey: "settings-density-preview-sample-card",
+                      typeKey: "settings-density-preview-type-card",
+                      minorUnits: "64000",
+                      isDebt: true,
+                    },
+                  ];
+
+                  return (
+                    <div
+                      className="density-preview-card"
+                      data-testid="settings-density-preview"
+                      data-density-preview={activeDensity}
+                    >
+                      <div className="density-preview-header">
+                        <span className="density-preview-title">
+                          {t("settings-density-preview-title")}
+                        </span>
+                        <span
+                          className="density-preview-pill"
+                          data-testid="settings-density-preview-pill"
+                        >
+                          {t(pillKey)}
+                        </span>
+                      </div>
+                      <table
+                        className="density-preview-table"
+                        data-density-preview={activeDensity}
+                        aria-label={t("settings-density-preview-title")}
+                      >
+                        <thead>
+                          <tr>
+                            <th scope="col">{t("settings-density-preview-col-account")}</th>
+                            <th scope="col">{t("settings-density-preview-col-type")}</th>
+                            <th scope="col" className="density-preview-col-balance">
+                              {t("settings-density-preview-col-balance")}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sampleRows.map((row) => (
+                            <tr key={row.id} data-testid="density-preview-row">
+                              <td className="density-preview-cell-account">{t(row.nameKey)}</td>
+                              <td>
+                                <span className="density-preview-type-badge">
+                                  {t(row.typeKey)}
+                                </span>
+                              </td>
+                              <td
+                                className={
+                                  row.isDebt
+                                    ? "density-preview-cell--numeric density-preview-cell--debt"
+                                    : "density-preview-cell--numeric"
+                                }
+                              >
+                                <span
+                                  className={maskAmounts ? "amount-masked" : undefined}
+                                  data-testid={`density-preview-amount-${row.id}`}
+                                >
+                                  {formatMoney(row.minorUnits, "USD", 2)}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
 
                 <label className="checkbox-field">
                   <input
