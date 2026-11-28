@@ -68,6 +68,18 @@ const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "caishen.sidebarCollapsed";
 
+function extractBookFolderName(bookPath: string | null | undefined): string | null {
+  if (!bookPath) {
+    return null;
+  }
+  const trimmed = bookPath.trim().replace(/[/\\]+$/, "");
+  if (!trimmed) {
+    return null;
+  }
+  const segments = trimmed.split(/[/\\]+/).filter(Boolean);
+  return segments[segments.length - 1] ?? null;
+}
+
 function readPersistedSidebarCollapsed(): boolean {
   try {
     if (typeof window === "undefined" || !window.localStorage) {
@@ -120,6 +132,7 @@ function AppInner({
 
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
   const openSettingsBlade = useCallback((blade: SettingsBladeId) => setSettingsBlade(blade), []);
+  const openLedgerSecuritySettings = useCallback(() => setSettingsBlade("ledger-security"), []);
   const openAbout = useCallback(() => setSettingsBlade("about"), []);
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
   const openShortcuts = useCallback(() => {
@@ -757,6 +770,14 @@ function AppInner({
     PERSON_REQUIRED_SCREENS.has(screen);
 
   const effectiveSidebarCollapsed = !isMobile && sidebarCollapsed;
+  const isHostedBook = bookMode === "hosted";
+  const bookContextLabel = isHostedBook
+    ? t("topbar-book-hosted")
+    : (extractBookFolderName(session.bookStatus.path) ?? t("topbar-book-local"));
+  const bookContextTitle = isHostedBook
+    ? (session.bookStatus.host_url ?? t("topbar-book-hosted"))
+    : (session.bookStatus.path ?? t("topbar-book-local"));
+  const canQuickAddAccount = !isReadOnlyMismatch && activePeopleCount > 0;
 
   return (
     <div
@@ -925,6 +946,21 @@ function AppInner({
             onLockedError={session.handleLockedError}
           />
           <div className="topbar-actions">
+            <button
+              type="button"
+              className={
+                isHostedBook
+                  ? "topbar-book-pill topbar-book-pill--hosted"
+                  : "topbar-book-pill"
+              }
+              data-testid="topbar-book-context"
+              title={bookContextTitle}
+              aria-label={t("topbar-book-context-aria", { name: bookContextLabel })}
+              onClick={openLedgerSecuritySettings}
+            >
+              <span className="topbar-book-pill-dot" aria-hidden="true" />
+              <span className="topbar-book-pill-label">{bookContextLabel}</span>
+            </button>
             <QuickAppearanceBar
               settings={settings}
               onUpdateSettings={onUpdateSettings}
@@ -933,28 +969,59 @@ function AppInner({
               onOpenShortcuts={openShortcuts}
               onOpenAbout={openAbout}
               leadingAction={
-                <button
-                  type="button"
-                  className="utility-standalone-btn"
-                  onClick={handleManualRefreshClick}
-                >
-                  <svg
-                    className="utility-icon"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
+                <>
+                  {canQuickAddAccount && (
+                    <button
+                      type="button"
+                      className="utility-standalone-btn topbar-add-btn"
+                      data-testid="topbar-add-account-btn"
+                      aria-label={t("topbar-add-account-aria")}
+                      title={t("topbar-add-account-aria")}
+                      onClick={openAddAccount}
+                    >
+                      <svg
+                        className="utility-icon"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                      <span className="topbar-add-btn-label">
+                        {t("topbar-add-account-label")}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="utility-standalone-btn"
+                    onClick={handleManualRefreshClick}
                   >
-                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                    <polyline points="21 3 21 9 15 9" />
-                  </svg>
-                  <span>{t("nav-refresh")}</span>
-                </button>
+                    <svg
+                      className="utility-icon"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                      <polyline points="21 3 21 9 15 9" />
+                    </svg>
+                    <span>{t("nav-refresh")}</span>
+                  </button>
+                </>
               }
             />
           </div>

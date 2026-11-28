@@ -1929,6 +1929,11 @@ export interface MessageVariableMap {
   "palette-action-settings-mcp": undefined;
   "palette-empty": undefined;
   "palette-footer-hint": undefined;
+  "topbar-book-hosted": undefined;
+  "topbar-book-local": undefined;
+  "topbar-book-context-aria": { name: string };
+  "topbar-add-account-label": undefined;
+  "topbar-add-account-aria": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

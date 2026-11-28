@@ -1991,3 +1991,10 @@ palette-action-settings-backup = Open Settings: Backup & export
 palette-action-settings-mcp = Open Settings: AI & MCP
 palette-empty = No matching screens or actions.
 palette-footer-hint = Use arrow keys to move, Enter to run, and Esc to close.
+
+## Topbar Context Pill & Quick Actions
+topbar-book-hosted = Hosted
+topbar-book-local = Local book
+topbar-book-context-aria = Active book: { $name }. Open Ledger & Security settings
+topbar-add-account-label = Account
+topbar-add-account-aria = Quick add account

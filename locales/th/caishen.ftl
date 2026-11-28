@@ -1985,3 +1985,10 @@ palette-action-settings-backup = เปิดการตั้งค่า: ส
 palette-action-settings-mcp = เปิดการตั้งค่า: AI และ MCP
 palette-empty = ไม่พบหน้าจอหรือคำสั่งที่ตรงกัน
 palette-footer-hint = ใช้ปุ่มลูกศรเพื่อเลื่อน กด Enter เพื่อเรียกใช้ และ Esc เพื่อปิด
+
+## แถบด้านบน: สถานะสมุดบัญชีและปุ่มเพิ่มด่วน
+topbar-book-hosted = โฮสต์ระยะไกล
+topbar-book-local = สมุดบัญชีในเครื่อง
+topbar-book-context-aria = สมุดบัญชีที่ใช้งาน: { $name } เปิดการตั้งค่าสมุดบัญชีและความปลอดภัย
+topbar-add-account-label = บัญชี
+topbar-add-account-aria = เพิ่มบัญชีด่วน
