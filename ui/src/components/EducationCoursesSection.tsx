@@ -71,6 +71,8 @@ export interface EducationCoursesSectionProps {
   lockEpoch: number;
   reportingCurrency: string;
   reportingScale: number;
+  selectedPersonId?: number | null;
+  onSelectPerson?: (personId: number | null) => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner: (banner: BannerMessage | null) => void;
@@ -85,6 +87,8 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   lockEpoch,
   reportingCurrency,
   reportingScale,
+  selectedPersonId: controlledPersonId,
+  onSelectPerson,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -106,8 +110,10 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     onNotice: onBanner,
   });
 
-  // Person filter
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  // Person filter (supports controlled state from EducationScreen or standalone local state)
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = controlledPersonId !== undefined ? controlledPersonId : localPersonId;
+  const setSelectedPersonId = onSelectPerson ?? setLocalPersonId;
 
   // Course filters
   const [courseFilterTerm, setCourseFilterTerm] = useState("");

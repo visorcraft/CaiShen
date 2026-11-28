@@ -2237,6 +2237,17 @@ export interface MessageVariableMap {
   "tax-badge-fee-on-top": undefined;
   "tax-badge-no-fee": undefined;
   "tax-fee-on-top-tooltip": undefined;
+  "edu-kpi-aria": undefined;
+  "edu-kpi-credits": undefined;
+  "edu-kpi-in-progress": undefined;
+  "edu-kpi-gpa": undefined;
+  "edu-kpi-funding": undefined;
+  "edu-kpi-balance": undefined;
+  "edu-kpi-courses-count": { count: number };
+  "edu-kpi-graded-count": { count: number };
+  "edu-kpi-entries-count": { count: number };
+  "edu-kpi-accounts-count": { count: number };
+  "edu-kpi-excluded": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -2347,3 +2347,16 @@ tax-badge-credited = ยอดเครดิตภาษี
 tax-badge-fee-on-top = ค่าธรรมเนียมเพิ่ม
 tax-badge-no-fee = ไม่มีค่าธรรมเนียม
 tax-fee-on-top-tooltip = คิดเพิ่มจากยอดภาษีที่ได้รับเครดิต
+
+## แถบตัวชี้วัดสรุปการศึกษาของนักเรียน
+edu-kpi-aria = สรุปการศึกษาของนักเรียน
+edu-kpi-credits = หน่วยกิตที่เรียนจบ
+edu-kpi-in-progress = หน่วยกิตกำลังเรียน
+edu-kpi-gpa = เกรดเฉลี่ยสะสม (GPA)
+edu-kpi-funding = ทุนและการสนับสนุนรวม
+edu-kpi-balance = ยอดคงเหลือ 529 / การศึกษา
+edu-kpi-courses-count = { $count } รายวิชา
+edu-kpi-graded-count = มีเกรด { $count } วิชา
+edu-kpi-entries-count = { $count } รายการ
+edu-kpi-accounts-count = { $count } บัญชีที่เปิดอยู่
+edu-kpi-excluded = ไม่รวม { $count }

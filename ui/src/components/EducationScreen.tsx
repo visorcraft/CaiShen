@@ -15,8 +15,10 @@ import type {
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EducationCoursesSection } from "./EducationCoursesSection";
+import { EducationStudentKpiStrip } from "./EducationStudentKpiStrip";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -147,6 +149,7 @@ export const EducationScreen = memo(function EducationScreen({
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"accounts" | "school">("accounts");
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
@@ -168,9 +171,34 @@ export const EducationScreen = memo(function EducationScreen({
     () => view.rows.filter((row) => row.account.kind === "education"),
     [view.rows],
   );
+  const kpiEducationRows = useMemo(
+    () =>
+      selectedPersonId === null
+        ? educationRows
+        : educationRows.filter(
+            (row) =>
+              row.account.owner_ids.includes(selectedPersonId) ||
+              row.beneficiaries.some((b) => b.person_id === selectedPersonId),
+          ),
+    [educationRows, selectedPersonId],
+  );
+  const kpiCourses = useMemo(
+    () =>
+      selectedPersonId === null
+        ? educationOverview.courses
+        : educationOverview.courses.filter((c) => c.person_id === selectedPersonId),
+    [educationOverview.courses, selectedPersonId],
+  );
+  const kpiFunding = useMemo(
+    () =>
+      selectedPersonId === null
+        ? educationOverview.funding
+        : educationOverview.funding.filter((f) => f.person_id === selectedPersonId),
+    [educationOverview.funding, selectedPersonId],
+  );
   const displayedRows = useMemo(
     () =>
-      educationRows.filter((row) => {
+      kpiEducationRows.filter((row) => {
         if (!matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter)) {
           return false;
         }
@@ -179,7 +207,7 @@ export const EducationScreen = memo(function EducationScreen({
         }
         return true;
       }),
-    [educationRows, effectiveStatusFilter, showZeroBalances, today],
+    [kpiEducationRows, effectiveStatusFilter, showZeroBalances, today],
   );
 
   const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>(() =>
@@ -317,12 +345,22 @@ export const EducationScreen = memo(function EducationScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="edu-banner" />
 
+      <EducationStudentKpiStrip
+        courses={kpiCourses}
+        funding={kpiFunding}
+        educationAccounts={kpiEducationRows}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        today={today}
+        maskAmounts={maskAmounts}
+      />
+
       {tab === "school" ? (
         <div className="nw-scroll">
           {viewMode === "spreadsheet" && (
             <EducationCoursesSpreadsheet
               client={client}
-              rows={educationOverview.courses}
+              rows={kpiCourses}
               today={today}
               enterAdvancesRow={enterAdvancesRow}
               onDataUpdated={onDataUpdated}
@@ -347,6 +385,8 @@ export const EducationScreen = memo(function EducationScreen({
             lockEpoch={lockEpoch}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
+            selectedPersonId={selectedPersonId}
+            onSelectPerson={setSelectedPersonId}
             onDataUpdated={onDataUpdated}
             onLockedError={onLockedError}
             onBanner={setBanner}
@@ -360,6 +400,16 @@ export const EducationScreen = memo(function EducationScreen({
               onChange={handleStatusFilterChange}
               testId="education-status-filter"
             />
+            {activePeople.length > 0 && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("edu-filter-person-all")}
+                ariaLabel={t("edu-screen-title")}
+                testId="edu-accounts-person-chips"
+                onSelectPerson={setSelectedPersonId}
+              />
+            )}
             <span className="tag-badge" data-testid="edu-row-count">
               {t("register-row-count", { count: displayedRows.length })}
             </span>

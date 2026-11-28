@@ -2359,3 +2359,16 @@ tax-badge-credited = Credited
 tax-badge-fee-on-top = fee on top
 tax-badge-no-fee = No fee
 tax-fee-on-top-tooltip = Charged on top of credited tax amount
+
+## Education Student KPI Strip
+edu-kpi-aria = Education student summary
+edu-kpi-credits = Completed credits
+edu-kpi-in-progress = In-progress credits
+edu-kpi-gpa = Cumulative GPA
+edu-kpi-funding = Total funding & aid
+edu-kpi-balance = 529 / Education balance
+edu-kpi-courses-count = { $count } courses
+edu-kpi-graded-count = { $count } graded
+edu-kpi-entries-count = { $count } entries
+edu-kpi-accounts-count = { $count } open accounts
+edu-kpi-excluded = { $count } excluded
