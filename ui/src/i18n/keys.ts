@@ -2056,6 +2056,15 @@ export interface MessageVariableMap {
   "bank-kpi-accounts-counted": { count: number };
   "bank-kpi-unknown-excluded": { count: number };
   "bank-kpi-no-apy": undefined;
+  "bank-promo-ends-today": undefined;
+  "bank-promo-ends-tomorrow": undefined;
+  "bank-promo-ends-in-days": { days: number };
+  "bank-promo-expired": undefined;
+  "bank-promo-rate-label": { rate: string };
+  "bank-promo-compact-today": undefined;
+  "bank-promo-compact-tomorrow": undefined;
+  "bank-promo-compact-in-days": { days: number };
+  "bank-promo-compact-expired": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

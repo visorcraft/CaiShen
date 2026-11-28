@@ -2170,7 +2170,8 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
-.spreadsheet-due-cell {
+.spreadsheet-due-cell,
+.spreadsheet-apy-cell {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -2178,7 +2179,8 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
-.due-countdown-pill {
+.due-countdown-pill,
+.promo-countdown-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -2190,23 +2192,33 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
-.due-countdown-pill--compact {
+.due-countdown-pill--compact,
+.promo-countdown-pill--compact {
   padding: 0 6px;
   font-size: 10.5px;
   line-height: 1.45;
 }
 
-.due-countdown-pill--urgent {
+.due-countdown-pill--urgent,
+.promo-countdown-pill--expired,
+.promo-countdown-pill--urgent {
   background: var(--status-stale-bg);
   border-color: var(--status-stale-border);
   color: var(--status-stale-text);
   font-weight: 700;
 }
 
-.due-countdown-pill--soon {
+.due-countdown-pill--soon,
+.promo-countdown-pill--soon {
   background: var(--status-aging-bg);
   border-color: var(--status-aging-border);
   color: var(--status-aging-text);
+}
+
+.promo-countdown-pill--active {
+  background: var(--status-fresh-bg);
+  border-color: var(--status-fresh-border);
+  color: var(--status-fresh-text);
 }
 
 .due-countdown-pill--normal {
@@ -2216,7 +2228,8 @@ input[type="checkbox"] {
   font-weight: 500;
 }
 
-:root[data-contrast="high"] .due-countdown-pill {
+:root[data-contrast="high"] .due-countdown-pill,
+:root[data-contrast="high"] .promo-countdown-pill {
   border-width: 1.5px;
 }
 

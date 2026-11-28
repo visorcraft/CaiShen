@@ -2134,3 +2134,14 @@ bank-kpi-high-yield = ดอกเบี้ยสูง
 bank-kpi-accounts-counted = { $count } บัญชี
 bank-kpi-unknown-excluded = ไม่รวม { $count } บัญชี
 bank-kpi-no-apy = ยังไม่ระบุ APY
+
+## ป้ายนับถอยหลังวันสิ้นสุดโปรโมชันบัญชีธนาคาร
+bank-promo-ends-today = โปรสิ้นสุดวันนี้
+bank-promo-ends-tomorrow = โปรสิ้นสุดพรุ่งนี้
+bank-promo-ends-in-days = โปรสิ้นสุดใน { $days } วัน
+bank-promo-expired = โปรหมดอายุแล้ว
+bank-promo-rate-label = โปร { $rate }
+bank-promo-compact-today = สิ้นสุดวันนี้
+bank-promo-compact-tomorrow = สิ้นสุดพรุ่งนี้
+bank-promo-compact-in-days = สิ้นสุดใน { $days } วัน
+bank-promo-compact-expired = หมดอายุแล้ว

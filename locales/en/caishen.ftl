@@ -2143,3 +2143,14 @@ bank-kpi-high-yield = High yield
 bank-kpi-accounts-counted = { $count } accounts
 bank-kpi-unknown-excluded = { $count } excluded
 bank-kpi-no-apy = No APY set
+
+## Bank Accounts Promo Countdown Badges
+bank-promo-ends-today = Promo ends today
+bank-promo-ends-tomorrow = Promo ends tomorrow
+bank-promo-ends-in-days = Promo ends in { $days }d
+bank-promo-expired = Promo expired
+bank-promo-rate-label = { $rate } promo
+bank-promo-compact-today = Ends today
+bank-promo-compact-tomorrow = Ends tomorrow
+bank-promo-compact-in-days = Ends in { $days }d
+bank-promo-compact-expired = Expired

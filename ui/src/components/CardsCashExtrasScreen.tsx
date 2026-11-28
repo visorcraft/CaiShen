@@ -21,6 +21,7 @@ import type {
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
+import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
 import { CardDueCountdownPill } from "./CardDueCountdownPill";
 import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
 import {
@@ -1999,8 +2000,16 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                       {row.promo_ends_on && (
                         <div>
                           <div className="metric-label">{t("cc-cash-promo-ends")}</div>
-                          <div data-testid={`cash-promo-ends-${acc.id}`}>
-                            {formatDate(row.promo_ends_on)}
+                          <div className="due-day-metric-value" data-testid={`cash-promo-ends-${acc.id}`}>
+                            <span>{formatDate(row.promo_ends_on)}</span>
+                            <BankPromoCountdownBadge
+                              promoApyBps={row.apy_bps}
+                              promoEndsOn={row.promo_ends_on}
+                              promoText={row.promo_text}
+                              today={today}
+                              closed={isClosed}
+                              testId={`bank-promo-badge-${acc.id}`}
+                            />
                           </div>
                         </div>
                       )}

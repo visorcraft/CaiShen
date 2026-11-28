@@ -8,6 +8,7 @@ import type {
   SignupBonusViewDto,
 } from "@/ipc/types";
 import { localizeKind } from "../StalenessBadge";
+import { BankPromoCountdownBadge } from "../BankPromoCountdownBadge";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
@@ -375,20 +376,30 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                       </span>
                     </td>
                     <td className="spreadsheet-td--num mono-num">
-                      {apyTier === "high" ? (
-                        <span
-                          className="badge badge--fresh mono-num"
-                          data-apy-tier="high"
-                        >
-                          {apyDisplay}
-                        </span>
-                      ) : apyTier === "standard" ? (
-                        <span className="mono-num" data-apy-tier="standard">
-                          {apyDisplay}
-                        </span>
-                      ) : (
-                        apyDisplay
-                      )}
+                      <span className="spreadsheet-apy-cell">
+                        {apyTier === "high" ? (
+                          <span
+                            className="badge badge--fresh mono-num"
+                            data-apy-tier="high"
+                          >
+                            {apyDisplay}
+                          </span>
+                        ) : apyTier === "standard" ? (
+                          <span className="mono-num" data-apy-tier="standard">
+                            {apyDisplay}
+                          </span>
+                        ) : (
+                          <span>{apyDisplay}</span>
+                        )}
+                        <BankPromoCountdownBadge
+                          promoEndsOn={row.promo_ends_on}
+                          promoText={row.promo_text}
+                          today={today}
+                          closed={closed}
+                          compact
+                          testId={`sheet-bank-promo-badge-${account.id}`}
+                        />
+                      </span>
                     </td>
                     <td className="spreadsheet-td--editable spreadsheet-td--num">
                       <InlineMoneyCell
