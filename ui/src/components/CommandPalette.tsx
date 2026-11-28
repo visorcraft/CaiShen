@@ -14,20 +14,25 @@ import {
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import { SCREEN_NAV_SPECS } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
-import type { ViewMode } from "@/ipc/types";
+import type { AccountRowDto, ViewMode } from "@/ipc/types";
 import type { SettingsBladeId } from "./SettingsPage";
+import { localizeKind } from "./StalenessBadge";
 import { useDialogA11y } from "./useDialogA11y";
+
+export const MAX_PALETTE_ACCOUNT_RESULTS = 8;
 
 export interface CommandPaletteProps {
   open: boolean;
   lockEpoch: number;
   activeScreen: ActiveScreen;
   viewMode: ViewMode;
-  maskAmounts: boolean;
+  maskAmounts?: boolean;
   sidebarCollapsed: boolean;
   readOnly: boolean;
+  accounts?: readonly AccountRowDto[];
   onClose: () => void;
   onNavigateScreen: (screen: ActiveScreen) => void;
+  onSelectAccount?: (account: AccountRowDto) => void;
   onToggleViewMode: () => void;
   onToggleMaskAmounts: () => void;
   onToggleSidebar: () => void;
@@ -39,12 +44,16 @@ export interface CommandPaletteProps {
   onLockLedger: () => void;
 }
 
-type CommandGroup = "navigation" | "actions" | "settings";
+type CommandGroup = "navigation" | "accounts" | "actions" | "settings";
 
 interface PaletteItem {
   id: string;
+  testId?: string;
   group: CommandGroup;
   label: string;
+  subtitle?: string;
+  balanceText?: string;
+  closed?: boolean;
   searchText: string;
   shortcut?: string;
   current?: boolean;
@@ -90,11 +99,13 @@ export const CommandPalette = memo(function CommandPalette({
   lockEpoch,
   activeScreen,
   viewMode,
-  maskAmounts,
+  maskAmounts = false,
   sidebarCollapsed,
   readOnly,
+  accounts,
   onClose,
   onNavigateScreen,
+  onSelectAccount,
   onToggleViewMode,
   onToggleMaskAmounts,
   onToggleSidebar,
@@ -105,7 +116,7 @@ export const CommandPalette = memo(function CommandPalette({
   onOpenShortcuts,
   onLockLedger,
 }: CommandPaletteProps) {
-  const { t } = useI18n();
+  const { t, formatMoney } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -301,14 +312,114 @@ export const CommandPalette = memo(function CommandPalette({
     viewMode,
   ]);
 
-  const filteredItems = useMemo(() => {
-    const tokens = query
-      .trim()
-      .toLowerCase()
+  const filteredItems = useMemo<PaletteItem[]>(() => {
+    const trimmedLower = query.trim().toLowerCase();
+    const tokens = trimmedLower
       .split(/\s+/)
       .filter((tok) => tok.length > 0);
-    return allItems.filter((item) => matchesQuery(item.searchText, tokens));
-  }, [allItems, query]);
+    const navItems: PaletteItem[] = [];
+    const actionItems: PaletteItem[] = [];
+    const settingsItems: PaletteItem[] = [];
+    for (const item of allItems) {
+      if (!matchesQuery(item.searchText, tokens)) {
+        continue;
+      }
+      if (item.group === "navigation") {
+        navItems.push(item);
+      } else if (item.group === "actions") {
+        actionItems.push(item);
+      } else if (item.group === "settings") {
+        settingsItems.push(item);
+      }
+    }
+
+    const accountItems: PaletteItem[] = [];
+    if (tokens.length > 0 && accounts && accounts.length > 0) {
+      const matched: Array<{
+        acct: AccountRowDto;
+        localizedKind: string;
+        isClosed: boolean;
+        rank: number;
+      }> = [];
+      for (const acct of accounts) {
+        const localizedKind = localizeKind(acct.kind, t);
+        const searchText = [
+          acct.name,
+          acct.last4 ?? "",
+          acct.subtype ?? "",
+          acct.kind,
+          localizedKind,
+          acct.currency,
+          acct.owner_names.join(" "),
+        ].join(" ");
+        if (!matchesQuery(searchText, tokens)) {
+          continue;
+        }
+        const nameLower = acct.name.toLowerCase();
+        const last4Lower = (acct.last4 ?? "").toLowerCase();
+        let rank = 4;
+        if (nameLower === trimmedLower) {
+          rank = 0;
+        } else if (nameLower.startsWith(trimmedLower)) {
+          rank = 1;
+        } else if (
+          last4Lower === trimmedLower ||
+          (last4Lower.length > 0 && last4Lower.startsWith(trimmedLower)) ||
+          nameLower.split(/\s+/).some((word) => word.startsWith(trimmedLower))
+        ) {
+          rank = 2;
+        } else if (nameLower.includes(trimmedLower)) {
+          rank = 3;
+        }
+        matched.push({
+          acct,
+          localizedKind,
+          isClosed: Boolean(acct.closed_on),
+          rank,
+        });
+      }
+
+      matched.sort((a, b) => {
+        if (a.isClosed !== b.isClosed) {
+          return a.isClosed ? 1 : -1;
+        }
+        if (a.rank !== b.rank) {
+          return a.rank - b.rank;
+        }
+        const nameCmp = a.acct.name.localeCompare(b.acct.name, undefined, {
+          sensitivity: "base",
+        });
+        if (nameCmp !== 0) {
+          return nameCmp;
+        }
+        return a.acct.id - b.acct.id;
+      });
+
+      for (const entry of matched.slice(0, MAX_PALETTE_ACCOUNT_RESULTS)) {
+        const { acct, localizedKind, isClosed } = entry;
+        const subtitleParts: string[] = [localizedKind];
+        if (acct.last4 && acct.last4.trim().length > 0) {
+          subtitleParts.push(`\u2022\u2022\u2022\u2022${acct.last4.trim()}`);
+        }
+        if (acct.owner_names.length > 0) {
+          subtitleParts.push(acct.owner_names.join(", "));
+        }
+        accountItems.push({
+          id: `account-${acct.id}`,
+          testId: `palette-item-account-${acct.id}`,
+          group: "accounts",
+          label: acct.name,
+          subtitle: subtitleParts.join(" \u00B7 "),
+          balanceText: formatMoney(acct.balance_minor, acct.currency, acct.currency_scale),
+          closed: isClosed,
+          searchText: acct.name,
+          run: () => onSelectAccount?.(acct),
+        });
+      }
+    }
+
+    return [...navItems, ...accountItems, ...actionItems, ...settingsItems];
+  }, [accounts, allItems, formatMoney, onSelectAccount, query, t]);
 
   const safeActiveIndex =
     filteredItems.length === 0 ? -1 : Math.min(activeIndex, filteredItems.length - 1);
@@ -372,6 +483,7 @@ export const CommandPalette = memo(function CommandPalette({
     }> = [];
     const groupTitles: Record<CommandGroup, string> = {
       navigation: t("palette-group-navigation"),
+      accounts: t("palette-group-accounts"),
       actions: t("palette-group-actions"),
       settings: t("palette-group-settings"),
     };
@@ -381,7 +493,7 @@ export const CommandPalette = memo(function CommandPalette({
       list.push({ item, flatIndex });
       byGroup.set(item.group, list);
     });
-    for (const group of ["navigation", "actions", "settings"] as const) {
+    for (const group of ["navigation", "accounts", "actions", "settings"] as const) {
       const entries = byGroup.get(group);
       if (entries && entries.length > 0) {
         groups.push({ group, title: groupTitles[group], entries });
@@ -455,6 +567,7 @@ export const CommandPalette = memo(function CommandPalette({
                 className="command-palette-group"
                 role="group"
                 aria-label={section.title}
+                data-testid={`palette-group-${section.group}`}
               >
                 <div className="command-palette-group-label" aria-hidden="true">
                   {section.title}
@@ -472,15 +585,36 @@ export const CommandPalette = memo(function CommandPalette({
                       role="option"
                       aria-selected={isActive}
                       tabIndex={-1}
-                      data-testid={`command-palette-item-${item.id}`}
+                      data-testid={item.testId ?? `command-palette-item-${item.id}`}
                       className={`command-palette-item${
                         isActive ? " command-palette-item--active" : ""
                       }${item.danger ? " command-palette-item--danger" : ""}`}
                       onMouseEnter={() => setActiveIndex(flatIndex)}
                       onClick={() => executeItem(item)}
                     >
-                      <span className="command-palette-item-label">{item.label}</span>
+                      <span className="command-palette-item-main">
+                        <span className="command-palette-item-label">{item.label}</span>
+                        {item.subtitle && (
+                          <span className="command-palette-item-subtitle">{item.subtitle}</span>
+                        )}
+                      </span>
                       <span className="command-palette-item-meta">
+                        {item.closed && (
+                          <span className="command-palette-badge command-palette-badge--muted">
+                            {t("badge-closed")}
+                          </span>
+                        )}
+                        {item.balanceText !== undefined && (
+                          <span
+                            className={
+                              maskAmounts
+                                ? "command-palette-item-balance mono-num amount-masked"
+                                : "command-palette-item-balance mono-num"
+                            }
+                          >
+                            {item.balanceText}
+                          </span>
+                        )}
                         {item.current && (
                           <span className="command-palette-badge">
                             {t("palette-current-badge")}

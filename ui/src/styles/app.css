@@ -4684,6 +4684,14 @@ input[type="checkbox"] {
   border-color: var(--status-stale-border);
 }
 
+.command-palette-item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 2px;
+}
+
 .command-palette-item-label {
   min-width: 0;
   overflow: hidden;
@@ -4691,11 +4699,28 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.command-palette-item-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--text-muted);
+}
+
 .command-palette-item-meta {
   display: inline-flex;
   align-items: center;
   gap: var(--space-s);
   flex-shrink: 0;
+}
+
+.command-palette-item-balance {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
 }
 
 .command-palette-badge {
@@ -4707,6 +4732,12 @@ input[type="checkbox"] {
   font-weight: 600;
   background: var(--accent);
   color: var(--color-on-accent);
+}
+
+.command-palette-badge--muted {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border: 1px solid var(--separator-strong);
 }
 
 .command-palette-empty {
@@ -9949,7 +9980,16 @@ input[type="checkbox"] {
 }
 
 :root[data-contrast="high"] .command-palette-item--active .command-palette-meta,
+:root[data-contrast="high"] .command-palette-item--active .command-palette-item-meta,
+:root[data-contrast="high"] .command-palette-item--active .command-palette-item-subtitle,
+:root[data-contrast="high"] .command-palette-item--active .command-palette-item-balance,
 :root[data-contrast="high"] .command-palette-item--active .command-palette-badge {
+  color: var(--color-on-accent);
+  border-color: var(--color-on-accent);
+}
+
+:root[data-contrast="high"] .command-palette-item--active .command-palette-badge--muted {
+  background: transparent;
   color: var(--color-on-accent);
   border-color: var(--color-on-accent);
 }
@@ -10313,6 +10353,14 @@ input[type="checkbox"] {
   .command-palette-item--active {
     background-color: Highlight;
     color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .command-palette-item--active .command-palette-item-subtitle,
+  .command-palette-item--active .command-palette-item-balance,
+  .command-palette-item--active .command-palette-badge--muted {
+    color: HighlightText;
+    border-color: HighlightText;
     forced-color-adjust: none;
   }
 

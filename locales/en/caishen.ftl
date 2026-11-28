@@ -2164,9 +2164,10 @@ shortcuts-footer-hint = Press ? or Ctrl+/ at any time while unlocked to toggle t
 
 ## Command Palette
 palette-title = Command palette
-palette-placeholder = Jump to a screen or run an action...
-palette-search-label = Search screens and actions
+palette-placeholder = Jump to a screen, account, setting, or action...
+palette-search-label = Search screens, accounts, and actions
 palette-group-navigation = Navigation
+palette-group-accounts = Accounts
 palette-group-actions = Actions
 palette-group-settings = Settings
 palette-current-badge = Current
@@ -2180,7 +2181,7 @@ palette-action-settings-ledger = Open Settings: Ledger & Security
 palette-action-settings-reminders = Open Settings: Reminders & alerts
 palette-action-settings-backup = Open Settings: Backup & export
 palette-action-settings-mcp = Open Settings: AI & MCP
-palette-empty = No matching screens or actions.
+palette-empty = No matching screens, accounts, or actions.
 palette-footer-hint = Use arrow keys to move, Enter to run, and Esc to close.
 
 ## Topbar Context Pill & Quick Actions

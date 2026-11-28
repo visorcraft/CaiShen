@@ -2093,6 +2093,7 @@ export interface MessageVariableMap {
   "palette-placeholder": undefined;
   "palette-search-label": undefined;
   "palette-group-navigation": undefined;
+  "palette-group-accounts": undefined;
   "palette-group-actions": undefined;
   "palette-group-settings": undefined;
   "palette-current-badge": undefined;

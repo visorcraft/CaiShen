@@ -2152,9 +2152,10 @@ shortcuts-footer-hint = กด ? หรือ Ctrl+/ ได้ทุกเมื
 
 ## แผงคำสั่งด่วน
 palette-title = แผงคำสั่งด่วน
-palette-placeholder = ข้ามไปยังหน้าจอหรือเรียกใช้คำสั่ง...
-palette-search-label = ค้นหาหน้าจอและคำสั่ง
+palette-placeholder = ข้ามไปยังหน้าจอ บัญชี การตั้งค่า หรือเรียกใช้คำสั่ง...
+palette-search-label = ค้นหาหน้าจอ บัญชี และคำสั่ง
 palette-group-navigation = การนำทาง
+palette-group-accounts = บัญชี
 palette-group-actions = คำสั่ง
 palette-group-settings = ตั้งค่า
 palette-current-badge = หน้าปัจจุบัน
@@ -2168,7 +2169,7 @@ palette-action-settings-ledger = เปิดการตั้งค่า: ส
 palette-action-settings-reminders = เปิดการตั้งค่า: การแจ้งเตือนและเตือนความจำ
 palette-action-settings-backup = เปิดการตั้งค่า: สำรองข้อมูลและส่งออก
 palette-action-settings-mcp = เปิดการตั้งค่า: AI และ MCP
-palette-empty = ไม่พบหน้าจอหรือคำสั่งที่ตรงกัน
+palette-empty = ไม่พบหน้าจอ บัญชี หรือคำสั่งที่ตรงกัน
 palette-footer-hint = ใช้ปุ่มลูกศรเพื่อเลื่อน กด Enter เพื่อเรียกใช้ และ Esc เพื่อปิด
 
 ## แถบด้านบน: สถานะสมุดบัญชีและปุ่มเพิ่มด่วน

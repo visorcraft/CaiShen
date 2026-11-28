@@ -8,7 +8,13 @@ import { useDevicePreferences } from "@/hooks/useDevicePreferences";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
-import type { BookStatusDto, DeviceSettingsDto, RegisterLayoutDto, ViewMode } from "@/ipc/types";
+import type {
+  AccountRowDto,
+  BookStatusDto,
+  DeviceSettingsDto,
+  RegisterLayoutDto,
+  ViewMode,
+} from "@/ipc/types";
 import { AddAccountDialog, defaultAccountKindForScreen } from "./components/AddAccountDialog";
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
@@ -683,6 +689,32 @@ function AppInner({
     }
     return count;
   }, [session.accountAttachmentsMeta, session.selectedRow]);
+
+  const paletteAccounts = useMemo<AccountRowDto[]>(() => {
+    const byId = new Map<number, AccountRowDto>();
+    const add = (row: AccountRowDto) => {
+      const existing = byId.get(row.id);
+      if (!existing || row.version > existing.version) {
+        byId.set(row.id, row);
+      }
+    };
+    for (const row of session.accountsView.rows) add(row);
+    for (const row of session.reviewData.rows) add(row);
+    for (const row of session.cardsView.rows) add(row.account);
+    for (const row of session.cashView.rows) add(row.account);
+    for (const row of session.investmentsView.rows) add(row.account);
+    for (const row of session.retirementView.rows) add(row.account);
+    for (const row of session.loansView.rows) add(row.account);
+    return Array.from(byId.values());
+  }, [
+    session.accountsView.rows,
+    session.reviewData.rows,
+    session.cardsView.rows,
+    session.cashView.rows,
+    session.investmentsView.rows,
+    session.retirementView.rows,
+    session.loansView.rows,
+  ]);
 
   if (session.lockCurtain) {
     return (
@@ -1626,8 +1658,10 @@ function AppInner({
           maskAmounts={maskAmounts}
           sidebarCollapsed={sidebarCollapsed}
           readOnly={isReadOnlyMismatch}
+          accounts={paletteAccounts}
           onClose={closeCommandPalette}
           onNavigateScreen={session.navigateToScreen}
+          onSelectAccount={session.handleSelectRow}
           onToggleViewMode={handleToggleViewMode}
           onToggleMaskAmounts={handleToggleMaskAmounts}
           onToggleSidebar={toggleSidebarCollapsed}
