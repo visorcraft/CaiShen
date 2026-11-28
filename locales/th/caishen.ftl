@@ -167,6 +167,7 @@ review-bulk-partial-error = ดำเนินการสำเร็จ { $suc
 review-progress-summary = ตรวจสอบแล้ว { $reviewed } · เหลืออีก { $remaining }
 review-progress-complete = ตรวจสอบแล้ว { $reviewed } · ครบทั้งหมดแล้ว!
 review-progress-aria = ความคืบหน้าการตรวจสอบในรอบนี้
+review-kbd-triage-hint = เคล็ดลับ: กด Enter เพื่อบันทึกและไปแถวถัดไป · กด Shift+Enter เพื่อยืนยันยอดไม่เปลี่ยนแปลง · กดลูกศรขึ้น/ลงเพื่อสลับแถว
 
 ## Register Grid & Controls
 register-title = ทะเบียนบัญชี

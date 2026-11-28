@@ -42,7 +42,6 @@ import {
   SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
-  advanceSheetFocus,
   compareMinorUnits,
   compareStrings,
   useSheetSort,
@@ -86,11 +85,13 @@ interface NeedsReviewRowCardProps {
   isBusy: boolean;
   readOnly: boolean;
   maskAmounts: boolean;
+  registerInputRef: (accountId: number, el: HTMLInputElement | null) => void;
   onDraftChange: (row: AccountRowDto, nextVal: string) => void;
   onRevertDraft: (row: AccountRowDto) => void;
   onPaste: (row: AccountRowDto, e: ClipboardEvent<HTMLInputElement>) => void;
-  onSave: (row: AccountRowDto, forceClear?: boolean) => void;
-  onConfirmUnchanged: (row: AccountRowDto) => void;
+  onSave: (row: AccountRowDto, forceClear?: boolean, fromKeyboard?: boolean) => void;
+  onConfirmUnchanged: (row: AccountRowDto, fromKeyboard?: boolean) => void;
+  onMoveRowFocus: (rowId: number, delta: 1 | -1) => void;
   onCloseAccount: (row: AccountRowDto) => void;
   onReopenAccount: (row: AccountRowDto) => void;
   onOpenLogin: (url: string) => void;
@@ -106,11 +107,13 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   isBusy,
   readOnly,
   maskAmounts,
+  registerInputRef,
   onDraftChange,
   onRevertDraft,
   onPaste,
   onSave,
   onConfirmUnchanged,
+  onMoveRowFocus,
   onCloseAccount,
   onReopenAccount,
   onOpenLogin,
@@ -123,6 +126,12 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
   const isClosed = isClosedOnDate(row.closed_on, today);
   const relativeAge = row.last_checked ? formatRelativeAge(row.last_checked, today, t) : null;
+  const handleInputRef = useCallback(
+    (el: HTMLInputElement | null) => {
+      registerInputRef(row.id, el);
+    },
+    [registerInputRef, row.id],
+  );
   const exprPreview = useMemo(() => {
     if (maskAmounts) {
       return null;
@@ -185,12 +194,14 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
       <div className="review-card-controls">
         <div className="review-input-row">
           <input
+            ref={handleInputRef}
             type="text"
             className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
             aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
             aria-invalid={Boolean(errorText)}
             placeholder={t("review-balance-placeholder")}
             title={t("balance-expression-hint")}
+            data-testid={`review-card-input-${row.id}`}
             value={draftValue}
             disabled={isBusy || readOnly}
             onChange={(e) => onDraftChange(row, e.target.value)}
@@ -198,10 +209,20 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !readOnly) {
                 e.preventDefault();
-                onSave(row, false);
+                if (e.shiftKey) {
+                  onConfirmUnchanged(row, true);
+                } else {
+                  onSave(row, false, true);
+                }
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 onRevertDraft(row);
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                onMoveRowFocus(row.id, 1);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                onMoveRowFocus(row.id, -1);
               }
             }}
           />
@@ -356,6 +377,11 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   const shiftHeldRef = useRef(false);
   const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+  const balanceInputRefs = useRef<Map<number, HTMLInputElement>>(new Map());
+  const pendingFocusAccountIdRef = useRef<number | null>(null);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const visibleRowsRef = useRef<readonly AccountRowDto[]>(data.rows);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -371,6 +397,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    pendingFocusAccountIdRef.current = null;
     setSheetQuery("");
     setReviewedCount(0);
     setSelectedIds(new Set());
@@ -380,6 +407,52 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     lastToggledRowIdRef.current = null;
     setDrafts(buildReviewDrafts(data.rows));
   }, [data.rows, lockEpoch]);
+
+  const registerBalanceInputRef = useCallback(
+    (accountId: number, el: HTMLInputElement | null) => {
+      if (el) {
+        balanceInputRefs.current.set(accountId, el);
+      } else {
+        balanceInputRefs.current.delete(accountId);
+      }
+    },
+    [],
+  );
+
+  const focusBalanceInput = useCallback((accountId: number): boolean => {
+    const input = balanceInputRefs.current.get(accountId);
+    if (!input || input.disabled) {
+      return false;
+    }
+    input.focus();
+    input.select();
+    return true;
+  }, []);
+
+  const computeNextRowId = useCallback((rowId: number): number | null => {
+    const rows = visibleRowsRef.current;
+    const idx = rows.findIndex((r) => r.id === rowId);
+    if (idx === -1) {
+      return null;
+    }
+    return rows[idx + 1]?.id ?? rows[idx - 1]?.id ?? null;
+  }, []);
+
+  const handleMoveRowFocus = useCallback(
+    (rowId: number, delta: 1 | -1) => {
+      const rows = visibleRowsRef.current;
+      const idx = rows.findIndex((r) => r.id === rowId);
+      if (idx === -1) {
+        return;
+      }
+      const target = rows[idx + delta];
+      if (!target) {
+        return;
+      }
+      focusBalanceInput(target.id);
+    },
+    [focusBalanceInput],
+  );
 
   useLayoutEffect(() => {
     draftsRef.current = drafts;
@@ -498,7 +571,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   );
 
   const handleSave = useCallback(
-    async (row: AccountRowDto, forceClear = false) => {
+    async (row: AccountRowDto, forceClear = false, advanceToAccountId: number | null = null) => {
       if (readOnly || inFlightRowsRef.current.has(row.id)) {
         return;
       }
@@ -528,6 +601,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         return;
       }
 
+      const startLockEpoch = lockEpochRef.current;
       inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
       setBanner(null);
@@ -543,22 +617,40 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
             as_of: data.today,
           },
         });
+        if (!mountedRef.current || lockEpochRef.current !== startLockEpoch) {
+          return;
+        }
+        if (res.outcome !== "conflict" && advanceToAccountId !== null) {
+          pendingFocusAccountIdRef.current = advanceToAccountId;
+        }
         await handleOutcome(row, res, amountMinor === null);
+        if (
+          mountedRef.current &&
+          lockEpochRef.current === startLockEpoch &&
+          advanceToAccountId !== null &&
+          pendingFocusAccountIdRef.current === advanceToAccountId &&
+          focusBalanceInput(advanceToAccountId)
+        ) {
+          pendingFocusAccountIdRef.current = null;
+        }
       } catch (err) {
         handleError(err);
       } finally {
         inFlightRowsRef.current.delete(row.id);
-        setBusyRowId(null);
+        if (mountedRef.current) {
+          setBusyRowId(null);
+        }
       }
     },
-    [client, data.today, handleError, handleOutcome, locale, readOnly, t],
+    [client, data.today, focusBalanceInput, handleError, handleOutcome, locale, readOnly, t],
   );
 
   const handleConfirmUnchanged = useCallback(
-    async (row: AccountRowDto) => {
+    async (row: AccountRowDto, advanceToAccountId: number | null = null) => {
       if (readOnly || inFlightRowsRef.current.has(row.id)) {
         return;
       }
+      const startLockEpoch = lockEpochRef.current;
       const expectedVersion = draftsRef.current[row.id]?.baseVersion ?? row.version;
       inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
@@ -570,15 +662,32 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
           idempotency_key: createIdempotencyKey(),
           edit: { kind: "confirm_unchanged" },
         });
+        if (!mountedRef.current || lockEpochRef.current !== startLockEpoch) {
+          return;
+        }
+        if (res.outcome !== "conflict" && advanceToAccountId !== null) {
+          pendingFocusAccountIdRef.current = advanceToAccountId;
+        }
         await handleOutcome(row, res, false);
+        if (
+          mountedRef.current &&
+          lockEpochRef.current === startLockEpoch &&
+          advanceToAccountId !== null &&
+          pendingFocusAccountIdRef.current === advanceToAccountId &&
+          focusBalanceInput(advanceToAccountId)
+        ) {
+          pendingFocusAccountIdRef.current = null;
+        }
       } catch (err) {
         handleError(err);
       } finally {
         inFlightRowsRef.current.delete(row.id);
-        setBusyRowId(null);
+        if (mountedRef.current) {
+          setBusyRowId(null);
+        }
       }
     },
-    [client, handleError, handleOutcome, readOnly],
+    [client, focusBalanceInput, handleError, handleOutcome, readOnly],
   );
 
   const handleDraftChange = useCallback((row: AccountRowDto, nextVal: string) => {
@@ -692,17 +801,19 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   );
 
   const handleSaveCard = useCallback(
-    (row: AccountRowDto, forceClear = false) => {
-      void handleSave(row, forceClear);
+    (row: AccountRowDto, forceClear = false, fromKeyboard = false) => {
+      const nextId = fromKeyboard && enterAdvancesRow ? computeNextRowId(row.id) : null;
+      void handleSave(row, forceClear, nextId);
     },
-    [handleSave],
+    [computeNextRowId, enterAdvancesRow, handleSave],
   );
 
   const handleConfirmCard = useCallback(
-    (row: AccountRowDto) => {
-      void handleConfirmUnchanged(row);
+    (row: AccountRowDto, fromKeyboard = false) => {
+      const nextId = fromKeyboard && enterAdvancesRow ? computeNextRowId(row.id) : null;
+      void handleConfirmUnchanged(row, nextId);
     },
-    [handleConfirmUnchanged],
+    [computeNextRowId, enterAdvancesRow, handleConfirmUnchanged],
   );
 
   const handleOpenLoginCard = useCallback(
@@ -884,6 +995,26 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     });
     return filtered;
   }, [collator, data.rows, sheetQuery, sortCol, sortDir, t]);
+
+  const visibleRows = viewMode === "spreadsheet" ? visibleSheetRows : data.rows;
+
+  useLayoutEffect(() => {
+    visibleRowsRef.current = visibleRows;
+  }, [visibleRows]);
+
+  useEffect(() => {
+    const targetId = pendingFocusAccountIdRef.current;
+    if (targetId === null) {
+      return;
+    }
+    if (visibleRows.some((r) => r.id === targetId)) {
+      if (focusBalanceInput(targetId)) {
+        pendingFocusAccountIdRef.current = null;
+      }
+    } else if (visibleRows.length === 0) {
+      pendingFocusAccountIdRef.current = null;
+    }
+  }, [focusBalanceInput, lockEpoch, viewMode, visibleRows]);
 
   const visibleSelectedCount = useMemo(() => {
     let count = 0;
@@ -1259,6 +1390,12 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 
+      {visibleRows.length > 0 && (
+        <div className="review-kbd-hint" data-testid="review-kbd-hint">
+          {t("review-kbd-triage-hint")}
+        </div>
+      )}
+
       <div className="review-list-scroll">
         {data.rows.length === 0 ? (
           <EmptyState
@@ -1495,6 +1632,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                               }
                             >
                               <input
+                                ref={(el) => registerBalanceInputRef(row.id, el)}
                                 type="text"
                                 inputMode="decimal"
                                 className={
@@ -1516,20 +1654,21 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter" && !readOnly) {
                                     e.preventDefault();
-                                    void handleSave(row, false).then(() => {
-                                      if (enterAdvancesRow) {
-                                        advanceSheetFocus(sheetTableRef.current, "balance", idx, 1);
-                                      }
-                                    });
+                                    const nextId = enterAdvancesRow ? computeNextRowId(row.id) : null;
+                                    if (e.shiftKey) {
+                                      void handleConfirmUnchanged(row, nextId);
+                                    } else {
+                                      void handleSave(row, false, nextId);
+                                    }
                                   } else if (e.key === "Escape") {
                                     e.preventDefault();
                                     handleRevertDraft(row);
-                                  } else if (e.key === "ArrowDown" && enterAdvancesRow) {
+                                  } else if (e.key === "ArrowDown") {
                                     e.preventDefault();
-                                    advanceSheetFocus(sheetTableRef.current, "balance", idx, 1);
-                                  } else if (e.key === "ArrowUp" && enterAdvancesRow) {
+                                    handleMoveRowFocus(row.id, 1);
+                                  } else if (e.key === "ArrowUp") {
                                     e.preventDefault();
-                                    advanceSheetFocus(sheetTableRef.current, "balance", idx, -1);
+                                    handleMoveRowFocus(row.id, -1);
                                   }
                                 }}
                               />
@@ -1641,11 +1780,13 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                 isBusy={busyRowId === row.id}
                 readOnly={readOnly}
                 maskAmounts={maskAmounts}
+                registerInputRef={registerBalanceInputRef}
                 onDraftChange={handleDraftChange}
                 onRevertDraft={handleRevertDraft}
                 onPaste={handlePaste}
                 onSave={handleSaveCard}
                 onConfirmUnchanged={handleConfirmCard}
+                onMoveRowFocus={handleMoveRowFocus}
                 onCloseAccount={handleCloseCard}
                 onReopenAccount={handleReopenCard}
                 onOpenLogin={handleOpenLoginCard}

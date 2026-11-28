@@ -171,6 +171,7 @@ review-bulk-partial-error = Completed { $succeeded }; { $failed } failed.
 review-progress-summary = { $reviewed } reviewed · { $remaining } remaining
 review-progress-complete = { $reviewed } reviewed · All caught up!
 review-progress-aria = Review session progress
+review-kbd-triage-hint = Tip: Enter saves & advances · Shift+Enter confirms unchanged · Up/Down jumps rows
 
 ## Register Grid & Controls
 register-title = Accounts register

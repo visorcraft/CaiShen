@@ -156,6 +156,7 @@ export interface MessageVariableMap {
   "review-progress-summary": { reviewed: number; remaining: number };
   "review-progress-complete": { reviewed: number };
   "review-progress-aria": undefined;
+  "review-kbd-triage-hint": undefined;
 
   "register-title": undefined;
   "register-all-accounts": undefined;

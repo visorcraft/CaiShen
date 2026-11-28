@@ -13930,3 +13930,35 @@ input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
 }
+
+.review-kbd-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 5px 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-input);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+:root[data-contrast="high"] .review-kbd-hint {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .review-kbd-hint {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}
+
+@media print {
+  .review-kbd-hint {
+    display: none;
+  }
+}
