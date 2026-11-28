@@ -81,10 +81,69 @@ export function gradeMarkToTenths(gradeMark: string | null | undefined): bigint 
     : null;
 }
 
-function formatGpaHundredths(hundredths: number): string {
-  const whole = Math.trunc(hundredths / 100);
-  const frac = String(Math.abs(hundredths % 100)).padStart(2, "0");
-  return `${whole}.${frac}`;
+function formatGpaHundredths(hundredths: bigint): string {
+  const isNeg = hundredths < 0n;
+  const abs = isNeg ? -hundredths : hundredths;
+  const whole = abs / 100n;
+  const frac = (abs % 100n).toString().padStart(2, "0");
+  return `${isNeg ? "-" : ""}${whole.toString()}.${frac}`;
+}
+
+export interface WeightedGpaSummary {
+  /** Weighted GPA in hundredths (`385` = 3.85), or `null` when no graded completed courses exist. */
+  gpaHundredths: number | null;
+  gpaDisplay: string | null;
+  gradedCourseCount: number;
+}
+
+/**
+ * Computes credit-weighted GPA across completed letter-graded courses using exact BigInt
+ * arithmetic (ignoring non-completed, pass/fail, withdrawn, ungraded, and explicit 0-credit courses).
+ */
+export function computeWeightedGpa(
+  courses: readonly EducationCourseDto[],
+): WeightedGpaSummary {
+  let weightedGradeSum = 0n;
+  let gradedWeightTotal = 0n;
+  let gradedCourseCount = 0;
+
+  for (const course of courses) {
+    if (course.status !== "completed") {
+      continue;
+    }
+    const gradeTenths = gradeMarkToTenths(course.grade_mark);
+    if (gradeTenths === null) {
+      continue;
+    }
+    const hasExplicitZeroCredits =
+      typeof course.credits_bps === "number" &&
+      Number.isFinite(course.credits_bps) &&
+      Math.round(course.credits_bps) <= 0;
+    if (hasExplicitZeroCredits) {
+      continue;
+    }
+    const validCreditsBps =
+      typeof course.credits_bps === "number" &&
+      Number.isFinite(course.credits_bps) &&
+      course.credits_bps > 0
+        ? Math.round(course.credits_bps)
+        : 0;
+    const weight = validCreditsBps > 0 ? BigInt(validCreditsBps) : DEFAULT_GRADED_WEIGHT_BPS;
+    weightedGradeSum += gradeTenths * weight;
+    gradedWeightTotal += weight;
+    gradedCourseCount += 1;
+  }
+
+  if (gradedCourseCount === 0 || gradedWeightTotal <= 0n) {
+    return { gpaHundredths: null, gpaDisplay: null, gradedCourseCount: 0 };
+  }
+
+  const gpaHundredthsBig = (weightedGradeSum * 10n + gradedWeightTotal / 2n) / gradedWeightTotal;
+  return {
+    gpaHundredths: Number(gpaHundredthsBig),
+    gpaDisplay: formatGpaHundredths(gpaHundredthsBig),
+    gradedCourseCount,
+  };
 }
 
 function extractAccount(item: RetirementEducationRowDto | AccountRowDto): AccountRowDto {
@@ -114,10 +173,6 @@ export function computeEducationStudentKpis(
   let inProgressCreditsBps = 0;
   let inProgressCourseCount = 0;
 
-  let weightedGradeSum = 0n;
-  let gradedWeightTotal = 0n;
-  let gradedCourseCount = 0;
-
   for (const course of courses) {
     const validCreditsBps =
       typeof course.credits_bps === "number" &&
@@ -129,32 +184,13 @@ export function computeEducationStudentKpis(
     if (course.status === "completed") {
       completedCourseCount += 1;
       completedCreditsBps += validCreditsBps;
-
-      const gradeTenths = gradeMarkToTenths(course.grade_mark);
-      if (gradeTenths !== null) {
-        const hasExplicitZeroCredits =
-          typeof course.credits_bps === "number" &&
-          Number.isFinite(course.credits_bps) &&
-          Math.round(course.credits_bps) <= 0;
-        if (!hasExplicitZeroCredits) {
-          const weight = validCreditsBps > 0 ? BigInt(validCreditsBps) : DEFAULT_GRADED_WEIGHT_BPS;
-          weightedGradeSum += gradeTenths * weight;
-          gradedWeightTotal += weight;
-          gradedCourseCount += 1;
-        }
-      }
     } else if (course.status === "in_progress") {
       inProgressCourseCount += 1;
       inProgressCreditsBps += validCreditsBps;
     }
   }
 
-  let gpaHundredths: number | null = null;
-  let gpaDisplay: string | null = null;
-  if (gradedCourseCount > 0 && gradedWeightTotal > 0n) {
-    gpaHundredths = Number((weightedGradeSum * 10n + gradedWeightTotal / 2n) / gradedWeightTotal);
-    gpaDisplay = formatGpaHundredths(gpaHundredths);
-  }
+  const { gpaHundredths, gpaDisplay, gradedCourseCount } = computeWeightedGpa(courses);
 
   const targetCurrency = reportingCurrency.trim().toUpperCase();
   let fundingSum = 0n;

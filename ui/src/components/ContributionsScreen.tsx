@@ -31,7 +31,10 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
-import { ContributionsHeaderKpi } from "./ContributionsHeaderKpi";
+import {
+  ContributionsHeaderKpi,
+  computeHouseholdContributionMetrics,
+} from "./ContributionsHeaderKpi";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
@@ -713,6 +716,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   };
 
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
+  const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   const sheetRooms = useMemo(() => {
     const q = roomsQuery.trim().toLowerCase();
@@ -849,6 +853,36 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     });
     return filtered;
   }, [collator, entriesQuery, entriesSort.sortCol, entriesSort.sortDir, overview.entries]);
+
+  const sheetRoomsMetrics = useMemo(
+    () => computeHouseholdContributionMetrics(sheetRooms),
+    [sheetRooms],
+  );
+
+  const sheetEntriesTotal = useMemo(() => {
+    const targetCurrency = reportingCurrency.trim().toUpperCase();
+    let total = 0n;
+    let includedCount = 0;
+    for (const entry of sheetEntries) {
+      const linkedAccount = accountsById.get(entry.account_id);
+      if (
+        linkedAccount &&
+        linkedAccount.currency &&
+        linkedAccount.currency.trim().toUpperCase() !== targetCurrency
+      ) {
+        continue;
+      }
+      const parsed = parseStrictBigInt(entry.amount_minor);
+      if (parsed !== null) {
+        total += parsed;
+        includedCount += 1;
+      }
+    }
+    return {
+      totalMinor: includedCount > 0 ? total.toString() : null,
+      includedCount,
+    };
+  }, [accountsById, reportingCurrency, sheetEntries]);
 
   const buildRoomsTsv = useCallback(
     () => ({
@@ -1203,26 +1237,68 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       )}
                     </tbody>
                     {sheetRooms.length > 0 && (
-                      <tfoot>
+                      <tfoot className="spreadsheet-tfoot" data-testid="contrib-rooms-sheet-tfoot">
                         <tr className="spreadsheet-totals-row">
                           <td className="spreadsheet-col-sticky" colSpan={3}>
-                            <strong>{t("sheet-totals")}</strong>
+                            <strong>{t("sheet-total-rows", { count: sheetRooms.length })}</strong>
                           </td>
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.employee_used_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          <td
+                            className="spreadsheet-td--num mono-num"
+                            data-testid="contrib-rooms-sheet-total-contributed"
+                          >
+                            <MaskedMoneyValue
+                              valueMinor={sheetRoomsMetrics.totalContributedMinor.toString()}
+                              currency={reportingCurrency}
+                              scale={reportingScale}
+                              maskAmounts={maskAmounts}
+                            />
                           </td>
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.limit_amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          <td
+                            className="spreadsheet-td--num mono-num"
+                            data-testid="contrib-rooms-sheet-total-limit"
+                          >
+                            {sheetRoomsMetrics.hasAnyCap ? (
+                              <MaskedMoneyValue
+                                valueMinor={sheetRoomsMetrics.totalCapMinor.toString()}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
+                            ) : (
+                              <span className="spreadsheet-muted">{dash}</span>
+                            )}
                           </td>
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.remaining_room_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          <td
+                            className="spreadsheet-td--num mono-num"
+                            data-testid="contrib-rooms-sheet-total-remaining"
+                          >
+                            {sheetRoomsMetrics.hasAnyCap ? (
+                              <MaskedMoneyValue
+                                valueMinor={sheetRoomsMetrics.totalRemainingMinor.toString()}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
+                            ) : (
+                              <span className="spreadsheet-muted">{dash}</span>
+                            )}
                           </td>
                           <td />
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.employer_total_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          <td className="spreadsheet-td--num mono-num">
+                            <MaskedMoneyValue
+                              valueMinor={sumMinorUnits(sheetRooms.map((r) => r.employer_total_minor))}
+                              currency={reportingCurrency}
+                              scale={reportingScale}
+                              maskAmounts={maskAmounts}
+                            />
                           </td>
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetRooms.map((r) => r.rollover_total_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          <td className="spreadsheet-td--num mono-num">
+                            <MaskedMoneyValue
+                              valueMinor={sumMinorUnits(sheetRooms.map((r) => r.rollover_total_minor))}
+                              currency={reportingCurrency}
+                              scale={reportingScale}
+                              maskAmounts={maskAmounts}
+                            />
                           </td>
                           <td colSpan={2} />
                         </tr>
@@ -2020,13 +2096,25 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       )}
                     </tbody>
                     {sheetEntries.length > 0 && (
-                      <tfoot>
+                      <tfoot className="spreadsheet-tfoot" data-testid="contrib-entries-sheet-tfoot">
                         <tr className="spreadsheet-totals-row">
                           <td className="spreadsheet-col-sticky" colSpan={5}>
-                            <strong>{t("sheet-totals")}</strong>
+                            <strong>{t("sheet-total-rows", { count: sheetEntries.length })}</strong>
                           </td>
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue valueMinor={sumMinorUnits(sheetEntries.map((en) => en.amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                          <td
+                            className="spreadsheet-td--num mono-num"
+                            data-testid="contrib-entries-sheet-total-amount"
+                          >
+                            {sheetEntriesTotal.totalMinor !== null ? (
+                              <MaskedMoneyValue
+                                valueMinor={sheetEntriesTotal.totalMinor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
+                            ) : (
+                              <span className="spreadsheet-muted">{dash}</span>
+                            )}
                           </td>
                           <td colSpan={2} />
                         </tr>

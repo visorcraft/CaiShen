@@ -6,6 +6,7 @@ import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/c
 import type { EducationCourseDto, EducationCourseStatus } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
+import { computeWeightedGpa } from "../EducationStudentKpiStrip";
 import { creditsBpsToEditable } from "../formHelpers";
 import {
   InlineNotesCell,
@@ -16,6 +17,19 @@ import {
   compareStrings,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
+
+function formatCreditsBpsTotal(totalBps: bigint): string {
+  const isNeg = totalBps < 0n;
+  const abs = isNeg ? -totalBps : totalBps;
+  const whole = abs / 10_000n;
+  const rem = abs % 10_000n;
+  const sign = isNeg && abs > 0n ? "-" : "";
+  if (rem === 0n) {
+    return `${sign}${whole.toString()}.0`;
+  }
+  const frac = rem.toString().padStart(4, "0").replace(/0+$/, "");
+  return `${sign}${whole.toString()}.${frac}`;
+}
 
 const COURSE_STATUSES: readonly {
   readonly code: EducationCourseStatus;
@@ -35,6 +49,7 @@ type CourseSortCol =
   | "status"
   | "est_completion"
   | "credits"
+  | "grade_mark"
   | "notes";
 
 export interface EducationCoursesSpreadsheetProps {
@@ -127,6 +142,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
         row.course_name,
         row.status,
         row.school_name ?? "",
+        row.grade_mark ?? "",
         row.notes ?? "",
       ]
         .join(" ")
@@ -163,6 +179,9 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
         case "credits":
           cmp = compareNullableNumbers(a.credits_bps, b.credits_bps);
           break;
+        case "grade_mark":
+          cmp = compareStrings(a.grade_mark, b.grade_mark, collator);
+          break;
         case "notes":
           cmp = compareStrings(a.notes, b.notes, collator);
           break;
@@ -177,14 +196,16 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
   }, [collator, query, rows, sortCol, sortDir]);
 
   const totalCreditsBps = useMemo(() => {
-    let sum = 0;
+    let sum = 0n;
     for (const row of visibleRows) {
       if (typeof row.credits_bps === "number" && Number.isFinite(row.credits_bps)) {
-        sum += row.credits_bps;
+        sum += BigInt(Math.round(row.credits_bps));
       }
     }
     return sum;
   }, [visibleRows]);
+
+  const weightedGpa = useMemo(() => computeWeightedGpa(visibleRows), [visibleRows]);
 
   const buildTsv = useCallback(
     () => ({
@@ -242,13 +263,14 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="est_completion" label={t("sheet-col-est-completion")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="grade_mark" label={t("edu-course-grade-mark")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="spreadsheet-empty-cell">
+                <td colSpan={9} className="spreadsheet-empty-cell">
                   {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
@@ -334,6 +356,9 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                       {dateIso ? formatDate(dateIso) : dash}
                     </td>
                     <td className="spreadsheet-td--num mono-num">{creditsDisplay}</td>
+                    <td className="spreadsheet-td--num mono-num">
+                      {row.grade_mark?.trim() || dash}
+                    </td>
                     <td className="spreadsheet-td--editable">
                       <InlineNotesCell
                         value={row.notes}
@@ -351,13 +376,22 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="edu-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="edu-courses-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={6}>
-                  <strong>{t("sheet-totals")}</strong>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num mono-num">
-                  {creditsBpsToEditable(totalCreditsBps) || "0"}
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="edu-sheet-total-credits"
+                >
+                  {formatCreditsBpsTotal(totalCreditsBps)}
+                </td>
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="edu-sheet-weighted-gpa"
+                >
+                  {weightedGpa.gpaDisplay ?? dash}
                 </td>
                 <td />
               </tr>
