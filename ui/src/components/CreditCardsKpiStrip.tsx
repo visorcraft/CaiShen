@@ -4,15 +4,35 @@
 import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
+  defaultCurrencyScale,
   formatInteger,
   formatUtilizationFromMinorUnits,
   parseStrictBigInt,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CardRowDto, MinorUnitsString, SignupBonusViewDto } from "@/ipc/types";
+import { classifyAnnualFeeCountdown } from "./AnnualFeeCountdownPill";
+import { isClosedOnDate } from "./StatusFilterBar";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
 
 export type UtilizationTone = "fresh" | "info" | "aging" | "stale" | "unknown";
+
+export interface AnnualFeeSummaryMetrics {
+  /** Exact BigInt sum of annual fees across visible open cards in `currency` (null when no open cards). */
+  totalMinor: MinorUnitsString | null;
+  /** Currency code used for `totalMinor` (book base currency, or the sole fee currency if single-currency). */
+  currency: string;
+  /** Currency scale corresponding to `currency`. */
+  scale: number;
+  /** Number of visible open cards with a positive annual fee included in `totalMinor`. */
+  feeCardCount: number;
+  /** Number of visible open cards with a positive annual fee in a different currency excluded from `totalMinor`. */
+  excludedCurrencyCount: number;
+  /** Number of visible open cards whose annual fee renewal is due within 30 days (including overdue). */
+  dueWithin30Count: number;
+  /** Number of visible open cards whose annual fee renewal date is already overdue (< 0 days). */
+  overdueCount: number;
+}
 
 export interface CreditCardsKpiMetrics {
   /** Exact BigInt sum of known card balances in reportingCurrency (null when none known). */
@@ -33,6 +53,103 @@ export interface CreditCardsKpiMetrics {
   utilExcludedCount: number;
   /** Count of active / in-progress sign-up bonuses across visible cards. */
   activeSubCount: number;
+  /** Exact BigInt annual-fee summary across visible open cards. */
+  annualFees: AnnualFeeSummaryMetrics;
+}
+
+/**
+ * Sums annual fees across visible open credit cards using exact BigInt arithmetic.
+ * - Closed cards are excluded (closed cards do not incur upcoming annual fees).
+ * - Missing or zero fees are treated as no-fee cards (not excluded errors).
+ * - If all fee-bearing open cards share a single currency, sums in that currency;
+ *   otherwise sums cards matching `reportingCurrency` and counts other-currency
+ *   fee-bearing cards in `excludedCurrencyCount`.
+ */
+export function computeAnnualFeeSummary(
+  rows: readonly CardRowDto[],
+  reportingCurrency: string,
+  reportingScale?: number,
+  today?: string | null,
+): AnnualFeeSummaryMetrics {
+  const repUpper = reportingCurrency.trim().toUpperCase();
+  const repScale = reportingScale ?? defaultCurrencyScale(repUpper);
+
+  const openRows = rows.filter((row) =>
+    today ? !isClosedOnDate(row.account.closed_on, today) : !row.account.closed_on,
+  );
+
+  let dueWithin30Count = 0;
+  let overdueCount = 0;
+  const feeEntries: { fee: bigint; currency: string; scale: number }[] = [];
+  const feeCurrencies = new Set<string>();
+
+  for (const row of openRows) {
+    const acc = row.account;
+    const rawFee = acc.annual_fee_minor != null ? parseStrictBigInt(acc.annual_fee_minor) : null;
+    if (rawFee !== null && rawFee > 0n) {
+      const code = acc.currency.trim().toUpperCase();
+      const scale = acc.currency_scale ?? defaultCurrencyScale(code);
+      feeEntries.push({ fee: rawFee, currency: code, scale });
+      feeCurrencies.add(code);
+    }
+
+    if (today && row.annual_fee_due_on && (rawFee === null || rawFee > 0n)) {
+      const cls = classifyAnnualFeeCountdown(row.annual_fee_due_on, today);
+      if (cls) {
+        if (cls.status === "overdue") {
+          overdueCount += 1;
+          dueWithin30Count += 1;
+        } else if (cls.status === "today" || cls.status === "soon") {
+          dueWithin30Count += 1;
+        }
+      }
+    }
+  }
+
+  if (openRows.length === 0) {
+    return {
+      totalMinor: null,
+      currency: repUpper,
+      scale: repScale,
+      feeCardCount: 0,
+      excludedCurrencyCount: 0,
+      dueWithin30Count: 0,
+      overdueCount: 0,
+    };
+  }
+
+  const singleFeeCurrency = feeCurrencies.size === 1 ? [...feeCurrencies][0] : null;
+  const targetCurrency = singleFeeCurrency ?? repUpper;
+  let targetScale = repScale;
+  if (singleFeeCurrency) {
+    const firstMatch = feeEntries.find((e) => e.currency === singleFeeCurrency);
+    if (firstMatch) {
+      targetScale = firstMatch.scale;
+    }
+  }
+
+  let total = 0n;
+  let feeCardCount = 0;
+  let excludedCurrencyCount = 0;
+
+  for (const entry of feeEntries) {
+    if (entry.currency === targetCurrency) {
+      total += entry.fee;
+      feeCardCount += 1;
+    } else {
+      excludedCurrencyCount += 1;
+    }
+  }
+
+  return {
+    totalMinor: total.toString(),
+    currency: targetCurrency,
+    scale: targetScale,
+    feeCardCount,
+    excludedCurrencyCount,
+    dueWithin30Count,
+    overdueCount,
+  };
 }
 
 export function classifyUtilizationTone(utilBps: bigint | null): UtilizationTone {
@@ -61,6 +178,8 @@ export function computeCreditCardsKpiMetrics(
   rows: readonly CardRowDto[],
   signupBonuses: readonly SignupBonusViewDto[],
   reportingCurrency: string,
+  today?: string | null,
+  reportingScale?: number,
 ): CreditCardsKpiMetrics {
   const repUpper = reportingCurrency.trim().toUpperCase();
   const visibleAccountIds = new Set<number>();
@@ -146,6 +265,8 @@ export function computeCreditCardsKpiMetrics(
     }
   }
 
+  const annualFees = computeAnnualFeeSummary(rows, reportingCurrency, reportingScale, today);
+
   return {
     totalDebtMinor: debtCount > 0 ? debtSum.toString() : null,
     debtCount,
@@ -160,6 +281,7 @@ export function computeCreditCardsKpiMetrics(
     utilCount,
     utilExcludedCount,
     activeSubCount,
+    annualFees,
   };
 }
 
@@ -175,6 +297,7 @@ export interface CreditCardsKpiStripProps {
   signupBonuses: readonly SignupBonusViewDto[];
   reportingCurrency: string;
   reportingScale: number;
+  today?: string;
   maskAmounts?: boolean;
 }
 
@@ -183,14 +306,22 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
   signupBonuses,
   reportingCurrency,
   reportingScale,
+  today,
   maskAmounts = false,
 }: CreditCardsKpiStripProps) {
   const { locale, t, formatMoney } = useI18n();
   const dash = t("balance-unknown-dash");
 
   const metrics = useMemo(
-    () => computeCreditCardsKpiMetrics(rows, signupBonuses, reportingCurrency),
-    [reportingCurrency, rows, signupBonuses],
+    () =>
+      computeCreditCardsKpiMetrics(
+        rows,
+        signupBonuses,
+        reportingCurrency,
+        today,
+        reportingScale,
+      ),
+    [reportingCurrency, reportingScale, rows, signupBonuses, today],
   );
 
   const formattedDebt =
@@ -205,6 +336,14 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
     metrics.utilDebtMinor !== null && metrics.utilLimitMinor !== null
       ? formatUtilizationFromMinorUnits(metrics.utilDebtMinor, metrics.utilLimitMinor, locale, dash)
       : dash;
+  const formattedAnnualFees =
+    metrics.annualFees.totalMinor !== null
+      ? formatMoney(
+          metrics.annualFees.totalMinor,
+          metrics.annualFees.currency,
+          metrics.annualFees.scale,
+        )
+      : dash;
 
   const valueMoneyClass = maskAmounts
     ? "kpi-card-value mono-num amount-masked"
@@ -213,6 +352,13 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
     metrics.utilTone !== "unknown" ? `kpi-card kpi-card--${metrics.utilTone}` : "kpi-card";
   const utilToneLabel =
     metrics.utilTone !== "unknown" ? t(UTIL_TONE_LABEL_KEY[metrics.utilTone]) : null;
+  const afTone =
+    metrics.annualFees.overdueCount > 0
+      ? "stale"
+      : metrics.annualFees.dueWithin30Count > 0
+        ? "aging"
+        : null;
+  const afCardClass = afTone ? `kpi-card kpi-card--${afTone}` : "kpi-card";
 
   return (
     <section
@@ -303,6 +449,39 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
               ? t("cards-kpi-subs-in-flight")
               : t("cards-kpi-none")}
           </span>
+        </div>
+      </div>
+
+      <div
+        className={afCardClass}
+        data-testid="cards-kpi-annual-fees"
+        data-af-tone={afTone ?? "normal"}
+      >
+        <div className="kpi-card-header">
+          <span className="kpi-card-label">{t("cards-kpi-annual-fees")}</span>
+          {metrics.annualFees.dueWithin30Count > 0 && afTone && (
+            <span
+              className={`kpi-tone-badge kpi-tone-badge--${afTone}`}
+              data-testid="cards-kpi-annual-fees-due"
+            >
+              {t("cards-kpi-af-due-soon", { count: metrics.annualFees.dueWithin30Count })}
+            </span>
+          )}
+        </div>
+        <div className={valueMoneyClass} data-testid="cards-kpi-annual-fees-value">
+          {formattedAnnualFees}
+        </div>
+        <div className="kpi-card-sub">
+          <span data-testid="cards-kpi-annual-fees-count">
+            {metrics.annualFees.feeCardCount > 0
+              ? t("cards-kpi-af-cards-with-fee", { count: metrics.annualFees.feeCardCount })
+              : t("cards-kpi-none")}
+          </span>
+          {metrics.annualFees.excludedCurrencyCount > 0 && (
+            <span className="kpi-card-excluded" data-testid="cards-kpi-annual-fees-excluded">
+              {t("cards-kpi-unknown-excluded", { count: metrics.annualFees.excludedCurrencyCount })}
+            </span>
+          )}
         </div>
       </div>
     </section>

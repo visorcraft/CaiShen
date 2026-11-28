@@ -2327,6 +2327,9 @@ cards-kpi-util-moderate = Moderate
 cards-kpi-util-elevated = Elevated
 cards-kpi-util-high = High
 cards-kpi-subs-in-flight = In progress
+cards-kpi-annual-fees = Annual fees
+cards-kpi-af-cards-with-fee = { $count } with fee
+cards-kpi-af-due-soon = { $count } due <= 30d
 
 ## Per-Card Utilization Progress Bar
 card-utilization-aria = Credit utilization
@@ -2337,6 +2340,12 @@ card-utilization-over-limit = Over limit
 card-due-today = Due today
 card-due-tomorrow = Due tomorrow
 card-due-in-days = Due in { $days }d
+
+## Credit Card Annual-Fee Renewal Countdown Pills
+card-af-overdue = Fee overdue
+card-af-due-today = Fee due today
+card-af-due-in-days = Fee due in { $days }d
+card-af-next-in-days = Next fee in { $days }d
 
 ## Bank Accounts KPI Strip
 bank-kpi-aria = Bank accounts summary

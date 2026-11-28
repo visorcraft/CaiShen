@@ -29,6 +29,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { AnnualFeeCountdownPill } from "./AnnualFeeCountdownPill";
 import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
 import { CardDueCountdownPill } from "./CardDueCountdownPill";
@@ -1207,6 +1208,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             signupBonuses={visibleCardSignupBonuses}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
+            today={today}
             maskAmounts={maskAmounts}
           />
 
@@ -1480,12 +1482,22 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                           </div>
                         </div>
                       )}
-                      {acc.annual_fee_minor != null && (
+                      {(acc.annual_fee_minor != null || row.annual_fee_due_on) && (
                         <div>
                           <div className="metric-label">{t("col-annual-fee")}</div>
-                          <div className={amountMonoClass}>
-                            {formatMoney(acc.annual_fee_minor, acc.currency, accScale)}
-                            {row.annual_fee_due_on ? ` (${formatDate(row.annual_fee_due_on)})` : ""}
+                          <div className="annual-fee-metric-value">
+                            <span className={amountMonoClass}>
+                              {acc.annual_fee_minor != null
+                                ? formatMoney(acc.annual_fee_minor, acc.currency, accScale)
+                                : t("balance-unknown-dash")}
+                              {row.annual_fee_due_on ? ` (${formatDate(row.annual_fee_due_on)})` : ""}
+                            </span>
+                            <AnnualFeeCountdownPill
+                              annualFeeDueOn={row.annual_fee_due_on}
+                              today={today}
+                              closed={isClosed}
+                              testId={`card-af-countdown-${acc.id}`}
+                            />
                           </div>
                         </div>
                       )}

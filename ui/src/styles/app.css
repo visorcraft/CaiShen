@@ -3895,18 +3895,21 @@ input[type="checkbox"] {
   border-width: 1.5px;
 }
 
-.due-day-metric-value {
+.due-day-metric-value,
+.annual-fee-metric-value {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.spreadsheet-td--due {
+.spreadsheet-td--due,
+.spreadsheet-td--af {
   white-space: nowrap;
 }
 
 .spreadsheet-due-cell,
+.spreadsheet-af-cell,
 .spreadsheet-apy-cell {
   display: inline-flex;
   align-items: center;
@@ -3916,7 +3919,8 @@ input[type="checkbox"] {
 }
 
 .due-countdown-pill,
-.promo-countdown-pill {
+.promo-countdown-pill,
+.annual-fee-countdown-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -3929,7 +3933,8 @@ input[type="checkbox"] {
 }
 
 .due-countdown-pill--compact,
-.promo-countdown-pill--compact {
+.promo-countdown-pill--compact,
+.annual-fee-countdown-pill--compact {
   padding: 0 6px;
   font-size: 10.5px;
   line-height: 1.45;
@@ -3937,7 +3942,8 @@ input[type="checkbox"] {
 
 .due-countdown-pill--urgent,
 .promo-countdown-pill--expired,
-.promo-countdown-pill--urgent {
+.promo-countdown-pill--urgent,
+.annual-fee-countdown-pill--urgent {
   background: var(--status-stale-bg);
   border-color: var(--status-stale-border);
   color: var(--status-stale-text);
@@ -3945,10 +3951,17 @@ input[type="checkbox"] {
 }
 
 .due-countdown-pill--soon,
-.promo-countdown-pill--soon {
+.promo-countdown-pill--soon,
+.annual-fee-countdown-pill--soon {
   background: var(--status-aging-bg);
   border-color: var(--status-aging-border);
   color: var(--status-aging-text);
+}
+
+.annual-fee-countdown-pill--info {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
 }
 
 .promo-countdown-pill--active {
@@ -3957,7 +3970,8 @@ input[type="checkbox"] {
   color: var(--status-fresh-text);
 }
 
-.due-countdown-pill--normal {
+.due-countdown-pill--normal,
+.annual-fee-countdown-pill--normal {
   background: var(--surface-2);
   border-color: var(--separator-strong);
   color: var(--text-secondary);
@@ -3965,12 +3979,19 @@ input[type="checkbox"] {
 }
 
 :root[data-contrast="high"] .due-countdown-pill,
-:root[data-contrast="high"] .promo-countdown-pill {
+:root[data-contrast="high"] .promo-countdown-pill,
+:root[data-contrast="high"] .annual-fee-countdown-pill {
   border-width: 1.5px;
 }
 
-:root[data-contrast="high"] .due-countdown-pill--normal {
+:root[data-contrast="high"] .due-countdown-pill--normal,
+:root[data-contrast="high"] .annual-fee-countdown-pill--normal {
   border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .annual-fee-countdown-pill--info {
+  border-color: var(--accent);
   color: var(--text-primary);
 }
 

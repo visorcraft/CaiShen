@@ -2304,6 +2304,9 @@ cards-kpi-util-moderate = ปานกลาง
 cards-kpi-util-elevated = ค่อนข้างสูง
 cards-kpi-util-high = สูง
 cards-kpi-subs-in-flight = กำลังดำเนินการ
+cards-kpi-annual-fees = ค่าธรรมเนียมรายปี
+cards-kpi-af-cards-with-fee = { $count } ใบมีค่าธรรมเนียม
+cards-kpi-af-due-soon = ครบกำหนดใน 30 วัน { $count } ใบ
 
 ## แถบแสดงอัตราการใช้วงเงินรายบัตร
 card-utilization-aria = อัตราการใช้วงเงินบัตรเครดิต
@@ -2314,6 +2317,12 @@ card-utilization-over-limit = เกินวงเงิน
 card-due-today = ครบกำหนดวันนี้
 card-due-tomorrow = ครบกำหนดพรุ่งนี้
 card-due-in-days = ครบกำหนดใน { $days } วัน
+
+## ป้ายนับถอยหลังวันต่ออายุค่าธรรมเนียมรายปี
+card-af-overdue = เลยกำหนดค่าธรรมเนียม
+card-af-due-today = ค่าธรรมเนียมครบกำหนดวันนี้
+card-af-due-in-days = ค่าธรรมเนียมใน { $days } วัน
+card-af-next-in-days = ค่าธรรมเนียมถัดไปใน { $days } วัน
 
 ## แถบตัวชี้วัดสรุปบัญชีธนาคาร
 bank-kpi-aria = สรุปบัญชีธนาคาร

@@ -16,6 +16,7 @@ import type {
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
+import { AnnualFeeCountdownPill } from "../AnnualFeeCountdownPill";
 import { CardDueCountdownPill } from "../CardDueCountdownPill";
 import { CreditCardUtilizationBar } from "../CreditCardUtilizationBar";
 import { Last4CopyPill } from "../Last4CopyPill";
@@ -512,13 +513,22 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     <td className="spreadsheet-cell-nowrap mono-num">
                       {account.opened_on ? formatDate(account.opened_on) : dash}
                     </td>
-                    <td className="spreadsheet-td--num">
-                      <MaskedMoneyValue
-                        valueMinor={account.annual_fee_minor}
-                        currency={account.currency}
-                        scale={scale}
-                        maskAmounts={maskAmounts}
-                      />
+                    <td className="spreadsheet-td--num spreadsheet-td--af">
+                      <span className="spreadsheet-af-cell">
+                        <MaskedMoneyValue
+                          valueMinor={account.annual_fee_minor}
+                          currency={account.currency}
+                          scale={scale}
+                          maskAmounts={maskAmounts}
+                        />
+                        <AnnualFeeCountdownPill
+                          annualFeeDueOn={row.annual_fee_due_on}
+                          today={today}
+                          closed={closed}
+                          compact
+                          testId={`sheet-card-af-countdown-${account.id}`}
+                        />
+                      </span>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       {localizeSheetAutopay(row.autopay_kind, row.autopay_day, t)}
