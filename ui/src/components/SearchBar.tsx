@@ -19,6 +19,7 @@ import type { SearchHitDto } from "@/ipc/types";
 export interface SearchBarProps {
   client: CaiShenClient;
   lockEpoch: number;
+  inputId?: string;
   onSelectHit: (hit: SearchHitDto) => void;
   onInspectAccount?: (accountId: number) => void;
   onLockedError: () => void;
@@ -82,6 +83,7 @@ function renderHighlightedText(text: string, rawQuery: string): ReactNode {
 export const SearchBar = memo(function SearchBar({
   client,
   lockEpoch,
+  inputId,
   onSelectHit,
   onInspectAccount,
   onLockedError,
@@ -426,6 +428,7 @@ export const SearchBar = memo(function SearchBar({
       <div className="search-input-row">
         <input
           ref={inputRef}
+          id={inputId}
           type="text"
           className={inputClassName}
           aria-label={t("search-label")}

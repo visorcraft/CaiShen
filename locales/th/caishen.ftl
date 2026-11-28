@@ -3292,3 +3292,9 @@ announce-hide-zero-off = แสดงบัญชีที่มียอดเ�
 announce-locale-th = เปลี่ยนภาษาเป็นภาษาไทยแล้ว
 announce-locale-en = เปลี่ยนภาษาเป็นภาษาอังกฤษแล้ว
 announce-ledger-locked = ล็อกสมุดบัญชีแล้ว
+
+# ลิงก์ข้ามเนื้อหาสำหรับคีย์บอร์ดตามมาตรฐาน WCAG 2.1 AA (Wave 19)
+skip-links-aria = ลิงก์ข้ามเนื้อหา
+skip-to-main = ข้ามไปยังเนื้อหาหลัก
+skip-to-search = ข้ามไปยังช่องค้นหา
+skip-to-nav = ข้ามไปยังเมนูนำทาง

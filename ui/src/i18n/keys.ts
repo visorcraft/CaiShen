@@ -3076,6 +3076,10 @@ export interface MessageVariableMap {
   "announce-locale-th": undefined;
   "announce-locale-en": undefined;
   "announce-ledger-locked": undefined;
+  "skip-links-aria": undefined;
+  "skip-to-main": undefined;
+  "skip-to-search": undefined;
+  "skip-to-nav": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

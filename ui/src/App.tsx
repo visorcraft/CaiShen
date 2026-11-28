@@ -1,4 +1,13 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import type { ActiveScreen } from "@/hooks/appDefaults";
@@ -241,6 +250,7 @@ function AppInner({
   );
   const topbarRef = useRef<HTMLElement | null>(null);
   const mainContentRef = useRef<HTMLElement | null>(null);
+  const primaryNavRef = useRef<HTMLElement | null>(null);
 
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
   const openSettingsBlade = useCallback((blade: SettingsBladeId) => setSettingsBlade(blade), []);
@@ -513,6 +523,46 @@ function AppInner({
       input.select();
     }
   }, [session.setupWizardOpen, settingsBlade]);
+
+  const handleSkipToMain = useCallback((e: ReactMouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const target = mainContentRef.current ?? document.getElementById("main-content");
+    target?.focus();
+  }, []);
+
+  const handleSkipToSearch = useCallback(
+    (e: ReactMouseEvent<HTMLAnchorElement>) => {
+      e.preventDefault();
+      const target = document.getElementById("global-search-input");
+      if (target instanceof HTMLInputElement) {
+        target.focus();
+        target.select();
+        return;
+      }
+      focusGlobalSearch();
+    },
+    [focusGlobalSearch],
+  );
+
+  const handleSkipToNav = useCallback((e: ReactMouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const nav = primaryNavRef.current ?? document.getElementById("primary-nav");
+    if (nav) {
+      const activeItem =
+        nav.querySelector<HTMLElement>('.nav-item[aria-current="page"]') ??
+        nav.querySelector<HTMLElement>(".nav-item");
+      if (activeItem) {
+        activeItem.focus();
+        return;
+      }
+      nav.focus();
+      return;
+    }
+    const mobileTarget = document.querySelector<HTMLElement>(
+      '.mobile-bottom-nav [aria-current="page"], .mobile-bottom-nav button',
+    );
+    mobileTarget?.focus();
+  }, []);
 
   const focusActiveScreenFilter = useCallback(() => {
     if (session.setupWizardOpen || typeof document === "undefined") {
@@ -1343,6 +1393,37 @@ function AppInner({
       data-mobile={isMobile ? "true" : "false"}
       data-sidebar-collapsed={effectiveSidebarCollapsed ? "true" : "false"}
     >
+      <nav
+        className="skip-links"
+        aria-label={t("skip-links-aria")}
+        data-testid="skip-links"
+      >
+        <a
+          href="#main-content"
+          className="skip-link"
+          data-testid="skip-link-main"
+          onClick={handleSkipToMain}
+        >
+          {t("skip-to-main")}
+        </a>
+        <a
+          href="#global-search-input"
+          className="skip-link"
+          data-testid="skip-link-search"
+          onClick={handleSkipToSearch}
+        >
+          {t("skip-to-search")}
+        </a>
+        <a
+          href="#primary-nav"
+          className="skip-link"
+          data-testid="skip-link-nav"
+          onClick={handleSkipToNav}
+        >
+          {t("skip-to-nav")}
+        </a>
+      </nav>
+
       <aside
         className="sidebar"
         data-testid="main-sidebar"
@@ -1383,7 +1464,13 @@ function AppInner({
         </div>
 
         {!isMobile && (
-          <nav className="nav-list" aria-label={t("mobile-nav-label")}>
+          <nav
+            id="primary-nav"
+            tabIndex={-1}
+            ref={primaryNavRef}
+            className="nav-list"
+            aria-label={t("mobile-nav-label")}
+          >
             {navSections.map((section, sectionIdx) => {
               const sectionLabel = t(NAV_GROUP_LABEL_KEY[section.id]);
               const isSectionCollapsed =
@@ -1539,6 +1626,7 @@ function AppInner({
           <SearchBar
             client={client}
             lockEpoch={lockEpoch}
+            inputId="global-search-input"
             onSelectHit={session.handleSearchHitSelect}
             onInspectAccount={handleInspectAccount}
             onLockedError={session.handleLockedError}
@@ -1681,7 +1769,7 @@ function AppInner({
           </div>
         </header>
 
-        <main className="content-area" ref={mainContentRef}>
+        <main id="main-content" tabIndex={-1} className="content-area" ref={mainContentRef}>
           {schemaMismatch && (
             <div
               className="banner banner--error"
