@@ -3208,3 +3208,20 @@ settings-people-archived-badge = Archived
 settings-people-color-updated-toast = Updated accent color for { $name }.
 settings-people-archived-toast = Archived { $name }.
 settings-people-restored-toast = Restored { $name }.
+
+# Settings -> Reminders & Alerts blade: live lead-days horizon preview (Wave 18)
+settings-reminders-preview-title = Alert horizon preview
+settings-reminders-preview-desc = Live comparison of each reminder category's lead window before a due date.
+settings-reminders-preview-scale = Scale: 0-{ $days }d
+settings-reminders-preview-os-enabled = OS notifications enabled
+settings-reminders-preview-os-paused = OS notifications paused
+settings-reminders-preview-days-badge = { $days }d
+settings-reminders-preview-invalid = Invalid
+settings-reminders-preview-trigger-with-date = Alerts start { $days }d before due date (through { $date })
+settings-reminders-preview-trigger-same-day = Alerts on due date ({ $date })
+settings-reminders-preview-trigger-no-date = Alerts start { $days }d before due date
+settings-reminders-preview-trigger-same-day-no-date = Alerts on due date
+settings-reminders-preview-warranty-miles = Warranty mileage alert: within { $miles } miles remaining
+settings-reminders-preview-coalesce-hint = Only derived reminders mirror to OS alerts (stale balances are never pushed). Bursts of more than 3 new alerts coalesce into a single summary notification.
+settings-reminders-restore-defaults = Restore recommended defaults
+settings-reminders-restore-defaults-hint = Populates recommended lead days into the form so you can review and save.

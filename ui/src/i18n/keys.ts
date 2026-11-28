@@ -2957,6 +2957,21 @@ export interface MessageVariableMap {
   "settings-people-color-updated-toast": { name: string };
   "settings-people-archived-toast": { name: string };
   "settings-people-restored-toast": { name: string };
+  "settings-reminders-preview-title": undefined;
+  "settings-reminders-preview-desc": undefined;
+  "settings-reminders-preview-scale": { days: number };
+  "settings-reminders-preview-os-enabled": undefined;
+  "settings-reminders-preview-os-paused": undefined;
+  "settings-reminders-preview-days-badge": { days: number };
+  "settings-reminders-preview-invalid": undefined;
+  "settings-reminders-preview-trigger-with-date": { days: number; date: string };
+  "settings-reminders-preview-trigger-same-day": { date: string };
+  "settings-reminders-preview-trigger-no-date": { days: number };
+  "settings-reminders-preview-trigger-same-day-no-date": undefined;
+  "settings-reminders-preview-warranty-miles": { miles: string };
+  "settings-reminders-preview-coalesce-hint": undefined;
+  "settings-reminders-restore-defaults": undefined;
+  "settings-reminders-restore-defaults-hint": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

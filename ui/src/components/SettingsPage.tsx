@@ -59,6 +59,14 @@ import {
   type PersonUsageAccountInput,
   type PersonUsageSummary,
 } from "./SettingsPeopleBlade";
+import {
+  SettingsRemindersPreviewCard,
+  buildRemindersHorizonPreview,
+  type ReminderHorizonCategoryId,
+  type ReminderHorizonRow,
+  type RemindersHorizonInput,
+  type RemindersHorizonPreview,
+} from "./SettingsRemindersPreview";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
@@ -66,9 +74,15 @@ import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 export {
+  SettingsRemindersPreviewCard,
+  buildRemindersHorizonPreview,
   computePersonUsageCounts,
   type PersonUsageAccountInput,
   type PersonUsageSummary,
+  type ReminderHorizonCategoryId,
+  type ReminderHorizonRow,
+  type RemindersHorizonInput,
+  type RemindersHorizonPreview,
 };
 
 export type AuditActionCategory = "create" | "update" | "delete" | "security" | "other";
@@ -3122,6 +3136,16 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                 </form>
               </section>
+
+              <SettingsRemindersPreviewCard
+                draft={remindersDraft}
+                today={today}
+                disabled={isReadOnlyMismatch || remindersBusy}
+                onRestoreDefaults={() => {
+                  setRemindersDraft(agendaSettingsToDraft(DEFAULT_AGENDA_SETTINGS));
+                  setRemindersBanner(null);
+                }}
+              />
             </div>
           </div>
         )}

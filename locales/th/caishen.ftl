@@ -3157,3 +3157,20 @@ settings-people-archived-badge = เก็บถาวรแล้ว
 settings-people-color-updated-toast = อัปเดตสีประจำตัวของ { $name } แล้ว
 settings-people-archived-toast = เก็บถาวร { $name } แล้ว
 settings-people-restored-toast = กู้คืน { $name } แล้ว
+
+# การตั้งค่าการแจ้งเตือนและเตือนความจำ: ตัวอย่างช่วงเวลาแจ้งเตือนล่วงหน้าแบบสด (Wave 18)
+settings-reminders-preview-title = ตัวอย่างช่วงเวลาแจ้งเตือนล่วงหน้า
+settings-reminders-preview-desc = เปรียบเทียบจำนวนวันแจ้งเตือนล่วงหน้าของแต่ละหมวดหมู่ก่อนถึงวันครบกำหนดแบบเรียลไทม์
+settings-reminders-preview-scale = สเกล: 0-{ $days } วัน
+settings-reminders-preview-os-enabled = เปิดการแจ้งเตือนของระบบแล้ว
+settings-reminders-preview-os-paused = หยุดการแจ้งเตือนของระบบชั่วคราว
+settings-reminders-preview-days-badge = { $days } วัน
+settings-reminders-preview-invalid = ค่าไม่ถูกต้อง
+settings-reminders-preview-trigger-with-date = เริ่มเตือนล่วงหน้า { $days } วันก่อนครบกำหนด (ถึงวันที่ { $date })
+settings-reminders-preview-trigger-same-day = แจ้งเตือนในวันครบกำหนด ({ $date })
+settings-reminders-preview-trigger-no-date = เริ่มเตือนล่วงหน้า { $days } วันก่อนครบกำหนด
+settings-reminders-preview-trigger-same-day-no-date = แจ้งเตือนในวันครบกำหนด
+settings-reminders-preview-warranty-miles = เตือนระยะไมล์รับประกัน: เมื่อเหลือไม่เกิน { $miles } ไมล์
+settings-reminders-preview-coalesce-hint = ส่งเฉพาะรายการเตือนความจำที่คำนวณได้ไปยังระบบปฏิบัติการ (จะไม่ส่งยอดคงเหลือที่ล้าสมัย) หากมีรายการใหม่เกิน 3 รายการพร้อมกันจะรวมเป็นการแจ้งเตือนสรุปฉบับเดียว
+settings-reminders-restore-defaults = คืนค่าเริ่มต้นที่แนะนำ
+settings-reminders-restore-defaults-hint = เติมจำนวนวันแจ้งเตือนที่แนะนำลงในแบบฟอร์มเพื่อให้คุณตรวจสอบก่อนบันทึก
