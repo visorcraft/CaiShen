@@ -39,6 +39,7 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
+import { LoanRowChips, LoansSummaryBar } from "./LoanSummaryTelemetry";
 import { VehicleWarrantyTelemetry } from "./VehicleWarrantyTelemetry";
 import { AssetsPropertySpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
@@ -1024,16 +1025,24 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
       {viewMode === "spreadsheet" ? (
         <>
           {tab === "loans" && (
-            <div className="screen-filter-bar">
-              <StatusFilterBar
-                value={effectiveLoansStatus}
-                onChange={handleLoansStatusChange}
-                testId="loans-status-filter"
+            <>
+              <div className="screen-filter-bar">
+                <StatusFilterBar
+                  value={effectiveLoansStatus}
+                  onChange={handleLoansStatusChange}
+                  testId="loans-status-filter"
+                />
+                <span className="tag-badge" data-testid="loans-row-count">
+                  {t("register-row-count", { count: displayedLoans.length })}
+                </span>
+              </div>
+              <LoansSummaryBar
+                loans={displayedLoans}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
               />
-              <span className="tag-badge" data-testid="loans-row-count">
-                {t("register-row-count", { count: displayedLoans.length })}
-              </span>
-            </div>
+            </>
           )}
           {tab === "property" && (
             <div className="screen-filter-bar">
@@ -1591,6 +1600,13 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             </span>
           </div>
 
+          <LoansSummaryBar
+            loans={displayedLoans}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+          />
+
           <section className="review-list-scroll" aria-label={t("lp-tab-loans")} data-testid="loans-list">
             {displayedLoans.length === 0 ? (
               <EmptyState
@@ -1680,6 +1696,12 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         {t("register-inspect-row")}
                       </button>
                     </div>
+
+                    <LoanRowChips
+                      loan={item}
+                      maskAmounts={maskAmounts}
+                      testIdPrefix={`loan-chips-${acct.id}`}
+                    />
 
                     <div className="inv-amounts-row">
                       <div className="metric-item">

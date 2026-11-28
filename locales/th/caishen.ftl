@@ -2241,3 +2241,23 @@ veh-warranty-miles-over = เกิน { $miles } ไมล์
 veh-warranty-expires-today = หมดอายุวันนี้
 veh-warranty-expires-in-days = หมดอายุใน { $days } วัน
 veh-warranty-expired = หมดอายุแล้ว
+
+## สรุปสินเชื่อและมาตรวัดการปิดยอด
+loans-summary-aria = สรุปสินเชื่อ
+loans-summary-monthly-label = ยอดชำระรายเดือน
+loans-summary-weighted-apr-label = ดอกเบี้ยเฉลี่ยถ่วงน้ำหนัก
+loans-summary-avg-apr-label = ดอกเบี้ยเฉลี่ย
+loans-summary-count-label = สินเชื่อที่เปิดอยู่
+loans-summary-count-value = { $count } รายการ
+loan-apr-pill = APR { $rate }
+loan-apr-tier-fresh = ต่ำ
+loan-apr-tier-info = ปานกลาง
+loan-apr-tier-aging = ค่อนข้างสูง
+loan-apr-tier-stale = สูง
+loan-payment-monthly = { $amount }/เดือน
+loan-payment-cadence = { $amount } { $cadence }
+loan-payoff-pct = ชำระแล้ว { $pct }%
+loan-payoff-compact = ชำระแล้ว { $pct }%
+loan-payoff-aria = ความคืบหน้าการปิดยอดสินเชื่อ
+loan-payoff-aria-named = ความคืบหน้าการปิดยอด { $name }
+loan-payoff-masked = ซ่อนความคืบหน้าการปิดยอด

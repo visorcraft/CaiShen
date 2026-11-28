@@ -2253,3 +2253,23 @@ veh-warranty-miles-over = Over by { $miles } mi
 veh-warranty-expires-today = Expires today
 veh-warranty-expires-in-days = Expires in { $days }d
 veh-warranty-expired = Expired
+
+## Loans Summary & Payoff Telemetry
+loans-summary-aria = Loans summary
+loans-summary-monthly-label = Monthly payments
+loans-summary-weighted-apr-label = Weighted avg APR
+loans-summary-avg-apr-label = Avg APR
+loans-summary-count-label = Active loans
+loans-summary-count-value = { $count } active
+loan-apr-pill = { $rate } APR
+loan-apr-tier-fresh = Low
+loan-apr-tier-info = Moderate
+loan-apr-tier-aging = Elevated
+loan-apr-tier-stale = High
+loan-payment-monthly = { $amount }/mo
+loan-payment-cadence = { $amount } { $cadence }
+loan-payoff-pct = { $pct }% paid off
+loan-payoff-compact = { $pct }% paid
+loan-payoff-aria = Loan payoff progress
+loan-payoff-aria-named = { $name } payoff progress
+loan-payoff-masked = Payoff progress hidden

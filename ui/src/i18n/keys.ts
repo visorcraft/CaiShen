@@ -2145,6 +2145,24 @@ export interface MessageVariableMap {
   "veh-warranty-expires-today": undefined;
   "veh-warranty-expires-in-days": { days: number };
   "veh-warranty-expired": undefined;
+  "loans-summary-aria": undefined;
+  "loans-summary-monthly-label": undefined;
+  "loans-summary-weighted-apr-label": undefined;
+  "loans-summary-avg-apr-label": undefined;
+  "loans-summary-count-label": undefined;
+  "loans-summary-count-value": { count: number };
+  "loan-apr-pill": { rate: string };
+  "loan-apr-tier-fresh": undefined;
+  "loan-apr-tier-info": undefined;
+  "loan-apr-tier-aging": undefined;
+  "loan-apr-tier-stale": undefined;
+  "loan-payment-monthly": { amount: string };
+  "loan-payment-cadence": { amount: string; cadence: string };
+  "loan-payoff-pct": { pct: number };
+  "loan-payoff-compact": { pct: number };
+  "loan-payoff-aria": undefined;
+  "loan-payoff-aria-named": { name: string };
+  "loan-payoff-masked": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

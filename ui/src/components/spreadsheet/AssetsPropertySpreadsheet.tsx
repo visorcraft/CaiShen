@@ -17,6 +17,7 @@ import type {
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
+import { LoanAprPill, LoanPayoffBadge } from "../LoanSummaryTelemetry";
 import { VehicleWarrantyTelemetry } from "../VehicleWarrantyTelemetry";
 import {
   buildAccountContextMenuEntries,
@@ -1410,7 +1411,6 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                 const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
                 const closed = isClosedOnDate(account.closed_on, today);
                 const accent = ownerAccentColor(account.is_joint, account.primary_owner_color);
-                const aprDisplay = formatBpsPercent(row.interest_rate_bps) || dash;
                 const linked = linkedAssetLabel(row);
 
                 return (
@@ -1426,14 +1426,22 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     onContextMenu={(e) => openContextMenu(e, buildLoanMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
-                        onClick={() => onSelectLoanRow?.(account)}
-                      >
-                        <span className="spreadsheet-name-text">{account.name}</span>
-                      </button>
+                      <div className="spreadsheet-loan-name-cell">
+                        <button
+                          type="button"
+                          className="spreadsheet-link-btn"
+                          title={t("sheet-edit-row")}
+                          onClick={() => onSelectLoanRow?.(account)}
+                        >
+                          <span className="spreadsheet-name-text">{account.name}</span>
+                        </button>
+                        <LoanPayoffBadge
+                          originalPrincipalMinor={row.original_amount_minor}
+                          currentBalanceMinor={account.balance_minor}
+                          maskAmounts={maskAmounts}
+                          testId={`loan-sheet-payoff-${account.id}`}
+                        />
+                      </div>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">
@@ -1445,7 +1453,17 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                         <span>{account.owner_names.join(", ") || dash}</span>
                       </span>
                     </td>
-                    <td className="spreadsheet-td--num mono-num">{aprDisplay}</td>
+                    <td className="spreadsheet-td--num mono-num">
+                      {row.interest_rate_bps != null ? (
+                        <LoanAprPill
+                          aprBps={row.interest_rate_bps}
+                          compact
+                          testId={`loan-sheet-apr-${account.id}`}
+                        />
+                      ) : (
+                        <span className="spreadsheet-muted">{dash}</span>
+                      )}
+                    </td>
                     <td className="spreadsheet-td--num">
                       {row.payment_amount_minor ? (
                         <span className="spreadsheet-loan-pair">
