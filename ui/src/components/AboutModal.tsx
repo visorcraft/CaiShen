@@ -3,6 +3,7 @@ import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AboutInfoDto } from "@/ipc/types";
+import { ABOUT_ESSENTIAL_SHORTCUTS, ABOUT_HIGHLIGHT_KEYS } from "./AboutPages";
 import { useDialogA11y } from "./useDialogA11y";
 
 const FALLBACK_ABOUT: AboutInfoDto = {
@@ -122,6 +123,29 @@ export const AboutModal = memo(function AboutModal({ open, client, onClose }: Ab
             </span>
           </div>
         </div>
+
+        <section className="secret-box about-modal-section" data-testid="about-modal-highlights">
+          <h3 className="about-modal-section-title">{t("about-highlights-title")}</h3>
+          <p className="field-hint">{t("about-highlights-subtitle")}</p>
+          <ul className="about-highlights-list">
+            {ABOUT_HIGHLIGHT_KEYS.map((key) => (
+              <li key={key}>{t(key)}</li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="secret-box about-modal-section" data-testid="about-modal-shortcuts">
+          <h3 className="about-modal-section-title">{t("about-shortcuts-title")}</h3>
+          <p className="field-hint">{t("about-shortcuts-subtitle")}</p>
+          <div className="about-shortcuts-grid">
+            {ABOUT_ESSENTIAL_SHORTCUTS.map((item) => (
+              <div key={item.id} className="about-shortcut-row">
+                <span className="about-shortcut-label">{t(item.labelKey)}</span>
+                <kbd className="about-shortcut-kbd">{item.shortcut}</kbd>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   );

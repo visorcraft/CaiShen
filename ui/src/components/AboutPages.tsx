@@ -175,27 +175,31 @@ export interface AboutPagesProps {
   onOpenShortcuts?: () => void;
 }
 
-const ABOUT_HIGHLIGHT_KEYS: readonly StaticMessageId[] = [
+export const ABOUT_HIGHLIGHT_KEYS: readonly StaticMessageId[] = [
+  "about-highlights-item-command",
   "about-highlights-item-views",
-  "about-highlights-item-security",
   "about-highlights-item-insights",
+  "about-highlights-item-security",
   "about-highlights-item-themes",
 ];
 
-interface AboutShortcutSummaryItem {
+export interface AboutShortcutSummaryItem {
   id: string;
   shortcut: string;
   labelKey: StaticMessageId;
 }
 
-const ABOUT_ESSENTIAL_SHORTCUTS: readonly AboutShortcutSummaryItem[] = [
+export const ABOUT_ESSENTIAL_SHORTCUTS: readonly AboutShortcutSummaryItem[] = [
   { id: "palette", shortcut: "Ctrl+J", labelKey: "about-shortcuts-palette" },
-  { id: "help", shortcut: "?", labelKey: "about-shortcuts-help" },
-  { id: "mask", shortcut: "Ctrl+Shift+M", labelKey: "about-shortcuts-mask" },
+  { id: "search", shortcut: "Ctrl+K", labelKey: "about-shortcuts-search" },
+  { id: "filter", shortcut: "Ctrl+F", labelKey: "about-shortcuts-filter" },
   { id: "sidebar", shortcut: "Ctrl+B", labelKey: "about-shortcuts-sidebar" },
   { id: "quick-nav", shortcut: "Alt+1..9", labelKey: "about-shortcuts-quick-nav" },
+  { id: "drawer-nav", shortcut: "Alt+Up/Down", labelKey: "about-shortcuts-drawer-nav" },
   { id: "undo", shortcut: "Ctrl+Z", labelKey: "about-shortcuts-undo" },
+  { id: "mask", shortcut: "Ctrl+Shift+M", labelKey: "about-shortcuts-mask" },
   { id: "lock", shortcut: "Ctrl+Shift+L", labelKey: "about-shortcuts-lock" },
+  { id: "help", shortcut: "? / Ctrl+/", labelKey: "about-shortcuts-help" },
 ];
 
 type LicenseTabIndex = 0 | 1 | 2 | 3;

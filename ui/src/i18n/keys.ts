@@ -1659,6 +1659,7 @@ export interface MessageVariableMap {
   "about-hl-mcp-body": undefined;
   "about-highlights-title": undefined;
   "about-highlights-subtitle": undefined;
+  "about-highlights-item-command": undefined;
   "about-highlights-item-views": undefined;
   "about-highlights-item-security": undefined;
   "about-highlights-item-insights": undefined;
@@ -1666,10 +1667,13 @@ export interface MessageVariableMap {
   "about-shortcuts-title": undefined;
   "about-shortcuts-subtitle": undefined;
   "about-shortcuts-palette": undefined;
+  "about-shortcuts-search": undefined;
+  "about-shortcuts-filter": undefined;
   "about-shortcuts-help": undefined;
   "about-shortcuts-mask": undefined;
   "about-shortcuts-sidebar": undefined;
   "about-shortcuts-quick-nav": undefined;
+  "about-shortcuts-drawer-nav": undefined;
   "about-shortcuts-undo": undefined;
   "about-shortcuts-lock": undefined;
   "about-shortcuts-view-all": undefined;

@@ -5239,8 +5239,23 @@ input[type="checkbox"] {
 }
 
 .modal-panel--about {
-  max-width: 560px;
+  max-width: 640px;
   width: 92vw;
+  max-height: min(86vh, 800px);
+  overflow-y: auto;
+}
+
+.about-modal-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.about-modal-section-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .modal-panel--shortcuts {

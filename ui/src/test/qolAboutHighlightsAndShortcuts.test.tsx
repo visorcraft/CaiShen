@@ -5,12 +5,26 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
+import { AboutModal } from "@/components/AboutModal";
 import { AboutPages, FALLBACK_ABOUT_INFO } from "@/components/AboutPages";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { createMockBackend } from "./mockTransport";
 
-describe("AboutPages Highlights & Essential Keyboard Shortcuts Summary", () => {
-  it("renders about-highlights-card and about-shortcuts-summary with all key shortcuts", () => {
+const EXPECTED_SHORTCUTS = [
+  "Ctrl+J",
+  "Ctrl+K",
+  "Ctrl+F",
+  "Ctrl+B",
+  "Alt+1..9",
+  "Alt+Up/Down",
+  "Ctrl+Z",
+  "Ctrl+Shift+M",
+  "Ctrl+Shift+L",
+  "? / Ctrl+/",
+] as const;
+
+describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", () => {
+  it("renders about-highlights-card and about-shortcuts-summary with Round 2 highlights and synced shortcuts", () => {
     const backend = createMockBackend({ unlocked: true });
 
     render(
@@ -29,30 +43,107 @@ describe("AboutPages Highlights & Essential Keyboard Shortcuts Summary", () => {
     const highlightsCard = screen.getByTestId("about-highlights-card");
     expect(highlightsCard).toBeInTheDocument();
     expect(within(highlightsCard).getByText("Highlights & Power-User Tips")).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Command Palette & Global Search/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/MRU history cleared on lock/i)).toBeInTheDocument();
     expect(within(highlightsCard).getByText(/Boxes & Spreadsheet views/i)).toBeInTheDocument();
-    expect(within(highlightsCard).getByText(/Argon2id \+ AES-256-GCM/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Copy TSV/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Ctrl\+Home\/End/i)).toBeInTheDocument();
     expect(within(highlightsCard).getByText(/Net Worth delta KPIs/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Bucket Breakdown/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Snapshot Comparison/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/strict-UTC countdowns/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Argon2id \+ AES-256-GCM/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/30s reveal auto-hide/i)).toBeInTheDocument();
+    expect(within(highlightsCard).getByText(/Live ARIA Announcer/i)).toBeInTheDocument();
     expect(within(highlightsCard).getByText(/13 WCAG 2\.1 AA Grexa themes/i)).toBeInTheDocument();
 
     const shortcutsCard = screen.getByTestId("about-shortcuts-summary");
     expect(shortcutsCard).toBeInTheDocument();
     expect(within(shortcutsCard).getByText("Essential Keyboard Shortcuts")).toBeInTheDocument();
 
-    const expectedShortcuts = [
-      "Ctrl+J",
-      "?",
-      "Ctrl+Shift+M",
-      "Ctrl+B",
-      "Alt+1..9",
-      "Ctrl+Z",
-      "Ctrl+Shift+L",
-    ];
-    for (const shortcut of expectedShortcuts) {
+    for (const shortcut of EXPECTED_SHORTCUTS) {
       expect(within(shortcutsCard).getByText(shortcut)).toBeInTheDocument();
     }
 
     // Button is hidden when onOpenShortcuts is not provided
     expect(screen.queryByTestId("about-open-shortcuts-btn")).not.toBeInTheDocument();
+  });
+
+  it("renders Round 2 highlights, synced shortcuts, and preserved version in AboutModal", async () => {
+    const backend = createMockBackend({ unlocked: true });
+
+    render(
+      <I18nProvider initialLocale="en">
+        <AboutModal open={true} client={backend.client} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+
+    const modal = await screen.findByTestId("about-modal");
+    expect(within(modal).getByTestId("about-version")).toHaveTextContent("1.0.0");
+    expect(within(modal).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
+
+    const highlights = within(modal).getByTestId("about-modal-highlights");
+    expect(within(highlights).getByText(/Command Palette & Global Search/i)).toBeInTheDocument();
+    expect(within(highlights).getByText(/Spreadsheet Mastery & Export/i)).toBeInTheDocument();
+    expect(
+      within(highlights).getByText(/Financial Insights & Strict-UTC Countdowns/i),
+    ).toBeInTheDocument();
+    expect(
+      within(highlights).getByText(/Security, Accessibility & Ergonomics/i),
+    ).toBeInTheDocument();
+
+    const shortcuts = within(modal).getByTestId("about-modal-shortcuts");
+    for (const shortcut of EXPECTED_SHORTCUTS) {
+      expect(within(shortcuts).getByText(shortcut)).toBeInTheDocument();
+    }
+  });
+
+  it("renders Round 2 highlights and keyboard reference cleanly in Thai in both AboutPages and AboutModal", async () => {
+    const backend = createMockBackend({ unlocked: true });
+
+    const { unmount } = render(
+      <I18nProvider initialLocale="th">
+        <AboutPages
+          client={backend.client}
+          info={FALLBACK_ABOUT_INFO}
+          subView="about"
+          onChangeSubView={vi.fn()}
+          unlocked={true}
+          bookMode="embedded"
+        />
+      </I18nProvider>,
+    );
+
+    const thHighlights = screen.getByTestId("about-highlights-card");
+    expect(thHighlights.textContent).toMatch(/[\u0E00-\u0E7F]/);
+    expect(within(thHighlights).getByText(/แถบคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
+    expect(within(thHighlights).getByText(/สเปรดชีตและการส่งออกขั้นสูง/)).toBeInTheDocument();
+    expect(within(thHighlights).getByText(/ข้อมูลเชิงลึกทางการเงิน/)).toBeInTheDocument();
+    expect(within(thHighlights).getByText(/ความปลอดภัย การเข้าถึง/)).toBeInTheDocument();
+
+    const thShortcuts = screen.getByTestId("about-shortcuts-summary");
+    expect(within(thShortcuts).getByText("ค้นหาทั้งสมุดบัญชี")).toBeInTheDocument();
+    expect(within(thShortcuts).getByText("โฟกัสช่องกรองของหน้าจอปัจจุบัน")).toBeInTheDocument();
+    expect(within(thShortcuts).getByText("บัญชีก่อนหน้า / ถัดไปในแถบรายละเอียด")).toBeInTheDocument();
+    for (const shortcut of EXPECTED_SHORTCUTS) {
+      expect(within(thShortcuts).getByText(shortcut)).toBeInTheDocument();
+    }
+    unmount();
+
+    render(
+      <I18nProvider initialLocale="th">
+        <AboutModal open={true} client={backend.client} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+
+    const modal = await screen.findByTestId("about-modal");
+    const modalHighlights = within(modal).getByTestId("about-modal-highlights");
+    expect(within(modalHighlights).getByText(/แถบคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
+    const modalShortcuts = within(modal).getByTestId("about-modal-shortcuts");
+    expect(within(modalShortcuts).getByText("ค้นหาทั้งสมุดบัญชี")).toBeInTheDocument();
+    for (const shortcut of EXPECTED_SHORTCUTS) {
+      expect(within(modalShortcuts).getByText(shortcut)).toBeInTheDocument();
+    }
   });
 
   it("renders about-open-shortcuts-btn and invokes onOpenShortcuts when clicked", async () => {
