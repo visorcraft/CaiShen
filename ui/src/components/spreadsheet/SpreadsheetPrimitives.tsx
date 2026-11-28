@@ -171,6 +171,186 @@ export function compareStrings(
   return collator.compare(sa, sb);
 }
 
+export type SheetColumnJumpTarget = "first" | "last" | "page-up" | "page-down";
+
+type SheetFocusMove = 0 | 1 | -1 | SheetColumnJumpTarget;
+
+function activateSheetCell(target: HTMLElement): void {
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {
+    target.focus();
+    if (target instanceof HTMLInputElement) {
+      target.select();
+    }
+  } else if (target instanceof HTMLButtonElement && !target.disabled) {
+    target.click();
+  } else {
+    target.focus();
+  }
+}
+
+/**
+ * Maps power-user spreadsheet navigation shortcuts to a column jump target:
+ * - `Ctrl+Home` / `Cmd+Home` -> `"first"`
+ * - `Ctrl+End` / `Cmd+End` -> `"last"`
+ * - `PageUp` -> `"page-up"`
+ * - `PageDown` -> `"page-down"`
+ * Plain `Home`/`End` (without Ctrl/Cmd) return `null` so normal text cursor movement is preserved.
+ */
+export function getSheetColumnJumpTarget(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+): SheetColumnJumpTarget | null {
+  if (e.altKey || e.shiftKey) {
+    return null;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === "Home") {
+    return "first";
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === "End") {
+    return "last";
+  }
+  if (!e.ctrlKey && !e.metaKey && e.key === "PageUp") {
+    return "page-up";
+  }
+  if (!e.ctrlKey && !e.metaKey && e.key === "PageDown") {
+    return "page-down";
+  }
+  return null;
+}
+
+function resolveColumnJumpTarget(
+  current: HTMLElement | null,
+  target: SheetColumnJumpTarget,
+  pageStep = 10,
+): HTMLElement | null {
+  if (!current) {
+    return null;
+  }
+  const tableEl = current.closest<HTMLElement>("[data-spreadsheet-table]");
+  const sheetCol = current.dataset.sheetCol;
+  if (!tableEl || !sheetCol) {
+    return null;
+  }
+
+  const escapedCol = sheetCol.replace(/"/g, '\\"');
+  const selector = `[data-sheet-col="${escapedCol}"]`;
+  const all = Array.from(tableEl.querySelectorAll<HTMLElement>(selector)).filter(
+    (el) =>
+      !(el instanceof HTMLButtonElement && el.disabled) &&
+      !(el instanceof HTMLInputElement && el.disabled),
+  );
+  if (all.length === 0) {
+    return null;
+  }
+
+  const currentIdx = all.indexOf(current);
+  const resolvedIdx =
+    currentIdx !== -1
+      ? currentIdx
+      : current.dataset.sheetRow !== undefined
+        ? all.findIndex((el) => el.dataset.sheetRow === current.dataset.sheetRow)
+        : -1;
+
+  const step = Math.max(1, Math.trunc(pageStep));
+  let nextIdx: number;
+  if (target === "first") {
+    nextIdx = 0;
+  } else if (target === "last") {
+    nextIdx = all.length - 1;
+  } else if (target === "page-up") {
+    const base = resolvedIdx !== -1 ? resolvedIdx : 0;
+    nextIdx = Math.max(0, base - step);
+  } else {
+    const base = resolvedIdx !== -1 ? resolvedIdx : 0;
+    nextIdx = Math.min(all.length - 1, base + step);
+  }
+
+  return all[nextIdx] ?? null;
+}
+
+/**
+ * Jumps keyboard focus within the same `data-sheet-col` column inside the
+ * enclosing `[data-spreadsheet-table]` container:
+ * - `"first"`: first row's matching cell
+ * - `"last"`: last row's matching cell
+ * - `"page-up"` / `"page-down"`: up or down by `pageStep` rows (default 10), clamped
+ */
+export function focusCellInColumn(
+  current: HTMLElement | null,
+  target: SheetColumnJumpTarget,
+  pageStep = 10,
+): HTMLElement | null {
+  const dest = resolveColumnJumpTarget(current, target, pageStep);
+  if (!dest) {
+    return null;
+  }
+  if (dest === current) {
+    dest.focus();
+    return dest;
+  }
+  activateSheetCell(dest);
+  return dest;
+}
+
+function applySheetFocusMove(
+  tableEl: HTMLElement | null,
+  currentEl: HTMLElement | null,
+  sheetCol: string,
+  rowIndex: number | undefined,
+  move: SheetFocusMove,
+): void {
+  if (move === 0) {
+    return;
+  }
+  if (move === 1 || move === -1) {
+    advanceSheetFocus(tableEl, sheetCol, rowIndex, move);
+  } else {
+    focusCellInColumn(currentEl, move);
+  }
+}
+
+function handleInlineCellKeyDown(
+  e: KeyboardEvent<HTMLInputElement>,
+  options: {
+    enterAdvancesRow: boolean;
+    skipNextBlurRef: { current: boolean };
+    commit: (move: SheetFocusMove) => Promise<void>;
+    cancelEdit: () => void;
+  },
+): void {
+  const jumpTarget = getSheetColumnJumpTarget(e);
+  if (jumpTarget) {
+    e.preventDefault();
+    options.skipNextBlurRef.current = true;
+    void options.commit(jumpTarget);
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    options.skipNextBlurRef.current = true;
+    void options.commit(options.enterAdvancesRow ? 1 : 0);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    options.skipNextBlurRef.current = true;
+    options.cancelEdit();
+  } else if (e.key === "ArrowDown" && options.enterAdvancesRow) {
+    e.preventDefault();
+    options.skipNextBlurRef.current = true;
+    void options.commit(1);
+  } else if (e.key === "ArrowUp" && options.enterAdvancesRow) {
+    e.preventDefault();
+    options.skipNextBlurRef.current = true;
+    void options.commit(-1);
+  }
+}
+
+function handleTriggerCellKeyDown(e: KeyboardEvent<HTMLButtonElement>): void {
+  const jumpTarget = getSheetColumnJumpTarget(e);
+  if (jumpTarget) {
+    e.preventDefault();
+    focusCellInColumn(e.currentTarget, jumpTarget);
+  }
+}
+
 /**
  * Advances keyboard focus vertically down (or up) to the next row's cell
  * with the same `data-sheet-col` inside the enclosing spreadsheet table.
@@ -212,16 +392,7 @@ export function advanceSheetFocus(
   if (!target) {
     return;
   }
-  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {
-    target.focus();
-    if (target instanceof HTMLInputElement) {
-      target.select();
-    }
-  } else if (target instanceof HTMLButtonElement && !target.disabled) {
-    target.click();
-  } else {
-    target.focus();
-  }
+  activateSheetCell(target);
 }
 
 export interface MaskedMoneyValueProps {
@@ -408,8 +579,9 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   }, [baselineEditable, clearSaved]);
 
   const commit = useCallback(
-    async (advanceDirection: 0 | 1 | -1) => {
+    async (move: SheetFocusMove) => {
       const tableEl = cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null;
+      const currentEl = inputRef.current;
       const trimmed = draft.trim();
 
       // Determine target minor units
@@ -443,12 +615,19 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           : (parseStrictBigInt(valueMinor)?.toString() ?? valueMinor.trim());
 
       if (nextMinor === currentCanonical) {
+        if (
+          typeof move === "string" &&
+          currentEl &&
+          resolveColumnJumpTarget(currentEl, move) === currentEl
+        ) {
+          setErrorText(null);
+          setSaveState("idle");
+          return;
+        }
         setEditing(false);
         setErrorText(null);
         setSaveState("idle");
-        if (advanceDirection !== 0) {
-          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
-        }
+        applySheetFocusMove(tableEl, currentEl, sheetCol, rowIndex, move);
         return;
       }
 
@@ -462,9 +641,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           return;
         }
         triggerSaved();
-        if (advanceDirection !== 0) {
-          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
-        }
+        applySheetFocusMove(tableEl, currentEl, sheetCol, rowIndex, move);
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
@@ -518,23 +695,12 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(enterAdvancesRow ? 1 : 0);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        cancelEdit();
-      } else if (e.key === "ArrowDown" && enterAdvancesRow) {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(1);
-      } else if (e.key === "ArrowUp" && enterAdvancesRow) {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(-1);
-      }
+      handleInlineCellKeyDown(e, {
+        enterAdvancesRow,
+        skipNextBlurRef,
+        commit,
+        cancelEdit,
+      });
     },
     [cancelEdit, commit, enterAdvancesRow],
   );
@@ -630,6 +796,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           data-mask-dots={showMaskedDots ? "true" : undefined}
           data-testid={testId}
           onClick={startEdit}
+          onKeyDown={handleTriggerCellKeyDown}
           onMouseEnter={() => setRevealed(true)}
           onMouseLeave={() => setRevealed(false)}
           onFocus={() => setRevealed(true)}
@@ -738,8 +905,9 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
   }, [baselineStr, clearSaved]);
 
   const commit = useCallback(
-    async (advanceDirection: 0 | 1 | -1) => {
+    async (move: SheetFocusMove) => {
       const tableEl = cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null;
+      const currentEl = inputRef.current;
       const trimmed = draft.trim();
       let nextCanonical: string | null;
 
@@ -771,12 +939,19 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
 
       const currentCanonical = baselineStr || null;
       if (nextCanonical === currentCanonical) {
+        if (
+          typeof move === "string" &&
+          currentEl &&
+          resolveColumnJumpTarget(currentEl, move) === currentEl
+        ) {
+          setErrorText(null);
+          setSaveState("idle");
+          return;
+        }
         setEditing(false);
         setErrorText(null);
         setSaveState("idle");
-        if (advanceDirection !== 0) {
-          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
-        }
+        applySheetFocusMove(tableEl, currentEl, sheetCol, rowIndex, move);
         return;
       }
 
@@ -790,9 +965,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           return;
         }
         triggerSaved();
-        if (advanceDirection !== 0) {
-          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
-        }
+        applySheetFocusMove(tableEl, currentEl, sheetCol, rowIndex, move);
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
@@ -817,23 +990,12 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(enterAdvancesRow ? 1 : 0);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        cancelEdit();
-      } else if (e.key === "ArrowDown" && enterAdvancesRow) {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(1);
-      } else if (e.key === "ArrowUp" && enterAdvancesRow) {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(-1);
-      }
+      handleInlineCellKeyDown(e, {
+        enterAdvancesRow,
+        skipNextBlurRef,
+        commit,
+        cancelEdit,
+      });
     },
     [cancelEdit, commit, enterAdvancesRow],
   );
@@ -903,6 +1065,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           data-mask-dots={showMaskedDots ? "true" : undefined}
           data-testid={testId}
           onClick={startEdit}
+          onKeyDown={handleTriggerCellKeyDown}
           onMouseEnter={() => setRevealed(true)}
           onMouseLeave={() => setRevealed(false)}
           onFocus={() => setRevealed(true)}
@@ -998,18 +1161,26 @@ export const InlineNotesCell = memo(function InlineNotesCell({
   }, [clearSaved, value]);
 
   const commit = useCallback(
-    async (advanceDirection: 0 | 1 | -1) => {
+    async (move: SheetFocusMove) => {
       const tableEl = cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null;
+      const currentEl = inputRef.current;
       const cleaned = draft.trim() || null;
       const currentCleaned = baseline || null;
 
       if (cleaned === currentCleaned) {
+        if (
+          typeof move === "string" &&
+          currentEl &&
+          resolveColumnJumpTarget(currentEl, move) === currentEl
+        ) {
+          setErrorText(null);
+          setSaveState("idle");
+          return;
+        }
         setEditing(false);
         setErrorText(null);
         setSaveState("idle");
-        if (advanceDirection !== 0) {
-          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
-        }
+        applySheetFocusMove(tableEl, currentEl, sheetCol, rowIndex, move);
         return;
       }
 
@@ -1023,9 +1194,7 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           return;
         }
         triggerSaved();
-        if (advanceDirection !== 0) {
-          advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
-        }
+        applySheetFocusMove(tableEl, currentEl, sheetCol, rowIndex, move);
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
@@ -1038,15 +1207,12 @@ export const InlineNotesCell = memo(function InlineNotesCell({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        void commit(enterAdvancesRow ? 1 : 0);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        skipNextBlurRef.current = true;
-        cancelEdit();
-      }
+      handleInlineCellKeyDown(e, {
+        enterAdvancesRow,
+        skipNextBlurRef,
+        commit,
+        cancelEdit,
+      });
     },
     [cancelEdit, commit, enterAdvancesRow],
   );
@@ -1110,6 +1276,7 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           data-sheet-row={rowIndex}
           data-testid={testId}
           onClick={startEdit}
+          onKeyDown={handleTriggerCellKeyDown}
         >
           <span className="spreadsheet-notes-truncate">
             {baseline || t("balance-unknown-dash")}
@@ -1234,6 +1401,7 @@ export function SortableHeader<K extends string>({
   const ariaSort = isSorted ? (direction === "asc" ? "ascending" : "descending") : "none";
   const thClass = [
     numeric ? "spreadsheet-th--num" : "",
+    isSorted ? "spreadsheet-th--sorted" : "",
     className ?? "",
   ]
     .filter(Boolean)
@@ -1252,7 +1420,10 @@ export function SortableHeader<K extends string>({
       >
         <span>{label}</span>
         {isSorted && (
-          <span className="spreadsheet-sort-glyph" aria-hidden="true">
+          <span
+            className="spreadsheet-sort-glyph spreadsheet-sort-arrow--active"
+            aria-hidden="true"
+          >
             {direction === "asc" ? "▲" : "▼"}
           </span>
         )}
