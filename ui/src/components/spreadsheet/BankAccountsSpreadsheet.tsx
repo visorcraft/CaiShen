@@ -18,6 +18,7 @@ import {
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -207,7 +208,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="bank-accounts-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="bank-accounts">
           <thead>
             <tr>
@@ -390,7 +391,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

@@ -11,6 +11,7 @@ import {
   InlineIntegerCell,
   InlineNotesCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
@@ -210,7 +211,7 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="loyalty-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="loyalty">
           <thead>
             <tr>
@@ -349,7 +350,7 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

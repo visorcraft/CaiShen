@@ -8,6 +8,7 @@ import { ownerAccentColor } from "../formHelpers";
 import {
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
@@ -159,7 +160,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
         totalCount={rows.length}
         testId="insurance-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="insurance">
           <thead>
             <tr>
@@ -296,7 +297,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
             )}
           </tbody>
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

@@ -35,6 +35,7 @@ import { TabBar } from "./TabBar";
 import {
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
   compareMinorUnits,
@@ -688,7 +689,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                   totalCount={visibleItems.length}
                   testId="agenda-sheet-toolbar"
                 />
-                <div className="spreadsheet-wrap">
+                <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="agenda">
                     <thead>
                       <tr>
@@ -868,7 +869,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                       )}
                     </tbody>
                   </table>
-                </div>
+                </SpreadsheetScrollFrame>
               </div>
             ) : (
               <div className="table-wrap">

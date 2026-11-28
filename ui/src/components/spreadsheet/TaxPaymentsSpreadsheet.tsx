@@ -6,6 +6,7 @@ import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../Context
 import {
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
@@ -171,7 +172,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
         totalCount={rows.length}
         testId="tax-payments-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="tax-payments">
           <thead>
             <tr>
@@ -319,7 +320,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

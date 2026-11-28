@@ -38,6 +38,7 @@ import { confirmDeleteAction, formatBpsPercent } from "./formHelpers";
 import {
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
   compareMinorUnits,
@@ -817,7 +818,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   totalCount={overview.rooms.length}
                   testId="ctr-rooms-sheet-toolbar"
                 />
-                <div className="spreadsheet-wrap">
+                <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="contributions-rooms">
                     <thead>
                       <tr>
@@ -957,7 +958,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       </tfoot>
                     )}
                   </table>
-                </div>
+                </SpreadsheetScrollFrame>
               </div>
             ) : (
               <div className="contrib-dashboard-grid" data-testid="ctr-dashboard-grid">
@@ -1387,7 +1388,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   totalCount={overview.limits.length}
                   testId="ctr-limits-sheet-toolbar"
                 />
-                <div className="spreadsheet-wrap">
+                <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="contributions-limits">
                     <thead>
                       <tr>
@@ -1473,7 +1474,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       </tfoot>
                     )}
                   </table>
-                </div>
+                </SpreadsheetScrollFrame>
               </div>
             ) : (
               overview.limits.map((lim) => (
@@ -1619,7 +1620,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   totalCount={overview.entries.length}
                   testId="ctr-entries-sheet-toolbar"
                 />
-                <div className="spreadsheet-wrap">
+                <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="contributions-entries">
                     <thead>
                       <tr>
@@ -1719,7 +1720,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                       </tfoot>
                     )}
                   </table>
-                </div>
+                </SpreadsheetScrollFrame>
               </div>
             ) : (
               overview.entries.map((entry) => (

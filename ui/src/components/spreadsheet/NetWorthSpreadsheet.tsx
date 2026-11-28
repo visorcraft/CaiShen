@@ -15,6 +15,7 @@ import { localizeSnapshotBucket } from "../StalenessBadge";
 import {
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
@@ -198,7 +199,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
   return (
     <div className="spreadsheet-section" data-testid="net-worth-spreadsheet">
       {/* Compact dense live net-worth bucket strip/table */}
-      <div className="spreadsheet-wrap" data-testid="nw-sheet-live-card">
+      <SpreadsheetScrollFrame data-testid="nw-sheet-live-card">
         <table className="spreadsheet-table" data-testid="nw-sheet-live-table">
           <thead>
             <tr>
@@ -290,7 +291,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
             </tr>
           </tbody>
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
 
       {/* Dense Excel Track-sheet style stored snapshots table */}
       <SpreadsheetToolbar
@@ -300,7 +301,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
         totalCount={overview.snapshots.length}
         testId="net-worth-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="net-worth">
           <thead>
             <tr>
@@ -588,7 +589,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
             )}
           </tbody>
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

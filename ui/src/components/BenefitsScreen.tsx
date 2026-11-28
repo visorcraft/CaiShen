@@ -19,6 +19,7 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { confirmDeleteAction } from "./formHelpers";
 import {
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
   compareStrings,
@@ -285,7 +286,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                 totalCount={displayedBenefits.length}
                 testId="benefits-sheet-toolbar"
               />
-              <div className="spreadsheet-wrap">
+              <SpreadsheetScrollFrame>
                 <table className="spreadsheet-table" data-spreadsheet-table="benefits">
                   <thead>
                     <tr>
@@ -384,7 +385,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                     )}
                   </tbody>
                 </table>
-              </div>
+              </SpreadsheetScrollFrame>
             </div>
           ) : (
             displayedBenefits.map((b) => (

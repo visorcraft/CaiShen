@@ -5,8 +5,10 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type ComponentPropsWithoutRef,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -1264,3 +1266,71 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
     </div>
   );
 });
+
+export interface SpreadsheetScrollShadowState<T extends HTMLElement = HTMLDivElement> {
+  ref: RefObject<T | null>;
+  scrolledX: boolean;
+  scrolledY: boolean;
+}
+
+/**
+ * Passively tracks horizontal (`scrollLeft > 1`) and vertical (`scrollTop > 1`)
+ * scroll offsets on a spreadsheet scroll container so sticky columns and headers
+ * can elevate cleanly via `data-scrolled-x` and `data-scrolled-y`.
+ */
+export function useSpreadsheetScrollShadow<
+  T extends HTMLElement = HTMLDivElement,
+>(): SpreadsheetScrollShadowState<T> {
+  const ref = useRef<T | null>(null);
+  const [scrolledX, setScrolledX] = useState(false);
+  const [scrolledY, setScrolledY] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) {
+      return;
+    }
+
+    const sync = () => {
+      const nextX = el.scrollLeft > 1;
+      const nextY = el.scrollTop > 1;
+      setScrolledX((prev) => (prev === nextX ? prev : nextX));
+      setScrolledY((prev) => (prev === nextY ? prev : nextY));
+    };
+
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", sync);
+    };
+  }, []);
+
+  return { ref, scrolledX, scrolledY };
+}
+
+export type SpreadsheetScrollFrameProps = ComponentPropsWithoutRef<"div">;
+
+/**
+ * Reusable `.spreadsheet-wrap` scroll container that exposes `data-scrolled-x`
+ * and `data-scrolled-y` for sticky column/header scroll shadows.
+ */
+export function SpreadsheetScrollFrame({
+  className,
+  children,
+  ...rest
+}: SpreadsheetScrollFrameProps) {
+  const { ref, scrolledX, scrolledY } = useSpreadsheetScrollShadow<HTMLDivElement>();
+  const combinedClass = className ? `spreadsheet-wrap ${className}` : "spreadsheet-wrap";
+
+  return (
+    <div
+      ref={ref}
+      className={combinedClass}
+      data-scrolled-x={scrolledX ? "true" : "false"}
+      data-scrolled-y={scrolledY ? "true" : "false"}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+}

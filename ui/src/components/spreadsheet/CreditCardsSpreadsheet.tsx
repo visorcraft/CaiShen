@@ -23,6 +23,7 @@ import {
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -262,7 +263,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="credit-cards-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="credit-cards">
           <thead>
             <tr>
@@ -496,7 +497,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

@@ -26,6 +26,7 @@ import {
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -261,7 +262,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="properties-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="properties">
           <thead>
             <tr>
@@ -447,7 +448,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });
@@ -657,7 +658,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="vehicles-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="vehicles">
           <thead>
             <tr>
@@ -811,7 +812,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });
@@ -991,7 +992,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="loans-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="loans">
           <thead>
             <tr>
@@ -1168,7 +1169,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

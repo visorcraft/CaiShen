@@ -27,6 +27,7 @@ import { TabBar } from "./TabBar";
 import { confirmDeleteAction } from "./formHelpers";
 import {
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
   compareNullableNumbers,
@@ -708,7 +709,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                   totalCount={visibleDocs.length}
                   testId="identity-docs-sheet-toolbar"
                 />
-                <div className="spreadsheet-wrap">
+                <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="identity-docs">
                     <thead>
                       <tr>
@@ -819,7 +820,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       )}
                     </tbody>
                   </table>
-                </div>
+                </SpreadsheetScrollFrame>
               </div>
             ) : (
               visibleDocs.map((doc) => {
@@ -1051,7 +1052,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                     totalCount={visibleScoreHistory.length}
                     testId="identity-scores-sheet-toolbar"
                   />
-                  <div className="spreadsheet-wrap">
+                  <SpreadsheetScrollFrame>
                     <table className="spreadsheet-table" data-spreadsheet-table="identity-scores">
                       <thead>
                         <tr>
@@ -1122,7 +1123,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                         )}
                       </tbody>
                     </table>
-                  </div>
+                  </SpreadsheetScrollFrame>
                 </div>
               ) : (
                 visibleScoreHistory.map((s) => {

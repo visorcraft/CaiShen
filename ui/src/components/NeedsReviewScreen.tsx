@@ -38,6 +38,7 @@ import { useToast } from "./ToastProvider";
 import {
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
   advanceSheetFocus,
@@ -1224,7 +1225,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                 </div>
               </div>
             )}
-            <div className="spreadsheet-wrap">
+            <SpreadsheetScrollFrame>
               <table
                 ref={sheetTableRef}
                 className="spreadsheet-table"
@@ -1511,7 +1512,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                   )}
                 </tbody>
               </table>
-            </div>
+            </SpreadsheetScrollFrame>
           </div>
         ) : (
           data.rows.map((row) => {

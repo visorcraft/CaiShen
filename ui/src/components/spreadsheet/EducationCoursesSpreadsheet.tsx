@@ -10,6 +10,7 @@ import { creditsBpsToEditable } from "../formHelpers";
 import {
   InlineNotesCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareNullableNumbers,
   compareStrings,
@@ -192,7 +193,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
         totalCount={rows.length}
         testId="edu-courses-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="education-courses">
           <thead>
             <tr>
@@ -325,7 +326,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

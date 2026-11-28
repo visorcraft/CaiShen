@@ -6,6 +6,7 @@ export {
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   advanceSheetFocus,
   compareMinorUnits,
@@ -14,6 +15,7 @@ export {
   isZeroMinorUnits,
   sumMinorUnits,
   useSheetSort,
+  useSpreadsheetScrollShadow,
   type InlineIntegerCellProps,
   type InlineMoneyCellProps,
   type InlineNotesCellProps,
@@ -22,6 +24,8 @@ export {
   type SheetSortState,
   type SortDirection,
   type SortableHeaderProps,
+  type SpreadsheetScrollFrameProps,
+  type SpreadsheetScrollShadowState,
   type SpreadsheetToolbarProps,
 } from "./SpreadsheetPrimitives";
 export {

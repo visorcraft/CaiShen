@@ -14,6 +14,7 @@ import {
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
@@ -193,7 +194,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
         hiddenZeroCount={hiddenZeroCount}
         testId="investments-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="investments">
           <thead>
             <tr>
@@ -364,7 +365,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });

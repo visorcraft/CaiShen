@@ -10,6 +10,7 @@ import {
   InlineNotesCell,
   MaskedMoneyValue,
   SortableHeader,
+  SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareStrings,
@@ -378,7 +379,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         totalCount={totalRowCount}
         testId="budget-sheet-toolbar"
       />
-      <div className="spreadsheet-wrap">
+      <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="budget">
           <thead>
             <tr>
@@ -630,7 +631,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
             </tfoot>
           )}
         </table>
-      </div>
+      </SpreadsheetScrollFrame>
     </div>
   );
 });
