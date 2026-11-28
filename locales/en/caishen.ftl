@@ -2910,3 +2910,9 @@ ret-tax-mix-title = Tax-treatment mix
 ret-tax-mix-masked-note = Balances and shares hidden while amounts are masked
 ret-tax-mix-excluded = { $count } excluded
 ret-tax-mix-filter-hint = Filter by { $treatment }
+
+# Assets & Property person filter
+lp-filter-clear = Clear filter
+lp-prop-no-person-matches = No properties for { $person }.
+lp-veh-no-person-matches = No vehicles for { $person }.
+lp-loan-no-person-matches = No loans for { $person }.

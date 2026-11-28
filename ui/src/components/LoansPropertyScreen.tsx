@@ -1,9 +1,19 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
   formatInteger,
   minorUnitsToEditableString,
+  parseStrictBigInt,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import {
@@ -24,8 +34,20 @@ import type {
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { AssetsPropertyKpiStrip } from "./AssetsPropertyKpiStrip";
+import {
+  computeAssetsPersonCounts,
+  computeLoanPersonCounts,
+  computePropertyPersonCounts,
+  computeVehiclePersonCounts,
+  filterAssetsByPerson,
+  filterLoansByPerson,
+  filterPropertiesByPerson,
+  filterVehiclesByPerson,
+  type AssetsPropertyTab,
+} from "./assetsPropertyFilters";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -69,6 +91,18 @@ import {
 } from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
+
+export {
+  computeAssetsPersonCounts,
+  computeLoanPersonCounts,
+  computePropertyPersonCounts,
+  computeVehiclePersonCounts,
+  filterAssetsByPerson,
+  filterLoansByPerson,
+  filterPropertiesByPerson,
+  filterVehiclesByPerson,
+  type AssetsPropertyTab,
+};
 
 const CADENCES = STANDARD_CADENCES;
 
@@ -281,6 +315,30 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   const handlePropertiesStatusChange = onPropertiesStatusFilterChange ?? setLocalPropertiesStatus;
   const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
 
+  const [tab, setTab] = useState<AssetsPropertyTab>("property");
+  const [personFilterState, setPersonFilterState] = useState<{
+    epoch: number;
+    personId: number | null;
+  }>({ epoch: lockEpoch, personId: null });
+  const selectedPersonId: number | null =
+    personFilterState.epoch === lockEpoch &&
+    (personFilterState.personId === null ||
+      activePeople.some((p) => p.id === personFilterState.personId))
+      ? personFilterState.personId
+      : null;
+  const setSelectedPersonId = useCallback(
+    (personId: number | null) => {
+      setPersonFilterState({ epoch: lockEpoch, personId });
+    },
+    [lockEpoch],
+  );
+  const selectedPersonName = useMemo(() => {
+    if (selectedPersonId === null) {
+      return "";
+    }
+    return activePeople.find((p) => p.id === selectedPersonId)?.preferred_name ?? "";
+  }, [activePeople, selectedPersonId]);
+
   const loansStatusCounts = useMemo(
     () =>
       computeStatusCounts(
@@ -294,7 +352,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     [loansView.rows, effectiveLoansStatus, showZeroBalances, today],
   );
 
-  const displayedLoans = useMemo(
+  const loansBeforePersonFilter = useMemo(
     () =>
       loansView.rows.filter(
         (item) =>
@@ -302,6 +360,10 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
           (showZeroBalances || !isZeroMinorBalance(item.account.balance_minor)),
       ),
     [loansView.rows, effectiveLoansStatus, showZeroBalances, today],
+  );
+  const displayedLoans = useMemo(
+    () => filterLoansByPerson(loansBeforePersonFilter, selectedPersonId),
+    [loansBeforePersonFilter, selectedPersonId],
   );
   const hiddenZeroLoansCount = useMemo(() => {
     if (showZeroBalances) {
@@ -311,24 +373,32 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     for (const item of loansView.rows) {
       if (
         matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveLoansStatus) &&
+        (selectedPersonId === null || item.account.owner_ids.includes(selectedPersonId)) &&
         isZeroMinorBalance(item.account.balance_minor)
       ) {
         count += 1;
       }
     }
     return count;
-  }, [effectiveLoansStatus, loansView.rows, showZeroBalances, today]);
+  }, [effectiveLoansStatus, loansView.rows, selectedPersonId, showZeroBalances, today]);
   const loanAccountRows = useMemo(() => displayedLoans.map((r) => r.account), [displayedLoans]);
   const effectiveLoansFooter = useMemo(
     () =>
-      effectiveLoansStatus === "closed" || !showZeroBalances
-        ? computeFilteredFooter(loanAccountRows, loansView.footer, null, reportingCurrency, today)
+      effectiveLoansStatus === "closed" || !showZeroBalances || selectedPersonId !== null
+        ? computeFilteredFooter(
+            loanAccountRows,
+            loansView.footer,
+            selectedPersonId,
+            reportingCurrency,
+            today,
+          )
         : loansView.footer,
     [
       effectiveLoansStatus,
       loanAccountRows,
       loansView.footer,
       reportingCurrency,
+      selectedPersonId,
       showZeroBalances,
       today,
     ],
@@ -344,15 +414,56 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     [propertiesView.rows, effectivePropertiesStatus, today],
   );
 
-  const displayedProperties = useMemo(
+  const propertiesBeforePersonFilter = useMemo(
     () =>
       propertiesView.rows.filter((prop) =>
         matchesStatusFilter(isClosedOnDate(prop.closed_on, today), effectivePropertiesStatus),
       ),
     [propertiesView.rows, effectivePropertiesStatus, today],
   );
+  const displayedProperties = useMemo(
+    () => filterPropertiesByPerson(propertiesBeforePersonFilter, selectedPersonId),
+    [propertiesBeforePersonFilter, selectedPersonId],
+  );
+  const displayedVehicles = useMemo(
+    () => filterVehiclesByPerson(vehicles, selectedPersonId),
+    [vehicles, selectedPersonId],
+  );
+  const activeTabPersonCounts = useMemo(
+    () =>
+      computeAssetsPersonCounts(
+        {
+          properties: propertiesBeforePersonFilter,
+          vehicles,
+          loans: loansBeforePersonFilter,
+        },
+        tab,
+      ),
+    [loansBeforePersonFilter, propertiesBeforePersonFilter, tab, vehicles],
+  );
+  const activeTabBeforePersonCount =
+    tab === "property"
+      ? propertiesBeforePersonFilter.length
+      : tab === "vehicles"
+        ? vehicles.length
+        : loansBeforePersonFilter.length;
+  const activeTabDisplayedCount =
+    tab === "property"
+      ? displayedProperties.length
+      : tab === "vehicles"
+        ? displayedVehicles.length
+        : displayedLoans.length;
+  const showPersonEmptyState =
+    selectedPersonId !== null &&
+    activeTabDisplayedCount === 0 &&
+    activeTabBeforePersonCount > 0;
+  const personEmptyMessage =
+    tab === "property"
+      ? t("lp-prop-no-person-matches", { person: selectedPersonName })
+      : tab === "vehicles"
+        ? t("lp-veh-no-person-matches", { person: selectedPersonName })
+        : t("lp-loan-no-person-matches", { person: selectedPersonName });
 
-  const [tab, setTab] = useState<"property" | "vehicles" | "loans">("property");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError } = useScreenActions({
     client,
@@ -996,17 +1107,57 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 
   const formatMiles = (miles: number): string => formatInteger(locale, miles);
 
-  const propFooter =
-    effectivePropertiesStatus === "closed"
-      ? {
-          visible_value_total_minor: "0",
-          visible_linked_loan_total_minor: "0",
-          visible_equity_total_minor: "0",
-          household_value_total_minor: propertiesView.footer.household_value_total_minor,
-          visible_excluded_count: 0,
-          household_excluded_count: propertiesView.footer.household_excluded_count,
-        }
-      : propertiesView.footer;
+  const propFooter = useMemo(() => {
+    if (effectivePropertiesStatus === "closed") {
+      return {
+        visible_value_total_minor: "0",
+        visible_linked_loan_total_minor: "0",
+        visible_equity_total_minor: "0",
+        household_value_total_minor: propertiesView.footer.household_value_total_minor,
+        visible_excluded_count: 0,
+        household_excluded_count: propertiesView.footer.household_excluded_count,
+      };
+    }
+    if (selectedPersonId === null) {
+      return propertiesView.footer;
+    }
+    let valueSum = 0n;
+    let loanSum = 0n;
+    let equitySum = 0n;
+    let excludedCount = 0;
+    for (const prop of displayedProperties) {
+      const val = prop.value_minor != null ? parseStrictBigInt(prop.value_minor) : null;
+      if (val === null) {
+        excludedCount += 1;
+      } else {
+        valueSum += val;
+      }
+      const loan =
+        prop.linked_loan_balance_minor != null
+          ? parseStrictBigInt(prop.linked_loan_balance_minor)
+          : null;
+      if (loan !== null) {
+        loanSum += loan;
+      }
+      const eq =
+        prop.equity_minor != null
+          ? parseStrictBigInt(prop.equity_minor)
+          : val !== null
+            ? val - (loan ?? 0n)
+            : null;
+      if (eq !== null) {
+        equitySum += eq;
+      }
+    }
+    return {
+      visible_value_total_minor: valueSum.toString(),
+      visible_linked_loan_total_minor: loanSum.toString(),
+      visible_equity_total_minor: equitySum.toString(),
+      household_value_total_minor: propertiesView.footer.household_value_total_minor,
+      visible_excluded_count: excludedCount,
+      household_excluded_count: propertiesView.footer.household_excluded_count,
+    };
+  }, [displayedProperties, effectivePropertiesStatus, propertiesView.footer, selectedPersonId]);
   const propSnapshot = propertiesView.snapshot;
 
   return (
@@ -1030,7 +1181,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 {
                   id: "vehicles" as const,
                   label: t("iv-tab-vehicles"),
-                  count: vehicles.length,
+                  count: displayedVehicles.length,
                   testId: "lp-tab-vehicles",
                 },
                 {
@@ -1053,9 +1204,26 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
         }
       />
 
+      {activePeople.length > 0 && (
+        <div className="screen-filter-bar" data-testid="assets-person-filter-bar">
+          <PersonFilterBar
+            people={activePeople}
+            selectedPersonId={selectedPersonId}
+            allLabel={t("register-person-all")}
+            ariaLabel={t("nav-people")}
+            toggleOffOnReselect={true}
+            chipDataAttr="person"
+            testId="assets-person-filter"
+            totalCount={activeTabBeforePersonCount}
+            countsByPersonId={activeTabPersonCounts}
+            onSelectPerson={setSelectedPersonId}
+          />
+        </div>
+      )}
+
       <AssetsPropertyKpiStrip
         properties={displayedProperties}
-        vehicles={vehicles}
+        vehicles={displayedVehicles}
         loans={displayedLoans}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
@@ -1110,34 +1278,45 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
               </span>
             </div>
           )}
-          <div className="nw-scroll" data-testid="assets-property-spreadsheet-wrap">
-            <AssetsPropertySpreadsheet
-              client={client}
-              tab={tab === "property" ? "properties" : tab}
-              properties={displayedProperties}
-              vehicles={vehicles}
-              loans={displayedLoans}
-              today={today}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              maskAmounts={maskAmounts}
-              enterAdvancesRow={enterAdvancesRow}
-              showZeroBalances={showZeroBalances}
-              onDataUpdated={onDataUpdated}
-              onLockedError={onLockedError}
-              onBanner={setBanner}
-              onEditProperty={(prop) => {
-                startEditProperty(prop);
-                onChangeViewMode?.("boxes");
-              }}
-              onEditVehicle={(veh) => {
-                startEditVehicle(veh);
-                onChangeViewMode?.("boxes");
-              }}
-              onDeleteVehicle={(veh) => handleDeleteVehicle(veh.id)}
-              onSelectLoanRow={onSelectRow}
+          {showPersonEmptyState ? (
+            <EmptyState
+              variant="filtered"
+              testId="assets-person-empty"
+              message={personEmptyMessage}
+              actionLabel={t("lp-filter-clear")}
+              onAction={() => setSelectedPersonId(null)}
+              actionTestId="assets-clear-person-filter"
             />
-          </div>
+          ) : (
+            <div className="nw-scroll" data-testid="assets-property-spreadsheet-wrap">
+              <AssetsPropertySpreadsheet
+                client={client}
+                tab={tab === "property" ? "properties" : tab}
+                properties={displayedProperties}
+                vehicles={displayedVehicles}
+                loans={displayedLoans}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onEditProperty={(prop) => {
+                  startEditProperty(prop);
+                  onChangeViewMode?.("boxes");
+                }}
+                onEditVehicle={(veh) => {
+                  startEditVehicle(veh);
+                  onChangeViewMode?.("boxes");
+                }}
+                onDeleteVehicle={(veh) => handleDeleteVehicle(veh.id)}
+                onSelectLoanRow={onSelectRow}
+              />
+            </div>
+          )}
           {tab === "loans" && (
             <FooterAndSnapshot
               footer={effectiveLoansFooter}
@@ -1158,10 +1337,21 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             aria-label={t("iv-tab-vehicles")}
             data-testid="vehicles-list"
           >
-            {vehicles.length === 0 ? (
-              <EmptyState message={t("iv-vehicles-empty")} />
+            {displayedVehicles.length === 0 ? (
+              showPersonEmptyState ? (
+                <EmptyState
+                  variant="filtered"
+                  testId="assets-person-empty"
+                  message={personEmptyMessage}
+                  actionLabel={t("lp-filter-clear")}
+                  onAction={() => setSelectedPersonId(null)}
+                  actionTestId="assets-clear-person-filter"
+                />
+              ) : (
+                <EmptyState message={t("iv-vehicles-empty")} />
+              )
             ) : (
-              vehicles.map((v) => {
+              displayedVehicles.map((v) => {
                 const cardStyle = {
                   "--row-owner-accent": v.owner_color || "var(--accent)",
                 } as CSSProperties;
@@ -1676,13 +1866,24 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
 
           <section className="review-list-scroll" aria-label={t("lp-tab-loans")} data-testid="loans-list">
             {displayedLoans.length === 0 ? (
-              <EmptyState
-                message={
-                  effectiveLoansStatus === "closed"
-                    ? t("status-filter-empty-closed")
-                    : t("lp-loans-empty")
-                }
-              />
+              showPersonEmptyState ? (
+                <EmptyState
+                  variant="filtered"
+                  testId="assets-person-empty"
+                  message={personEmptyMessage}
+                  actionLabel={t("lp-filter-clear")}
+                  onAction={() => setSelectedPersonId(null)}
+                  actionTestId="assets-clear-person-filter"
+                />
+              ) : (
+                <EmptyState
+                  message={
+                    effectiveLoansStatus === "closed"
+                      ? t("status-filter-empty-closed")
+                      : t("lp-loans-empty")
+                  }
+                />
+              )
             ) : (
               displayedLoans.map((item) => {
                 const acct = item.account;
@@ -2026,13 +2227,24 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
               data-testid="property-list"
             >
               {displayedProperties.length === 0 ? (
-                <EmptyState
-                  message={
-                    effectivePropertiesStatus === "closed"
-                      ? t("status-filter-empty-closed-properties")
-                      : t("lp-prop-empty")
-                  }
-                />
+                showPersonEmptyState ? (
+                  <EmptyState
+                    variant="filtered"
+                    testId="assets-person-empty"
+                    message={personEmptyMessage}
+                    actionLabel={t("lp-filter-clear")}
+                    onAction={() => setSelectedPersonId(null)}
+                    actionTestId="assets-clear-person-filter"
+                  />
+                ) : (
+                  <EmptyState
+                    message={
+                      effectivePropertiesStatus === "closed"
+                        ? t("status-filter-empty-closed-properties")
+                        : t("lp-prop-empty")
+                    }
+                  />
+                )
               ) : (
                 displayedProperties.map((prop) => {
                   const isClosed = isClosedOnDate(prop.closed_on, today);

@@ -2875,3 +2875,9 @@ ret-tax-mix-title = สัดส่วนประเภทภาษี
 ret-tax-mix-masked-note = ซ่อนยอดเงินและสัดส่วนขณะปิดบังยอดเงิน
 ret-tax-mix-excluded = ไม่รวม { $count } รายการ
 ret-tax-mix-filter-hint = กรองตาม{ $treatment }
+
+# ตัวกรองบุคคลหน้าสินทรัพย์และอสังหาริมทรัพย์
+lp-filter-clear = ล้างตัวกรอง
+lp-prop-no-person-matches = ไม่มีอสังหาริมทรัพย์สำหรับ { $person }
+lp-veh-no-person-matches = ไม่มียานพาหนะสำหรับ { $person }
+lp-loan-no-person-matches = ไม่มีสินเชื่อสำหรับ { $person }

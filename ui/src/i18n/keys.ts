@@ -2707,6 +2707,10 @@ export interface MessageVariableMap {
   "ret-tax-mix-masked-note": undefined;
   "ret-tax-mix-excluded": { count: number };
   "ret-tax-mix-filter-hint": { treatment: string };
+  "lp-filter-clear": undefined;
+  "lp-prop-no-person-matches": { person: string };
+  "lp-veh-no-person-matches": { person: string };
+  "lp-loan-no-person-matches": { person: string };
 }
 
 export type MessageId = keyof MessageVariableMap;
