@@ -1339,6 +1339,16 @@ ccol-open-url = เปิดลิงก์
 ccol-edit-cell = แก้ไข
 ccol-filter-prefix = กำหนดเอง: { $name }
 ccol-sort-order-badge = ลำดับ { $order }
+custom-cols-count = { $count } คอลัมน์กำหนดเอง
+custom-col-duplicate-name = มีคอลัมน์กำหนดเองชื่อ "{ $name }" อยู่ในทะเบียนนี้แล้ว
+custom-col-hint-text = ข้อความอิสระ (ค้นหาและเรียงลำดับได้)
+custom-col-hint-money = จำนวนเงินแบบแม่นยำตามหน่วยย่อยของสมุดบัญชี (ไม่รวมในยอดรวม)
+custom-col-hint-date = วันที่ตามปฏิทินในรูปแบบ YYYY-MM-DD
+custom-col-hint-url = ลิงก์เว็บ (http:// หรือ https://) พร้อมปุ่มเปิดด่วน
+custom-col-hint-boolean = ตัวเลือก ใช่ / ไม่ใช่ (หรือเว้นว่างเมื่อไม่ได้ระบุ)
+custom-col-toast-created = เพิ่มคอลัมน์กำหนดเอง "{ $name }" แล้ว
+custom-col-toast-updated = อัปเดตคอลัมน์กำหนดเอง "{ $name }" แล้ว
+custom-col-toast-deleted = ลบคอลัมน์กำหนดเอง "{ $name }" แล้ว
 
 att-open-button = ไฟล์แนบ
 att-open-button-count = ไฟล์แนบ ({ $count })

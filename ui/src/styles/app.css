@@ -13141,3 +13141,102 @@ input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
 }
+
+/* CustomColumnsModal semantic type badges, duplicate validation & hints */
+.custom-cols-header-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+}
+
+.custom-cols-count-pill {
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  border: 1px solid var(--separator);
+}
+
+.custom-col-type-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.custom-col-type-badge--text {
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  border-color: var(--separator);
+}
+
+.custom-col-type-badge--money {
+  background: var(--status-fresh-bg);
+  color: var(--status-fresh-text);
+  border-color: var(--status-fresh-border);
+}
+
+.custom-col-type-badge--date {
+  background: var(--status-aging-bg);
+  color: var(--status-aging-text);
+  border-color: var(--status-aging-border);
+}
+
+.custom-col-type-badge--url {
+  background: var(--accent-mute);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.custom-col-type-badge--boolean {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--separator));
+}
+
+.custom-col-type-hint {
+  display: block;
+  margin-top: var(--space-xs);
+  font-size: var(--text-caption);
+  color: var(--text-muted);
+}
+
+.custom-col-options-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+
+.custom-col-duplicate-hint {
+  display: block;
+  margin-top: var(--space-xs);
+  padding: 4px 8px;
+  border-radius: var(--radius-input);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--status-stale-text);
+  background: var(--status-stale-bg);
+  border: 1px solid var(--status-stale-border);
+}
+
+:root[data-contrast="high"] .custom-cols-count-pill,
+:root[data-contrast="high"] .custom-col-type-badge,
+:root[data-contrast="high"] .custom-col-duplicate-hint {
+  border-width: 2px;
+}
+
+@media (forced-colors: active) {
+  .custom-cols-count-pill,
+  .custom-col-type-badge,
+  .custom-col-duplicate-hint {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}

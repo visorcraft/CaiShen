@@ -1293,6 +1293,16 @@ export interface MessageVariableMap {
   "ccol-edit-cell": undefined;
   "ccol-filter-prefix": { name: string };
   "ccol-sort-order-badge": { order: number };
+  "custom-cols-count": { count: number };
+  "custom-col-duplicate-name": { name: string };
+  "custom-col-hint-text": undefined;
+  "custom-col-hint-money": undefined;
+  "custom-col-hint-date": undefined;
+  "custom-col-hint-url": undefined;
+  "custom-col-hint-boolean": undefined;
+  "custom-col-toast-created": { name: string };
+  "custom-col-toast-updated": { name: string };
+  "custom-col-toast-deleted": { name: string };
 
   "att-open-button": undefined;
   "att-open-button-count": { count: number };

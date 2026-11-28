@@ -1353,6 +1353,19 @@ ccol-open-url = Open link
 ccol-edit-cell = Edit
 ccol-filter-prefix = Custom: { $name }
 ccol-sort-order-badge = Order { $order }
+custom-cols-count = { $count ->
+    [one] 1 custom column
+   *[other] { $count } custom columns
+}
+custom-col-duplicate-name = A custom column named "{ $name }" already exists in this register.
+custom-col-hint-text = Free-form text (searchable and sortable).
+custom-col-hint-money = Exact currency amount in the book's minor units (excluded from totals).
+custom-col-hint-date = Civil date in YYYY-MM-DD format.
+custom-col-hint-url = Web link (http:// or https://) with quick open action.
+custom-col-hint-boolean = Yes / No toggle (or blank when unset).
+custom-col-toast-created = Added custom column "{ $name }".
+custom-col-toast-updated = Updated custom column "{ $name }".
+custom-col-toast-deleted = Deleted custom column "{ $name }".
 
 att-open-button = Files
 att-open-button-count = Files ({ $count })

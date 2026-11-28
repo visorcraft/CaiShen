@@ -5,6 +5,7 @@ import type { CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
 
@@ -28,13 +29,20 @@ const CUSTOM_REGISTERS: readonly {
 const CUSTOM_TYPES: readonly {
   readonly code: CustomColumnType;
   readonly labelKey: StaticMessageId;
+  readonly hintKey: StaticMessageId;
 }[] = [
-  { code: "text", labelKey: "ccol-type-text" },
-  { code: "money", labelKey: "ccol-type-money" },
-  { code: "date", labelKey: "ccol-type-date" },
-  { code: "url", labelKey: "ccol-type-url" },
-  { code: "boolean", labelKey: "ccol-type-boolean" },
+  { code: "text", labelKey: "ccol-type-text", hintKey: "custom-col-hint-text" },
+  { code: "money", labelKey: "ccol-type-money", hintKey: "custom-col-hint-money" },
+  { code: "date", labelKey: "ccol-type-date", hintKey: "custom-col-hint-date" },
+  { code: "url", labelKey: "ccol-type-url", hintKey: "custom-col-hint-url" },
+  { code: "boolean", labelKey: "ccol-type-boolean", hintKey: "custom-col-hint-boolean" },
 ];
+
+function typeBadgeVariant(colType: string): CustomColumnType | "other" {
+  return CUSTOM_TYPES.some((item) => item.code === colType)
+    ? (colType as CustomColumnType)
+    : "other";
+}
 
 export interface CustomColumnsModalProps {
   open: boolean;
@@ -56,6 +64,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
   onLockedError,
 }: CustomColumnsModalProps) {
   const { t, formatError } = useI18n();
+  const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedRegister, setSelectedRegister] = useState(defaultRegister);
@@ -84,6 +93,25 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
         ),
     [definitions, selectedRegister],
   );
+
+  const duplicateDef = useMemo(() => {
+    const normalized = nameInput.trim().toLocaleLowerCase();
+    if (!normalized) {
+      return null;
+    }
+    return (
+      registerDefs.find(
+        (def) =>
+          def.id !== editingId &&
+          def.name.trim().toLocaleLowerCase() === normalized,
+      ) ?? null
+    );
+  }, [nameInput, registerDefs, editingId]);
+
+  const selectedTypeHintKey = useMemo(() => {
+    const found = CUSTOM_TYPES.find((item) => item.code === typeInput);
+    return found ? found.hintKey : "custom-col-hint-text";
+  }, [typeInput]);
 
   useEffect(() => {
     if (open) {
@@ -133,7 +161,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) {
+    if (busy || duplicateDef !== null) {
       return;
     }
     const trimmedName = nameInput.trim();
@@ -155,6 +183,10 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
         resetForm();
         await onDataUpdated();
         setBanner({ kind: "success", text: t("ccol-updated", { name: trimmedName }) });
+        pushToast({
+          kind: "success",
+          text: t("custom-col-toast-updated", { name: trimmedName }),
+        });
       } else {
         await client.createCustomColumnDef({
           register: selectedRegister,
@@ -165,6 +197,10 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
         resetForm();
         await onDataUpdated();
         setBanner({ kind: "success", text: t("ccol-created", { name: trimmedName }) });
+        pushToast({
+          kind: "success",
+          text: t("custom-col-toast-created", { name: trimmedName }),
+        });
       }
     } catch (err) {
       handleError(err);
@@ -183,6 +219,10 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
       }
       await onDataUpdated();
       setBanner({ kind: "success", text: t("ccol-deleted", { name: def.name }) });
+      pushToast({
+        kind: "info",
+        text: t("custom-col-toast-deleted", { name: def.name }),
+      });
     } catch (err) {
       handleError(err);
     } finally {
@@ -208,7 +248,15 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
       <div className="modal-panel" style={{ maxWidth: "680px", width: "92vw" }}>
         <div className="modal-header">
           <div>
-            <h2 id="custom-columns-title">{t("ccol-title")}</h2>
+            <div className="custom-cols-header-title">
+              <h2 id="custom-columns-title">{t("ccol-title")}</h2>
+              <span
+                className="badge custom-cols-count-pill"
+                data-testid="custom-cols-count"
+              >
+                {t("custom-cols-count", { count: registerDefs.length })}
+              </span>
+            </div>
             <p className="field-hint">{t("ccol-subtitle")}</p>
           </div>
           <button type="button" onClick={onClose}>
@@ -254,7 +302,12 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
                         <strong>{def.name}</strong>
                       </td>
                       <td>
-                        <span className="badge">{localizeType(def.col_type)}</span>
+                        <span
+                          className={`badge custom-col-type-badge custom-col-type-badge--${typeBadgeVariant(def.col_type)}`}
+                          data-testid={`custom-col-type-badge-${def.id}`}
+                        >
+                          {localizeType(def.col_type)}
+                        </span>
                       </td>
                       <td>
                         <span className="muted-text">
@@ -299,23 +352,38 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
         >
           <h3>{editingId !== null ? t("ccol-edit-title") : t("ccol-add-title")}</h3>
           <div className="form-grid">
-            <label className="field">
-              <span>{t("ccol-field-name")}</span>
+            <div className="field">
+              <label htmlFor="ccol-field-name">{t("ccol-field-name")}</label>
               <input
+                id="ccol-field-name"
                 ref={nameInputRef}
                 type="text"
                 data-autofocus="true"
                 required
                 value={nameInput}
+                aria-invalid={duplicateDef !== null ? true : undefined}
+                aria-describedby={duplicateDef !== null ? "custom-col-duplicate-hint" : undefined}
                 onChange={(e) => setNameInput(e.target.value)}
               />
-            </label>
+              {duplicateDef !== null && (
+                <span
+                  id="custom-col-duplicate-hint"
+                  className="custom-col-duplicate-hint"
+                  data-testid="custom-col-duplicate-hint"
+                  role="status"
+                >
+                  {t("custom-col-duplicate-name", { name: duplicateDef.name })}
+                </span>
+              )}
+            </div>
 
             {editingId === null && (
-              <label className="field">
-                <span>{t("ccol-field-type")}</span>
+              <div className="field">
+                <label htmlFor="ccol-field-type">{t("ccol-field-type")}</label>
                 <select
+                  id="ccol-field-type"
                   value={typeInput}
+                  aria-describedby="custom-col-type-hint"
                   onChange={(e) => setTypeInput(e.target.value as CustomColumnType)}
                 >
                   {CUSTOM_TYPES.map((item) => (
@@ -324,7 +392,14 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
                     </option>
                   ))}
                 </select>
-              </label>
+                <span
+                  id="custom-col-type-hint"
+                  className="field-hint custom-col-type-hint"
+                  data-testid="custom-col-type-hint"
+                >
+                  {t(selectedTypeHintKey)}
+                </span>
+              </div>
             )}
 
             <label className="field">
@@ -340,7 +415,11 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
           </div>
 
           <div className="form-actions">
-            <button type="submit" className="btn-primary" disabled={busy}>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={busy || duplicateDef !== null}
+            >
               {t("dialog-save")}
             </button>
             {editingId !== null && (
