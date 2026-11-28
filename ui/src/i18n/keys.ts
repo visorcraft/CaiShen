@@ -2210,6 +2210,11 @@ export interface MessageVariableMap {
   "contrib-kpi-over-cap-pill": { count: number };
   "contrib-kpi-rooms-maxed": { maxed: number; total: number };
   "contrib-kpi-no-caps": undefined;
+  "contrib-quick-log-btn": undefined;
+  "contrib-quick-log-aria": { person: string; subtype: string };
+  "contrib-fill-remaining": { amount: string };
+  "contrib-fill-remaining-masked": undefined;
+  "contrib-logged-toast": { account: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

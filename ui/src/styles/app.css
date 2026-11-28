@@ -7409,6 +7409,70 @@ input[type="checkbox"] {
   margin-top: auto;
 }
 
+.contrib-room-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.contrib-amount-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.contrib-fill-remaining-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.contrib-fill-remaining-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--color-on-accent);
+}
+
+.contrib-fill-remaining-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.contrib-fill-remaining-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:root[data-contrast="high"] .contrib-fill-remaining-btn {
+  border-width: 2px;
+  border-color: var(--text-primary);
+  background: var(--surface-0);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .contrib-fill-remaining-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--color-on-accent);
+}
+
+:root[data-motion="reduced"] .contrib-fill-remaining-btn {
+  transition: none;
+}
+
 /* ---- Expanded Settings Forms, Presets & Audit Log (#9) ---- */
 .settings-form-grid {
   display: grid;

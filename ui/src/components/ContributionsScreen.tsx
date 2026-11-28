@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
@@ -35,6 +36,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useToast } from "./ToastProvider";
 import { confirmDeleteAction, formatBpsPercent } from "./formHelpers";
 import {
   MaskedMoneyValue,
@@ -105,6 +107,54 @@ function clampProgressPercent(bps: number | null | undefined): number {
   return Math.min(100, Math.round(bps / 100));
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof document !== "undefined" && document.documentElement.dataset.motion === "reduced") {
+    return true;
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  return false;
+}
+
+function resolveBestAccountForRoom(
+  eligibleAccounts: readonly AccountRowDto[],
+  personId: number,
+  room?: ContributionRoomDto,
+): number {
+  if (eligibleAccounts.length === 0) return 0;
+  const eligibleById = new Map(eligibleAccounts.map((a) => [a.id, a]));
+  if (room) {
+    for (const acc of room.accounts) {
+      if (eligibleById.has(acc.account_id)) {
+        return acc.account_id;
+      }
+    }
+    const exactMatch = eligibleAccounts.find(
+      (a) =>
+        a.owner_ids.includes(room.person_id) &&
+        a.subtype === room.subtype_code &&
+        a.kind === room.account_kind,
+    );
+    if (exactMatch) return exactMatch.id;
+
+    const subtypeMatch = eligibleAccounts.find(
+      (a) => a.owner_ids.includes(room.person_id) && a.subtype === room.subtype_code,
+    );
+    if (subtypeMatch) return subtypeMatch.id;
+
+    const kindMatch = eligibleAccounts.find(
+      (a) => a.owner_ids.includes(room.person_id) && a.kind === room.account_kind,
+    );
+    if (kindMatch) return kindMatch.id;
+  }
+  return (
+    eligibleAccounts.find((a) => a.owner_ids.includes(personId))?.id ??
+    eligibleAccounts[0]?.id ??
+    0
+  );
+}
+
 export const ContributionsScreen = memo(function ContributionsScreen({
   client,
   overview,
@@ -125,6 +175,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 }: ContributionsScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
+  const { pushToast } = useToast();
+  const entryFormRef = useRef<HTMLFormElement | null>(null);
+  const entryAmountInputRef = useRef<HTMLInputElement | null>(null);
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
   const [roomsQuery, setRoomsQuery] = useState("");
@@ -174,6 +227,20 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   const [entrySource, setEntrySource] = useState<string>("employee");
   const [entryNotes, setEntryNotes] = useState("");
   const [entryBusy, setEntryBusy] = useState(false);
+  const [quickLogRoomKey, setQuickLogRoomKey] = useState<string | null>(null);
+  const [quickLogFocusSeq, setQuickLogFocusSeq] = useState(0);
+
+  useEffect(() => {
+    if (tab !== "entries" || quickLogFocusSeq === 0) return;
+    const formEl = entryFormRef.current;
+    if (formEl && typeof formEl.scrollIntoView === "function") {
+      formEl.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "nearest",
+      });
+    }
+    entryAmountInputRef.current?.focus();
+  }, [tab, quickLogFocusSeq]);
 
   useEffect(() => {
     if (eligiblePeople.length > 0 && !eligiblePeople.some((p) => p.id === limitPersonId)) {
@@ -318,6 +385,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     setEntryAmount("");
     setEntrySource("employee");
     setEntryNotes("");
+    setQuickLogRoomKey(null);
   };
 
   const startEditEntry = (entry: ContributionEntryDto) => {
@@ -329,6 +397,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     setEntryAmount(minorUnitsToEditableString(entry.amount_minor, reportingScale));
     setEntrySource(entry.source);
     setEntryNotes(entry.notes ?? "");
+    setQuickLogRoomKey(null);
   };
 
   const handleSubmitEntry = async (e: FormEvent) => {
@@ -384,6 +453,10 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         setBanner({
           kind: created.over_limit ? "warning" : "success",
           text: t("ctr-entry-created", { name: created.account_name }),
+        });
+        pushToast({
+          kind: created.over_limit ? "warning" : "success",
+          text: t("contrib-logged-toast", { account: created.account_name }),
         });
       }
     } catch (err) {
@@ -476,17 +549,47 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     return result;
   }, [overview.rooms, people]);
 
+  const activeEntryRoom = useMemo<ContributionRoomDto | null>(() => {
+    if (quickLogRoomKey) {
+      const matched = overview.rooms.find(
+        (r) => `${r.person_id}-${r.subtype_id}` === quickLogRoomKey,
+      );
+      if (matched) return matched;
+    }
+    if (!entryAccountId) return null;
+    const byLinkedAccount = overview.rooms.find((r) =>
+      r.accounts.some((acc) => acc.account_id === entryAccountId),
+    );
+    if (byLinkedAccount) return byLinkedAccount;
+    const acct = eligibleAccounts.find((a) => a.id === entryAccountId);
+    if (!acct) return null;
+    return (
+      overview.rooms.find(
+        (r) =>
+          acct.owner_ids.includes(r.person_id) &&
+          r.subtype_code === acct.subtype &&
+          r.account_kind === acct.kind,
+      ) ?? null
+    );
+  }, [eligibleAccounts, entryAccountId, overview.rooms, quickLogRoomKey]);
+
+  const activeEntryRemainingMinor = useMemo<bigint | null>(() => {
+    if (!activeEntryRoom || activeEntryRoom.remaining_room_minor == null) {
+      return null;
+    }
+    const parsed = parseStrictBigInt(activeEntryRoom.remaining_room_minor);
+    return parsed !== null && parsed > 0n ? parsed : null;
+  }, [activeEntryRoom]);
+
   const handleQuickLogContribution = (personId: number, room?: ContributionRoomDto) => {
     resetEntryForm();
-    const preferredAccountId =
-      room?.accounts[0]?.account_id ??
-      eligibleAccounts.find((a) => a.owner_ids.includes(personId))?.id ??
-      eligibleAccounts[0]?.id ??
-      0;
+    const preferredAccountId = resolveBestAccountForRoom(eligibleAccounts, personId, room);
     if (preferredAccountId) {
       setEntryAccountId(preferredAccountId);
     }
+    setQuickLogRoomKey(room ? `${room.person_id}-${room.subtype_id}` : null);
     setTab("entries");
+    setQuickLogFocusSeq((n) => n + 1);
   };
 
   const handleQuickEditLimit = (room: ContributionRoomDto) => {
@@ -957,10 +1060,14 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                                     type="button"
                                     className="spreadsheet-action-btn"
                                     disabled={eligibleAccounts.length === 0}
-                                    data-testid={`ctr-room-log-${roomKey}`}
+                                    data-testid={`contrib-quick-log-${roomKey}`}
+                                    aria-label={t("contrib-quick-log-aria", {
+                                      person: room.person_name,
+                                      subtype: room.subtype_label,
+                                    })}
                                     onClick={() => handleQuickLogContribution(room.person_id, room)}
                                   >
-                                    {t("ctr-dash-log-contribution")}
+                                    {t("contrib-quick-log-btn")}
                                   </button>
                                   <button
                                     type="button"
@@ -1202,15 +1309,19 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className="btn-row">
+                                <div className="contrib-room-header-actions">
                                   <button
                                     type="button"
-                                    className="btn-sm"
+                                    className="btn-sm btn-primary"
                                     disabled={eligibleAccounts.length === 0}
-                                    data-testid={`ctr-room-log-${roomKey}`}
+                                    data-testid={`contrib-quick-log-${roomKey}`}
+                                    aria-label={t("contrib-quick-log-aria", {
+                                      person: room.person_name,
+                                      subtype: room.subtype_label,
+                                    })}
                                     onClick={() => handleQuickLogContribution(room.person_id, room)}
                                   >
-                                    {t("ctr-dash-log-contribution")}
+                                    {t("contrib-quick-log-btn")}
                                   </button>
                                   <button
                                     type="button"
@@ -1568,6 +1679,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         {tab === "entries" && (
           <>
             <form
+              ref={entryFormRef}
               className="nw-chart-card"
               onSubmit={(e) => void handleSubmitEntry(e)}
               data-testid="ctr-entry-form"
@@ -1581,7 +1693,10 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   <select
                     id="ctr-ent-acct"
                     value={entryAccountId}
-                    onChange={(e) => setEntryAccountId(Number(e.target.value))}
+                    onChange={(e) => {
+                      setQuickLogRoomKey(null);
+                      setEntryAccountId(Number(e.target.value));
+                    }}
                   >
                     {eligibleAccounts.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -1613,13 +1728,43 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="ctr-ent-amount">{t("ctr-entry-amount")}</label>
-                  <input
-                    id="ctr-ent-amount"
-                    type="text"
-                    required
-                    value={entryAmount}
-                    onChange={(e) => setEntryAmount(e.target.value)}
-                  />
+                  <div className="contrib-amount-input-row">
+                    <input
+                      ref={entryAmountInputRef}
+                      id="ctr-ent-amount"
+                      type="text"
+                      required
+                      value={entryAmount}
+                      onChange={(e) => setEntryAmount(e.target.value)}
+                    />
+                    {activeEntryRemainingMinor !== null && (
+                      <button
+                        type="button"
+                        className="contrib-fill-remaining-btn"
+                        data-testid="contrib-fill-remaining-btn"
+                        disabled={entryBusy}
+                        onClick={() => {
+                          setEntryAmount(
+                            minorUnitsToEditableString(
+                              activeEntryRemainingMinor.toString(),
+                              reportingScale,
+                            ),
+                          );
+                          entryAmountInputRef.current?.focus();
+                        }}
+                      >
+                        {maskAmounts
+                          ? t("contrib-fill-remaining-masked")
+                          : t("contrib-fill-remaining", {
+                              amount: formatMoney(
+                                activeEntryRemainingMinor.toString(),
+                                reportingCurrency,
+                                reportingScale,
+                              ),
+                            })}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="field-group">
                   <label htmlFor="ctr-ent-source">{t("ctr-entry-source")}</label>
