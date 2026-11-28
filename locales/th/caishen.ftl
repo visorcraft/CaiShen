@@ -2004,3 +2004,8 @@ age-days-ago = { $count } วันที่แล้ว
 age-months-ago = { $count } เดือนที่แล้ว
 age-years-ago = { $count } ปีที่แล้ว
 age-in-days = ในอีก { $count } วัน
+
+## การแจ้งเตือนแบบโทสต์ในแอป
+toast-dismiss = ปิดการแจ้งเตือน
+toast-copied = คัดลอกแล้ว
+toast-action-reopen = เปิดบัญชีอีกครั้ง

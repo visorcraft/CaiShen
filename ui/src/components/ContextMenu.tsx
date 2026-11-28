@@ -18,6 +18,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { AccountRowDto, MinorUnitsString } from "@/ipc/types";
 import { isClosedOnDate } from "./StatusFilterBar";
+import { useToast } from "./ToastProvider";
 
 export interface ContextMenuItem {
   readonly id: string;
@@ -26,7 +27,7 @@ export interface ContextMenuItem {
   readonly shortcut?: string;
   readonly danger?: boolean;
   readonly disabled?: boolean;
-  readonly onSelect: () => void | Promise<void>;
+  readonly onSelect: () => void | boolean | Promise<void | boolean>;
 }
 
 export interface ContextMenuDivider {
@@ -329,17 +330,13 @@ export function buildAccountContextMenuEntries({
   entries.push({
     id: "copy-account-name",
     label: t("ctx-copy-account-name"),
-    onSelect: () => {
-      void copyPlainText(account.name);
-    },
+    onSelect: () => copyPlainText(account.name),
   });
   entries.push({
     id: "copy-balance",
     label: t("ctx-copy-balance"),
     disabled: account.balance_minor === null,
-    onSelect: () => {
-      void copyPlainText(formatMoney(account.balance_minor, account.currency, scale));
-    },
+    onSelect: () => copyPlainText(formatMoney(account.balance_minor, account.currency, scale)),
   });
 
   if (!closed && onCloseAccount) {
@@ -385,6 +382,7 @@ export interface ContextMenuProviderProps {
 
 export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
   const { t } = useI18n();
+  const { pushToast } = useToast();
   const [menu, setMenu] = useState<OpenMenuState | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -510,7 +508,10 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
               return;
             }
             el.focus();
-            await copyPlainText(selected);
+            const ok = await copyPlainText(selected);
+            if (ok) {
+              pushToast({ kind: "success", text: t("toast-copied") });
+            }
           },
         },
         {
@@ -551,7 +552,7 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
         },
       ]);
     },
-    [t],
+    [pushToast, t],
   );
 
   // Global contextmenu interception: ALWAYS suppress WebKitGTK's default Back/Forward/Stop/Reload menu.
@@ -787,7 +788,14 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
                     return;
                   }
                   setMenu(null);
-                  void entry.onSelect();
+                  void Promise.resolve(entry.onSelect()).then((result) => {
+                    if (
+                      result === true &&
+                      (entry.id === "copy-account-name" || entry.id === "copy-balance")
+                    ) {
+                      pushToast({ kind: "success", text: t("toast-copied") });
+                    }
+                  });
                 }}
               >
                 <span className="context-menu-item-label">{entry.label}</span>

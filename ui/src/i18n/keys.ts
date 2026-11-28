@@ -1942,6 +1942,9 @@ export interface MessageVariableMap {
   "age-months-ago": { count: number };
   "age-years-ago": { count: number };
   "age-in-days": { count: number };
+  "toast-dismiss": undefined;
+  "toast-copied": undefined;
+  "toast-action-reopen": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

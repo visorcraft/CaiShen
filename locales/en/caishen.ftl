@@ -2011,3 +2011,8 @@ age-days-ago = { $count }d ago
 age-months-ago = { $count }mo ago
 age-years-ago = { $count }yr ago
 age-in-days = in { $count }d
+
+## In-App Toast Feedback
+toast-dismiss = Dismiss notification
+toast-copied = Copied
+toast-action-reopen = Reopen

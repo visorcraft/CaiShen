@@ -47,6 +47,7 @@ import { SettingsPage, type SettingsBladeId } from "./components/SettingsPage";
 import { SetupWizard } from "./components/SetupWizard";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TaxScreen } from "./components/TaxScreen";
+import { ToastProvider, useToast } from "./components/ToastProvider";
 import { UnlockScreen } from "./components/UnlockScreen";
 
 const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>([
@@ -124,6 +125,7 @@ function AppInner({
 }: AppInnerProps) {
   const { t, formatInt } = useI18n();
   const { closeContextMenu } = useContextMenu();
+  const { clearToasts } = useToast();
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -147,9 +149,10 @@ function AppInner({
   const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
   const handleBeforeLockOrPurge = useCallback(() => {
     closeContextMenu();
+    clearToasts();
     setShortcutsOpen(false);
     setCommandPaletteOpen(false);
-  }, [closeContextMenu]);
+  }, [clearToasts, closeContextMenu]);
 
   const session = useBookSession({
     client,
@@ -205,11 +208,23 @@ function AppInner({
     }
   }, [session.lockCurtain]);
 
-  // Synchronously dismiss any open context menu, shortcuts modal, or command palette
+  // Synchronously clear all toasts whenever lockEpoch advances (lock / session switch).
+  useLayoutEffect(() => {
+    clearToasts();
+  }, [clearToasts, session.lockEpoch]);
+
+  // Synchronously dismiss any open context menu, toasts, shortcuts modal, or command palette
   // on lock, disconnect, screen change, Setup Wizard toggle, or Settings toggle so
   // unlocked overlays never persist above LockCurtain.
   useLayoutEffect(() => {
     closeContextMenu();
+    if (
+      !session.bookStatus.unlocked ||
+      session.lockCurtain !== null ||
+      session.bookStatus.disconnected
+    ) {
+      clearToasts();
+    }
     if (
       !session.bookStatus.unlocked ||
       session.lockCurtain !== null ||
@@ -221,6 +236,7 @@ function AppInner({
       setCommandPaletteOpen(false);
     }
   }, [
+    clearToasts,
     closeContextMenu,
     session.lockEpoch,
     session.bookStatus.unlocked,
@@ -270,11 +286,12 @@ function AppInner({
 
   const triggerManualLock = useCallback(() => {
     closeContextMenu();
+    clearToasts();
     setShortcutsOpen(false);
     setCommandPaletteOpen(false);
     setSettingsBlade(null);
     void session.performLock("manual");
-  }, [closeContextMenu, session.performLock]);
+  }, [clearToasts, closeContextMenu, session.performLock]);
 
   const toggleShortcuts = useCallback(() => {
     if (settingsBlade !== null || session.setupWizardOpen) {
@@ -1553,16 +1570,18 @@ export function App({ client = defaultClient }: AppProps) {
   return (
     <I18nProvider initialLocale={localeReady} dateFormat={settings.date_format ?? "locale"}>
       <SettingsLocaleSync language={settings.language} />
-      <ContextMenuProvider>
-        <AppInner
-          client={client}
-          settings={settings}
-          onUpdateSettings={updateSettings}
-          onSaveRegisterLayout={saveRegisterLayout}
-          onRecordRecentBook={recordRecentBook}
-          onFlushSettingsSave={flushPendingSettingsSave}
-        />
-      </ContextMenuProvider>
+      <ToastProvider>
+        <ContextMenuProvider>
+          <AppInner
+            client={client}
+            settings={settings}
+            onUpdateSettings={updateSettings}
+            onSaveRegisterLayout={saveRegisterLayout}
+            onRecordRecentBook={recordRecentBook}
+            onFlushSettingsSave={flushPendingSettingsSave}
+          />
+        </ContextMenuProvider>
+      </ToastProvider>
     </I18nProvider>
   );
 }

@@ -34,6 +34,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
+import { useToast } from "./ToastProvider";
 import {
   MaskedMoneyValue,
   SortableHeader,
@@ -298,6 +299,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 }: NeedsReviewScreenProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const { pushToast } = useToast();
   const [sheetQuery, setSheetQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<ReviewSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -368,25 +370,33 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       }
 
       if (res.outcome === "confirmed") {
+        const msg = t("review-saved-confirmed", { name: row.name });
         setBanner({
           kind: "success",
-          text: t("review-saved-confirmed", { name: row.name }),
+          text: msg,
         });
+        pushToast({ kind: "success", text: msg });
       } else if (res.outcome === "replay") {
+        const msg = t("review-saved-replay", { name: row.name });
         setBanner({
           kind: "success",
-          text: t("review-saved-replay", { name: row.name }),
+          text: msg,
         });
+        pushToast({ kind: "success", text: msg });
       } else if (cleared) {
+        const msg = t("review-saved-cleared", { name: row.name });
         setBanner({
           kind: "success",
-          text: t("review-saved-cleared", { name: row.name }),
+          text: msg,
         });
+        pushToast({ kind: "success", text: msg });
       } else {
+        const msg = t("review-saved-applied", { name: row.name });
         setBanner({
           kind: "success",
-          text: t("review-saved-applied", { name: row.name }),
+          text: msg,
         });
+        pushToast({ kind: "success", text: msg });
       }
       setRowErrors((prev) => {
         if (!(row.id in prev)) return prev;
@@ -402,7 +412,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       });
       await onDataUpdated();
     },
-    [onDataUpdated, t],
+    [onDataUpdated, pushToast, t],
   );
 
   const handleSave = useCallback(
@@ -605,31 +615,6 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     [handleOpenLogin],
   );
 
-  const handleCloseAccount = useCallback(
-    async (row: AccountRowDto) => {
-      if (readOnly || inFlightRowsRef.current.has(row.id)) {
-        return;
-      }
-      inFlightRowsRef.current.add(row.id);
-      setBusyRowId(row.id);
-      setBanner(null);
-      try {
-        await client.closeAccount(row.id, data.today, row.version);
-        setBanner({
-          kind: "success",
-          text: t("review-closed-success", { name: row.name }),
-        });
-        await onDataUpdated();
-      } catch (err) {
-        handleError(err);
-      } finally {
-        inFlightRowsRef.current.delete(row.id);
-        setBusyRowId(null);
-      }
-    },
-    [client, data.today, handleError, onDataUpdated, readOnly, t],
-  );
-
   const handleReopenAccount = useCallback(
     async (row: AccountRowDto) => {
       if (readOnly || inFlightRowsRef.current.has(row.id)) {
@@ -640,9 +625,51 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
       setBanner(null);
       try {
         await client.reopenAccount(row.id, row.version);
+        const msg = t("review-reopened-success", { name: row.name });
         setBanner({
           kind: "success",
-          text: t("review-reopened-success", { name: row.name }),
+          text: msg,
+        });
+        pushToast({ kind: "success", text: msg });
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      } finally {
+        inFlightRowsRef.current.delete(row.id);
+        setBusyRowId(null);
+      }
+    },
+    [client, handleError, onDataUpdated, pushToast, readOnly, t],
+  );
+
+  const handleCloseAccount = useCallback(
+    async (row: AccountRowDto) => {
+      if (readOnly || inFlightRowsRef.current.has(row.id)) {
+        return;
+      }
+      inFlightRowsRef.current.add(row.id);
+      setBusyRowId(row.id);
+      setBanner(null);
+      try {
+        const closedRow = await client.closeAccount(row.id, data.today, row.version);
+        const reopenTarget: AccountRowDto = closedRow ?? {
+          ...row,
+          closed_on: data.today,
+          version: row.version + 1,
+        };
+        const msg = t("review-closed-success", { name: row.name });
+        setBanner({
+          kind: "success",
+          text: msg,
+        });
+        pushToast({
+          kind: "success",
+          text: msg,
+          actionLabel: t("toast-action-reopen"),
+          onAction: () => {
+            void handleReopenAccount(reopenTarget);
+          },
+          durationMs: 6000,
         });
         await onDataUpdated();
       } catch (err) {
@@ -652,7 +679,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         setBusyRowId(null);
       }
     },
-    [client, handleError, onDataUpdated, readOnly, t],
+    [client, data.today, handleError, handleReopenAccount, onDataUpdated, pushToast, readOnly, t],
   );
 
   const handleCloseCard = useCallback(
