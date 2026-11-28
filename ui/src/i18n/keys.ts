@@ -3066,6 +3066,16 @@ export interface MessageVariableMap {
   "folder-path-status-create-ready": undefined;
   "back-to-top-label": undefined;
   "back-to-top-aria": undefined;
+  "announce-screen-changed": { screen: string };
+  "announce-amounts-masked": undefined;
+  "announce-amounts-visible": undefined;
+  "announce-view-spreadsheet": undefined;
+  "announce-view-boxes": undefined;
+  "announce-hide-zero-on": undefined;
+  "announce-hide-zero-off": undefined;
+  "announce-locale-th": undefined;
+  "announce-locale-en": undefined;
+  "announce-ledger-locked": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

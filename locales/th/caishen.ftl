@@ -3280,3 +3280,15 @@ folder-path-status-create-ready = เส้นทางแบบเต็ม - �
 # ปุ่มลอยกลับขึ้นด้านบน (Wave 19)
 back-to-top-label = กลับขึ้นด้านบน
 back-to-top-aria = เลื่อนกลับขึ้นด้านบน
+
+# การประกาศสถานะสำหรับโปรแกรมอ่านหน้าจอ (Wave 19)
+announce-screen-changed = เปิดหน้าจอ { $screen }
+announce-amounts-masked = ซ่อนจำนวนเงินแล้ว
+announce-amounts-visible = แสดงจำนวนเงินแล้ว
+announce-view-spreadsheet = เปลี่ยนเป็นมุมมองสเปรดชีตแล้ว
+announce-view-boxes = เปลี่ยนเป็นมุมมองการ์ดแล้ว
+announce-hide-zero-on = ซ่อนบัญชีที่มียอดเป็นศูนย์แล้ว
+announce-hide-zero-off = แสดงบัญชีที่มียอดเป็นศูนย์แล้ว
+announce-locale-th = เปลี่ยนภาษาเป็นภาษาไทยแล้ว
+announce-locale-en = เปลี่ยนภาษาเป็นภาษาอังกฤษแล้ว
+announce-ledger-locked = ล็อกสมุดบัญชีแล้ว

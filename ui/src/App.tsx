@@ -48,6 +48,11 @@ import { EducationScreen } from "./components/EducationScreen";
 import { IdentityScoresScreen } from "./components/IdentityScoresScreen";
 import { InsuranceVehiclesScreen } from "./components/InsuranceVehiclesScreen";
 import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
+import {
+  LiveAnnouncerRegion,
+  announcePolite,
+  clearAnnouncement,
+} from "./components/LiveAnnouncer";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { ScreenLoadingSkeleton } from "./components/LoadingSkeleton";
 import { LockCurtain } from "./components/LockCurtain";
@@ -255,6 +260,7 @@ function AppInner({
   const handleBeforeLockOrPurge = useCallback(() => {
     closeContextMenu();
     clearToasts();
+    clearAnnouncement();
     setShortcutsOpen(false);
     setCommandPaletteOpen(false);
     setSettingsBlade(null);
@@ -274,9 +280,17 @@ function AppInner({
   const showSidebarCounts = settings.show_sidebar_counts ?? true;
   const handleChangeViewMode = useCallback(
     (nextMode: ViewMode) => {
+      if (nextMode === viewMode) {
+        return;
+      }
       onUpdateSettings({ ...settings, view_mode: nextMode });
+      announcePolite(
+        nextMode === "spreadsheet"
+          ? t("announce-view-spreadsheet")
+          : t("announce-view-boxes"),
+      );
     },
-    [onUpdateSettings, settings],
+    [onUpdateSettings, settings, t, viewMode],
   );
   const handleToggleViewMode = useCallback(() => {
     const nextMode: ViewMode = viewMode === "spreadsheet" ? "boxes" : "spreadsheet";
@@ -284,6 +298,11 @@ function AppInner({
       ...settings,
       view_mode: nextMode,
     });
+    announcePolite(
+      nextMode === "spreadsheet"
+        ? t("announce-view-spreadsheet")
+        : t("announce-view-boxes"),
+    );
     pushToast({
       kind: "info",
       text:
@@ -293,19 +312,29 @@ function AppInner({
     });
   }, [onUpdateSettings, pushToast, settings, t, viewMode]);
   const handleToggleMaskAmounts = useCallback(() => {
+    const nextMasked = !maskAmounts;
     onUpdateSettings({
       ...settings,
-      mask_amounts: !maskAmounts,
+      mask_amounts: nextMasked,
     });
-  }, [maskAmounts, onUpdateSettings, settings]);
+    announcePolite(
+      nextMasked ? t("announce-amounts-masked") : t("announce-amounts-visible"),
+    );
+  }, [maskAmounts, onUpdateSettings, settings, t]);
   const handleToggleShowZeroBalances = useCallback(
     (nextShowZero: boolean) => {
+      if (nextShowZero === showZeroBalances) {
+        return;
+      }
       onUpdateSettings({
         ...settings,
         show_zero_balances: nextShowZero,
       });
+      announcePolite(
+        nextShowZero ? t("announce-hide-zero-off") : t("announce-hide-zero-on"),
+      );
     },
-    [onUpdateSettings, settings],
+    [onUpdateSettings, settings, showZeroBalances, t],
   );
   const handlePaletteToggleShowZeroBalances = useCallback(() => {
     const nextShowZero = !showZeroBalances;
@@ -354,6 +383,9 @@ function AppInner({
       ...settings,
       language: nextLang,
     });
+    announcePolite(
+      nextLang === "th" ? t("announce-locale-th") : t("announce-locale-en"),
+    );
     pushToast({
       kind: "info",
       text: nextLang === "th" ? t("palette-toast-locale-th") : t("palette-toast-locale-en"),
@@ -397,12 +429,13 @@ function AppInner({
     }
   }, [session.lockCurtain]);
 
-  // Synchronously clear all toasts whenever lockEpoch advances (lock / session switch).
+  // Synchronously clear all toasts and live announcements whenever lockEpoch advances (lock / session switch).
   useLayoutEffect(() => {
     clearToasts();
+    clearAnnouncement();
   }, [clearToasts, session.lockEpoch]);
 
-  // Synchronously dismiss any open context menu, toasts, shortcuts modal, or command palette
+  // Synchronously dismiss any open context menu, toasts, live announcements, shortcuts modal, or command palette
   // on lock, disconnect, screen change, Setup Wizard toggle, or Settings toggle so
   // unlocked overlays never persist above LockCurtain.
   useLayoutEffect(() => {
@@ -413,6 +446,7 @@ function AppInner({
       session.bookStatus.disconnected
     ) {
       clearToasts();
+      clearAnnouncement();
     }
     if (
       !session.bookStatus.unlocked ||
@@ -509,6 +543,7 @@ function AppInner({
   const triggerManualLock = useCallback(() => {
     closeContextMenu();
     clearToasts();
+    clearAnnouncement();
     setShortcutsOpen(false);
     setCommandPaletteOpen(false);
     setSettingsBlade(null);
@@ -582,12 +617,34 @@ function AppInner({
   }, []);
 
   const prevScreenRef = useRef<ActiveScreen>(session.screen);
+  const wasInteractiveUnlockedRef = useRef<boolean>(isInteractiveUnlocked);
   useEffect(() => {
+    const wasUnlocked = wasInteractiveUnlockedRef.current;
+    wasInteractiveUnlockedRef.current = isInteractiveUnlocked;
     if (prevScreenRef.current !== session.screen) {
       prevScreenRef.current = session.screen;
       ensureSectionExpandedForScreen(session.screen);
+      if (
+        wasUnlocked &&
+        isInteractiveUnlocked &&
+        !session.setupWizardOpen &&
+        settingsBlade === null
+      ) {
+        announcePolite(
+          t("announce-screen-changed", {
+            screen: t(SCREEN_NAV_LABEL_KEY[session.screen]),
+          }),
+        );
+      }
     }
-  }, [ensureSectionExpandedForScreen, session.screen]);
+  }, [
+    ensureSectionExpandedForScreen,
+    isInteractiveUnlocked,
+    session.screen,
+    session.setupWizardOpen,
+    settingsBlade,
+    t,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -2234,6 +2291,7 @@ export function App({ client = defaultClient }: AppProps) {
             onRecordRecentBook={recordRecentBook}
             onFlushSettingsSave={flushPendingSettingsSave}
           />
+          <LiveAnnouncerRegion />
         </ContextMenuProvider>
       </ToastProvider>
     </I18nProvider>

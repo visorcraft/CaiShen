@@ -3331,3 +3331,15 @@ folder-path-status-create-ready = Absolute path - CaiShen book folder
 # Floating Back to Top button (Wave 19)
 back-to-top-label = Back to top
 back-to-top-aria = Scroll back to top
+
+# Screen reader live ARIA announcements (Wave 19)
+announce-screen-changed = Navigated to { $screen }
+announce-amounts-masked = Amounts masked
+announce-amounts-visible = Amounts visible
+announce-view-spreadsheet = Switched to Spreadsheet view
+announce-view-boxes = Switched to Boxes view
+announce-hide-zero-on = Hiding zero-balance accounts
+announce-hide-zero-off = Showing zero-balance accounts
+announce-locale-th = Language switched to Thai
+announce-locale-en = Language switched to English
+announce-ledger-locked = Ledger locked
