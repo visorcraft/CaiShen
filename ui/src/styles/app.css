@@ -13387,6 +13387,9 @@ input[type="checkbox"] {
   .settings-topbar,
   .mobile-bottom-nav,
   .mobile-more-backdrop,
+  .back-to-top-btn,
+  .skip-links,
+  .skip-link,
   .toast-stack,
   .context-menu,
   .register-toolbar,
@@ -13394,19 +13397,38 @@ input[type="checkbox"] {
   .spreadsheet-toolbar,
   .screen-filter-bar,
   .review-filter-bar,
+  .review-kbd-hint,
   .person-filter-bar,
   .status-filter-bar,
+  .hide-zero-chip,
+  .footer-review-gap-btn,
+  .date-today-btn,
   .nw-timeframe-bar,
+  .nw-series-toggle-bar,
+  .nw-compare-toggle-row,
+  .nw-compare-controls,
+  .budget-period-toggle,
   .budget-bills-filter-bar,
   .sub-filter-bar,
+  .sub-quick-spend-row,
+  .loy-quick-adjust-row,
   .ag-horizon-bar,
   .audit-filter-bar,
+  .audit-pagination-controls,
+  .att-filter-toolbar,
   .view-mode-toggle,
   .register-row-actions,
   .spreadsheet-td--actions,
   .spreadsheet-th--actions,
   .inline-edit-sticky-footer,
   .att-dropzone,
+  .path-picker-copy-btn,
+  .collapsible-esc-hint,
+  .beneficiary-fill-remaining-btn,
+  .notes-dirty-pill,
+  .notes-char-count,
+  .settings-security-tester-toggle,
+  .settings-reset-layout-box,
   .skeleton-screen,
   .btn-row,
   .wizard-footer,
@@ -18464,5 +18486,114 @@ input[type="checkbox"] {
 
   .beneficiary-tier-progress-fill {
     background: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+/* ---- Round 2 Accessibility, Focus-Visible, Reduced-Motion, High-Contrast & Forced-Colors Audit (Wave 19) ---- */
+.nw-compare-select:focus-visible,
+.shortcuts-filter-input:focus-visible,
+.beneficiary-fill-remaining-btn:focus-visible,
+.settings-security-tester-toggle:focus-visible,
+.nw-bucket-seg:focus-visible,
+.inv-currency-seg:focus-visible,
+.ret-tax-mix-seg:focus-visible,
+.edu-funding-mix-seg:focus-visible,
+.sub-quick-spend-input:focus-visible,
+.loy-quick-adjust-input:focus-visible,
+.budget-period-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+}
+
+:root[data-motion="reduced"] .hide-zero-chip {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hide-zero-chip,
+  .passphrase-meter-seg,
+  .footer-stale-seg,
+  .footer-review-gap-btn,
+  .date-today-btn,
+  .owner-color-swatch,
+  .additional-owner-chip,
+  .nw-bucket-seg,
+  .nw-bucket-pill,
+  .inv-currency-seg,
+  .inv-currency-pill,
+  .ret-tax-mix-seg,
+  .ret-tax-mix-pill,
+  .prop-equity-seg,
+  .edu-degree-progress-seg,
+  .edu-funding-mix-seg,
+  .edu-funding-mix-pill,
+  .att-sort-btn,
+  .settings-reminders-preview-bar-fill,
+  .mobile-bottom-nav-tab,
+  .mobile-more-sheet,
+  .mobile-more-item,
+  .path-picker-copy-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-contrast="high"] .nw-bucket-seg,
+:root[data-contrast="high"] .inv-currency-seg,
+:root[data-contrast="high"] .ret-tax-mix-seg,
+:root[data-contrast="high"] .prop-equity-seg,
+:root[data-contrast="high"] .edu-degree-progress-seg,
+:root[data-contrast="high"] .edu-funding-mix-seg,
+:root[data-contrast="high"] .beneficiary-tier-progress-fill,
+:root[data-contrast="high"] .footer-stale-seg,
+:root[data-contrast="high"] .settings-reminders-preview-bar-fill {
+  border-right: 1px solid var(--text-primary);
+}
+
+:root[data-contrast="high"] .shortcuts-filter-input,
+:root[data-contrast="high"] .nw-compare-select,
+:root[data-contrast="high"] .sub-quick-spend-input,
+:root[data-contrast="high"] .loy-quick-adjust-input,
+:root[data-contrast="high"] .beneficiary-fill-remaining-btn {
+  border: 1.5px solid var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .nw-series-pill,
+  .inv-currency-warn-pill,
+  .inv-currency-unknown-pill,
+  .shortcuts-filter-input,
+  .nw-compare-select,
+  .sub-quick-spend-input,
+  .loy-quick-adjust-input,
+  .beneficiary-fill-remaining-btn {
+    border: 1px solid CanvasText;
+  }
+
+  .nw-series-pill--active {
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .toast-progress-bar {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .nw-bucket-seg,
+  .inv-currency-seg,
+  .ret-tax-mix-seg,
+  .prop-equity-seg,
+  .edu-degree-progress-seg,
+  .edu-funding-mix-seg,
+  .beneficiary-tier-progress-fill,
+  .footer-stale-seg,
+  .settings-reminders-preview-bar-fill {
+    border-right: 1px solid CanvasText;
+    forced-color-adjust: none;
   }
 }
