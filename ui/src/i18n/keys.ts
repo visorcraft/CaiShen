@@ -2571,6 +2571,8 @@ export interface MessageVariableMap {
   "passphrase-strength-strong": undefined;
   "passphrase-check-min-chars": { min: number };
   "passphrase-check-match": undefined;
+  "date-fill-today": undefined;
+  "date-fill-today-tooltip": { date: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

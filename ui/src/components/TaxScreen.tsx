@@ -15,6 +15,7 @@ import type {
   TaxYearDto,
   ViewMode,
 } from "@/ipc/types";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -918,13 +919,13 @@ export const TaxScreen = memo(function TaxScreen({
                     </div>
                     <div className="field-group">
                       <label htmlFor="tax-pay-date">{t("tax-pay-date")}</label>
-                      <input
+                      <DateInputWithToday
                         id="tax-pay-date"
-                        type="text"
                         required
-                        placeholder="YYYY-MM-DD"
                         value={payDate}
-                        onChange={(e) => setPayDate(e.target.value)}
+                        onChange={setPayDate}
+                        today={today}
+                        todayTestId="tax-pay-date-today"
                       />
                     </div>
                     <div className="field-group">

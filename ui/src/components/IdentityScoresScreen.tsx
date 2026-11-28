@@ -18,6 +18,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import {
   CreditScoreDeltaBadge,
@@ -1186,13 +1187,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="id-sc-date">{t("id-score-recorded-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="id-sc-date"
-                    type="text"
                     required
-                    placeholder="YYYY-MM-DD"
                     value={scoreRecordedOn}
-                    onChange={(e) => setScoreRecordedOn(e.target.value)}
+                    onChange={setScoreRecordedOn}
+                    today={today}
+                    todayTestId="id-sc-date-today"
                   />
                 </div>
                 <div className="field-group">

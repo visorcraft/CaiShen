@@ -31,6 +31,7 @@ import type {
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { ContributionsHeaderKpi } from "./ContributionsHeaderKpi";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
@@ -1734,13 +1735,13 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="ctr-ent-date">{t("ctr-entry-date")}</label>
-                  <input
+                  <DateInputWithToday
                     id="ctr-ent-date"
-                    type="text"
                     required
-                    placeholder="YYYY-MM-DD"
                     value={entryDate}
-                    onChange={(e) => setEntryDate(e.target.value)}
+                    onChange={setEntryDate}
+                    today={today}
+                    todayTestId="ctr-ent-date-today"
                   />
                 </div>
                 <div className="field-group">

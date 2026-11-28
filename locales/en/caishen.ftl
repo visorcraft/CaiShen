@@ -2730,3 +2730,7 @@ passphrase-strength-good = Good
 passphrase-strength-strong = Strong
 passphrase-check-min-chars = At least { $min } characters
 passphrase-check-match = Passphrases match
+
+# Civil date quick-fill chip
+date-fill-today = Today
+date-fill-today-tooltip = Set to today ({ $date })

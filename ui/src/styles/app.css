@@ -13585,3 +13585,89 @@ input[type="checkbox"] {
     outline-offset: 2px;
   }
 }
+
+/* ============================================================================
+ * DateInputWithToday ("Today" 1-Click Civil Date Chip)
+ * ============================================================================ */
+
+.date-input-with-today {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.date-input-with-today-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.date-today-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.date-today-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--color-on-accent);
+}
+
+.date-today-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.date-today-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  border-color: var(--separator);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+:root[data-motion="reduced"] .date-today-btn {
+  transition: none;
+}
+
+:root[data-contrast="high"] .date-today-btn {
+  border-width: 2px;
+  border-color: var(--text-primary);
+  background: var(--surface-0);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .date-today-btn:disabled {
+  border-color: var(--separator-strong);
+  color: var(--text-secondary);
+}
+
+@media (forced-colors: active) {
+  .date-today-btn {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+
+  .date-today-btn:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .date-today-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

@@ -2713,3 +2713,7 @@ passphrase-strength-good = ดี
 passphrase-strength-strong = แข็งแรง
 passphrase-check-min-chars = อย่างน้อย { $min } ตัวอักษร
 passphrase-check-match = รหัสผ่านตรงกัน
+
+# Civil date quick-fill chip
+date-fill-today = วันนี้
+date-fill-today-tooltip = ตั้งเป็นวันนี้ ({ $date })

@@ -22,6 +22,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
@@ -1198,17 +1199,20 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                     onChange={(e) => setQuoteRate(e.target.value)}
                   />
                 </label>
-                <label className="field">
-                  <span className="field-label">{t("inv-quote-as-of")}</span>
-                  <input
-                    type="text"
-                    className="mono-num"
-                    aria-label={t("inv-quote-as-of")}
-                    placeholder="YYYY-MM-DD"
+                <div className="field">
+                  <label htmlFor="inv-quote-as-of" className="field-label">
+                    {t("inv-quote-as-of")}
+                  </label>
+                  <DateInputWithToday
+                    id="inv-quote-as-of"
                     value={quoteAsOf}
-                    onChange={(e) => setQuoteAsOf(e.target.value)}
+                    onChange={setQuoteAsOf}
+                    today={today}
+                    ariaLabel={t("inv-quote-as-of")}
+                    inputClassName="mono-num"
+                    todayTestId="inv-quote-as-of-today"
                   />
-                </label>
+                </div>
               </div>
 
               {addQuotePreview && (
