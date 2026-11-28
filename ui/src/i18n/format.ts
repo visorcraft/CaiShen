@@ -1,5 +1,6 @@
 import type { DateDisplayFormat, MinorUnitsString } from "@/ipc/types";
 import { BoundedLruCache } from "./cache";
+import type { MessageArgs } from "./keys";
 
 const ISO_CURRENCY_SCALES: Record<string, number> = {
   USD: 2,
@@ -683,6 +684,129 @@ export function localYearMonth(now: Date = new Date()): { year: number; month: n
     year: now.getFullYear(),
     month: now.getMonth() + 1,
   };
+}
+
+const MS_PER_UTC_DAY = 86_400_000;
+
+function parseCivilDateUtcMs(isoDate: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const utcDate = new Date(ms);
+  if (
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+/**
+ * Returns the exact number of whole civil calendar days from `fromIso` to `toIso`
+ * (`toIso - fromIso`) using strictly `Date.UTC(year, month - 1, day)` so device
+ * time zones and DST transitions never shift calendar dates.
+ * Returns `null` if either input is not a valid `YYYY-MM-DD` civil date.
+ */
+export function civilDaysBetween(fromIso: string, toIso: string): number | null {
+  const fromMs = parseCivilDateUtcMs(fromIso);
+  const toMs = parseCivilDateUtcMs(toIso);
+  if (fromMs === null || toMs === null) {
+    return null;
+  }
+  return Math.round((toMs - fromMs) / MS_PER_UTC_DAY);
+}
+
+export type RelativeAgeDescriptor =
+  | { kind: "never" }
+  | { kind: "today" }
+  | { kind: "yesterday" }
+  | { kind: "days"; count: number }
+  | { kind: "months"; count: number }
+  | { kind: "years"; count: number }
+  | { kind: "future"; count: number };
+
+export function describeRelativeAge(
+  checkedIso: string | null | undefined,
+  todayIso: string | null | undefined,
+): RelativeAgeDescriptor | null {
+  if (!checkedIso || !checkedIso.trim()) {
+    return { kind: "never" };
+  }
+  if (!todayIso || !todayIso.trim()) {
+    return null;
+  }
+  const diff = civilDaysBetween(checkedIso, todayIso);
+  if (diff === null) {
+    return null;
+  }
+  if (diff === 0) {
+    return { kind: "today" };
+  }
+  if (diff === 1) {
+    return { kind: "yesterday" };
+  }
+  if (diff < 0) {
+    return { kind: "future", count: -diff };
+  }
+  if (diff < 60) {
+    return { kind: "days", count: diff };
+  }
+  if (diff < 365) {
+    return { kind: "months", count: Math.min(11, Math.floor(diff / 30)) };
+  }
+  return { kind: "years", count: Math.floor(diff / 365) };
+}
+
+export type RelativeAgeTranslator = <
+  K extends
+    | "age-today"
+    | "age-yesterday"
+    | "age-days-ago"
+    | "age-months-ago"
+    | "age-years-ago"
+    | "age-in-days"
+    | "sheet-never",
+>(
+  id: K,
+  ...args: MessageArgs<K> extends undefined ? [] : [MessageArgs<K>]
+) => string;
+
+/**
+ * Formats a checked civil date relative to `todayIso` using localized Fluent keys.
+ * Returns `null` when `todayIso` is absent or either date is invalid.
+ */
+export function formatRelativeAge(
+  checkedIso: string | null | undefined,
+  todayIso: string | null | undefined,
+  t: RelativeAgeTranslator,
+): string | null {
+  const desc = describeRelativeAge(checkedIso, todayIso);
+  if (!desc) {
+    return null;
+  }
+  switch (desc.kind) {
+    case "never":
+      return t("sheet-never");
+    case "today":
+      return t("age-today");
+    case "yesterday":
+      return t("age-yesterday");
+    case "days":
+      return t("age-days-ago", { count: desc.count });
+    case "months":
+      return t("age-months-ago", { count: desc.count });
+    case "years":
+      return t("age-years-ago", { count: desc.count });
+    case "future":
+      return t("age-in-days", { count: desc.count });
+  }
 }
 
 function isNegativeZeroPercentRatio(trimmed: string): boolean {

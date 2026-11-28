@@ -1998,3 +1998,11 @@ topbar-book-local = Local book
 topbar-book-context-aria = Active book: { $name }. Open Ledger & Security settings
 topbar-add-account-label = Account
 topbar-add-account-aria = Quick add account
+
+## Relative Age Labels
+age-today = Today
+age-yesterday = Yesterday
+age-days-ago = { $count }d ago
+age-months-ago = { $count }mo ago
+age-years-ago = { $count }yr ago
+age-in-days = in { $count }d

@@ -14,6 +14,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
   formatInvalidPasteForInput,
+  formatRelativeAge,
   getCachedCollator,
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
@@ -118,6 +119,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   const accentColor = ownerAccentColor(row.is_joint, row.primary_owner_color);
   const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
   const isClosed = isClosedOnDate(row.closed_on, today);
+  const relativeAge = row.last_checked ? formatRelativeAge(row.last_checked, today, t) : null;
 
   return (
     <article
@@ -144,9 +146,18 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
         </div>
         <div className="field-hint">
           {localizeKind(row.kind, t)} · {row.owner_names.join(", ")} ·{" "}
-          {row.last_checked
-            ? t("review-last-checked", { date: formatDate(row.last_checked) })
-            : t("review-never-checked")}
+          {row.last_checked ? (
+            <>
+              {t("review-last-checked", { date: formatDate(row.last_checked) })}
+              {relativeAge && (
+                <span className="checked-age-hint" title={relativeAge}>
+                  ({relativeAge})
+                </span>
+              )}
+            </>
+          ) : (
+            t("review-never-checked")
+          )}
         </div>
         <div className="mono-num">
           {t("col-balance")}:{" "}
@@ -855,6 +866,12 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                       const isBusy = busyRowId === row.id;
                       const accent = ownerAccentColor(row.is_joint, row.primary_owner_color);
                       const isClosed = isClosedOnDate(row.closed_on, data.today);
+                      const formattedCheckedDate = row.last_checked
+                        ? formatDate(row.last_checked)
+                        : t("sheet-never");
+                      const relativeAge = row.last_checked
+                        ? formatRelativeAge(row.last_checked, data.today, t)
+                        : null;
 
                       return (
                         <tr
@@ -887,8 +904,20 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                           <td className="spreadsheet-cell-nowrap">
                             <StalenessBadge staleness={row.staleness} />
                           </td>
-                          <td className="spreadsheet-cell-nowrap mono-num">
-                            {row.last_checked ? formatDate(row.last_checked) : t("sheet-never")}
+                          <td
+                            className="spreadsheet-cell-nowrap mono-num"
+                            title={
+                              row.last_checked && relativeAge
+                                ? `${formattedCheckedDate} (${relativeAge})`
+                                : formattedCheckedDate
+                            }
+                          >
+                            {formattedCheckedDate}
+                            {relativeAge && (
+                              <span className="checked-age-pill checked-age-hint">
+                                ({relativeAge})
+                              </span>
+                            )}
                           </td>
                           <td className="spreadsheet-td--num">
                             <MaskedMoneyValue

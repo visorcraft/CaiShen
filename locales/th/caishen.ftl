@@ -1992,3 +1992,11 @@ topbar-book-local = สมุดบัญชีในเครื่อง
 topbar-book-context-aria = สมุดบัญชีที่ใช้งาน: { $name } เปิดการตั้งค่าสมุดบัญชีและความปลอดภัย
 topbar-add-account-label = บัญชี
 topbar-add-account-aria = เพิ่มบัญชีด่วน
+
+## ป้ายอายุสัมพัทธ์
+age-today = วันนี้
+age-yesterday = เมื่อวาน
+age-days-ago = { $count } วันที่แล้ว
+age-months-ago = { $count } เดือนที่แล้ว
+age-years-ago = { $count } ปีที่แล้ว
+age-in-days = ในอีก { $count } วัน

@@ -19,6 +19,7 @@ import {
   computeUtilizationDecimalString,
   defaultCurrencyScale,
   formatInvalidPasteForInput,
+  formatRelativeAge,
   getCachedCollator,
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
@@ -529,6 +530,7 @@ interface RegisterGridRowProps {
   attachmentCount: number;
   reportingCurrency: string;
   reportingScale: number;
+  today?: string;
   maskAmounts?: boolean;
   readOnly: boolean;
   onCellClick: (row: AccountRowDto, rowIndex: number, col: ColumnDef, colIndex: number) => void;
@@ -585,6 +587,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
   attachmentCount,
   reportingCurrency,
   reportingScale,
+  today,
   maskAmounts = false,
   readOnly,
   onCellClick,
@@ -756,9 +759,26 @@ export const RegisterGridRow = memo(function RegisterGridRow({
 
             {col.id === "staleness" && <StalenessBadge staleness={row.staleness} />}
 
-            {col.id === "last_checked" && (
-              <span className="mono-num">{formatDate(row.last_checked)}</span>
-            )}
+            {col.id === "last_checked" && (() => {
+              const formattedDate = row.last_checked
+                ? formatDate(row.last_checked)
+                : t("sheet-never");
+              const relativeAge = row.last_checked
+                ? formatRelativeAge(row.last_checked, today, t)
+                : null;
+              const tooltip =
+                row.last_checked && relativeAge
+                  ? `${formattedDate} (${relativeAge})`
+                  : formattedDate;
+              return (
+                <span className="mono-num" title={tooltip}>
+                  {formattedDate}
+                  {relativeAge && (
+                    <span className="checked-age-hint">({relativeAge})</span>
+                  )}
+                </span>
+              );
+            })()}
 
             {col.id === "kind" && <span>{localizeKind(row.kind, t)}</span>}
 
@@ -2907,6 +2927,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                       attachmentCount={attachmentCountByAccount.get(row.id) ?? 0}
                       reportingCurrency={reportingCurrency}
                       reportingScale={reportingScale}
+                      today={today}
                       maskAmounts={maskAmounts}
                       readOnly={readOnly}
                       onCellClick={handleCellClick}

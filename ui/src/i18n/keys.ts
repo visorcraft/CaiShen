@@ -1934,6 +1934,12 @@ export interface MessageVariableMap {
   "topbar-book-context-aria": { name: string };
   "topbar-add-account-label": undefined;
   "topbar-add-account-aria": undefined;
+  "age-today": undefined;
+  "age-yesterday": undefined;
+  "age-days-ago": { count: number };
+  "age-months-ago": { count: number };
+  "age-years-ago": { count: number };
+  "age-in-days": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

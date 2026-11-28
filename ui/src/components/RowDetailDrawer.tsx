@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale, localTodayIsoDate } from "@/i18n/format";
+import { defaultCurrencyScale, formatRelativeAge, localTodayIsoDate } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, SecretFieldReq } from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -112,6 +112,13 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const effectiveToday = today || localTodayIsoDate();
   const isClosed = isClosedOnDate(effectiveRow.closed_on, effectiveToday);
   const scale = effectiveRow.currency_scale ?? defaultCurrencyScale(effectiveRow.currency);
+  const lastCheckedFormatted = effectiveRow.last_checked
+    ? formatDate(effectiveRow.last_checked)
+    : t("sheet-never");
+  const lastCheckedRelativeAge =
+    today && effectiveRow.last_checked
+      ? formatRelativeAge(effectiveRow.last_checked, today, t)
+      : null;
 
   const handleCopy = (req: SecretFieldReq) => {
     setClipboardNotice(null);
@@ -341,7 +348,20 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           </div>
           <div className="secret-row">
             <span className="field-label">{t("col-last-checked")}</span>
-            <span className="mono-num">{formatDate(effectiveRow.last_checked)}</span>
+            <span
+              className="mono-num"
+              data-testid="detail-last-checked"
+              title={
+                effectiveRow.last_checked && lastCheckedRelativeAge
+                  ? `${lastCheckedFormatted} (${lastCheckedRelativeAge})`
+                  : lastCheckedFormatted
+              }
+            >
+              {lastCheckedFormatted}
+              {lastCheckedRelativeAge && (
+                <span className="checked-age-hint">({lastCheckedRelativeAge})</span>
+              )}
+            </span>
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-version")}</span>

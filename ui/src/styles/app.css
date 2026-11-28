@@ -5093,6 +5093,18 @@ input[type="checkbox"] {
   border: 1px solid var(--color-on-accent);
 }
 
+.checked-age-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+:root[data-contrast="high"] .checked-age-hint {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 :root[data-motion="reduced"] .app-shell,
 :root[data-motion="reduced"] .sidebar,
 :root[data-motion="reduced"] .sidebar-collapse-btn,
