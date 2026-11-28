@@ -213,14 +213,71 @@ export const MaskedMoneyValue = memo(function MaskedMoneyValue({
   );
 });
 
-type CellSaveState = "idle" | "saving" | "saved" | "error";
+type CellSaveState = "idle" | "saving" | "error";
+
+export interface CellSaveFlashState {
+  saved: boolean;
+  triggerSaved: () => void;
+  clearSaved: () => void;
+}
+
+/**
+ * Reusable micro-flash hook for inline spreadsheet cells.
+ * Marks a cell as saved for `durationMs` (default 900ms) with clean timer
+ * teardown on unmount and safe re-triggering.
+ */
+export function useCellSaveFlash(durationMs = 900): CellSaveFlashState {
+  const [saved, setSaved] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  const clearSaved = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (mountedRef.current) {
+      setSaved(false);
+    }
+  }, []);
+
+  const triggerSaved = useCallback(() => {
+    if (!mountedRef.current) {
+      return;
+    }
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setSaved(true);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      if (mountedRef.current) {
+        setSaved(false);
+      }
+    }, durationMs);
+  }, [durationMs]);
+
+  return { saved, triggerSaved, clearSaved };
+}
 
 export interface InlineMoneyCellProps {
   valueMinor: MinorUnitsString | null | undefined;
   currency: string;
   scale: number;
   ariaLabel: string;
-  onSave: (nextMinor: MinorUnitsString | null) => Promise<void>;
+  onSave: (nextMinor: MinorUnitsString | null) => Promise<void | boolean>;
   allowEmpty?: boolean;
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
@@ -260,22 +317,14 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const cellRef = useRef<HTMLDivElement | null>(null);
   const skipNextBlurRef = useRef(false);
-  const savedTimerRef = useRef<number | null>(null);
 
   const baselineEditable = minorUnitsToEditableString(valueMinor, scale);
   const formattedDisplay = formatMoney(valueMinor, currency, scale);
-
-  useEffect(() => {
-    return () => {
-      if (savedTimerRef.current !== null) {
-        window.clearTimeout(savedTimerRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (editing && inputRef.current) {
@@ -284,34 +333,25 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
     }
   }, [editing]);
 
-  const flashSaved = useCallback(() => {
-    setSaveState("saved");
-    if (savedTimerRef.current !== null) {
-      window.clearTimeout(savedTimerRef.current);
-    }
-    savedTimerRef.current = window.setTimeout(() => {
-      setSaveState("idle");
-      savedTimerRef.current = null;
-    }, 1500);
-  }, []);
-
   const startEdit = useCallback(() => {
     if (disabled || saveState === "saving") {
       return;
     }
     skipNextBlurRef.current = false;
+    clearSaved();
     setErrorText(null);
     setSaveState("idle");
     setDraft(baselineEditable);
     setEditing(true);
-  }, [baselineEditable, disabled, saveState]);
+  }, [baselineEditable, clearSaved, disabled, saveState]);
 
   const cancelEdit = useCallback(() => {
+    clearSaved();
     setEditing(false);
     setDraft(baselineEditable);
     setErrorText(null);
     setSaveState("idle");
-  }, [baselineEditable]);
+  }, [baselineEditable, clearSaved]);
 
   const commit = useCallback(
     async (advanceDirection: 0 | 1 | -1) => {
@@ -369,13 +409,18 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       setSaveState("saving");
       setErrorText(null);
       try {
-        await onSave(nextMinor);
+        const result = await onSave(nextMinor);
         setEditing(false);
-        flashSaved();
+        setSaveState("idle");
+        if (result === false) {
+          return;
+        }
+        triggerSaved();
         if (advanceDirection !== 0) {
           advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
         }
       } catch (err) {
+        clearSaved();
         const normalized = normalizeIpcError(err);
         setSaveState("error");
         setErrorText(formatError(normalized.code));
@@ -383,8 +428,8 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
     },
     [
       allowEmpty,
+      clearSaved,
       draft,
-      flashSaved,
       formatError,
       locale,
       onSave,
@@ -392,6 +437,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       scale,
       sheetCol,
       t,
+      triggerSaved,
       valueMinor,
     ],
   );
@@ -461,12 +507,13 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       className={
         saveState === "error"
           ? "spreadsheet-cell--inline spreadsheet-cell--error"
-          : saveState === "saved"
-            ? "spreadsheet-cell--inline spreadsheet-cell--saved"
-            : saveState === "saving"
-              ? "spreadsheet-cell--inline spreadsheet-cell--saving"
+          : saveState === "saving"
+            ? "spreadsheet-cell--inline spreadsheet-cell--saving"
+            : saved
+              ? "spreadsheet-cell--inline spreadsheet-cell--saved"
               : "spreadsheet-cell--inline"
       }
+      data-cell-saved={saved ? "true" : undefined}
       title={errorText ?? undefined}
     >
       {editing ? (
@@ -521,15 +568,12 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
               {t("sheet-saving")}
             </span>
           )}
-          {saveState === "saved" && (
-            <span
-              className="spreadsheet-cell-indicator spreadsheet-cell-indicator--saved"
-              aria-live="polite"
-            >
-              ✓
-            </span>
-          )}
         </button>
+      )}
+      {saved && !editing && (
+        <span className="spreadsheet-saved-mark spreadsheet-saved-mark--left" aria-hidden="true">
+          ✓
+        </span>
       )}
       {errorText && (
         <span className="spreadsheet-cell-error-msg" role="alert">
@@ -543,7 +587,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 export interface InlineIntegerCellProps {
   value: string | number | null | undefined;
   ariaLabel: string;
-  onSave: (nextValue: string | null) => Promise<void>;
+  onSave: (nextValue: string | null) => Promise<void | boolean>;
   /** `"points"` uses signed i64 strict points parser; `"nonneg-int"` uses non-negative JS safe int (e.g. odometer). */
   mode?: "points" | "nonneg-int";
   allowEmpty?: boolean;
@@ -581,11 +625,11 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const cellRef = useRef<HTMLDivElement | null>(null);
   const skipNextBlurRef = useRef(false);
-  const savedTimerRef = useRef<number | null>(null);
 
   const baselineStr =
     value === null || value === undefined ? "" : String(value).trim();
@@ -594,48 +638,31 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
     : t("balance-unknown-dash");
 
   useEffect(() => {
-    return () => {
-      if (savedTimerRef.current !== null) {
-        window.clearTimeout(savedTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     if (editing && inputRef.current) {
       inputRef.current.focus();
       inputRef.current.select();
     }
   }, [editing]);
 
-  const flashSaved = useCallback(() => {
-    setSaveState("saved");
-    if (savedTimerRef.current !== null) {
-      window.clearTimeout(savedTimerRef.current);
-    }
-    savedTimerRef.current = window.setTimeout(() => {
-      setSaveState("idle");
-      savedTimerRef.current = null;
-    }, 1500);
-  }, []);
-
   const startEdit = useCallback(() => {
     if (disabled || saveState === "saving") {
       return;
     }
     skipNextBlurRef.current = false;
+    clearSaved();
     setErrorText(null);
     setSaveState("idle");
     setDraft(baselineStr);
     setEditing(true);
-  }, [baselineStr, disabled, saveState]);
+  }, [baselineStr, clearSaved, disabled, saveState]);
 
   const cancelEdit = useCallback(() => {
+    clearSaved();
     setEditing(false);
     setDraft(baselineStr);
     setErrorText(null);
     setSaveState("idle");
-  }, [baselineStr]);
+  }, [baselineStr, clearSaved]);
 
   const commit = useCallback(
     async (advanceDirection: 0 | 1 | -1) => {
@@ -683,13 +710,18 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       setSaveState("saving");
       setErrorText(null);
       try {
-        await onSave(nextCanonical);
+        const result = await onSave(nextCanonical);
         setEditing(false);
-        flashSaved();
+        setSaveState("idle");
+        if (result === false) {
+          return;
+        }
+        triggerSaved();
         if (advanceDirection !== 0) {
           advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
         }
       } catch (err) {
+        clearSaved();
         const normalized = normalizeIpcError(err);
         setSaveState("error");
         setErrorText(formatError(normalized.code));
@@ -698,14 +730,15 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
     [
       allowEmpty,
       baselineStr,
+      clearSaved,
       draft,
-      flashSaved,
       formatError,
       mode,
       onSave,
       rowIndex,
       sheetCol,
       t,
+      triggerSaved,
     ],
   );
 
@@ -748,12 +781,13 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       className={
         saveState === "error"
           ? "spreadsheet-cell--inline spreadsheet-cell--error"
-          : saveState === "saved"
-            ? "spreadsheet-cell--inline spreadsheet-cell--saved"
-            : saveState === "saving"
-              ? "spreadsheet-cell--inline spreadsheet-cell--saving"
+          : saveState === "saving"
+            ? "spreadsheet-cell--inline spreadsheet-cell--saving"
+            : saved
+              ? "spreadsheet-cell--inline spreadsheet-cell--saved"
               : "spreadsheet-cell--inline"
       }
+      data-cell-saved={saved ? "true" : undefined}
       title={errorText ?? undefined}
     >
       {editing ? (
@@ -807,15 +841,12 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
               {t("sheet-saving")}
             </span>
           )}
-          {saveState === "saved" && (
-            <span
-              className="spreadsheet-cell-indicator spreadsheet-cell-indicator--saved"
-              aria-live="polite"
-            >
-              ✓
-            </span>
-          )}
         </button>
+      )}
+      {saved && !editing && (
+        <span className="spreadsheet-saved-mark spreadsheet-saved-mark--left" aria-hidden="true">
+          ✓
+        </span>
       )}
       {errorText && (
         <span className="spreadsheet-cell-error-msg" role="alert">
@@ -829,7 +860,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
 export interface InlineNotesCellProps {
   value: string | null | undefined;
   ariaLabel: string;
-  onSave: (nextNotes: string | null) => Promise<void>;
+  onSave: (nextNotes: string | null) => Promise<void | boolean>;
   enterAdvancesRow?: boolean;
   sheetCol?: string;
   rowIndex?: number;
@@ -858,21 +889,13 @@ export const InlineNotesCell = memo(function InlineNotesCell({
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const cellRef = useRef<HTMLDivElement | null>(null);
   const skipNextBlurRef = useRef(false);
-  const savedTimerRef = useRef<number | null>(null);
 
   const baseline = (value ?? "").trim();
-
-  useEffect(() => {
-    return () => {
-      if (savedTimerRef.current !== null) {
-        window.clearTimeout(savedTimerRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (editing && inputRef.current) {
@@ -881,34 +904,25 @@ export const InlineNotesCell = memo(function InlineNotesCell({
     }
   }, [editing]);
 
-  const flashSaved = useCallback(() => {
-    setSaveState("saved");
-    if (savedTimerRef.current !== null) {
-      window.clearTimeout(savedTimerRef.current);
-    }
-    savedTimerRef.current = window.setTimeout(() => {
-      setSaveState("idle");
-      savedTimerRef.current = null;
-    }, 1500);
-  }, []);
-
   const startEdit = useCallback(() => {
     if (disabled || saveState === "saving") {
       return;
     }
     skipNextBlurRef.current = false;
+    clearSaved();
     setErrorText(null);
     setSaveState("idle");
     setDraft(value ?? "");
     setEditing(true);
-  }, [disabled, saveState, value]);
+  }, [clearSaved, disabled, saveState, value]);
 
   const cancelEdit = useCallback(() => {
+    clearSaved();
     setEditing(false);
     setDraft(value ?? "");
     setErrorText(null);
     setSaveState("idle");
-  }, [value]);
+  }, [clearSaved, value]);
 
   const commit = useCallback(
     async (advanceDirection: 0 | 1 | -1) => {
@@ -929,19 +943,24 @@ export const InlineNotesCell = memo(function InlineNotesCell({
       setSaveState("saving");
       setErrorText(null);
       try {
-        await onSave(cleaned);
+        const result = await onSave(cleaned);
         setEditing(false);
-        flashSaved();
+        setSaveState("idle");
+        if (result === false) {
+          return;
+        }
+        triggerSaved();
         if (advanceDirection !== 0) {
           advanceSheetFocus(tableEl, sheetCol, rowIndex, advanceDirection);
         }
       } catch (err) {
+        clearSaved();
         const normalized = normalizeIpcError(err);
         setSaveState("error");
         setErrorText(formatError(normalized.code));
       }
     },
-    [baseline, draft, flashSaved, formatError, onSave, rowIndex, sheetCol],
+    [baseline, clearSaved, draft, formatError, onSave, rowIndex, sheetCol, triggerSaved],
   );
 
   const handleKeyDown = useCallback(
@@ -973,10 +992,13 @@ export const InlineNotesCell = memo(function InlineNotesCell({
       className={
         saveState === "error"
           ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--error"
-          : saveState === "saved"
-            ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--saved"
-            : "spreadsheet-cell--inline spreadsheet-cell--notes"
+          : saveState === "saving"
+            ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--saving"
+            : saved
+              ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--saved"
+              : "spreadsheet-cell--inline spreadsheet-cell--notes"
       }
+      data-cell-saved={saved ? "true" : undefined}
       title={errorText ?? (baseline || undefined)}
     >
       {editing ? (
@@ -1019,15 +1041,12 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           <span className="spreadsheet-notes-truncate">
             {baseline || t("balance-unknown-dash")}
           </span>
-          {saveState === "saved" && (
-            <span
-              className="spreadsheet-cell-indicator spreadsheet-cell-indicator--saved"
-              aria-live="polite"
-            >
-              ✓
-            </span>
-          )}
         </button>
+      )}
+      {saved && !editing && (
+        <span className="spreadsheet-saved-mark" aria-hidden="true">
+          ✓
+        </span>
       )}
     </div>
   );
@@ -1037,7 +1056,7 @@ export interface QuickConfirmCellProps {
   lastChecked: string | null | undefined;
   staleness: StalenessCode | string;
   itemLabel: string;
-  onConfirm: () => Promise<void>;
+  onConfirm: () => Promise<void | boolean>;
   disabled?: boolean;
   testId?: string;
 }
@@ -1056,17 +1075,8 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
 }: QuickConfirmCellProps) {
   const { t, formatDate } = useI18n();
   const [busy, setBusy] = useState(false);
-  const [justConfirmed, setJustConfirmed] = useState(false);
-  const timerRef = useRef<number | null>(null);
+  const { saved, triggerSaved } = useCellSaveFlash();
   const code = normalizeStaleness(staleness);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
 
   const handleClick = useCallback(async () => {
     if (busy || disabled) {
@@ -1074,26 +1084,29 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
     }
     setBusy(true);
     try {
-      await onConfirm();
-      setJustConfirmed(true);
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
+      const result = await onConfirm();
+      if (result !== false) {
+        triggerSaved();
       }
-      timerRef.current = window.setTimeout(() => {
-        setJustConfirmed(false);
-        timerRef.current = null;
-      }, 1500);
     } catch {
       // Caller handles error banners / lock state.
     } finally {
       setBusy(false);
     }
-  }, [busy, disabled, onConfirm]);
+  }, [busy, disabled, onConfirm, triggerSaved]);
 
   const confirmText = t("sheet-confirm-unchanged");
 
   return (
-    <div className="spreadsheet-confirm-cell" data-staleness={code}>
+    <div
+      className={
+        saved
+          ? "spreadsheet-confirm-cell spreadsheet-cell--saved"
+          : "spreadsheet-confirm-cell"
+      }
+      data-staleness={code}
+      data-cell-saved={saved ? "true" : undefined}
+    >
       <span
         className={`spreadsheet-staleness-dot spreadsheet-staleness-dot--${code}`}
         aria-hidden="true"
@@ -1104,7 +1117,7 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
       <button
         type="button"
         className={
-          justConfirmed
+          saved
             ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
             : "spreadsheet-confirm-btn"
         }
@@ -1116,6 +1129,11 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
       >
         {busy ? "…" : "✓"}
       </button>
+      {saved && (
+        <span className="spreadsheet-saved-mark spreadsheet-saved-mark--corner" aria-hidden="true">
+          ✓
+        </span>
+      )}
     </div>
   );
 });
