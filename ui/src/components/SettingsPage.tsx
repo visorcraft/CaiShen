@@ -84,10 +84,11 @@ import {
   type SecurityPostureMetaInput,
   type SecurityPostureSummary,
 } from "./SettingsSecurityOverviewCard";
+import { copyPlainText } from "./ContextMenu";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
-import { ViewModeToggle } from "./spreadsheet";
+import { ViewModeToggle, serializeTableToTsv } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
 export {
@@ -216,6 +217,70 @@ function matchesAuditSearch(entry: AuditLogEntryDto, normalizedQuery: string): b
     entry.summary,
   ];
   return haystacks.some((value) => value.toLowerCase().includes(normalizedQuery));
+}
+
+export const AUDIT_PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
+export type AuditPageSize = (typeof AUDIT_PAGE_SIZE_OPTIONS)[number];
+export const DEFAULT_AUDIT_PAGE_SIZE: AuditPageSize = 25;
+export const MAX_AUDIT_LOG_LIMIT = 500;
+
+export interface AuditLogTsvHeaders {
+  timestamp: string;
+  actor: string;
+  action: string;
+  target: string;
+  summary: string;
+}
+
+export const DEFAULT_AUDIT_LOG_TSV_HEADERS: AuditLogTsvHeaders = {
+  timestamp: "Timestamp",
+  actor: "Actor",
+  action: "Action",
+  target: "Target",
+  summary: "Summary",
+};
+
+function sanitizeAuditTsvCell(raw: string): string {
+  const flat = raw.replace(/\r\n|[\t\r\n]/g, " ");
+  const trimmed = flat.trimStart();
+  if (!trimmed) {
+    return flat;
+  }
+  const first = trimmed[0];
+  if (first === "=" || first === "+" || first === "-" || first === "@") {
+    return `'${flat}`;
+  }
+  return flat;
+}
+
+/**
+ * Builds a formula-injection-safe TSV export from sanitized, non-secret audit log entries.
+ * Only Timestamp, Actor, Action, Target, and Summary columns are included.
+ */
+export function buildAuditLogTsv(
+  entries: readonly AuditLogEntryDto[],
+  headers: AuditLogTsvHeaders = DEFAULT_AUDIT_LOG_TSV_HEADERS,
+): string {
+  const headerCells = [
+    headers.timestamp,
+    headers.actor,
+    headers.action,
+    headers.target,
+    headers.summary,
+  ].map(sanitizeAuditTsvCell);
+  const rows = entries.map((entry) => {
+    const target = entry.record_id
+      ? `${entry.entity_table}#${entry.record_id}`
+      : entry.entity_table;
+    return [
+      entry.recorded_at,
+      entry.actor_token_id ?? "",
+      entry.action,
+      target,
+      entry.summary,
+    ].map(sanitizeAuditTsvCell);
+  });
+  return serializeTableToTsv(headerCells, rows);
 }
 
 export type SettingsBladeId =
@@ -725,7 +790,12 @@ export const SettingsPage = memo(function SettingsPage({
   const [auditLoaded, setAuditLoaded] = useState(false);
   const [auditCategoryFilter, setAuditCategoryFilter] = useState<"all" | AuditActionCategory>("all");
   const [auditSearchQuery, setAuditSearchQuery] = useState("");
+  const [auditPageSize, setAuditPageSize] = useState<AuditPageSize>(DEFAULT_AUDIT_PAGE_SIZE);
+  const [auditLimit, setAuditLimit] = useState<number>(DEFAULT_AUDIT_PAGE_SIZE);
+  const [auditCopied, setAuditCopied] = useState(false);
   const auditSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const auditLimitRef = useRef<number>(DEFAULT_AUDIT_PAGE_SIZE);
+  const auditCopyTimerRef = useRef<number | null>(null);
 
   // Live editable Reminders & Alerts (AgendaSettings) state
   const [loadedAgendaSettings, setLoadedAgendaSettings] = useState<AgendaSettingsDto>(
@@ -767,6 +837,10 @@ export const SettingsPage = memo(function SettingsPage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (auditCopyTimerRef.current !== null) {
+        window.clearTimeout(auditCopyTimerRef.current);
+        auditCopyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -779,6 +853,14 @@ export const SettingsPage = memo(function SettingsPage({
 
   useLayoutEffect(() => {
     setResetLayoutConfirmOpen(false);
+    setAuditPageSize(DEFAULT_AUDIT_PAGE_SIZE);
+    setAuditLimit(DEFAULT_AUDIT_PAGE_SIZE);
+    auditLimitRef.current = DEFAULT_AUDIT_PAGE_SIZE;
+    if (auditCopyTimerRef.current !== null) {
+      window.clearTimeout(auditCopyTimerRef.current);
+      auditCopyTimerRef.current = null;
+    }
+    setAuditCopied(false);
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -911,28 +993,91 @@ export const SettingsPage = memo(function SettingsPage({
   const hasActiveAuditFilter =
     auditCategoryFilter !== "all" || auditSearchQuery.trim().length > 0;
 
+  const auditLoadMoreStep = Math.min(
+    auditPageSize,
+    Math.max(0, MAX_AUDIT_LOG_LIMIT - auditLimit),
+  );
+  const hasMoreAuditRows =
+    auditLoaded && auditEntries.length >= auditLimit && auditLoadMoreStep > 0;
+
   // Load recent audit log when opening Ledger & Security blade.
-  const loadAuditLog = useCallback(async () => {
-    const epochAtStart = lockEpochRef.current;
-    setAuditBusy(true);
-    try {
-      const entries = await client.listAuditLog({ limit: 25 });
-      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
-        return;
+  const loadAuditLog = useCallback(
+    async (limitOverride?: number) => {
+      const epochAtStart = lockEpochRef.current;
+      const effectiveLimit = limitOverride ?? auditLimitRef.current;
+      setAuditBusy(true);
+      try {
+        const entries = await client.listAuditLog({ limit: effectiveLimit });
+        if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+          return;
+        }
+        setAuditEntries(entries);
+        setAuditLoaded(true);
+      } catch (err) {
+        if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+          return;
+        }
+        handleLedgerError(err);
+      } finally {
+        if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          setAuditBusy(false);
+        }
       }
-      setAuditEntries(entries);
-      setAuditLoaded(true);
-    } catch (err) {
-      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
-        return;
-      }
-      handleLedgerError(err);
-    } finally {
-      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
-        setAuditBusy(false);
-      }
+    },
+    [client, handleLedgerError],
+  );
+
+  const handleAuditPageSizeChange = useCallback(
+    (nextSize: AuditPageSize) => {
+      setAuditPageSize(nextSize);
+      setAuditLimit(nextSize);
+      auditLimitRef.current = nextSize;
+      void loadAuditLog(nextSize);
+    },
+    [loadAuditLog],
+  );
+
+  const handleAuditLoadMore = useCallback(() => {
+    const nextLimit = Math.min(auditLimitRef.current + auditPageSize, MAX_AUDIT_LOG_LIMIT);
+    if (nextLimit <= auditLimitRef.current) {
+      return;
     }
-  }, [client, handleLedgerError]);
+    setAuditLimit(nextLimit);
+    auditLimitRef.current = nextLimit;
+    void loadAuditLog(nextLimit);
+  }, [auditPageSize, loadAuditLog]);
+
+  const handleCopyAuditTsv = useCallback(async () => {
+    if (filteredAuditEntries.length === 0) {
+      return;
+    }
+    const epochAtStart = lockEpochRef.current;
+    const tsv = buildAuditLogTsv(filteredAuditEntries, {
+      timestamp: t("settings-audit-tsv-timestamp"),
+      actor: t("settings-audit-tsv-actor"),
+      action: t("settings-audit-action"),
+      target: t("settings-audit-tsv-target"),
+      summary: t("settings-audit-summary"),
+    });
+    const ok = await copyPlainText(tsv);
+    if (!mountedRef.current || lockEpochRef.current !== epochAtStart || !ok) {
+      return;
+    }
+    pushToast({
+      kind: "success",
+      text: t("settings-audit-copy-tsv-toast", { count: filteredAuditEntries.length }),
+    });
+    setAuditCopied(true);
+    if (auditCopyTimerRef.current !== null) {
+      window.clearTimeout(auditCopyTimerRef.current);
+    }
+    auditCopyTimerRef.current = window.setTimeout(() => {
+      auditCopyTimerRef.current = null;
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        setAuditCopied(false);
+      }
+    }, 2500);
+  }, [filteredAuditEntries, pushToast, t]);
 
   useEffect(() => {
     if (unlocked && activeBlade === "ledger-security" && !auditLoaded && !auditBusy) {
@@ -2660,6 +2805,17 @@ export const SettingsPage = memo(function SettingsPage({
                     >
                       {t("settings-audit-load")}
                     </button>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={auditBusy || filteredAuditEntries.length === 0}
+                      data-testid="audit-copy-tsv-btn"
+                      onClick={() => void handleCopyAuditTsv()}
+                    >
+                      {auditCopied
+                        ? t("settings-audit-copy-tsv-copied")
+                        : t("settings-audit-copy-tsv")}
+                    </button>
                   </div>
                 </div>
 
@@ -3062,6 +3218,66 @@ export const SettingsPage = memo(function SettingsPage({
                         </tbody>
                       </table>
                     )}
+
+                    <div
+                      className="audit-pagination-bar"
+                      data-testid="audit-pagination-bar"
+                    >
+                      <span
+                        className="field-hint mono-num"
+                        data-testid="audit-pagination-status"
+                      >
+                        {t("settings-audit-pagination-status", {
+                          shown: filteredAuditEntries.length,
+                          loaded: auditEntries.length,
+                        })}
+                      </span>
+                      <div className="audit-pagination-controls">
+                        <label className="audit-page-size-field">
+                          <span>{t("settings-audit-page-size-label")}</span>
+                          <select
+                            className="audit-page-size-select mono-num"
+                            data-testid="audit-page-size-select"
+                            aria-label={t("settings-audit-page-size-label")}
+                            value={auditPageSize}
+                            disabled={auditBusy}
+                            onChange={(e) => {
+                              const nextSize = Number(e.target.value) as AuditPageSize;
+                              if (AUDIT_PAGE_SIZE_OPTIONS.includes(nextSize)) {
+                                handleAuditPageSizeChange(nextSize);
+                              }
+                            }}
+                          >
+                            {AUDIT_PAGE_SIZE_OPTIONS.map((size) => (
+                              <option key={size} value={size}>
+                                {size}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {hasMoreAuditRows ? (
+                          <button
+                            type="button"
+                            className="btn-sm"
+                            data-testid="audit-load-more-btn"
+                            disabled={auditBusy}
+                            onClick={handleAuditLoadMore}
+                          >
+                            {t("settings-audit-load-more", { count: auditLoadMoreStep })}
+                          </button>
+                        ) : (
+                          auditLoaded && (
+                            <span
+                              className="audit-end-pill"
+                              data-testid="audit-end-of-log"
+                              role="status"
+                            >
+                              {t("settings-audit-end-of-log")}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    </div>
                   </>
                 )}
               </section>

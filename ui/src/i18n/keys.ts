@@ -2021,6 +2021,16 @@ export interface MessageVariableMap {
   "settings-audit-filter-showing": { shown: number | string; total: number | string };
   "settings-audit-filter-clear": undefined;
   "settings-audit-filter-no-matches": undefined;
+  "settings-audit-copy-tsv": undefined;
+  "settings-audit-copy-tsv-toast": { count: number | string };
+  "settings-audit-copy-tsv-copied": undefined;
+  "settings-audit-tsv-timestamp": undefined;
+  "settings-audit-tsv-actor": undefined;
+  "settings-audit-tsv-target": undefined;
+  "settings-audit-page-size-label": undefined;
+  "settings-audit-pagination-status": { shown: number | string; loaded: number | string };
+  "settings-audit-load-more": { count: number | string };
+  "settings-audit-end-of-log": undefined;
   "confirm-delete-prompt": undefined;
   "view-mode-label": undefined;
   "view-mode-boxes": undefined;
