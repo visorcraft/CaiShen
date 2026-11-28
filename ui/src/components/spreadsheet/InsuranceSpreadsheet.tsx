@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
 import type { PolicyRowDto, VehicleRowDto } from "@/ipc/types";
 import { isPolicyInactive } from "../StatusFilterBar";
+import { computeInsuranceKpis } from "../InsuranceKpiStrip";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { ownerAccentColor } from "../formHelpers";
 import {
@@ -154,6 +155,11 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
 
     return filtered;
   }, [collator, linkedAssetsLabel, query, rows, sortCol, sortDir, today]);
+
+  const insuranceTotals = useMemo(
+    () => computeInsuranceKpis(visibleRows, today, reportingCurrency, reportingScale),
+    [reportingCurrency, reportingScale, today, visibleRows],
+  );
 
   const buildTsv = useCallback(
     () => ({
@@ -353,6 +359,52 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
               })
             )}
           </tbody>
+          {visibleRows.length > 0 && (
+            <tfoot className="spreadsheet-tfoot" data-testid="ins-sheet-tfoot">
+              <tr className="spreadsheet-totals-row" data-testid="ins-sheet-totals">
+                <td className="spreadsheet-col-sticky" colSpan={6}>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                </td>
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="ins-sheet-total-annual"
+                >
+                  {insuranceTotals.annualizedMinor !== null ? (
+                    <>
+                      <MaskedMoneyValue
+                        valueMinor={insuranceTotals.annualizedMinor.toString()}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                      <span className="spreadsheet-muted">{t("sheet-annual-suffix")}</span>
+                    </>
+                  ) : (
+                    <span className="spreadsheet-muted">{dash}</span>
+                  )}
+                </td>
+                <td
+                  className="spreadsheet-cell-nowrap mono-num"
+                  data-testid="ins-sheet-total-monthly"
+                >
+                  {insuranceTotals.monthlyEquivalentMinor !== null ? (
+                    <>
+                      <MaskedMoneyValue
+                        valueMinor={insuranceTotals.monthlyEquivalentMinor.toString()}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                      <span className="spreadsheet-muted">{t("sheet-monthly-suffix")}</span>
+                    </>
+                  ) : (
+                    <span className="spreadsheet-muted">{dash}</span>
+                  )}
+                </td>
+                <td colSpan={3} />
+              </tr>
+            </tfoot>
+          )}
         </table>
       </SpreadsheetScrollFrame>
     </div>

@@ -2132,6 +2132,8 @@ sheet-kind-bill = Bill
 sheet-kind-service = Service
 sheet-total-monthly = Monthly total
 sheet-total-annual = Annual total
+sheet-annual-suffix = /yr
+sheet-monthly-suffix = /mo
 sheet-total-rows = Total ({ $count ->
     [one] 1 row
    *[other] { $count } rows

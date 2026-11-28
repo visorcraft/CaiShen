@@ -2055,6 +2055,8 @@ export interface MessageVariableMap {
   "sheet-kind-service": undefined;
   "sheet-total-monthly": undefined;
   "sheet-total-annual": undefined;
+  "sheet-annual-suffix": undefined;
+  "sheet-monthly-suffix": undefined;
   "sheet-total-rows": { count: number };
   "sheet-total-payments": { count: number };
   "sheet-edit-row": undefined;

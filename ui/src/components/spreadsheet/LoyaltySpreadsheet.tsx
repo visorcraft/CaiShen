@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { formatInteger, getCachedCollator } from "@/i18n/format";
+import { formatInteger, getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { LoyaltyProgramDto } from "@/ipc/types";
@@ -16,7 +16,6 @@ import {
   compareMinorUnits,
   compareStrings,
   isZeroMinorUnits,
-  sumMinorUnits,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 
@@ -199,10 +198,21 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
     return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
   }, [collator, query, rows, showZeroBalances, sortCol, sortDir]);
 
-  const totalPoints = useMemo(
-    () => sumMinorUnits(visibleRows.map((r) => r.balance)),
-    [visibleRows],
-  );
+  const totalPoints = useMemo(() => {
+    let sum = 0n;
+    let knownCount = 0;
+    for (const row of visibleRows) {
+      if (row.balance === null || row.balance === undefined || row.balance.trim() === "") {
+        continue;
+      }
+      const parsed = parseStrictBigInt(row.balance);
+      if (parsed !== null) {
+        sum += parsed;
+        knownCount += 1;
+      }
+    }
+    return knownCount > 0 ? sum.toString() : null;
+  }, [visibleRows]);
 
   const buildTsv = useCallback(
     () => ({
@@ -378,13 +388,28 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="loy-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="loy-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={3}>
-                  <strong>{t("sheet-totals")}</strong>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num mono-num">
-                  {maskAmounts ? "••••" : formatInteger(locale, totalPoints)}
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="loy-sheet-total-points"
+                >
+                  {totalPoints === null ? (
+                    <span className="spreadsheet-muted">{dash}</span>
+                  ) : maskAmounts ? (
+                    <span
+                      className="mono-num amount-masked"
+                      data-masked="true"
+                      data-mask-dots="true"
+                    >
+                      ••••
+                    </span>
+                  ) : (
+                    formatInteger(locale, totalPoints)
+                  )}
                 </td>
                 <td colSpan={3} />
               </tr>
