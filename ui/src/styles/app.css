@@ -5,8 +5,270 @@
 }
 
 html {
-  scrollbar-color: var(--separator-strong) transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-width: thin;
+}
+
+/* ---- Theme-Aware Thin Scrollbars (All 13 Grexa Themes) ---- */
+html,
+.sidebar,
+.settings-sidebar,
+.settings-main,
+.main-pane,
+.content-area,
+.screen-shell,
+.nw-scroll,
+.review-list-scroll,
+.table-wrap,
+.audit-log-wrap,
+.grid-shell,
+.grid-scroll,
+.spreadsheet-wrap,
+.spreadsheet-scroll-wrap,
+.spreadsheet-scroll-frame,
+.drawer,
+.drawer-body,
+.modal,
+.modal-body,
+.command-palette-list,
+.search-results {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+html::-webkit-scrollbar,
+.sidebar::-webkit-scrollbar,
+.settings-sidebar::-webkit-scrollbar,
+.settings-main::-webkit-scrollbar,
+.main-pane::-webkit-scrollbar,
+.content-area::-webkit-scrollbar,
+.screen-shell::-webkit-scrollbar,
+.nw-scroll::-webkit-scrollbar,
+.review-list-scroll::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar,
+.audit-log-wrap::-webkit-scrollbar,
+.grid-shell::-webkit-scrollbar,
+.grid-scroll::-webkit-scrollbar,
+.spreadsheet-wrap::-webkit-scrollbar,
+.spreadsheet-scroll-wrap::-webkit-scrollbar,
+.spreadsheet-scroll-frame::-webkit-scrollbar,
+.drawer::-webkit-scrollbar,
+.drawer-body::-webkit-scrollbar,
+.modal::-webkit-scrollbar,
+.modal-body::-webkit-scrollbar,
+.command-palette-list::-webkit-scrollbar,
+.search-results::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+
+html::-webkit-scrollbar-track,
+.sidebar::-webkit-scrollbar-track,
+.settings-sidebar::-webkit-scrollbar-track,
+.settings-main::-webkit-scrollbar-track,
+.main-pane::-webkit-scrollbar-track,
+.content-area::-webkit-scrollbar-track,
+.screen-shell::-webkit-scrollbar-track,
+.nw-scroll::-webkit-scrollbar-track,
+.review-list-scroll::-webkit-scrollbar-track,
+.table-wrap::-webkit-scrollbar-track,
+.audit-log-wrap::-webkit-scrollbar-track,
+.grid-shell::-webkit-scrollbar-track,
+.grid-scroll::-webkit-scrollbar-track,
+.spreadsheet-wrap::-webkit-scrollbar-track,
+.spreadsheet-scroll-wrap::-webkit-scrollbar-track,
+.spreadsheet-scroll-frame::-webkit-scrollbar-track,
+.drawer::-webkit-scrollbar-track,
+.drawer-body::-webkit-scrollbar-track,
+.modal::-webkit-scrollbar-track,
+.modal-body::-webkit-scrollbar-track,
+.command-palette-list::-webkit-scrollbar-track,
+.search-results::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+html::-webkit-scrollbar-thumb,
+.sidebar::-webkit-scrollbar-thumb,
+.settings-sidebar::-webkit-scrollbar-thumb,
+.settings-main::-webkit-scrollbar-thumb,
+.main-pane::-webkit-scrollbar-thumb,
+.content-area::-webkit-scrollbar-thumb,
+.screen-shell::-webkit-scrollbar-thumb,
+.nw-scroll::-webkit-scrollbar-thumb,
+.review-list-scroll::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb,
+.audit-log-wrap::-webkit-scrollbar-thumb,
+.grid-shell::-webkit-scrollbar-thumb,
+.grid-scroll::-webkit-scrollbar-thumb,
+.spreadsheet-wrap::-webkit-scrollbar-thumb,
+.spreadsheet-scroll-wrap::-webkit-scrollbar-thumb,
+.spreadsheet-scroll-frame::-webkit-scrollbar-thumb,
+.drawer::-webkit-scrollbar-thumb,
+.drawer-body::-webkit-scrollbar-thumb,
+.modal::-webkit-scrollbar-thumb,
+.modal-body::-webkit-scrollbar-thumb,
+.command-palette-list::-webkit-scrollbar-thumb,
+.search-results::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+html::-webkit-scrollbar-thumb:hover,
+.sidebar::-webkit-scrollbar-thumb:hover,
+.settings-sidebar::-webkit-scrollbar-thumb:hover,
+.settings-main::-webkit-scrollbar-thumb:hover,
+.main-pane::-webkit-scrollbar-thumb:hover,
+.content-area::-webkit-scrollbar-thumb:hover,
+.screen-shell::-webkit-scrollbar-thumb:hover,
+.nw-scroll::-webkit-scrollbar-thumb:hover,
+.review-list-scroll::-webkit-scrollbar-thumb:hover,
+.table-wrap::-webkit-scrollbar-thumb:hover,
+.audit-log-wrap::-webkit-scrollbar-thumb:hover,
+.grid-shell::-webkit-scrollbar-thumb:hover,
+.grid-scroll::-webkit-scrollbar-thumb:hover,
+.spreadsheet-wrap::-webkit-scrollbar-thumb:hover,
+.spreadsheet-scroll-wrap::-webkit-scrollbar-thumb:hover,
+.spreadsheet-scroll-frame::-webkit-scrollbar-thumb:hover,
+.drawer::-webkit-scrollbar-thumb:hover,
+.drawer-body::-webkit-scrollbar-thumb:hover,
+.modal::-webkit-scrollbar-thumb:hover,
+.modal-body::-webkit-scrollbar-thumb:hover,
+.command-palette-list::-webkit-scrollbar-thumb:hover,
+.search-results::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+html::-webkit-scrollbar-thumb:active,
+.sidebar::-webkit-scrollbar-thumb:active,
+.settings-sidebar::-webkit-scrollbar-thumb:active,
+.settings-main::-webkit-scrollbar-thumb:active,
+.main-pane::-webkit-scrollbar-thumb:active,
+.content-area::-webkit-scrollbar-thumb:active,
+.screen-shell::-webkit-scrollbar-thumb:active,
+.nw-scroll::-webkit-scrollbar-thumb:active,
+.review-list-scroll::-webkit-scrollbar-thumb:active,
+.table-wrap::-webkit-scrollbar-thumb:active,
+.audit-log-wrap::-webkit-scrollbar-thumb:active,
+.grid-shell::-webkit-scrollbar-thumb:active,
+.grid-scroll::-webkit-scrollbar-thumb:active,
+.spreadsheet-wrap::-webkit-scrollbar-thumb:active,
+.spreadsheet-scroll-wrap::-webkit-scrollbar-thumb:active,
+.spreadsheet-scroll-frame::-webkit-scrollbar-thumb:active,
+.drawer::-webkit-scrollbar-thumb:active,
+.drawer-body::-webkit-scrollbar-thumb:active,
+.modal::-webkit-scrollbar-thumb:active,
+.modal-body::-webkit-scrollbar-thumb:active,
+.command-palette-list::-webkit-scrollbar-thumb:active,
+.search-results::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+}
+
+html::-webkit-scrollbar-corner,
+.sidebar::-webkit-scrollbar-corner,
+.settings-sidebar::-webkit-scrollbar-corner,
+.settings-main::-webkit-scrollbar-corner,
+.main-pane::-webkit-scrollbar-corner,
+.content-area::-webkit-scrollbar-corner,
+.screen-shell::-webkit-scrollbar-corner,
+.nw-scroll::-webkit-scrollbar-corner,
+.review-list-scroll::-webkit-scrollbar-corner,
+.table-wrap::-webkit-scrollbar-corner,
+.audit-log-wrap::-webkit-scrollbar-corner,
+.grid-shell::-webkit-scrollbar-corner,
+.grid-scroll::-webkit-scrollbar-corner,
+.spreadsheet-wrap::-webkit-scrollbar-corner,
+.spreadsheet-scroll-wrap::-webkit-scrollbar-corner,
+.spreadsheet-scroll-frame::-webkit-scrollbar-corner,
+.drawer::-webkit-scrollbar-corner,
+.drawer-body::-webkit-scrollbar-corner,
+.modal::-webkit-scrollbar-corner,
+.modal-body::-webkit-scrollbar-corner,
+.command-palette-list::-webkit-scrollbar-corner,
+.search-results::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:root[data-contrast="high"],
+:root[data-contrast="high"] .sidebar,
+:root[data-contrast="high"] .settings-sidebar,
+:root[data-contrast="high"] .settings-main,
+:root[data-contrast="high"] .main-pane,
+:root[data-contrast="high"] .content-area,
+:root[data-contrast="high"] .screen-shell,
+:root[data-contrast="high"] .nw-scroll,
+:root[data-contrast="high"] .review-list-scroll,
+:root[data-contrast="high"] .table-wrap,
+:root[data-contrast="high"] .audit-log-wrap,
+:root[data-contrast="high"] .grid-shell,
+:root[data-contrast="high"] .grid-scroll,
+:root[data-contrast="high"] .spreadsheet-wrap,
+:root[data-contrast="high"] .spreadsheet-scroll-wrap,
+:root[data-contrast="high"] .spreadsheet-scroll-frame,
+:root[data-contrast="high"] .drawer,
+:root[data-contrast="high"] .drawer-body,
+:root[data-contrast="high"] .modal,
+:root[data-contrast="high"] .modal-body,
+:root[data-contrast="high"] .command-palette-list,
+:root[data-contrast="high"] .search-results {
+  scrollbar-width: auto;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:root[data-contrast="high"]::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .sidebar::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .settings-sidebar::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .settings-main::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .main-pane::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .content-area::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .screen-shell::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .nw-scroll::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .review-list-scroll::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .table-wrap::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .audit-log-wrap::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .grid-shell::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .grid-scroll::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .spreadsheet-wrap::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .spreadsheet-scroll-wrap::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .spreadsheet-scroll-frame::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .drawer::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .drawer-body::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .modal::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .modal-body::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .command-palette-list::-webkit-scrollbar-thumb,
+:root[data-contrast="high"] .search-results::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border: 1px solid var(--surface-0);
+  background-clip: padding-box;
+}
+
+@media (forced-colors: active) {
+  html,
+  .sidebar,
+  .settings-sidebar,
+  .settings-main,
+  .main-pane,
+  .content-area,
+  .screen-shell,
+  .nw-scroll,
+  .review-list-scroll,
+  .table-wrap,
+  .audit-log-wrap,
+  .grid-shell,
+  .grid-scroll,
+  .spreadsheet-wrap,
+  .spreadsheet-scroll-wrap,
+  .spreadsheet-scroll-frame,
+  .drawer,
+  .drawer-body,
+  .modal,
+  .modal-body,
+  .command-palette-list,
+  .search-results {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
 }
 
 html,
@@ -3415,11 +3677,13 @@ input[type="checkbox"] {
 .data-table th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-secondary);
-  background: var(--surface-sidebar);
+  background: var(--sticky-header-bg, var(--surface-1));
+  border-bottom: 1px solid var(--sticky-header-border, var(--separator-strong));
+  box-shadow: inset 0 -1px 0 var(--sticky-header-border, var(--separator-strong));
 }
 
 .data-table tbody tr:hover {
@@ -3622,17 +3886,17 @@ input[type="checkbox"] {
 
 .grid-shell[data-scrolled-x="true"] .grid-cell--frozen,
 .grid-shell[data-scrolled-x="true"] .grid-header-cell--frozen {
-  box-shadow: 4px 0 10px -4px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--sticky-shadow-x);
 }
 
 .grid-shell[data-scrolled-x="true"] .grid-header-cell--frozen.grid-header-cell--sorted {
   box-shadow:
     inset 0 -2px 0 var(--accent),
-    4px 0 10px -4px rgba(0, 0, 0, 0.35);
+    var(--sticky-shadow-x);
 }
 
 .grid-shell[data-scrolled-y="true"] .grid-header {
-  box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--sticky-shadow-y);
 }
 
 .grid-header-sort-btn {
@@ -4444,9 +4708,15 @@ input[type="checkbox"] {
 }
 
 .drawer-history-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sticky-header-bg, var(--surface-1));
   color: var(--text-muted);
   font-weight: 600;
   font-size: 0.75rem;
+  border-bottom: 1px solid var(--sticky-header-border, var(--separator-strong));
+  box-shadow: inset 0 -1px 0 var(--sticky-header-border, var(--separator-strong));
 }
 
 .drawer-history-table th:nth-child(2),
@@ -6242,12 +6512,17 @@ input[type="checkbox"] {
 }
 
 .mcp-toolset-table thead th {
-  background: var(--surface-1);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sticky-header-bg, var(--surface-1));
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--sticky-header-border, var(--separator-strong));
+  box-shadow: inset 0 -1px 0 var(--sticky-header-border, var(--separator-strong));
 }
 
 .mcp-toolset-table tbody tr:last-child td {
@@ -7236,14 +7511,14 @@ input[type="checkbox"] {
   z-index: 3;
   height: 30px;
   padding: 4px 7px;
-  background: var(--surface-sidebar);
+  background: var(--sticky-header-bg, var(--surface-1));
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 700;
   text-align: left;
   white-space: nowrap;
   border-right: 1px solid var(--separator);
-  border-bottom: 1px solid var(--separator-strong);
+  border-bottom: 1px solid var(--sticky-header-border, var(--separator-strong));
   user-select: none;
   transition: box-shadow var(--duration-snap) var(--easing-standard);
 }
@@ -7489,18 +7764,27 @@ input[type="checkbox"] {
 .spreadsheet-wrap[data-scrolled-x="true"] .spreadsheet-table thead th.spreadsheet-col-sticky,
 .spreadsheet-wrap[data-scrolled-x="true"] .spreadsheet-table tbody td.spreadsheet-col-sticky,
 .spreadsheet-wrap[data-scrolled-x="true"] .spreadsheet-table tfoot td.spreadsheet-col-sticky,
-.spreadsheet-wrap[data-scrolled-x="true"] .spreadsheet-totals-row td.spreadsheet-col-sticky {
-  box-shadow: 4px 0 10px -4px rgba(0, 0, 0, 0.35);
+.spreadsheet-wrap[data-scrolled-x="true"] .spreadsheet-totals-row td.spreadsheet-col-sticky,
+.spreadsheet-scroll-wrap[data-scrolled-x="true"] .spreadsheet-table thead th.spreadsheet-col-sticky,
+.spreadsheet-scroll-wrap[data-scrolled-x="true"] .spreadsheet-table tbody td.spreadsheet-col-sticky,
+.spreadsheet-scroll-frame[data-scrolled-x="true"] .spreadsheet-table thead th.spreadsheet-col-sticky,
+.spreadsheet-scroll-frame[data-scrolled-x="true"] .spreadsheet-table tbody td.spreadsheet-col-sticky,
+.spreadsheet-scroll-frame[data-scrolled-x="true"] .spreadsheet-td--sticky {
+  box-shadow: var(--sticky-shadow-x);
 }
 
-.spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th {
-  box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.28);
+.spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th,
+.spreadsheet-scroll-wrap[data-scrolled-y="true"] .spreadsheet-table thead th,
+.spreadsheet-scroll-frame[data-scrolled-y="true"] .spreadsheet-table thead th {
+  box-shadow: var(--sticky-shadow-y);
 }
 
-.spreadsheet-wrap[data-scrolled-x="true"][data-scrolled-y="true"] .spreadsheet-table thead th.spreadsheet-col-sticky {
+.spreadsheet-wrap[data-scrolled-x="true"][data-scrolled-y="true"] .spreadsheet-table thead th.spreadsheet-col-sticky,
+.spreadsheet-scroll-wrap[data-scrolled-x="true"][data-scrolled-y="true"] .spreadsheet-table thead th.spreadsheet-col-sticky,
+.spreadsheet-scroll-frame[data-scrolled-x="true"][data-scrolled-y="true"] .spreadsheet-table thead th.spreadsheet-col-sticky {
   box-shadow:
-    4px 0 10px -4px rgba(0, 0, 0, 0.35),
-    0 4px 10px -4px rgba(0, 0, 0, 0.28);
+    var(--sticky-shadow-x),
+    var(--sticky-shadow-y);
 }
 
 .spreadsheet-td--num {
@@ -8658,8 +8942,17 @@ input[type="checkbox"] {
   border-right-color: var(--text-primary);
 }
 
-:root[data-contrast="high"] .spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th {
+:root[data-contrast="high"] .spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th,
+:root[data-contrast="high"] .spreadsheet-scroll-frame[data-scrolled-y="true"] .spreadsheet-table thead th {
   border-bottom-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .data-table th,
+:root[data-contrast="high"] .drawer-history-table th,
+:root[data-contrast="high"] .mcp-toolset-table thead th,
+:root[data-contrast="high"] .health-tables-grid th {
+  border-bottom: 2px solid var(--text-primary);
+  box-shadow: none;
 }
 
 :root[data-contrast="high"] .grid-header-cell--sorted {
@@ -9226,8 +9519,17 @@ input[type="checkbox"] {
     box-shadow: none;
   }
 
-  .spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th {
+  .spreadsheet-wrap[data-scrolled-y="true"] .spreadsheet-table thead th,
+  .spreadsheet-scroll-frame[data-scrolled-y="true"] .spreadsheet-table thead th {
     border-bottom: 2px solid Highlight;
+    box-shadow: none;
+  }
+
+  .data-table th,
+  .drawer-history-table th,
+  .mcp-toolset-table thead th,
+  .health-tables-grid th {
+    border-bottom: 2px solid CanvasText;
     box-shadow: none;
   }
 
@@ -10053,9 +10355,14 @@ input[type="checkbox"] {
 }
 
 .health-tables-grid th {
-  background: var(--surface-1);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sticky-header-bg, var(--surface-1));
   color: var(--text-secondary);
   font-weight: 600;
+  border-bottom: 1px solid var(--sticky-header-border, var(--separator-strong));
+  box-shadow: inset 0 -1px 0 var(--sticky-header-border, var(--separator-strong));
 }
 
 .health-tables-grid tbody tr:nth-child(even) {

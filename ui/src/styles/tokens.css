@@ -114,6 +114,17 @@
   --separator-strong: color-mix(in srgb, var(--text-primary) 26%, transparent);
   --shadow-near: 0 2px 6px rgba(0, 0, 0, 0.45);
   --shadow-far: 0 12px 32px rgba(0, 0, 0, 0.38);
+
+  /* ---- Theme-Aware Scrollbars & Sticky Table Elevation ---- */
+  --scrollbar-size: 9px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: color-mix(in srgb, var(--text-muted) 32%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--text-primary) 52%, transparent);
+  --scrollbar-thumb-active: color-mix(in srgb, var(--accent) 68%, var(--text-primary));
+  --sticky-header-bg: var(--surface-1);
+  --sticky-header-border: var(--separator-strong);
+  --sticky-shadow-y: 0 1px 0 var(--separator-strong), 0 4px 12px -4px rgba(0, 0, 0, 0.36);
+  --sticky-shadow-x: 1px 0 0 var(--separator-strong), 4px 0 12px -4px rgba(0, 0, 0, 0.4);
 }
 
 /* ---- System theme light media query ---- */
@@ -155,6 +166,8 @@
     --separator-strong: color-mix(in srgb, var(--text-primary) 22%, transparent);
     --shadow-near: 0 2px 6px rgba(0, 0, 0, 0.1);
     --shadow-far: 0 10px 26px rgba(0, 0, 0, 0.08);
+    --sticky-shadow-y: 0 1px 0 var(--separator-strong), 0 4px 10px -4px rgba(0, 0, 0, 0.14);
+    --sticky-shadow-x: 1px 0 0 var(--separator-strong), 4px 0 10px -4px rgba(0, 0, 0, 0.16);
   }
 }
 
@@ -196,6 +209,8 @@
   --separator-strong: color-mix(in srgb, var(--text-primary) 22%, transparent);
   --shadow-near: 0 2px 6px rgba(0, 0, 0, 0.1);
   --shadow-far: 0 10px 26px rgba(0, 0, 0, 0.08);
+  --sticky-shadow-y: 0 1px 0 var(--separator-strong), 0 4px 10px -4px rgba(0, 0, 0, 0.14);
+  --sticky-shadow-x: 1px 0 0 var(--separator-strong), 4px 0 10px -4px rgba(0, 0, 0, 0.16);
 }
 
 /* ---- 2: Dark ---- */
@@ -236,6 +251,9 @@
   --accent-hover: #5397FA;
   --accent-pressed: #6DA8FB;
   --color-on-accent: #0B0B14;
+  --scrollbar-thumb: color-mix(in srgb, var(--text-muted) 38%, transparent);
+  --sticky-shadow-y: 0 1px 0 var(--separator-strong), 0 2px 8px color-mix(in srgb, var(--accent) 18%, transparent);
+  --sticky-shadow-x: 1px 0 0 var(--separator-strong), 2px 0 8px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 /* ---- 3: Gentle Gecko ---- */
@@ -451,6 +469,14 @@
   --focus-ring: #66BFFF;
   --separator: rgba(255, 255, 255, 0.36);
   --separator-strong: rgba(255, 255, 255, 0.62);
+  --scrollbar-size: 12px;
+  --scrollbar-track: var(--surface-1);
+  --scrollbar-thumb: var(--text-secondary);
+  --scrollbar-thumb-hover: var(--text-primary);
+  --scrollbar-thumb-active: var(--accent);
+  --sticky-header-border: var(--text-primary);
+  --sticky-shadow-y: 0 2px 0 var(--text-primary);
+  --sticky-shadow-x: 2px 0 0 var(--text-primary);
 }
 
 :root[data-theme="light"][data-contrast="high"] {
