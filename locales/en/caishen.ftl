@@ -2154,3 +2154,7 @@ bank-promo-compact-today = Ends today
 bank-promo-compact-tomorrow = Ends tomorrow
 bank-promo-compact-in-days = Ends in { $days }d
 bank-promo-compact-expired = Expired
+
+## Credit Cards & Bank Accounts Person Filter
+cards-cash-no-person-matches = No matching accounts for { $person }.
+cards-cash-show-everyone = Show everyone

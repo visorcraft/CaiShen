@@ -2145,3 +2145,7 @@ bank-promo-compact-today = สิ้นสุดวันนี้
 bank-promo-compact-tomorrow = สิ้นสุดพรุ่งนี้
 bank-promo-compact-in-days = สิ้นสุดใน { $days } วัน
 bank-promo-compact-expired = หมดอายุแล้ว
+
+## ตัวกรองสมาชิกสำหรับหน้าบัตรเครดิตและบัญชีธนาคาร
+cards-cash-no-person-matches = ไม่พบบัญชีที่ตรงกันสำหรับ { $person }
+cards-cash-show-everyone = แสดงทุกคน

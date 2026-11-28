@@ -30,6 +30,7 @@ import {
 } from "./CreditCardUtilizationBar";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -221,7 +222,7 @@ export interface CardsCashExtrasScreenProps {
   cashView: CashAccountsViewDto;
   allAccounts: AccountRowDto[];
   signupBonuses?: readonly SignupBonusViewDto[];
-  people: PersonDto[];
+  people?: PersonDto[];
   cardsStatusFilter?: AccountStatusFilter;
   onCardsStatusFilterChange?: (next: AccountStatusFilter) => void;
   cashStatusFilter?: AccountStatusFilter;
@@ -331,7 +332,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   cashView,
   allAccounts,
   signupBonuses = [],
-  people,
+  people = [],
   cardsStatusFilter,
   onCardsStatusFilterChange,
   cashStatusFilter,
@@ -358,12 +359,28 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   );
   const [localCardsStatus, setLocalCardsStatus] = useState<AccountStatusFilter>("open");
   const [localCashStatus, setLocalCashStatus] = useState<AccountStatusFilter>("open");
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const effectiveCardsStatus = cardsStatusFilter ?? localCardsStatus;
   const effectiveCashStatus = cashStatusFilter ?? localCashStatus;
   const handleCardsStatusChange = onCardsStatusFilterChange ?? setLocalCardsStatus;
   const handleCashStatusChange = onCashStatusFilterChange ?? setLocalCashStatus;
 
-  const displayedCards = useMemo(
+  useEffect(() => {
+    setSelectedPersonId(null);
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
+      setSelectedPersonId(null);
+    }
+  }, [activePeople, selectedPersonId]);
+
+  const selectedPersonName = useMemo(
+    () => activePeople.find((p) => p.id === selectedPersonId)?.preferred_name ?? "",
+    [activePeople, selectedPersonId],
+  );
+
+  const cardsBeforePersonFilter = useMemo(
     () =>
       cardsView.rows.filter(
         (r) =>
@@ -372,7 +389,14 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       ),
     [cardsView.rows, effectiveCardsStatus, showZeroBalances, today],
   );
-  const displayedCash = useMemo(
+  const displayedCards = useMemo(
+    () =>
+      selectedPersonId === null
+        ? cardsBeforePersonFilter
+        : cardsBeforePersonFilter.filter((r) => r.account.owner_ids.includes(selectedPersonId)),
+    [cardsBeforePersonFilter, selectedPersonId],
+  );
+  const cashBeforePersonFilter = useMemo(
     () =>
       cashView.rows.filter(
         (r) =>
@@ -381,32 +405,67 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       ),
     [cashView.rows, effectiveCashStatus, showZeroBalances, today],
   );
+  const displayedCash = useMemo(
+    () =>
+      selectedPersonId === null
+        ? cashBeforePersonFilter
+        : cashBeforePersonFilter.filter((r) => r.account.owner_ids.includes(selectedPersonId)),
+    [cashBeforePersonFilter, selectedPersonId],
+  );
+  const visibleCardSignupBonuses = useMemo(() => {
+    if (selectedPersonId === null) {
+      return signupBonuses;
+    }
+    const visibleIds = new Set(displayedCards.map((r) => r.account.id));
+    return signupBonuses.filter((b) => visibleIds.has(b.account_id));
+  }, [displayedCards, selectedPersonId, signupBonuses]);
+  const visibleCashSignupBonuses = useMemo(() => {
+    if (selectedPersonId === null) {
+      return signupBonuses;
+    }
+    const visibleIds = new Set(displayedCash.map((r) => r.account.id));
+    return signupBonuses.filter((b) => visibleIds.has(b.account_id));
+  }, [displayedCash, selectedPersonId, signupBonuses]);
   const cardAccountRows = useMemo(() => displayedCards.map((r) => r.account), [displayedCards]);
   const cashAccountRows = useMemo(() => displayedCash.map((r) => r.account), [displayedCash]);
   const effectiveCardsFooter = useMemo(
     () =>
-      effectiveCardsStatus === "closed" || !showZeroBalances
-        ? computeFilteredFooter(cardAccountRows, cardsView.footer, null, reportingCurrency, today)
+      effectiveCardsStatus === "closed" || !showZeroBalances || selectedPersonId !== null
+        ? computeFilteredFooter(
+            cardAccountRows,
+            cardsView.footer,
+            selectedPersonId,
+            reportingCurrency,
+            today,
+          )
         : cardsView.footer,
     [
       cardAccountRows,
       cardsView.footer,
       effectiveCardsStatus,
       reportingCurrency,
+      selectedPersonId,
       showZeroBalances,
       today,
     ],
   );
   const effectiveCashFooter = useMemo(
     () =>
-      effectiveCashStatus === "closed" || !showZeroBalances
-        ? computeFilteredFooter(cashAccountRows, cashView.footer, null, reportingCurrency, today)
+      effectiveCashStatus === "closed" || !showZeroBalances || selectedPersonId !== null
+        ? computeFilteredFooter(
+            cashAccountRows,
+            cashView.footer,
+            selectedPersonId,
+            reportingCurrency,
+            today,
+          )
         : cashView.footer,
     [
       cashAccountRows,
       cashView.footer,
       effectiveCashStatus,
       reportingCurrency,
+      selectedPersonId,
       showZeroBalances,
       today,
     ],
@@ -866,6 +925,18 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               onChange={handleCardsStatusChange}
               testId="cards-status-filter"
             />
+            {activePeople.length > 0 && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("register-person-all")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="person"
+                testId="cards-person-filter"
+                onSelectPerson={setSelectedPersonId}
+              />
+            )}
             <span className="tag-badge" data-testid="cards-row-count">
               {t("register-row-count", { count: displayedCards.length })}
             </span>
@@ -873,18 +944,34 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
           <CreditCardsKpiStrip
             rows={displayedCards}
-            signupBonuses={signupBonuses}
+            signupBonuses={visibleCardSignupBonuses}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
           />
 
-          {viewMode === "spreadsheet" ? (
+          {selectedPersonId !== null &&
+          displayedCards.length === 0 &&
+          cardsBeforePersonFilter.length > 0 ? (
+            <div className="empty-state" data-testid="cards-cash-person-empty">
+              <p style={{ margin: "0 0 10px" }}>
+                {t("cards-cash-no-person-matches", { person: selectedPersonName })}
+              </p>
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="cards-cash-clear-person-filter"
+                onClick={() => setSelectedPersonId(null)}
+              >
+                {t("cards-cash-show-everyone")}
+              </button>
+            </div>
+          ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cards-spreadsheet-wrap">
               <CreditCardsSpreadsheet
                 client={client}
                 rows={displayedCards}
-                signupBonuses={signupBonuses}
+                signupBonuses={visibleCardSignupBonuses}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -1176,7 +1263,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <SignupBonusPanel
                       client={client}
                       account={acc}
-                      bonuses={signupBonuses}
+                      bonuses={visibleCardSignupBonuses}
                       today={today}
                       maskAmounts={maskAmounts}
                       onDataUpdated={onDataUpdated}
@@ -1840,7 +1927,9 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             rows={cardAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
-            isFiltered={effectiveCardsStatus !== "open" || !showZeroBalances}
+            isFiltered={
+              effectiveCardsStatus !== "open" || !showZeroBalances || selectedPersonId !== null
+            }
             showCardTotals={true}
             today={today}
           />
@@ -1853,6 +1942,18 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               onChange={handleCashStatusChange}
               testId="cash-status-filter"
             />
+            {activePeople.length > 0 && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("register-person-all")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="person"
+                testId="cash-person-filter"
+                onSelectPerson={setSelectedPersonId}
+              />
+            )}
             <span className="tag-badge" data-testid="cash-row-count">
               {t("register-row-count", { count: displayedCash.length })}
             </span>
@@ -1865,12 +1966,28 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             maskAmounts={maskAmounts}
           />
 
-          {viewMode === "spreadsheet" ? (
+          {selectedPersonId !== null &&
+          displayedCash.length === 0 &&
+          cashBeforePersonFilter.length > 0 ? (
+            <div className="empty-state" data-testid="cards-cash-person-empty">
+              <p style={{ margin: "0 0 10px" }}>
+                {t("cards-cash-no-person-matches", { person: selectedPersonName })}
+              </p>
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="cards-cash-clear-person-filter"
+                onClick={() => setSelectedPersonId(null)}
+              >
+                {t("cards-cash-show-everyone")}
+              </button>
+            </div>
+          ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cash-spreadsheet-wrap">
               <BankAccountsSpreadsheet
                 client={client}
                 rows={displayedCash}
-                signupBonuses={signupBonuses}
+                signupBonuses={visibleCashSignupBonuses}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -2026,7 +2143,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <SignupBonusPanel
                       client={client}
                       account={acc}
-                      bonuses={signupBonuses}
+                      bonuses={visibleCashSignupBonuses}
                       today={today}
                       maskAmounts={maskAmounts}
                       onDataUpdated={onDataUpdated}
@@ -2255,7 +2372,9 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             rows={cashAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
-            isFiltered={effectiveCashStatus !== "open" || !showZeroBalances}
+            isFiltered={
+              effectiveCashStatus !== "open" || !showZeroBalances || selectedPersonId !== null
+            }
             showCardTotals={false}
             today={today}
           />

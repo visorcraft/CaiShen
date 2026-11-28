@@ -2065,6 +2065,8 @@ export interface MessageVariableMap {
   "bank-promo-compact-tomorrow": undefined;
   "bank-promo-compact-in-days": { days: number };
   "bank-promo-compact-expired": undefined;
+  "cards-cash-no-person-matches": { person: string };
+  "cards-cash-show-everyone": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
