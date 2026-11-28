@@ -57,7 +57,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!legalName.trim() || !preferredName.trim()) {
+    if (submitting || !legalName.trim() || !preferredName.trim()) {
       return;
     }
     setSubmitting(true);
@@ -142,6 +142,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
             <input
               id="person-legal-name"
               type="text"
+              data-autofocus="true"
               required
               value={legalName}
               onChange={(e) => setLegalName(e.target.value)}

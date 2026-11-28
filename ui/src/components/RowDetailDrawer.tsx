@@ -263,6 +263,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     open: Boolean(row),
     containerRef: dialogRef,
     onClose: handleDialogEscape,
+    autoFocusInput: false,
   });
 
   useEffect(() => {

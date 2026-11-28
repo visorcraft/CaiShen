@@ -57,6 +57,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
 }: CustomColumnsModalProps) {
   const { t, formatError } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedRegister, setSelectedRegister] = useState(defaultRegister);
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
@@ -120,6 +121,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
     setNameInput(def.name);
     setSortOrderInput(String(def.sort_order));
     setBanner(null);
+    nameInputRef.current?.focus();
   };
 
   const resetForm = () => {
@@ -131,6 +133,9 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) {
+      return;
+    }
     const trimmedName = nameInput.trim();
     const parsedOrder = Number(sortOrderInput.trim());
     if (!trimmedName || !Number.isInteger(parsedOrder) || parsedOrder < 0) {
@@ -297,7 +302,9 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
             <label className="field">
               <span>{t("ccol-field-name")}</span>
               <input
+                ref={nameInputRef}
                 type="text"
+                data-autofocus="true"
                 required
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}

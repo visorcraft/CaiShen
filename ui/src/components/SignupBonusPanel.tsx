@@ -620,6 +620,9 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
 
   const handleSubmitModal = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) {
+      return;
+    }
     setModalError(null);
 
     const title = modalDraft.title.trim();
@@ -1330,6 +1333,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         >
           <form
             className="modal-card modal-card--wide"
+            aria-busy={busy || undefined}
             onSubmit={(e) => void handleSubmitModal(e)}
           >
             <div className="modal-header">
@@ -1392,6 +1396,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                 <span className="field-label">{t("sub-field-title")}</span>
                 <input
                   type="text"
+                  data-autofocus="true"
                   required
                   value={modalDraft.title}
                   onChange={(e) => setModalDraft((p) => ({ ...p, title: e.target.value }))}

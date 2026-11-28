@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
 } from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -300,13 +299,6 @@ export const AddAccountDialog = memo(function AddAccountDialog({
     void submitAccount();
   };
 
-  const handleFormKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-      e.preventDefault();
-      void submitAccount();
-    }
-  };
-
   return (
     <div
       ref={dialogRef}
@@ -338,7 +330,6 @@ export const AddAccountDialog = memo(function AddAccountDialog({
             className="form-grid"
             aria-busy={submitting || undefined}
             onSubmit={handleSubmit}
-            onKeyDown={handleFormKeyDown}
           >
             <div className="field">
               <label className="field-label" htmlFor="acct-name">
@@ -348,6 +339,7 @@ export const AddAccountDialog = memo(function AddAccountDialog({
                 ref={nameInputRef}
                 id="acct-name"
                 type="text"
+                data-autofocus="true"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
