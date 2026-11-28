@@ -883,6 +883,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                     drafts={benDrafts}
                     people={activePeople}
                     busy={isBusy}
+                    lockEpoch={lockEpoch}
                     summaryTestId={`ret-beneficiaries-summary-${acct.id}`}
                     onAdd={() =>
                       setBeneficiaryDrafts((prev) => ({
@@ -923,6 +924,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                   <AccountNotesBox
                     client={client}
                     account={acct}
+                    lockEpoch={lockEpoch}
                     onDataUpdated={onDataUpdated}
                     onLockedError={onLockedError}
                     onBanner={setBanner}

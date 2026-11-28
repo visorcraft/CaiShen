@@ -540,6 +540,14 @@ ret-beneficiary-add = เพิ่มผู้รับผลประโยช�
 ret-beneficiary-remove = ลบ
 ret-beneficiaries-save = บันทึกผู้รับผลประโยชน์
 ret-beneficiaries-saved = อัปเดตผู้รับผลประโยชน์สำหรับ { $name } แล้ว
+ret-beneficiaries-tier-primary = ผู้รับผลประโยชน์หลัก
+ret-beneficiaries-tier-contingent = ผู้รับผลประโยชน์สำรอง
+ret-beneficiaries-progress-complete = ครบถ้วน (100%)
+ret-beneficiaries-progress-under = จัดสรรแล้ว { $allocated } (เหลือ { $remaining })
+ret-beneficiaries-progress-over = จัดสรรแล้ว { $allocated } (เกิน 100% อยู่ { $excess })
+ret-beneficiary-fill-remaining = เติมส่วนที่เหลือ ({ $remaining })
+ret-beneficiary-added-toast = เพิ่มแถวผู้รับผลประโยชน์แล้ว บันทึกเพื่อนำการเปลี่ยนแปลงไปใช้
+ret-beneficiary-removed-toast = ลบแถวผู้รับผลประโยชน์แล้ว บันทึกเพื่อนำการเปลี่ยนแปลงไปใช้
 ret-subtypes-title = ประเภทย่อยที่กำหนดเอง
 ret-subtype-kind = ประเภทบัญชี
 ret-subtype-code = รหัสประเภทย่อย
@@ -1861,6 +1869,9 @@ acct-notes-placeholder = เพิ่มหมายเหตุเกี่ย�
 acct-notes-save = บันทึกหมายเหตุ
 acct-notes-saved = บันทึกหมายเหตุของ { $name } แล้ว
 acct-notes-indicator = หมายเหตุ: { $snippet }
+acct-notes-unsaved = มีการเปลี่ยนแปลงที่ยังไม่บันทึก
+acct-notes-char-count = { $count } อักขระ
+acct-notes-shortcut-hint = กด Ctrl+Enter เพื่อบันทึก หรือ Esc เพื่อยกเลิก
 
 ## โรงเรียน รายวิชา และทุนการศึกษา
 ret-tab-accounts-benefits = บัญชีและสิทธิประโยชน์

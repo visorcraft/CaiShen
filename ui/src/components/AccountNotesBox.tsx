@@ -1,8 +1,12 @@
-import { memo, useEffect, useRef, useState } from "react";
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto } from "@/ipc/types";
 import type { BannerMessage } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { useScreenActions } from "./useScreenActions";
 
 export function formatNotesSnippet(notes?: string | null, maxChars = 48): string | null {
@@ -16,6 +20,7 @@ export function formatNotesSnippet(notes?: string | null, maxChars = 48): string
 export interface AccountNotesBoxProps {
   client: CaiShenClient;
   account: AccountRowDto;
+  lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
@@ -24,14 +29,37 @@ export interface AccountNotesBoxProps {
 export const AccountNotesBox = memo(function AccountNotesBox({
   client,
   account,
+  lockEpoch,
   onDataUpdated,
   onLockedError,
   onBanner,
 }: AccountNotesBoxProps) {
   const { t } = useI18n();
+  const { pushToast } = useToast();
   const [draft, setDraft] = useState(account.notes ?? "");
   const [busy, setBusy] = useState(false);
   const lastSyncedRef = useRef(`${account.id}:${account.version}:${account.notes ?? ""}`);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+
+  // Synchronously discard unsaved draft text when lockEpoch increments so
+  // in-progress note edits never linger across a lock/unlock cycle.
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  if (lockEpoch !== undefined && prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    const saved = account.notes ?? "";
+    if (draft !== saved) {
+      setDraft(saved);
+    }
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const sig = `${account.id}:${account.version}:${account.notes ?? ""}`;
@@ -50,31 +78,75 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   const isDirty = draft.trim() !== (account.notes ?? "").trim();
 
   const handleSave = async () => {
+    const epochAtStart = lockEpochRef.current;
     setBusy(true);
     onBanner?.(null);
     try {
       const cleaned = draft.trim() || null;
       const updated = await client.updateAccountNotes(account.id, cleaned, account.version);
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       lastSyncedRef.current = `${updated.id}:${updated.version}:${updated.notes ?? ""}`;
       setDraft(updated.notes ?? "");
       await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
+      const savedText = t("acct-notes-saved", { name: account.name });
       onBanner?.({
         kind: "success",
-        text: t("acct-notes-saved", { name: account.name }),
+        text: savedText,
+      });
+      pushToast({
+        kind: "success",
+        text: savedText,
       });
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       handleError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      if (isDirty && !busy) {
+        void handleSave();
+      }
+      return;
+    }
+    if (e.key === "Escape" && isDirty && !busy) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDraft(account.notes ?? "");
     }
   };
 
   return (
     <div className="account-notes-inline" data-testid={`account-notes-box-${account.id}`}>
-      <div className="row-between">
-        <label className="field-label" htmlFor={`acct-notes-input-${account.id}`}>
-          {t("acct-notes-title")}
-        </label>
+      <div className="row-between account-notes-header">
+        <div className="account-notes-title-group">
+          <label className="field-label" htmlFor={`acct-notes-input-${account.id}`}>
+            {t("acct-notes-title")}
+          </label>
+          {isDirty && (
+            <>
+              <span className="notes-dirty-pill" data-testid="notes-dirty-pill">
+                {t("acct-notes-unsaved")}
+              </span>
+              <span className="notes-char-count mono-num" data-testid="notes-char-count">
+                {t("acct-notes-char-count", { count: draft.length })}
+              </span>
+            </>
+          )}
+        </div>
         <button
           type="button"
           className="btn-sm btn-primary"
@@ -90,10 +162,12 @@ export const AccountNotesBox = memo(function AccountNotesBox({
         rows={2}
         aria-label={`${account.name} ${t("acct-notes-title")}`}
         placeholder={t("acct-notes-placeholder")}
+        title={t("acct-notes-shortcut-hint")}
         data-testid={`account-notes-input-${account.id}`}
         value={draft}
         disabled={busy}
         onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={handleKeyDown}
       />
     </div>
   );

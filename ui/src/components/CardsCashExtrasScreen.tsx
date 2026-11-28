@@ -1712,6 +1712,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <AccountNotesBox
                       client={client}
                       account={acc}
+                      lockEpoch={lockEpoch}
                       onDataUpdated={onDataUpdated}
                       onLockedError={onLockedError}
                       onBanner={setBanner}
@@ -2716,6 +2717,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     <AccountNotesBox
                       client={client}
                       account={acc}
+                      lockEpoch={lockEpoch}
                       onDataUpdated={onDataUpdated}
                       onLockedError={onLockedError}
                       onBanner={setBanner}

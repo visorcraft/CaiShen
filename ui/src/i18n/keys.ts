@@ -505,6 +505,14 @@ export interface MessageVariableMap {
   "ret-beneficiary-remove": undefined;
   "ret-beneficiaries-save": undefined;
   "ret-beneficiaries-saved": { name: string };
+  "ret-beneficiaries-tier-primary": undefined;
+  "ret-beneficiaries-tier-contingent": undefined;
+  "ret-beneficiaries-progress-complete": undefined;
+  "ret-beneficiaries-progress-under": { allocated: string; remaining: string };
+  "ret-beneficiaries-progress-over": { allocated: string; excess: string };
+  "ret-beneficiary-fill-remaining": { remaining: string };
+  "ret-beneficiary-added-toast": undefined;
+  "ret-beneficiary-removed-toast": undefined;
   "ret-subtypes-title": undefined;
   "ret-subtype-kind": undefined;
   "ret-subtype-code": undefined;
@@ -1811,6 +1819,9 @@ export interface MessageVariableMap {
   "acct-notes-save": undefined;
   "acct-notes-saved": { name: string };
   "acct-notes-indicator": { snippet: string };
+  "acct-notes-unsaved": undefined;
+  "acct-notes-char-count": { count: number };
+  "acct-notes-shortcut-hint": undefined;
 
   "ret-tab-accounts-benefits": undefined;
   "ret-tab-school-courses": undefined;

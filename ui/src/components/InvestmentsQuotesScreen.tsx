@@ -1164,6 +1164,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                   <AccountNotesBox
                     client={client}
                     account={acct}
+                    lockEpoch={lockEpoch}
                     onDataUpdated={onDataUpdated}
                     onLockedError={onLockedError}
                     onBanner={setBanner}

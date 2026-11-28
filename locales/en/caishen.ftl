@@ -554,6 +554,14 @@ ret-beneficiary-add = Add beneficiary
 ret-beneficiary-remove = Remove
 ret-beneficiaries-save = Save beneficiaries
 ret-beneficiaries-saved = Updated beneficiaries for { $name }.
+ret-beneficiaries-tier-primary = Primary
+ret-beneficiaries-tier-contingent = Contingent
+ret-beneficiaries-progress-complete = Complete (100%)
+ret-beneficiaries-progress-under = { $allocated } allocated ({ $remaining } remaining)
+ret-beneficiaries-progress-over = { $allocated } allocated (exceeds 100% by { $excess })
+ret-beneficiary-fill-remaining = Fill remaining ({ $remaining })
+ret-beneficiary-added-toast = Beneficiary row added. Save to apply changes.
+ret-beneficiary-removed-toast = Beneficiary row removed. Save to apply changes.
 ret-subtypes-title = Custom subtypes
 ret-subtype-kind = Account kind
 ret-subtype-code = Subtype code
@@ -1879,6 +1887,12 @@ acct-notes-placeholder = Add notes about perks, retention offers, reminders, or 
 acct-notes-save = Save notes
 acct-notes-saved = Saved notes for { $name }.
 acct-notes-indicator = Note: { $snippet }
+acct-notes-unsaved = Unsaved changes
+acct-notes-char-count = { $count ->
+    [one] { $count } char
+   *[other] { $count } chars
+  }
+acct-notes-shortcut-hint = Ctrl+Enter to save, Esc to discard
 
 ## School, Courses & Academic Funding
 ret-tab-accounts-benefits = Accounts & benefits

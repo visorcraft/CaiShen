@@ -18251,7 +18251,181 @@ input[type="checkbox"] {
   .path-picker-copy-btn,
   .back-to-top-btn,
   .skip-links,
-  .skip-link {
+  .skip-link,
+  .beneficiary-fill-remaining-btn,
+  .notes-dirty-pill,
+  .notes-char-count {
     display: none !important;
+  }
+}
+
+/* ---- Beneficiaries Allocation Progress & Account Notes Polish (Wave 19) ---- */
+.beneficiary-tier-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+}
+
+.beneficiary-tier-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px var(--space-s);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+}
+
+.beneficiary-tier-progress--complete {
+  border-color: var(--status-fresh-border);
+  background: var(--status-fresh-bg);
+}
+
+.beneficiary-tier-progress--under {
+  border-color: var(--status-aging-border);
+  background: var(--status-aging-bg);
+}
+
+.beneficiary-tier-progress--over {
+  border-color: var(--status-stale-border);
+  background: var(--status-stale-bg);
+}
+
+.beneficiary-tier-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.beneficiary-tier-progress-tier {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.beneficiary-tier-progress-text {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.beneficiary-tier-progress--complete .beneficiary-tier-progress-text {
+  color: var(--status-fresh-text);
+}
+
+.beneficiary-tier-progress--under .beneficiary-tier-progress-text {
+  color: var(--status-aging-text);
+}
+
+.beneficiary-tier-progress--over .beneficiary-tier-progress-text {
+  color: var(--status-stale-text);
+}
+
+.beneficiary-tier-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  overflow: hidden;
+}
+
+.beneficiary-tier-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--duration-normal) var(--easing-standard);
+}
+
+.beneficiary-tier-progress-fill--complete {
+  background: var(--status-fresh-border);
+}
+
+.beneficiary-tier-progress-fill--under {
+  background: var(--status-aging-border);
+}
+
+.beneficiary-tier-progress-fill--over {
+  background: var(--status-stale-border);
+}
+
+.beneficiary-fill-remaining-btn {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-notes-header {
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.account-notes-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.notes-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--status-aging-text);
+  background: var(--status-aging-bg);
+  border: 1px solid var(--status-aging-border);
+}
+
+.notes-char-count {
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+:root[data-density="compact"] .beneficiary-tier-progress {
+  padding: 4px var(--space-s);
+}
+
+:root[data-density="compact"] .notes-dirty-pill {
+  padding: 1px 6px;
+  line-height: 1.2;
+}
+
+:root[data-contrast="high"] .beneficiary-tier-progress,
+:root[data-contrast="high"] .beneficiary-tier-progress-track,
+:root[data-contrast="high"] .notes-dirty-pill {
+  border: 1.5px solid var(--text-primary);
+}
+
+:root[data-motion="reduced"] .beneficiary-tier-progress-fill {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beneficiary-tier-progress-fill {
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .beneficiary-tier-progress,
+  .beneficiary-tier-progress-track,
+  .notes-dirty-pill {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .beneficiary-tier-progress-fill {
+    background: Highlight;
   }
 }

@@ -710,6 +710,7 @@ export const EducationScreen = memo(function EducationScreen({
                       <AccountNotesBox
                         client={client}
                         account={acct}
+                        lockEpoch={lockEpoch}
                         onDataUpdated={onDataUpdated}
                         onLockedError={onLockedError}
                         onBanner={setBanner}
@@ -847,6 +848,7 @@ export const EducationScreen = memo(function EducationScreen({
                         drafts={benDrafts}
                         people={activePeople}
                         busy={isBusy}
+                        lockEpoch={lockEpoch}
                         onAdd={() =>
                           setBeneficiaryDrafts((prev) => ({
                             ...prev,

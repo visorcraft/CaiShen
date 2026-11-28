@@ -1174,6 +1174,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                       drafts={benDrafts}
                       people={activePeople}
                       busy={isBusy}
+                      lockEpoch={lockEpoch}
                       onAdd={() =>
                         setBeneficiaryDrafts((prev) => ({
                           ...prev,
