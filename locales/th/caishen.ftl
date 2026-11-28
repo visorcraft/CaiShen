@@ -2084,3 +2084,18 @@ toast-action-reopen = เปิดบัญชีอีกครั้ง
 ## การคำนวณยอดคงเหลือแบบอินไลน์
 balance-expression-hint = เคล็ดลับ: รองรับการบวก + และลบ - (เช่น 1250.50 + 49.50)
 balance-expression-preview = = { $value }
+
+## แถบตัวชี้วัดสรุปบัตรเครดิต
+cards-kpi-aria = สรุปบัตรเครดิต
+cards-kpi-debt = ยอดหนี้รวม
+cards-kpi-limit = วงเงินรวม
+cards-kpi-utilization = อัตราการใช้วงเงินรวม
+cards-kpi-active-subs = โบนัสสมัครใหม่ที่กำลังทำ
+cards-kpi-cards-counted = { $count } ใบ
+cards-kpi-unknown-excluded = ไม่รวม { $count } ใบ
+cards-kpi-none = ไม่มี
+cards-kpi-util-low = ต่ำ
+cards-kpi-util-moderate = ปานกลาง
+cards-kpi-util-elevated = ค่อนข้างสูง
+cards-kpi-util-high = สูง
+cards-kpi-subs-in-flight = กำลังดำเนินการ

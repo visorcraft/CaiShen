@@ -2093,3 +2093,18 @@ toast-action-reopen = Reopen
 ## Inline Balance Expression Math
 balance-expression-hint = Tip: supports + and - math (e.g. 1250.50 + 49.50)
 balance-expression-preview = = { $value }
+
+## Credit Cards KPI Strip
+cards-kpi-aria = Credit cards summary
+cards-kpi-debt = Total debt
+cards-kpi-limit = Total credit limit
+cards-kpi-utilization = Aggregate utilization
+cards-kpi-active-subs = Active sign-up bonuses
+cards-kpi-cards-counted = { $count } cards
+cards-kpi-unknown-excluded = { $count } excluded
+cards-kpi-none = None
+cards-kpi-util-low = Low
+cards-kpi-util-moderate = Moderate
+cards-kpi-util-elevated = Elevated
+cards-kpi-util-high = High
+cards-kpi-subs-in-flight = In progress

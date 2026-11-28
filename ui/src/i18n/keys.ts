@@ -2014,6 +2014,19 @@ export interface MessageVariableMap {
   "toast-action-reopen": undefined;
   "balance-expression-hint": undefined;
   "balance-expression-preview": { value: string };
+  "cards-kpi-aria": undefined;
+  "cards-kpi-debt": undefined;
+  "cards-kpi-limit": undefined;
+  "cards-kpi-utilization": undefined;
+  "cards-kpi-active-subs": undefined;
+  "cards-kpi-cards-counted": { count: number };
+  "cards-kpi-unknown-excluded": { count: number };
+  "cards-kpi-none": undefined;
+  "cards-kpi-util-low": undefined;
+  "cards-kpi-util-moderate": undefined;
+  "cards-kpi-util-elevated": undefined;
+  "cards-kpi-util-high": undefined;
+  "cards-kpi-subs-in-flight": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

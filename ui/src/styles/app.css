@@ -1899,6 +1899,142 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+/* ---- Reusable Top KPI Summary Strip (Waves 4-7) ---- */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-s);
+}
+
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+  min-width: 0;
+}
+
+.kpi-card--fresh {
+  border-color: var(--status-fresh-border);
+}
+
+.kpi-card--info {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--separator));
+}
+
+.kpi-card--aging {
+  border-color: var(--status-aging-border);
+}
+
+.kpi-card--stale {
+  border-color: var(--status-stale-border);
+}
+
+.kpi-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kpi-card-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-card-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-card-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.kpi-card-excluded {
+  color: var(--text-tertiary, var(--text-secondary));
+}
+
+.kpi-tone-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kpi-tone-badge--fresh {
+  color: var(--status-fresh-text);
+  background: var(--status-fresh-bg);
+  border-color: var(--status-fresh-border);
+}
+
+.kpi-tone-badge--info {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.kpi-tone-badge--aging {
+  color: var(--status-aging-text);
+  background: var(--status-aging-bg);
+  border-color: var(--status-aging-border);
+}
+
+.kpi-tone-badge--stale {
+  color: var(--status-stale-text);
+  background: var(--status-stale-bg);
+  border-color: var(--status-stale-border);
+}
+
+:root[data-contrast="high"] .kpi-card {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .kpi-card--fresh {
+  border-color: var(--status-fresh-border);
+}
+
+:root[data-contrast="high"] .kpi-card--info {
+  border-color: var(--accent);
+}
+
+:root[data-contrast="high"] .kpi-card--aging {
+  border-color: var(--status-aging-border);
+}
+
+:root[data-contrast="high"] .kpi-card--stale {
+  border-color: var(--status-stale-border);
+}
+
+:root[data-contrast="high"] .kpi-tone-badge {
+  border-width: 1.5px;
+}
+
 @media (max-width: 640px) {
   .status-filter-btn {
     padding: 4px 9px;
@@ -6665,7 +6801,9 @@ input[type="checkbox"] {
     border: 1px dashed CanvasText;
   }
 
-  .tag-badge--closed {
+  .tag-badge--closed,
+  .kpi-card,
+  .kpi-tone-badge {
     border: 1px solid CanvasText;
   }
 

@@ -21,6 +21,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { computeFilteredFooter } from "./RegisterGrid";
@@ -863,6 +864,14 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
               {t("register-row-count", { count: displayedCards.length })}
             </span>
           </div>
+
+          <CreditCardsKpiStrip
+            rows={displayedCards}
+            signupBonuses={signupBonuses}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+          />
 
           {viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cards-spreadsheet-wrap">
