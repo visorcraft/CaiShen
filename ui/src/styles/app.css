@@ -2066,6 +2066,85 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
+/* ---- Net Worth Timeframe Selector ---- */
+.nw-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.nw-timeframe-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+}
+
+.nw-timeframe-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 4px 10px;
+  border-radius: calc(var(--radius-input) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.nw-timeframe-btn:hover {
+  color: var(--text-primary);
+  background: var(--surface-1);
+}
+
+.nw-timeframe-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
+.nw-timeframe-btn--active,
+.nw-timeframe-btn--active:hover {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--accent);
+}
+
+.nw-tf-empty-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding: var(--space-m) var(--space-s);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+:root[data-contrast="high"] .nw-timeframe-bar {
+  border-color: var(--text-primary);
+  border-width: 1.5px;
+}
+
+:root[data-contrast="high"] .nw-timeframe-btn {
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .nw-timeframe-btn--active,
+:root[data-contrast="high"] .nw-timeframe-btn--active:hover {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--text-primary);
+  font-weight: 700;
+}
+
 /* ---- Per-Card Visual Utilization Progress Bar ---- */
 .inv-amount-util {
   min-width: 120px;

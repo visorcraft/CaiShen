@@ -2166,3 +2166,13 @@ nw-kpi-since-date = ตั้งแต่ { $date }
 nw-kpi-at-peak = อยู่ที่จุดสูงสุด
 nw-kpi-from-peak = { $delta } จากจุดสูงสุด
 nw-kpi-needs-history = ต้องมีอย่างน้อย 2 สแนปช็อต
+
+## ตัวเลือกช่วงเวลาสแนปช็อตมูลค่าสุทธิ
+nw-timeframe-aria = ช่วงเวลาสแนปช็อต
+nw-tf-3m = 3 เดือน
+nw-tf-6m = 6 เดือน
+nw-tf-1y = 1 ปี
+nw-tf-ytd = YTD
+nw-tf-all = ทั้งหมด
+nw-tf-empty = ไม่มีสแนปช็อตในช่วงเวลานี้
+nw-tf-show-all = แสดงทั้งหมด

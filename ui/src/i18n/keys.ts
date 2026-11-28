@@ -2082,6 +2082,14 @@ export interface MessageVariableMap {
   "nw-kpi-at-peak": undefined;
   "nw-kpi-from-peak": { delta: string };
   "nw-kpi-needs-history": undefined;
+  "nw-timeframe-aria": undefined;
+  "nw-tf-3m": undefined;
+  "nw-tf-6m": undefined;
+  "nw-tf-1y": undefined;
+  "nw-tf-ytd": undefined;
+  "nw-tf-all": undefined;
+  "nw-tf-empty": undefined;
+  "nw-tf-show-all": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

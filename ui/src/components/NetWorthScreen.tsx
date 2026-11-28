@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -20,6 +20,102 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { confirmDeleteAction } from "./formHelpers";
 import { NetWorthSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
+
+export type NetWorthTimeframe = "3m" | "6m" | "1y" | "ytd" | "all";
+
+const TIMEFRAME_OPTIONS = [
+  { key: "3m", labelKey: "nw-tf-3m" },
+  { key: "6m", labelKey: "nw-tf-6m" },
+  { key: "1y", labelKey: "nw-tf-1y" },
+  { key: "ytd", labelKey: "nw-tf-ytd" },
+  { key: "all", labelKey: "nw-tf-all" },
+] as const;
+
+interface CivilDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+function daysInUtcMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+}
+
+function parseCivilDate(isoDate: string): CivilDateParts | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12) {
+    return null;
+  }
+  const maxDay = daysInUtcMonth(year, month);
+  if (day < 1 || day > maxDay) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function subtractUtcMonths(parts: CivilDateParts, months: number): string {
+  const totalMonths = parts.year * 12 + (parts.month - 1) - months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (((totalMonths % 12) + 12) % 12) + 1;
+  const maxDay = daysInUtcMonth(targetYear, targetMonth);
+  const clampedDay = Math.min(parts.day, maxDay);
+  return `${String(targetYear).padStart(4, "0")}-${String(targetMonth).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
+}
+
+/**
+ * Filters Net Worth snapshots by an exact UTC civil date cutoff for the
+ * selected timeframe (`3m`, `6m`, `1y`, `ytd`, or `all`).
+ */
+export function filterSnapshotsByTimeframe(
+  snapshots: readonly SnapshotDto[],
+  timeframe: NetWorthTimeframe,
+  todayIso: string,
+): SnapshotDto[] {
+  if (timeframe === "all") {
+    return [...snapshots];
+  }
+
+  let refParts = parseCivilDate(todayIso);
+  if (!refParts) {
+    let latestIso: string | null = null;
+    for (const snap of snapshots) {
+      if (parseCivilDate(snap.as_of) && (latestIso === null || snap.as_of > latestIso)) {
+        latestIso = snap.as_of;
+      }
+    }
+    if (latestIso) {
+      refParts = parseCivilDate(latestIso);
+    }
+  }
+
+  if (!refParts) {
+    return [...snapshots];
+  }
+
+  let cutoffIso: string;
+  switch (timeframe) {
+    case "ytd":
+      cutoffIso = `${String(refParts.year).padStart(4, "0")}-01-01`;
+      break;
+    case "3m":
+      cutoffIso = subtractUtcMonths(refParts, 3);
+      break;
+    case "6m":
+      cutoffIso = subtractUtcMonths(refParts, 6);
+      break;
+    case "1y":
+      cutoffIso = subtractUtcMonths(refParts, 12);
+      break;
+  }
+
+  return snapshots.filter((snap) => snap.as_of >= cutoffIso);
+}
 
 const BUCKET_SERIES = [
   { key: "cash", color: "var(--chart-cash)" },
@@ -69,6 +165,7 @@ export interface NetWorthScreenProps {
   confirmBeforeDelete?: boolean;
   reportingCurrency: string;
   reportingScale: number;
+  lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -85,6 +182,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   confirmBeforeDelete = true,
   reportingCurrency,
   reportingScale,
+  lockEpoch,
   onDataUpdated,
   onLockedError,
 }: NetWorthScreenProps) {
@@ -94,12 +192,18 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<number | null>(null);
   const [showChartInSheet, setShowChartInSheet] = useState(false);
+  const [timeframe, setTimeframe] = useState<NetWorthTimeframe>("all");
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
   const { handleError } = useScreenActions({
     client,
     onLockedError,
     onBanner: setBanner,
   });
+
+  useEffect(() => {
+    setTimeframe("all");
+    setSelectedSnapshotId(null);
+  }, [lockEpoch]);
 
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const activePerson = useMemo(
@@ -111,12 +215,20 @@ export const NetWorthScreen = memo(function NetWorthScreen({
       ? filter.include_entities
       : overview.live.include_entities;
 
+  const filteredSnapshots = useMemo(
+    () => filterSnapshotsByTimeframe(overview.snapshots, timeframe, overview.live.as_of),
+    [overview.snapshots, timeframe, overview.live.as_of],
+  );
+
+  const isTimeframeEmpty =
+    timeframe !== "all" && filteredSnapshots.length === 0 && overview.snapshots.length > 0;
+
   const chronological = useMemo(
     () =>
-      [...overview.snapshots].sort((a, b) =>
+      [...filteredSnapshots].sort((a, b) =>
         a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of),
       ),
-    [overview.snapshots],
+    [filteredSnapshots],
   );
 
   const newestFirst = useMemo(() => [...chronological].reverse(), [chronological]);
@@ -364,6 +476,33 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     }
   };
 
+  const timeframeBar = (
+    <div
+      className="nw-timeframe-bar"
+      role="group"
+      aria-label={t("nw-timeframe-aria")}
+      data-testid="nw-timeframe-bar"
+    >
+      {TIMEFRAME_OPTIONS.map((opt) => {
+        const active = timeframe === opt.key;
+        return (
+          <button
+            key={opt.key}
+            type="button"
+            className={
+              active ? "nw-timeframe-btn nw-timeframe-btn--active" : "nw-timeframe-btn"
+            }
+            data-testid={opt.labelKey}
+            aria-pressed={active}
+            onClick={() => setTimeframe(opt.key)}
+          >
+            {t(opt.labelKey)}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
@@ -455,6 +594,10 @@ export const NetWorthScreen = memo(function NetWorthScreen({
         {viewMode === "spreadsheet" && (
           <NetWorthSpreadsheet
             overview={overview}
+            snapshots={filteredSnapshots}
+            timeframeControls={timeframeBar}
+            isTimeframeEmpty={isTimeframeEmpty}
+            onResetTimeframe={() => setTimeframe("all")}
             activePerson={activePerson}
             effectiveIncludeEntities={effectiveIncludeEntities}
             reportingCurrency={reportingCurrency}
@@ -535,7 +678,10 @@ export const NetWorthScreen = memo(function NetWorthScreen({
         {/* SVG Stacked-Bucket Chart + Total Line */}
         {(viewMode === "boxes" || showChartInSheet) && (
         <section className="nw-chart-card" data-testid="nw-chart-section">
-          <strong>{t("nw-chart-title")}</strong>
+          <div className="nw-section-header">
+            <strong>{t("nw-chart-title")}</strong>
+            {viewMode === "boxes" && timeframeBar}
+          </div>
           <div className="nw-legend">
             {BUCKET_SERIES.filter((s) => s.key !== "unallocated" || hasUnallocated).map((s) => (
               <span key={s.key} className="nw-legend-item">
@@ -550,7 +696,24 @@ export const NetWorthScreen = memo(function NetWorthScreen({
           </div>
 
           {!chartModel ? (
-            <EmptyState compact={true} message={t("nw-chart-empty")} />
+            isTimeframeEmpty && viewMode === "boxes" ? (
+              <div className="nw-tf-empty-notice" data-testid="nw-tf-empty-notice">
+                <span>{t("nw-tf-empty")}</span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="nw-tf-reset-btn"
+                  onClick={() => setTimeframe("all")}
+                >
+                  {t("nw-tf-show-all")}
+                </button>
+              </div>
+            ) : (
+              <EmptyState
+                compact={true}
+                message={isTimeframeEmpty ? t("nw-tf-empty") : t("nw-chart-empty")}
+              />
+            )
           ) : (
             <>
               <svg
@@ -712,7 +875,10 @@ export const NetWorthScreen = memo(function NetWorthScreen({
         <section className="nw-chart-card" data-testid="nw-history-section">
           <strong>{t("nw-history-title")}</strong>
           {newestFirst.length === 0 ? (
-            <EmptyState compact={true} message={t("nw-history-empty")} />
+            <EmptyState
+              compact={true}
+              message={isTimeframeEmpty ? t("nw-tf-empty") : t("nw-history-empty")}
+            />
           ) : (
             <div className="nw-snapshot-list">
               {newestFirst.map((snap) => {

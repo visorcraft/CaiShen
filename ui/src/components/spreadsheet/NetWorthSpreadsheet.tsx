@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type {
@@ -81,6 +81,10 @@ function bucketMinorForLive(
 
 export interface NetWorthSpreadsheetProps {
   overview: NetWorthOverviewDto;
+  snapshots?: readonly SnapshotDto[];
+  timeframeControls?: ReactNode;
+  isTimeframeEmpty?: boolean;
+  onResetTimeframe?: () => void;
   activePerson: PersonDto | null;
   effectiveIncludeEntities: boolean;
   reportingCurrency: string;
@@ -93,6 +97,10 @@ export interface NetWorthSpreadsheetProps {
 
 export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
   overview,
+  snapshots,
+  timeframeControls,
+  isTimeframeEmpty = false,
+  onResetTimeframe,
   activePerson,
   effectiveIncludeEntities,
   reportingCurrency,
@@ -109,9 +117,11 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
 
+  const activeSnapshots = snapshots ?? overview.snapshots;
+
   const hasUnallocated = useMemo(
-    () => overview.snapshots.some((s) => safeBigInt(s.unallocated_minor) !== 0n),
-    [overview.snapshots],
+    () => activeSnapshots.some((s) => safeBigInt(s.unallocated_minor) !== 0n),
+    [activeSnapshots],
   );
 
   const formatGapReason = (reason: string): string => {
@@ -135,7 +145,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
 
   const visibleSnapshots = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = overview.snapshots.filter((snap) => {
+    const filtered = activeSnapshots.filter((snap) => {
       if (!q) {
         return true;
       }
@@ -192,7 +202,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
     });
 
     return filtered;
-  }, [collator, formatDate, overview.snapshots, query, sortCol, sortDir]);
+  }, [activeSnapshots, collator, formatDate, query, sortCol, sortDir]);
 
   const colCount = hasUnallocated ? 13 : 12;
 
@@ -357,7 +367,9 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="net-worth-sheet-toolbar"
-      />
+      >
+        {timeframeControls}
+      </SpreadsheetToolbar>
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="net-worth">
           <thead>
@@ -465,9 +477,25 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
             {visibleSnapshots.length === 0 ? (
               <tr>
                 <td colSpan={colCount} className="spreadsheet-empty-cell">
-                  {overview.snapshots.length === 0
-                    ? t("nw-history-empty")
-                    : t("sheet-empty")}
+                  {overview.snapshots.length === 0 ? (
+                    t("nw-history-empty")
+                  ) : isTimeframeEmpty && query.trim() === "" ? (
+                    <div className="nw-tf-empty-notice">
+                      <span>{t("nw-tf-empty")}</span>
+                      {onResetTimeframe && (
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          data-testid="nw-tf-reset-btn"
+                          onClick={onResetTimeframe}
+                        >
+                          {t("nw-tf-show-all")}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    t("sheet-empty")
+                  )}
                 </td>
               </tr>
             ) : (

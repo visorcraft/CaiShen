@@ -2175,3 +2175,13 @@ nw-kpi-since-date = Since { $date }
 nw-kpi-at-peak = At peak
 nw-kpi-from-peak = { $delta } from peak
 nw-kpi-needs-history = Needs 2+ snapshots
+
+## Net Worth Timeframe Selector
+nw-timeframe-aria = Snapshot timeframe
+nw-tf-3m = 3M
+nw-tf-6m = 6M
+nw-tf-1y = 1Y
+nw-tf-ytd = YTD
+nw-tf-all = All
+nw-tf-empty = No snapshots in this timeframe.
+nw-tf-show-all = Show all
