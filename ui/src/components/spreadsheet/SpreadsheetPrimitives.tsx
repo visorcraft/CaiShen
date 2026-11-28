@@ -15,7 +15,7 @@ import {
   formatInteger,
   formatInvalidPasteForInput,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
+  parseBalanceExpressionToMinor,
   parseStrictBigInt,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
@@ -422,27 +422,19 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         }
         nextMinor = null;
       } else {
-        const sanitized = trySanitizeMoneyInput(trimmed, locale);
-        if (!sanitized.ok) {
-          setSaveState("error");
-          setErrorText(
-            sanitized.reason === "multi_cell"
-              ? t("register-invalid-money-multicell")
-              : t("register-invalid-money"),
-          );
-          return;
-        }
-        const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+        const parsed = parseBalanceExpressionToMinor(draft, scale, locale);
         if (!parsed.ok) {
           setSaveState("error");
           setErrorText(
-            parsed.error === "overflow"
-              ? formatError("money_overflow")
-              : t("register-invalid-money"),
+            parsed.multiCell
+              ? t("register-invalid-money-multicell")
+              : parsed.error === "overflow"
+                ? formatError("money_overflow")
+                : t("register-invalid-money"),
           );
           return;
         }
-        nextMinor = parsed.minorUnits;
+        nextMinor = parsed.minor.toString();
       }
 
       const currentCanonical =
@@ -504,6 +496,13 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       }
       const sanitized = trySanitizeMoneyInput(pasted, locale);
       if (!sanitized.ok) {
+        const exprRes =
+          sanitized.reason !== "multi_cell"
+            ? parseBalanceExpressionToMinor(pasted, scale, locale)
+            : null;
+        if (exprRes?.ok) {
+          return;
+        }
         e.preventDefault();
         setDraft(formatInvalidPasteForInput(pasted));
         setSaveState("error");
@@ -514,7 +513,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         );
       }
     },
-    [locale, t],
+    [locale, scale, t],
   );
 
   const handleKeyDown = useCallback(
@@ -571,30 +570,50 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       title={errorText ?? undefined}
     >
       {editing ? (
-        <input
-          ref={inputRef}
-          type="text"
-          inputMode="decimal"
-          className="spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
-          aria-label={ariaLabel}
-          aria-invalid={saveState === "error" ? true : undefined}
-          placeholder={placeholder ?? "0.00"}
-          value={draft}
-          disabled={saveState === "saving"}
-          data-sheet-col={sheetCol}
-          data-sheet-row={rowIndex}
-          data-testid={testId ? `${testId}-input` : undefined}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            if (saveState === "error") {
-              setSaveState("idle");
-              setErrorText(null);
+        <>
+          <input
+            ref={inputRef}
+            type="text"
+            inputMode="decimal"
+            className="spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
+            aria-label={ariaLabel}
+            aria-invalid={saveState === "error" ? true : undefined}
+            placeholder={placeholder ?? "0.00"}
+            title={t("balance-expression-hint")}
+            value={draft}
+            disabled={saveState === "saving"}
+            data-sheet-col={sheetCol}
+            data-sheet-row={rowIndex}
+            data-testid={testId ? `${testId}-input` : undefined}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (saveState === "error") {
+                setSaveState("idle");
+                setErrorText(null);
+              }
+            }}
+            onPaste={handlePaste}
+            onKeyDown={handleKeyDown}
+            onBlur={handleBlur}
+          />
+          {!maskAmounts && (() => {
+            const exprRes = parseBalanceExpressionToMinor(draft, scale, locale);
+            if (!exprRes.ok || !exprRes.isExpression) {
+              return null;
             }
-          }}
-          onPaste={handlePaste}
-          onKeyDown={handleKeyDown}
-          onBlur={handleBlur}
-        />
+            return (
+              <span
+                className="balance-expr-preview mono-num"
+                data-testid={testId ? `${testId}-preview` : undefined}
+                aria-live="polite"
+              >
+                {t("balance-expression-preview", {
+                  value: formatMoney(exprRes.minor.toString(), currency, scale),
+                })}
+              </span>
+            );
+          })()}
+        </>
       ) : (
         <button
           type="button"

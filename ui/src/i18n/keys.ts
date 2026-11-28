@@ -2008,6 +2008,8 @@ export interface MessageVariableMap {
   "toast-dismiss": undefined;
   "toast-copied": undefined;
   "toast-action-reopen": undefined;
+  "balance-expression-hint": undefined;
+  "balance-expression-preview": { value: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

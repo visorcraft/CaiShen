@@ -17,7 +17,7 @@ import {
   formatRelativeAge,
   getCachedCollator,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
+  parseBalanceExpressionToMinor,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -116,12 +116,24 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   onSelectRow,
   onContextMenu,
 }: NeedsReviewRowCardProps) {
-  const { t, formatMoney, formatDate } = useI18n();
+  const { locale, t, formatMoney, formatDate } = useI18n();
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
   const accentColor = ownerAccentColor(row.is_joint, row.primary_owner_color);
   const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
   const isClosed = isClosedOnDate(row.closed_on, today);
   const relativeAge = row.last_checked ? formatRelativeAge(row.last_checked, today, t) : null;
+  const exprPreview = useMemo(() => {
+    if (maskAmounts) {
+      return null;
+    }
+    const parsed = parseBalanceExpressionToMinor(draftValue, scale, locale);
+    if (!parsed.ok || !parsed.isExpression) {
+      return null;
+    }
+    return t("balance-expression-preview", {
+      value: formatMoney(parsed.minor.toString(), row.currency, scale),
+    });
+  }, [draftValue, formatMoney, locale, maskAmounts, row.currency, scale, t]);
 
   return (
     <article
@@ -177,6 +189,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
             aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
             aria-invalid={Boolean(errorText)}
             placeholder={t("review-balance-placeholder")}
+            title={t("balance-expression-hint")}
             value={draftValue}
             disabled={isBusy || readOnly}
             onChange={(e) => onDraftChange(row, e.target.value)}
@@ -191,6 +204,15 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
               }
             }}
           />
+          {exprPreview && (
+            <span
+              className="balance-expr-preview mono-num"
+              data-testid={`review-balance-preview-${row.id}`}
+              aria-live="polite"
+            >
+              {exprPreview}
+            </span>
+          )}
           <button
             type="button"
             className="btn-primary btn-sm"
@@ -473,26 +495,17 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 
       let amountMinor: string | null = null;
       if (rawValue.length > 0 && rawValue.trim().length > 0) {
-        const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
-        if (!sanitizedRes.ok) {
-          setRowErrors((prev) => ({
-            ...prev,
-            [row.id]:
-              sanitizedRes.reason === "multi_cell"
-                ? t("register-invalid-money-multicell")
-                : t("register-invalid-money"),
-          }));
-          return;
-        }
-        const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, scale);
+        const parsed = parseBalanceExpressionToMinor(rawValue, scale, locale);
         if (!parsed.ok) {
           setRowErrors((prev) => ({
             ...prev,
-            [row.id]: t("register-invalid-money"),
+            [row.id]: parsed.multiCell
+              ? t("register-invalid-money-multicell")
+              : t("register-invalid-money"),
           }));
           return;
         }
-        amountMinor = parsed.minorUnits;
+        amountMinor = parsed.minor.toString();
       } else if (!forceClear && (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n"))) {
         setRowErrors((prev) => ({
           ...prev,
@@ -600,6 +613,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         return;
       }
       e.preventDefault();
+      const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
       const res = trySanitizeMoneyInput(pasted, locale);
       if (res.ok) {
         setDrafts((prev) => ({
@@ -619,6 +633,29 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
           });
         }
       } else {
+        const exprRes =
+          res.reason !== "multi_cell"
+            ? parseBalanceExpressionToMinor(pasted, scale, locale)
+            : null;
+        if (exprRes?.ok) {
+          setDrafts((prev) => ({
+            ...prev,
+            [row.id]: {
+              value: pasted.trim(),
+              baseVersion: prev[row.id]?.baseVersion ?? row.version,
+              dirty: true,
+            },
+          }));
+          if (rowErrorsRef.current[row.id]) {
+            setRowErrors((prev) => {
+              if (!(row.id in prev)) return prev;
+              const next = { ...prev };
+              delete next[row.id];
+              return next;
+            });
+          }
+          return;
+        }
         const preserved = formatInvalidPasteForInput(pasted);
         setDrafts((prev) => ({
           ...prev,
@@ -1448,6 +1485,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                                 aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
                                 aria-invalid={Boolean(errorText)}
                                 placeholder={t("review-balance-placeholder")}
+                                title={t("balance-expression-hint")}
                                 value={draftValue}
                                 disabled={isBusy || readOnly}
                                 data-sheet-col="balance"
@@ -1475,6 +1513,23 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                                   }
                                 }}
                               />
+                              {!maskAmounts && (() => {
+                                const exprRes = parseBalanceExpressionToMinor(draftValue, scale, locale);
+                                if (!exprRes.ok || !exprRes.isExpression) {
+                                  return null;
+                                }
+                                return (
+                                  <span
+                                    className="balance-expr-preview mono-num"
+                                    data-testid={`review-sheet-balance-preview-${row.id}`}
+                                    aria-live="polite"
+                                  >
+                                    {t("balance-expression-preview", {
+                                      value: formatMoney(exprRes.minor.toString(), row.currency, scale),
+                                    })}
+                                  </span>
+                                );
+                              })()}
                               {errorText && (
                                 <span className="spreadsheet-cell-error-msg" role="alert">
                                   {errorText}

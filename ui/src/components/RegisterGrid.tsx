@@ -22,6 +22,7 @@ import {
   formatRelativeAge,
   getCachedCollator,
   minorUnitsToEditableString,
+  parseBalanceExpressionToMinor,
   parseSanitizedDecimalToMinor,
   parseStrictBigInt,
   trySanitizeMoneyInput,
@@ -751,6 +752,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   className="grid-cell-editor"
                   aria-label={`${row.name} ${t("col-balance")}`}
                   aria-invalid={rowEditing.invalid}
+                  title={t("balance-expression-hint")}
                   data-testid={`balance-editor-${row.id}`}
                   value={rowEditing.value}
                   onChange={(e) => onBalanceEditorChange(e.target.value)}
@@ -2023,30 +2025,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       let amountMinor: string | null = null;
 
       if (rawValue.length > 0 && trimmed.length > 0) {
-        const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
-        if (!sanitizedRes.ok) {
-          // SPEC.md sec 6: invalid money stays in cell without writing.
-          setInvalidDraft(key, { value: rawValue, baseVersion });
-          if (opts?.closeOnInvalid) {
-            setEditing(null);
-          } else {
-            setEditing({
-              rowId: row.id,
-              value: rawValue,
-              baseVersion,
-              invalid: true,
-            });
-          }
-          setBanner({
-            kind: "error",
-            text:
-              sanitizedRes.reason === "multi_cell"
-                ? t("register-invalid-money-multicell")
-                : t("register-invalid-money"),
-          });
-          return false;
-        }
-        const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, scale);
+        const parsed = parseBalanceExpressionToMinor(rawValue, scale, locale);
         if (!parsed.ok) {
           // SPEC.md sec 6 / PLAN.md Task 7 Step 3: invalid money stays in cell without writing.
           setInvalidDraft(key, { value: rawValue, baseVersion });
@@ -2060,10 +2039,15 @@ export const RegisterGrid = memo(function RegisterGrid({
               invalid: true,
             });
           }
-          setBanner({ kind: "error", text: t("register-invalid-money") });
+          setBanner({
+            kind: "error",
+            text: parsed.multiCell
+              ? t("register-invalid-money-multicell")
+              : t("register-invalid-money"),
+          });
           return false;
         }
-        amountMinor = parsed.minorUnits;
+        amountMinor = parsed.minor.toString();
       } else if (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n")) {
         setInvalidDraft(key, { value: rawValue, baseVersion });
         if (opts?.closeOnInvalid) {
@@ -2538,8 +2522,23 @@ export const RegisterGrid = memo(function RegisterGrid({
         setEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
         setBanner(null);
       } else {
-        const preserved = formatInvalidPasteForInput(pasted);
         const currentEditing = editingRef.current;
+        const activeRow = currentEditing
+          ? sortedRows.find((r) => r.id === currentEditing.rowId)
+          : undefined;
+        const activeScale = activeRow
+          ? (activeRow.currency_scale ?? defaultCurrencyScale(activeRow.currency))
+          : 2;
+        const exprRes =
+          res.reason !== "multi_cell"
+            ? parseBalanceExpressionToMinor(pasted, activeScale, locale)
+            : null;
+        if (exprRes?.ok) {
+          setEditing((prev) => (prev ? { ...prev, value: pasted.trim(), invalid: false } : null));
+          setBanner(null);
+          return;
+        }
+        const preserved = formatInvalidPasteForInput(pasted);
         if (currentEditing) {
           setInvalidDraft(balanceDraftKey(currentEditing.rowId), {
             value: preserved,
@@ -2556,7 +2555,7 @@ export const RegisterGrid = memo(function RegisterGrid({
         });
       }
     },
-    [locale, setInvalidDraft, t],
+    [locale, setInvalidDraft, sortedRows, t],
   );
 
   const handleBalanceEditorBlur = useCallback(

@@ -5,9 +5,8 @@ import {
   formatRelativeAge,
   localTodayIsoDate,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
+  parseBalanceExpressionToMinor,
   parseStrictBigInt,
-  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import { createIdempotencyKey, isLockedIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -589,21 +588,16 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     let amountMinor: string | null = null;
 
     if (rawValue.length > 0 && trimmed.length > 0) {
-      const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
-      if (!sanitizedRes.ok) {
+      const parsed = parseBalanceExpressionToMinor(rawValue, activeScale, locale);
+      if (!parsed.ok) {
         setQuickBalanceError(
-          sanitizedRes.reason === "multi_cell"
+          parsed.multiCell
             ? t("register-invalid-money-multicell")
             : t("drawer-balance-invalid"),
         );
         return;
       }
-      const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, activeScale);
-      if (!parsed.ok) {
-        setQuickBalanceError(t("drawer-balance-invalid"));
-        return;
-      }
-      amountMinor = parsed.minorUnits;
+      amountMinor = parsed.minor.toString();
     } else if (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n")) {
       setQuickBalanceError(t("register-invalid-money-multicell"));
       return;
@@ -1023,6 +1017,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               className={maskAmounts ? "input mono-num amount-masked" : "input mono-num"}
               aria-invalid={Boolean(quickBalanceError)}
               placeholder={t("drawer-quick-balance-placeholder")}
+              title={t("balance-expression-hint")}
               value={balanceDraft}
               disabled={balanceBusy || lifecycleBusy || readOnly || isClosed}
               onChange={(e) => {
@@ -1065,6 +1060,23 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               </button>
             </div>
           </div>
+          {!maskAmounts && !isClosed && (() => {
+            const parsed = parseBalanceExpressionToMinor(balanceDraft, scale, locale);
+            if (!parsed.ok || !parsed.isExpression) {
+              return null;
+            }
+            return (
+              <div
+                className="balance-expr-preview mono-num"
+                data-testid="drawer-quick-balance-preview"
+                aria-live="polite"
+              >
+                {t("balance-expression-preview", {
+                  value: formatMoney(parsed.minor.toString(), effectiveRow.currency, scale),
+                })}
+              </div>
+            );
+          })()}
           {quickBalanceError && (
             <div className="field-error" role="alert" data-testid="drawer-quick-balance-error">
               {quickBalanceError}

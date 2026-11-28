@@ -613,6 +613,144 @@ export function sanitizeMoneyInputForParse(raw: string, uiLocale: string): strin
   return result.ok ? result.value : raw;
 }
 
+const MAX_BALANCE_EXPRESSION_TERMS = 16;
+const MAX_BALANCE_EXPRESSION_LENGTH = 512;
+
+export type BalanceExpressionResult =
+  | { ok: true; minor: bigint; isExpression: boolean }
+  | { ok: false; error: "empty" | "invalid" | "overflow"; multiCell?: boolean };
+
+/**
+ * Formats an exact BigInt minor-unit balance as an editable ASCII decimal string.
+ */
+export function formatMinorUnitsInput(minor: bigint, scale: number): string {
+  return minorUnitsToEditableString(minor.toString(), scale);
+}
+
+/**
+ * Parses a single balance value or a simple bounded exact-BigInt addition/subtraction
+ * expression (up to 16 terms separated by binary `+` or `-`).
+ *
+ * Strictly forbids `*`, `/`, parentheses around expressions, `eval`, or JS floats.
+ * Enforces signed 64-bit integer bounds `[-2^63, 2^63 - 1]`.
+ */
+export function parseBalanceExpressionToMinor(
+  raw: string,
+  scale: number,
+  uiLocale = "en-US",
+): BalanceExpressionResult {
+  if (raw.includes("\t") || raw.includes("\r") || raw.includes("\n")) {
+    return { ok: false, error: "invalid", multiCell: true };
+  }
+  const trimmed = trimHorizontalSpaces(raw);
+  if (!trimmed) {
+    return { ok: false, error: "empty" };
+  }
+  if (!Number.isInteger(scale) || scale < 0 || scale > MAX_CURRENCY_SCALE) {
+    return { ok: false, error: "invalid" };
+  }
+  if (trimmed.length > MAX_BALANCE_EXPRESSION_LENGTH) {
+    return { ok: false, error: "invalid" };
+  }
+
+  // Normalize unicode minus signs (U+2212, en/em dash) and Thai numerals before scanning.
+  const normalized = normalizeThaiDigits(trimmed.replace(/[\u2212\u2013\u2014]/g, "-"));
+
+  // Reject trailing binary operators (e.g. "100 +", "100 -", "100+").
+  const lastChar = normalized[normalized.length - 1];
+  if (lastChar === "+" || lastChar === "-") {
+    return { ok: false, error: "invalid" };
+  }
+
+  // Fast path: no '+' or '-' anywhere -> single balance value (supports accounting negatives like "(45.00)").
+  if (!normalized.includes("+") && !normalized.includes("-")) {
+    const sanitized = trySanitizeMoneyInput(trimmed, uiLocale);
+    if (!sanitized.ok) {
+      return { ok: false, error: "invalid" };
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error === "overflow" ? "overflow" : "invalid" };
+    }
+    return { ok: true, minor: BigInt(parsed.minorUnits), isExpression: false };
+  }
+
+  // Tokenize into signed terms separated by binary '+' or '-'.
+  const terms: Array<{ sign: 1n | -1n; raw: string }> = [];
+  let currentSign: 1n | -1n = 1n;
+  let termStart = 0;
+  let seenDigit = false;
+  let seenLeadingUnarySign = false;
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]!;
+    if (ch >= "0" && ch <= "9") {
+      seenDigit = true;
+      continue;
+    }
+    if (ch === "+" || ch === "-") {
+      if (!seenDigit) {
+        // Unary sign is only permitted once on the very first term (e.g. "-100 + 25.50", "$-50 + 10").
+        if (terms.length === 0 && !seenLeadingUnarySign) {
+          seenLeadingUnarySign = true;
+          continue;
+        }
+        return { ok: false, error: "invalid" };
+      }
+      const slice = trimHorizontalSpaces(normalized.slice(termStart, i));
+      if (!slice) {
+        return { ok: false, error: "invalid" };
+      }
+      terms.push({ sign: currentSign, raw: slice });
+      if (terms.length >= MAX_BALANCE_EXPRESSION_TERMS) {
+        return { ok: false, error: "invalid" };
+      }
+      currentSign = ch === "-" ? -1n : 1n;
+      termStart = i + 1;
+      seenDigit = false;
+    }
+  }
+
+  if (!seenDigit) {
+    return { ok: false, error: "invalid" };
+  }
+  const finalSlice = trimHorizontalSpaces(normalized.slice(termStart));
+  if (!finalSlice) {
+    return { ok: false, error: "invalid" };
+  }
+  terms.push({ sign: currentSign, raw: finalSlice });
+
+  if (terms.length > MAX_BALANCE_EXPRESSION_TERMS) {
+    return { ok: false, error: "invalid" };
+  }
+
+  const isExpression = terms.length > 1;
+  let total = 0n;
+
+  for (const term of terms) {
+    // Disallow parentheses inside multi-term expressions (no grouping syntax).
+    if (isExpression && (term.raw.includes("(") || term.raw.includes(")"))) {
+      return { ok: false, error: "invalid" };
+    }
+    const sanitized = trySanitizeMoneyInput(term.raw, uiLocale);
+    if (!sanitized.ok) {
+      return { ok: false, error: "invalid" };
+    }
+    const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error === "overflow" ? "overflow" : "invalid" };
+    }
+    const termMinor = BigInt(parsed.minorUnits);
+    total += term.sign * termMinor;
+  }
+
+  if (total < I64_MIN || total > I64_MAX) {
+    return { ok: false, error: "overflow" };
+  }
+
+  return { ok: true, minor: total, isExpression };
+}
+
 /**
  * Formats an exact civil date (`YYYY-MM-DD`) in UTC so local device time zones
  * never shift the calendar date (`SPEC.md` section 5, ADR 0001).
