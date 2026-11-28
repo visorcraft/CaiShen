@@ -1,9 +1,13 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
+  civilDaysBetween,
   decimalRateToRationalStrings,
   defaultCurrencyScale,
   formatRationalRate,
+  parseSanitizedDecimalToMinor,
+  parseStrictBigInt,
+  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
@@ -12,6 +16,7 @@ import type {
   ExpectedInflowStatus,
   InvestmentRowDto,
   InvestmentsViewDto,
+  MinorUnitsString,
   QuoteDto,
   SignupBonusViewDto,
   ViewMode,
@@ -49,6 +54,152 @@ import {
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
 
+export type QuoteFreshnessTone = "fresh" | "aging" | "stale";
+
+export interface QuoteFreshness {
+  daysOld: number;
+  tone: QuoteFreshnessTone;
+}
+
+const MAX_CURRENCY_SCALE = 18;
+
+/**
+ * Classifies an FX quote's `as_of` civil date relative to `todayIso` using strict UTC
+ * calendar days (clamping future dates cleanly to 0 -> "fresh"):
+ * - 0..=7 days  -> "fresh"
+ * - 8..=30 days -> "aging"
+ * - > 30 days   -> "stale"
+ */
+export function classifyQuoteFreshness(
+  asOfIso: string,
+  todayIso: string,
+): QuoteFreshness | null {
+  const diff = civilDaysBetween(asOfIso, todayIso);
+  if (diff === null) {
+    return null;
+  }
+  const daysOld = Math.max(0, diff);
+  if (daysOld <= 7) {
+    return { daysOld, tone: "fresh" };
+  }
+  if (daysOld <= 30) {
+    return { daysOld, tone: "aging" };
+  }
+  return { daysOld, tone: "stale" };
+}
+
+/**
+ * Returns the latest quote per `(base_code, quote_currency)` pair (highest `as_of`,
+ * breaking ties by highest `id`), sorted deterministically by base then quote code.
+ */
+export function getLatestQuotesByPair(quotes: readonly QuoteDto[]): QuoteDto[] {
+  const byPair = new Map<string, QuoteDto>();
+  for (const q of quotes) {
+    const key = `${q.base_code.trim().toUpperCase()}->${q.quote_currency.trim().toUpperCase()}`;
+    const existing = byPair.get(key);
+    if (
+      !existing ||
+      q.as_of > existing.as_of ||
+      (q.as_of === existing.as_of && q.id > existing.id)
+    ) {
+      byPair.set(key, q);
+    }
+  }
+  return Array.from(byPair.values()).sort((a, b) => {
+    const baseCmp = a.base_code.localeCompare(b.base_code);
+    return baseCmp !== 0 ? baseCmp : a.quote_currency.localeCompare(b.quote_currency);
+  });
+}
+
+/**
+ * Converts a base-currency minor-unit BigInt amount into quote-currency minor units
+ * using an exact positive rational rate (`rateNum / rateDen`, where 1 base unit =
+ * rateNum / rateDen quote units) and half-away-from-zero BigInt rounding (ZERO JS floats).
+ */
+export function convertMinorWithRationalRate(
+  baseMinor: bigint,
+  baseScale: number,
+  quoteScale: number,
+  rateNum: bigint,
+  rateDen: bigint,
+): bigint | null {
+  if (
+    !Number.isInteger(baseScale) ||
+    !Number.isInteger(quoteScale) ||
+    baseScale < 0 ||
+    baseScale > MAX_CURRENCY_SCALE ||
+    quoteScale < 0 ||
+    quoteScale > MAX_CURRENCY_SCALE
+  ) {
+    return null;
+  }
+  if (rateNum <= 0n || rateDen <= 0n) {
+    return null;
+  }
+  if (baseMinor === 0n) {
+    return 0n;
+  }
+  let exactNum: bigint;
+  let exactDen: bigint;
+  if (quoteScale >= baseScale) {
+    exactNum = baseMinor * rateNum * (10n ** BigInt(quoteScale - baseScale));
+    exactDen = rateDen;
+  } else {
+    exactNum = baseMinor * rateNum;
+    exactDen = rateDen * (10n ** BigInt(baseScale - quoteScale));
+  }
+  const negative = exactNum < 0n;
+  const absNum = negative ? -exactNum : exactNum;
+  let quotient = absNum / exactDen;
+  const remainder = absNum % exactDen;
+  if (remainder * 2n >= exactDen) {
+    quotient += 1n;
+  }
+  return negative && quotient > 0n ? -quotient : quotient;
+}
+
+/**
+ * Parses a decimal amount string and converts it with an exact rational rate
+ * (`numerator / denominator`) using BigInt arithmetic only (ZERO JS floats).
+ */
+export function convertAmountWithRationalRate(params: {
+  amountRaw: string;
+  baseScale: number;
+  quoteScale: number;
+  numerator: string;
+  denominator: string;
+  uiLocale?: string;
+}): { baseMinor: MinorUnitsString; quoteMinor: MinorUnitsString } | null {
+  const { amountRaw, baseScale, quoteScale, numerator, denominator, uiLocale = "en-US" } = params;
+  const sanitized = trySanitizeMoneyInput(amountRaw, uiLocale);
+  if (!sanitized.ok || !sanitized.value) {
+    return null;
+  }
+  const parsed = parseSanitizedDecimalToMinor(sanitized.value, baseScale);
+  if (!parsed.ok) {
+    return null;
+  }
+  const rateNum = parseStrictBigInt(numerator);
+  const rateDen = parseStrictBigInt(denominator);
+  if (rateNum === null || rateDen === null || rateNum <= 0n || rateDen <= 0n) {
+    return null;
+  }
+  const converted = convertMinorWithRationalRate(
+    BigInt(parsed.minorUnits),
+    baseScale,
+    quoteScale,
+    rateNum,
+    rateDen,
+  );
+  if (converted === null) {
+    return null;
+  }
+  return {
+    baseMinor: parsed.minorUnits,
+    quoteMinor: converted.toString(),
+  };
+}
+
 export interface InvestmentsQuotesScreenProps {
   client: CaiShenClient;
   view: InvestmentsViewDto;
@@ -64,6 +215,7 @@ export interface InvestmentsQuotesScreenProps {
   showZeroBalances?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
+  lockEpoch?: number;
   reportingCurrency: string;
   reportingScale: number;
   onDataUpdated: () => Promise<void>;
@@ -130,13 +282,14 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   showZeroBalances = true,
   confirmBeforeDelete = true,
   today,
+  lockEpoch = 0,
   reportingCurrency,
   reportingScale,
   onDataUpdated,
   onLockedError,
   onSelectRow,
 }: InvestmentsQuotesScreenProps) {
-  const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const [tab, setTab] = useState<"accounts" | "quotes">("accounts");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
@@ -170,6 +323,109 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   const [quoteRate, setQuoteRate] = useState("");
   const [quoteAsOf, setQuoteAsOf] = useState(today);
   const [quoteBusy, setQuoteBusy] = useState(false);
+
+  // Quick converter state
+  const [converterAmount, setConverterAmount] = useState("1000");
+  const [converterPairKey, setConverterPairKey] = useState("");
+  const prevLockEpochRef = useRef(lockEpoch);
+
+  useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setConverterAmount("1000");
+    setConverterPairKey("");
+    setQuoteBase("");
+    setQuoteRate("");
+    setCurrencyCode("");
+  }, [lockEpoch]);
+
+  const currencyScaleMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of currencies) {
+      map.set(c.code.trim().toUpperCase(), c.scale);
+    }
+    return map;
+  }, [currencies]);
+
+  const latestQuotesByPair = useMemo(() => getLatestQuotesByPair(quotes), [quotes]);
+
+  const staleLatestCount = useMemo(() => {
+    let count = 0;
+    for (const q of latestQuotesByPair) {
+      if (classifyQuoteFreshness(q.as_of, today)?.tone === "stale") {
+        count += 1;
+      }
+    }
+    return count;
+  }, [latestQuotesByPair, today]);
+
+  const selectedConverterQuote = useMemo(() => {
+    if (latestQuotesByPair.length === 0) {
+      return null;
+    }
+    if (converterPairKey) {
+      const found = latestQuotesByPair.find(
+        (q) => `${q.base_code.trim().toUpperCase()}->${q.quote_currency.trim().toUpperCase()}` === converterPairKey,
+      );
+      if (found) {
+        return found;
+      }
+    }
+    return latestQuotesByPair[0] ?? null;
+  }, [latestQuotesByPair, converterPairKey]);
+
+  const converterResultFormatted = useMemo(() => {
+    if (!selectedConverterQuote) {
+      return null;
+    }
+    const baseCode = selectedConverterQuote.base_code.trim().toUpperCase();
+    const quoteCode = selectedConverterQuote.quote_currency.trim().toUpperCase();
+    const baseScale = currencyScaleMap.get(baseCode) ?? defaultCurrencyScale(baseCode);
+    const quoteScale = currencyScaleMap.get(quoteCode) ?? defaultCurrencyScale(quoteCode);
+    const converted = convertAmountWithRationalRate({
+      amountRaw: converterAmount,
+      baseScale,
+      quoteScale,
+      numerator: selectedConverterQuote.numerator,
+      denominator: selectedConverterQuote.denominator,
+      uiLocale: locale,
+    });
+    if (!converted) {
+      return null;
+    }
+    return formatMoney(converted.quoteMinor, quoteCode, quoteScale);
+  }, [selectedConverterQuote, currencyScaleMap, converterAmount, locale, formatMoney]);
+
+  const addQuotePreview = useMemo(() => {
+    const base = quoteBase.trim().toUpperCase();
+    const quote = quoteCurrency.trim().toUpperCase();
+    if (!base || !quote) {
+      return null;
+    }
+    const rational = decimalRateToRationalStrings(quoteRate);
+    if (!rational) {
+      return null;
+    }
+    const baseScale = currencyScaleMap.get(base) ?? defaultCurrencyScale(base);
+    const quoteScale = currencyScaleMap.get(quote) ?? defaultCurrencyScale(quote);
+    const converted = convertAmountWithRationalRate({
+      amountRaw: "1000",
+      baseScale,
+      quoteScale,
+      numerator: rational.numerator,
+      denominator: rational.denominator,
+      uiLocale: locale,
+    });
+    if (!converted) {
+      return null;
+    }
+    return {
+      baseAmount: formatMoney(converted.baseMinor, base, baseScale),
+      quoteAmount: formatMoney(converted.quoteMinor, quote, quoteScale),
+    };
+  }, [quoteBase, quoteCurrency, quoteRate, currencyScaleMap, locale, formatMoney]);
 
   useEffect(() => {
     setQuoteAsOf((prev) => prev || today);
@@ -779,11 +1035,74 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             </form>
           </section>
 
+          {/* Quick FX Converter */}
+          {latestQuotesByPair.length > 0 && selectedConverterQuote && (
+            <section
+              className="quotes-converter-card"
+              aria-label={t("quotes-converter-title")}
+              data-testid="quotes-converter"
+            >
+              <strong>{t("quotes-converter-title")}</strong>
+              <div className="quotes-converter-row">
+                <label className="field">
+                  <span className="field-label">{t("quotes-converter-amount")}</span>
+                  <input
+                    type="text"
+                    className="mono-num"
+                    aria-label={t("quotes-converter-amount")}
+                    data-testid="quotes-converter-amount"
+                    value={converterAmount}
+                    onChange={(e) => setConverterAmount(e.target.value)}
+                  />
+                </label>
+
+                <label className="field">
+                  <span className="field-label">{t("quotes-converter-pair")}</span>
+                  <select
+                    aria-label={t("quotes-converter-pair")}
+                    data-testid="quotes-converter-pair"
+                    value={`${selectedConverterQuote.base_code.trim().toUpperCase()}->${selectedConverterQuote.quote_currency.trim().toUpperCase()}`}
+                    onChange={(e) => setConverterPairKey(e.target.value)}
+                  >
+                    {latestQuotesByPair.map((q) => {
+                      const pairVal = `${q.base_code.trim().toUpperCase()}->${q.quote_currency.trim().toUpperCase()}`;
+                      return (
+                        <option key={pairVal} value={pairVal}>
+                          {q.base_code} → {q.quote_currency} ({formatRationalRate(q.numerator, q.denominator)})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+
+                <div className="field">
+                  <span className="field-label">{t("quotes-converter-result")}</span>
+                  <div
+                    className="quotes-converter-result mono-num"
+                    data-testid="quotes-converter-result"
+                  >
+                    {converterResultFormatted ?? t("balance-unknown-dash")}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Manual Quotes */}
           <section className="secret-box">
-            <div>
-              <strong>{t("inv-quotes-title")}</strong>
-              <div className="field-hint">{t("inv-quotes-subtitle")}</div>
+            <div className="quotes-section-header">
+              <div>
+                <strong>{t("inv-quotes-title")}</strong>
+                <div className="field-hint">{t("inv-quotes-subtitle")}</div>
+              </div>
+              {staleLatestCount > 0 && (
+                <span
+                  className="status-badge badge--stale"
+                  data-testid="quotes-stale-summary"
+                >
+                  {t("quotes-stale-summary", { count: staleLatestCount })}
+                </span>
+              )}
             </div>
 
             <form className="form-grid" onSubmit={(e) => void handleAddQuote(e)}>
@@ -841,6 +1160,15 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                 </label>
               </div>
 
+              {addQuotePreview && (
+                <div className="quotes-rate-preview mono-num" data-testid="quotes-rate-preview">
+                  {t("quotes-rate-preview", {
+                    baseAmount: addQuotePreview.baseAmount,
+                    quoteAmount: addQuotePreview.quoteAmount,
+                  })}
+                </div>
+              )}
+
               <button
                 type="submit"
                 className="btn-primary btn-sm"
@@ -854,24 +1182,44 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               <div className="field-hint">{t("inv-quotes-empty")}</div>
             ) : (
               <div className="quotes-list" data-testid="quotes-list">
-                {quotes.map((q) => (
-                  <div key={q.id} className="quote-row" data-testid={`quote-row-${q.id}`}>
-                    <div className="mono-num">
-                      <strong>
-                        1 {q.base_code} = {formatRationalRate(q.numerator, q.denominator)}{" "}
-                        {q.quote_currency}
-                      </strong>
-                      <div className="field-hint">{formatDate(q.as_of)}</div>
+                {quotes.map((q) => {
+                  const freshness = classifyQuoteFreshness(q.as_of, today);
+                  const freshnessLabel = freshness
+                    ? freshness.daysOld === 0
+                      ? t("quotes-age-today")
+                      : freshness.tone === "stale"
+                        ? t("quotes-age-stale-days", { days: freshness.daysOld })
+                        : t("quotes-age-days", { days: freshness.daysOld })
+                    : null;
+                  return (
+                    <div key={q.id} className="quote-row" data-testid={`quote-row-${q.id}`}>
+                      <div className="mono-num">
+                        <strong>
+                          1 {q.base_code} = {formatRationalRate(q.numerator, q.denominator)}{" "}
+                          {q.quote_currency}
+                        </strong>
+                        <div className="quote-row-meta">
+                          <span className="field-hint">{formatDate(q.as_of)}</span>
+                          {freshness && freshnessLabel && (
+                            <span
+                              className={`status-badge badge--${freshness.tone}`}
+                              data-testid={`quote-age-badge-${q.id}`}
+                            >
+                              {freshnessLabel}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-sm btn-danger"
+                        onClick={() => void handleDeleteQuote(q.id)}
+                      >
+                        {t("inv-quote-delete")}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-sm btn-danger"
-                      onClick={() => void handleDeleteQuote(q.id)}
-                    >
-                      {t("inv-quote-delete")}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

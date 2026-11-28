@@ -452,6 +452,15 @@ inv-quote-add = เพิ่มอัตราแลกเปลี่ยน
 inv-quote-delete = ลบ
 inv-quote-added = เพิ่มอัตรา { $base } → { $quote } ({ $rate }) ณ วันที่ { $date } แล้ว
 inv-quote-deleted = ลบอัตราแลกเปลี่ยนแล้ว
+quotes-age-today = วันนี้
+quotes-age-days = { $days } วันที่แล้ว
+quotes-age-stale-days = { $days } วันที่แล้ว · ล้าสมัย
+quotes-stale-summary = อัตราแลกเปลี่ยนล้าสมัย { $count } คู่ (>30 วัน)
+quotes-converter-title = แปลงสกุลเงินด่วน
+quotes-converter-amount = จำนวนเงิน
+quotes-converter-pair = คู่สกุลเงิน
+quotes-converter-result = ยอดที่แปลงแล้ว
+quotes-rate-preview = ตัวอย่าง: { $baseAmount } = { $quoteAmount }
 inv-quote-rate-invalid = กรุณากรอกอัตราทศนิยมที่เป็นบวก (เช่น 0.03 หรือ 60000)
 inv-fx-checking-note = บัญชีธนาคารสกุลเงินต่างประเทศใช้ประเภทกระแสรายวัน (หมวดเงินสด) ไม่ใช่การลงทุน
 

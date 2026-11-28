@@ -461,6 +461,18 @@ inv-quote-add = Add quote
 inv-quote-delete = Delete
 inv-quote-added = Added quote { $base } → { $quote } ({ $rate }) as of { $date }.
 inv-quote-deleted = Deleted quote.
+quotes-age-today = Today
+quotes-age-days = { $days }d ago
+quotes-age-stale-days = { $days }d ago · Stale
+quotes-stale-summary = { $count ->
+    [one] { $count } stale FX quote (>30d)
+   *[other] { $count } stale FX quotes (>30d)
+  }
+quotes-converter-title = Quick converter
+quotes-converter-amount = Amount
+quotes-converter-pair = Currency pair
+quotes-converter-result = Converted amount
+quotes-rate-preview = Preview: { $baseAmount } = { $quoteAmount }
 inv-quote-rate-invalid = Enter a positive decimal rate (e.g. 0.03 or 60000).
 inv-fx-checking-note = Foreign-currency bank accounts are kind Checking (Cash bucket), not Investments.
 

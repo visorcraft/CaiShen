@@ -422,6 +422,15 @@ export interface MessageVariableMap {
   "inv-quote-delete": undefined;
   "inv-quote-added": { base: string; quote: string; rate: string; date: string };
   "inv-quote-deleted": undefined;
+  "quotes-age-today": undefined;
+  "quotes-age-days": { days: number };
+  "quotes-age-stale-days": { days: number };
+  "quotes-stale-summary": { count: number };
+  "quotes-converter-title": undefined;
+  "quotes-converter-amount": undefined;
+  "quotes-converter-pair": undefined;
+  "quotes-converter-result": undefined;
+  "quotes-rate-preview": { baseAmount: string; quoteAmount: string };
   "inv-quote-rate-invalid": undefined;
   "inv-fx-checking-note": undefined;
 
