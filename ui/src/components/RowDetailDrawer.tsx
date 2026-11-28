@@ -139,6 +139,9 @@ export interface RowDetailDrawerProps {
   maskAmounts?: boolean;
   lockEpoch: number;
   attachmentCount?: number;
+  navPosition?: { index: number; total: number } | null;
+  onNavigatePrev?: () => void;
+  onNavigateNext?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
   onBalanceSaved?: (res: SaveBalanceResponseDto) => void;
   onDataUpdated?: () => Promise<void>;
@@ -155,6 +158,9 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   maskAmounts = false,
   lockEpoch,
   attachmentCount = 0,
+  navPosition = null,
+  onNavigatePrev,
+  onNavigateNext,
   onOpenAttachments,
   onBalanceSaved,
   onDataUpdated,
@@ -417,6 +423,53 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     () => computeHistoryRowsWithDelta(historyRows),
     [historyRows],
   );
+
+  const hasRowNav = Boolean(navPosition && navPosition.total > 1);
+  const canNavigatePrev = Boolean(
+    hasRowNav && navPosition && navPosition.index > 0 && onNavigatePrev,
+  );
+  const canNavigateNext = Boolean(
+    hasRowNav && navPosition && navPosition.index < navPosition.total - 1 && onNavigateNext,
+  );
+
+  // Support Alt+ArrowUp / Alt+ArrowDown to step through accounts while the drawer is open,
+  // unless an inline notes edit is active.
+  useEffect(() => {
+    if (!row || !hasRowNav || typeof window === "undefined") {
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || editingNotes) {
+        return;
+      }
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        if (canNavigatePrev) {
+          e.preventDefault();
+          onNavigatePrev?.();
+        }
+      } else if (e.key === "ArrowDown") {
+        if (canNavigateNext) {
+          e.preventDefault();
+          onNavigateNext?.();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [
+    row,
+    hasRowNav,
+    editingNotes,
+    canNavigatePrev,
+    canNavigateNext,
+    onNavigatePrev,
+    onNavigateNext,
+  ]);
 
   if (!row || !effectiveRow) {
     return null;
@@ -862,17 +915,59 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       }}
     >
       <aside className="drawer-panel">
-        <div className="modal-header">
-          <div>
+        <div className="modal-header drawer-header">
+          <div className="drawer-header-title">
             <h2 id="detail-drawer-title">{effectiveRow.name}</h2>
             <div className="field-hint">
               {t("detail-title")} · {localizeKind(effectiveRow.kind, t)} ·{" "}
               {localizeBucket(effectiveRow.bucket, t)}
             </div>
           </div>
-          <button type="button" onClick={onClose}>
-            {t("detail-close")}
-          </button>
+          <div className="drawer-header-controls">
+            {hasRowNav && navPosition && (
+              <div
+                className="drawer-row-nav"
+                data-testid="drawer-row-nav"
+                role="group"
+                aria-label={t("drawer-nav-position", {
+                  current: navPosition.index + 1,
+                  total: navPosition.total,
+                })}
+              >
+                <button
+                  type="button"
+                  className="drawer-nav-btn"
+                  data-testid="drawer-nav-prev"
+                  disabled={!canNavigatePrev}
+                  aria-label={t("drawer-nav-prev")}
+                  title={t("drawer-nav-prev-tooltip")}
+                  onClick={() => onNavigatePrev?.()}
+                >
+                  <span aria-hidden="true">↑</span>
+                </button>
+                <span className="drawer-nav-pos mono-num" data-testid="drawer-nav-position">
+                  {t("drawer-nav-position", {
+                    current: navPosition.index + 1,
+                    total: navPosition.total,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  className="drawer-nav-btn"
+                  data-testid="drawer-nav-next"
+                  disabled={!canNavigateNext}
+                  aria-label={t("drawer-nav-next")}
+                  title={t("drawer-nav-next-tooltip")}
+                  onClick={() => onNavigateNext?.()}
+                >
+                  <span aria-hidden="true">↓</span>
+                </button>
+              </div>
+            )}
+            <button type="button" onClick={onClose}>
+              {t("detail-close")}
+            </button>
+          </div>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>

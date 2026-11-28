@@ -288,6 +288,11 @@ detail-reopened-success = เปิดบัญชี { $name } อีกคร�
 drawer-quick-balance-heading = อัปเดตยอดคงเหลือด่วน
 drawer-quick-balance-placeholder = กรอกยอดคงเหลือ (เว้นว่าง = ไม่ทราบ)
 drawer-quick-balance-closed = เปิดบัญชีนี้อีกครั้งเพื่ออัปเดตยอดคงเหลือ
+drawer-nav-prev = บัญชีก่อนหน้า
+drawer-nav-next = บัญชีถัดไป
+drawer-nav-prev-tooltip = บัญชีก่อนหน้า (Alt+Up)
+drawer-nav-next-tooltip = บัญชีถัดไป (Alt+Down)
+drawer-nav-position = { $current } / { $total }
 drawer-balance-updated = อัปเดตยอดคงเหลือสำหรับ { $name } แล้ว
 drawer-balance-confirmed = ยืนยันยอดคงเหลือเดิมสำหรับ { $name } แล้ว
 drawer-balance-invalid = กรุณากรอกตัวเลขที่ถูกต้องสำหรับสกุลเงินนี้

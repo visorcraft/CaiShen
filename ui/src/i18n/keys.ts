@@ -267,6 +267,11 @@ export interface MessageVariableMap {
   "drawer-quick-balance-heading": undefined;
   "drawer-quick-balance-placeholder": undefined;
   "drawer-quick-balance-closed": undefined;
+  "drawer-nav-prev": undefined;
+  "drawer-nav-next": undefined;
+  "drawer-nav-prev-tooltip": undefined;
+  "drawer-nav-next-tooltip": undefined;
+  "drawer-nav-position": { current: number; total: number };
   "drawer-balance-updated": { name: string };
   "drawer-balance-confirmed": { name: string };
   "drawer-balance-invalid": undefined;

@@ -293,6 +293,11 @@ detail-reopen-account = Reopen account
 detail-closed-success = Marked { $name } as closed.
 detail-reopened-success = Reopened { $name }.
 drawer-quick-balance-heading = Quick balance update
+drawer-nav-prev = Previous account
+drawer-nav-next = Next account
+drawer-nav-prev-tooltip = Previous account (Alt+Up)
+drawer-nav-next-tooltip = Next account (Alt+Down)
+drawer-nav-position = { $current } / { $total }
 drawer-quick-balance-placeholder = Enter balance (blank = unknown)
 drawer-quick-balance-closed = Reopen this account to update its balance.
 drawer-balance-updated = Updated balance for { $name }.

@@ -977,6 +977,73 @@ function AppInner({
     session.loansView.rows,
   ]);
 
+  const activeNavigableRows = useMemo<AccountRowDto[]>(() => {
+    switch (session.screen) {
+      case "needs-review":
+        return session.reviewData.rows;
+      case "credit-cards":
+        return session.cardsView.rows.map((r) => r.account);
+      case "bank-accounts":
+        return session.cashView.rows.map((r) => r.account);
+      case "investments":
+        return session.investmentsView.rows.map((r) => r.account);
+      case "retirement":
+        return session.retirementView.rows
+          .filter((r) => r.account.kind === "retirement")
+          .map((r) => r.account);
+      case "education":
+        return session.retirementView.rows
+          .filter((r) => r.account.kind === "education")
+          .map((r) => r.account);
+      case "assets-property":
+        return session.loansView.rows.map((r) => r.account);
+      default:
+        return session.accountsView.rows;
+    }
+  }, [
+    session.screen,
+    session.reviewData.rows,
+    session.cardsView.rows,
+    session.cashView.rows,
+    session.investmentsView.rows,
+    session.retirementView.rows,
+    session.loansView.rows,
+    session.accountsView.rows,
+  ]);
+
+  const drawerNavIndex = useMemo(() => {
+    if (!session.selectedRow) {
+      return -1;
+    }
+    return activeNavigableRows.findIndex((r) => r.id === session.selectedRow!.id);
+  }, [activeNavigableRows, session.selectedRow]);
+
+  const drawerNavPosition = useMemo(
+    () =>
+      drawerNavIndex >= 0 && activeNavigableRows.length > 1
+        ? { index: drawerNavIndex, total: activeNavigableRows.length }
+        : null,
+    [activeNavigableRows.length, drawerNavIndex],
+  );
+
+  const handleDrawerNavigatePrev = useCallback(() => {
+    if (drawerNavIndex > 0) {
+      const prevRow = activeNavigableRows[drawerNavIndex - 1];
+      if (prevRow) {
+        session.handleSelectRow(prevRow);
+      }
+    }
+  }, [activeNavigableRows, drawerNavIndex, session.handleSelectRow]);
+
+  const handleDrawerNavigateNext = useCallback(() => {
+    if (drawerNavIndex >= 0 && drawerNavIndex < activeNavigableRows.length - 1) {
+      const nextRow = activeNavigableRows[drawerNavIndex + 1];
+      if (nextRow) {
+        session.handleSelectRow(nextRow);
+      }
+    }
+  }, [activeNavigableRows, drawerNavIndex, session.handleSelectRow]);
+
   const handleInspectAccount = useCallback(
     (accountId: number) => {
       const existing = paletteAccounts.find((row) => row.id === accountId);
@@ -1975,6 +2042,9 @@ function AppInner({
           maskAmounts={maskAmounts}
           lockEpoch={lockEpoch}
           attachmentCount={selectedRowAttachmentCount}
+          navPosition={drawerNavPosition}
+          onNavigatePrev={handleDrawerNavigatePrev}
+          onNavigateNext={handleDrawerNavigateNext}
           onOpenAttachments={session.handleOpenRowAttachmentsFromDrawer}
           onBalanceSaved={session.handleDrawerBalanceSaved}
           onDataUpdated={session.handleActiveScreenMutation}

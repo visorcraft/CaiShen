@@ -5328,6 +5328,72 @@ input[type="checkbox"] {
   font-size: 18px;
 }
 
+.drawer-header {
+  align-items: flex-start;
+}
+
+.drawer-header-title {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.drawer-header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-shrink: 0;
+}
+
+.drawer-row-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+}
+
+.drawer-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-input) - 2px);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.drawer-nav-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--accent);
+}
+
+.drawer-nav-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
+
+.drawer-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.drawer-nav-pos {
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--text-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
 .modal-footer {
   display: flex;
   justify-content: flex-end;
@@ -10795,9 +10861,20 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .review-bulk-bar,
 :root[data-contrast="high"] .review-progress-card,
 :root[data-contrast="high"] .drawer-notes-editor .drawer-notes-textarea,
-:root[data-contrast="high"] .drawer-quick-balance {
+:root[data-contrast="high"] .drawer-quick-balance,
+:root[data-contrast="high"] .drawer-row-nav {
   border-width: 2px;
   border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .drawer-nav-pos {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+:root[data-contrast="high"] .drawer-nav-btn:hover:not(:disabled) {
+  border-width: 2px;
+  border-color: var(--focus-ring, var(--accent));
 }
 
 :root[data-contrast="high"] .register-undo-btn {
@@ -11096,6 +11173,8 @@ input[type="checkbox"] {
   .review-progress-card,
   .drawer-quick-balance,
   .drawer-notes-textarea,
+  .drawer-row-nav,
+  .drawer-nav-btn,
   .inline-edit-sticky-footer,
   .inline-edit-form-highlight,
   .nw-chart-readout,
