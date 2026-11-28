@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,8 +18,8 @@ use caishen_core::{
 };
 use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
 use caishen_remote::{
-    parse_user_money_input, validate_external_url as validate_external_url_shared, Certificate,
-    Client, RemoteError, SchemaMismatchInfo, SecretString,
+    parse_user_money_input, validate_external_url as validate_external_url_shared,
+    AgendaNotificationStore, Certificate, Client, RemoteError, SchemaMismatchInfo, SecretString,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1994,7 +1993,7 @@ fn map_remote_ipc_error(err: RemoteIpcError) -> IpcError {
 
 pub(crate) struct DesktopServiceInner {
     pub(crate) state: RwLock<DesktopState>,
-    pub(crate) dispatched_agenda_keys: Mutex<(u64, HashSet<String>)>,
+    pub(crate) agenda_notifications: Mutex<AgendaNotificationStore>,
     pub(crate) settings_lock: Mutex<()>,
     settings_path: PathBuf,
     pub(crate) notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
@@ -2028,10 +2027,11 @@ impl DesktopService {
         let initial_clear_secs = load_settings(&settings_path)
             .map(|s| u64::from(s.clipboard_clear_seconds))
             .unwrap_or(CLIPBOARD_CLEAR_SECONDS);
+        let agenda_notifications = AgendaNotificationStore::load_for_settings_path(&settings_path);
         Self {
             inner: Arc::new(DesktopServiceInner {
                 state: RwLock::new(DesktopState::default()),
-                dispatched_agenda_keys: Mutex::new((0, HashSet::new())),
+                agenda_notifications: Mutex::new(agenda_notifications),
                 settings_lock: Mutex::new(()),
                 settings_path,
                 notifier,
@@ -2048,10 +2048,11 @@ impl DesktopService {
         clipboard_factory: ClipboardFactory,
         clear_after: Duration,
     ) -> Self {
+        let agenda_notifications = AgendaNotificationStore::load_for_settings_path(&settings_path);
         Self {
             inner: Arc::new(DesktopServiceInner {
                 state: RwLock::new(DesktopState::default()),
-                dispatched_agenda_keys: Mutex::new((0, HashSet::new())),
+                agenda_notifications: Mutex::new(agenda_notifications),
                 settings_lock: Mutex::new(()),
                 settings_path,
                 notifier,
@@ -2064,18 +2065,8 @@ impl DesktopService {
         &self.inner.state
     }
 
-    pub(crate) fn dispatched_agenda_keys(&self) -> &Mutex<(u64, HashSet<String>)> {
-        &self.inner.dispatched_agenda_keys
-    }
-
-    pub(crate) fn clear_dispatched_agenda_keys(&self) {
-        let mut guard = self
-            .inner
-            .dispatched_agenda_keys
-            .lock()
-            .expect("desktop agenda keys lock poisoned");
-        guard.0 = guard.0.wrapping_add(1);
-        guard.1.clear();
+    pub(crate) fn agenda_notifications(&self) -> &Mutex<AgendaNotificationStore> {
+        &self.inner.agenda_notifications
     }
 
     pub(crate) fn notifier(&self) -> &Arc<dyn crate::commands_agenda::NotificationDispatcher> {
@@ -2178,7 +2169,6 @@ impl DesktopService {
             guard.session = Session::new();
             build_status(&guard)
         };
-        self.clear_dispatched_agenda_keys();
         status
     }
 
@@ -2286,7 +2276,6 @@ impl DesktopService {
                 }
             }
         };
-        self.clear_dispatched_agenda_keys();
         out
     }
 
@@ -2349,7 +2338,6 @@ impl DesktopService {
             }
             if let Some(new_gen) = disconnected_gen {
                 self.inner.clipboard.clear_for_session_gen(new_gen);
-                self.clear_dispatched_agenda_keys();
             }
         }
     }
@@ -2425,7 +2413,6 @@ impl DesktopService {
         // `copy_secret_to_clipboard` from an older session is dropped & zeroized without
         // touching the OS clipboard or arming the 30s buffer.
         self.inner.clipboard.clear_for_session_gen(locked_gen);
-        self.clear_dispatched_agenda_keys();
     }
 
     pub fn book_status(&self) -> Result<BookStatusDto, IpcError> {

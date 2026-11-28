@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use caishen_core::{
@@ -23,6 +23,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zeroize::Zeroize;
 
+pub use crate::notifications::{
+    AgendaNotificationStore, AGENDA_NOTIFICATIONS_FILENAME, AGENDA_SUMMARY_ITEM_KEY,
+    MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC, MAX_NOTIFICATION_STATE_BYTES,
+    MAX_PERSISTED_NOTIFIED_KEYS,
+};
 use crate::{Client, RemoteError};
 
 /// Recursively zeroizes known secret string fields inside a JSON value in place so transient
@@ -314,6 +319,37 @@ pub fn format_agenda_notification_text(
     (title, body)
 }
 
+/// Formats a single coalesced OS summary notification when more than
+/// [`MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC`] un-notified agenda items enter at once.
+pub fn format_coalesced_agenda_summary(
+    items: &[&caishen_core::AgendaItem],
+    labels: Option<&HashMap<String, String>>,
+) -> (String, String) {
+    let prefix = labels
+        .and_then(|m| m.get("summary_title_prefix").map(String::as_str))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("CaiShen reminders");
+    let more = labels
+        .and_then(|m| m.get("summary_more_suffix").map(String::as_str))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("more");
+
+    let count = items.len();
+    let title = format!("{prefix} ({count})");
+    let head: Vec<&str> = items
+        .iter()
+        .take(MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC)
+        .map(|item| item.title.as_str())
+        .collect();
+    let rest = count.saturating_sub(head.len());
+    let body = if rest > 0 {
+        format!("{} · +{rest} {more}", head.join(" · "))
+    } else {
+        head.join(" · ")
+    };
+    (title, body)
+}
+
 /// Summary returned by desktop and mobile agenda notification sync (`SPEC.md` section 18).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgendaNotificationSync {
@@ -323,14 +359,18 @@ pub struct AgendaNotificationSync {
     pub dispatched_keys: Vec<String>,
 }
 
-/// Shared session-fenced, lock-free-send agenda notification dispatcher for desktop and mobile.
+/// Shared session-fenced, lock-free-send, persistently deduplicated agenda notification dispatcher
+/// for desktop and mobile.
 ///
-/// Deduplicates `item_key` per unlock session epoch, releases the deduplication mutex before
-/// calling `send_notification`, checks `is_same_session()` before and after each OS notification
-/// call, and rolls back claimed keys when delivery fails or a concurrent lock occurs.
+/// Deduplicates items across locks, restarts, and unrelated edits using salted SHA-256
+/// fingerprints in `store`, releases `store` BEFORE calling `send_notification` or writing to
+/// disk, coalesces bursts of more than [`MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC`] items into one
+/// summary OS notification, checks `is_same_session()` before and after each OS notification call,
+/// and rolls back claimed fingerprints when delivery fails or a concurrent lock occurs.
 pub fn dispatch_agenda_notifications<S, N>(
     view: &AgendaView,
-    dispatched_agenda_keys: &Mutex<(u64, HashSet<String>)>,
+    book_scope: &str,
+    store: &Mutex<AgendaNotificationStore>,
     labels: Option<&HashMap<String, String>>,
     is_same_session: S,
     mut send_notification: N,
@@ -349,45 +389,88 @@ where
         };
     }
 
-    let mut dispatched_keys = Vec::new();
-    for item in &view.items {
-        if !is_same_session() {
-            break;
-        }
-        let claimed_epoch = {
-            let mut keys = dispatched_agenda_keys
-                .lock()
-                .expect("agenda keys lock poisoned");
-            if !keys.1.insert(item.item_key.clone()) {
-                continue;
-            }
-            keys.0
+    if !is_same_session() {
+        return AgendaNotificationSync {
+            notifications_enabled: true,
+            evaluated_count,
+            dispatched_count: 0,
+            dispatched_keys: Vec::new(),
         };
-        let (title, body) = format_agenda_notification_text(item, labels);
-        // ZERO locks held while calling OS notification backends.
-        match send_notification(&item.item_key, &title, &body) {
-            Ok(()) => {
-                if is_same_session() {
-                    dispatched_keys.push(item.item_key.clone());
-                } else {
-                    let mut keys = dispatched_agenda_keys
-                        .lock()
-                        .expect("agenda keys lock poisoned");
-                    if keys.0 == claimed_epoch {
-                        keys.1.remove(&item.item_key);
-                    }
-                    break;
-                }
+    }
+
+    // Claim all un-notified fingerprints under the store mutex, then DROP it before any send.
+    let pending = {
+        let mut guard = store.lock().expect("agenda notification store lock poisoned");
+        guard.claim_pending(book_scope, &view.items)
+    };
+
+    if pending.is_empty() {
+        return AgendaNotificationSync {
+            notifications_enabled: true,
+            evaluated_count,
+            dispatched_count: 0,
+            dispatched_keys: Vec::new(),
+        };
+    }
+
+    let mut confirmed_fps = Vec::with_capacity(pending.len());
+    let mut rollback_fps = Vec::new();
+    let mut dispatched_keys = Vec::with_capacity(pending.len());
+
+    if pending.len() <= MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC {
+        let mut iter = pending.into_iter();
+        while let Some((item, fp)) = iter.next() {
+            if !is_same_session() {
+                rollback_fps.push(fp);
+                rollback_fps.extend(iter.map(|(_, rem_fp)| rem_fp));
+                break;
             }
-            Err(_) => {
-                let mut keys = dispatched_agenda_keys
-                    .lock()
-                    .expect("agenda keys lock poisoned");
-                if keys.0 == claimed_epoch {
-                    keys.1.remove(&item.item_key);
+            let (title, body) = format_agenda_notification_text(item, labels);
+            // ZERO locks held while calling OS notification backends.
+            match send_notification(&item.item_key, &title, &body) {
+                Ok(()) => {
+                    if is_same_session() {
+                        confirmed_fps.push(fp);
+                        dispatched_keys.push(item.item_key.clone());
+                    } else {
+                        rollback_fps.push(fp);
+                        rollback_fps.extend(iter.map(|(_, rem_fp)| rem_fp));
+                        break;
+                    }
+                }
+                Err(_) => {
+                    rollback_fps.push(fp);
                 }
             }
         }
+    } else if !is_same_session() {
+        rollback_fps.extend(pending.into_iter().map(|(_, fp)| fp));
+    } else {
+        let pending_items: Vec<&caishen_core::AgendaItem> =
+            pending.iter().map(|(item, _)| *item).collect();
+        let (title, body) = format_coalesced_agenda_summary(&pending_items, labels);
+        // ZERO locks held while calling OS notification backends.
+        match send_notification(AGENDA_SUMMARY_ITEM_KEY, &title, &body) {
+            Ok(()) if is_same_session() => {
+                for (item, fp) in pending {
+                    confirmed_fps.push(fp);
+                    dispatched_keys.push(item.item_key.clone());
+                }
+            }
+            _ => {
+                rollback_fps.extend(pending.into_iter().map(|(_, fp)| fp));
+            }
+        }
+    }
+
+    let persist_target = {
+        let mut guard = store.lock().expect("agenda notification store lock poisoned");
+        guard.finish_dispatch(confirmed_fps, rollback_fps)
+    };
+
+    if let Some((path, persist_lock)) = persist_target {
+        // ZERO service state or store mutex held across disk I/O.
+        AgendaNotificationStore::persist_latest(store, &path, &persist_lock);
     }
 
     AgendaNotificationSync {

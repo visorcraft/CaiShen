@@ -2,17 +2,21 @@ pub mod keychain;
 pub mod platform;
 pub mod settings;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use caishen_core::{about_info, license_text, passphrase_accepted, PassphraseReject, Session};
+use caishen_core::{
+    about_info, license_text, passphrase_accepted, AgendaView, PassphraseReject, Session,
+};
 pub use caishen_remote::gateway::McpInfoDto;
-use caishen_remote::gateway::{self, build_mcp_info, map_remote_error, RemoteIpcError};
+use caishen_remote::gateway::{
+    self, build_mcp_info, map_remote_error, AgendaNotificationSync, RemoteIpcError,
+};
 use caishen_remote::{
-    validate_external_url as validate_external_url_shared, Certificate, Client, RemoteError,
-    SchemaMismatchInfo, SecretString,
+    validate_external_url as validate_external_url_shared, AgendaNotificationStore, Certificate,
+    Client, RemoteError, SchemaMismatchInfo, SecretString,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -117,7 +121,7 @@ struct MobileState {
 
 struct MobileServiceInner {
     state: Mutex<MobileState>,
-    dispatched_agenda_keys: Mutex<(u64, HashSet<String>)>,
+    agenda_notifications: Mutex<AgendaNotificationStore>,
     settings_lock: Mutex<()>,
     settings_path: PathBuf,
     keychain: Arc<dyn KeychainBackend>,
@@ -150,10 +154,11 @@ impl MobileService {
         clipboard: Arc<dyn MobileClipboardBackend>,
         notifier: Arc<dyn MobileNotificationDispatcher>,
     ) -> Self {
+        let agenda_notifications = AgendaNotificationStore::load_for_settings_path(&settings_path);
         Self {
             inner: Arc::new(MobileServiceInner {
                 state: Mutex::new(MobileState::default()),
-                dispatched_agenda_keys: Mutex::new((0, HashSet::new())),
+                agenda_notifications: Mutex::new(agenda_notifications),
                 settings_lock: Mutex::new(()),
                 settings_path,
                 keychain,
@@ -161,16 +166,6 @@ impl MobileService {
                 notifier,
             }),
         }
-    }
-
-    fn clear_dispatched_agenda_keys(&self) {
-        let mut guard = self
-            .inner
-            .dispatched_agenda_keys
-            .lock()
-            .expect("mobile agenda keys lock poisoned");
-        guard.0 = guard.0.wrapping_add(1);
-        guard.1.clear();
     }
 
     pub fn get_device_settings(&self) -> Result<DeviceSettings, RemoteIpcError> {
@@ -272,20 +267,14 @@ impl MobileService {
     }
 
     fn mark_disconnected_if_gen(&self, started_gen: u64) -> bool {
-        let mut cleared = false;
-        {
-            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-            if guard.session_gen == started_gen {
-                guard.session_gen = guard.session_gen.wrapping_add(1);
-                guard.remote = None;
-                guard.disconnected = true;
-                cleared = true;
-            }
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        if guard.session_gen == started_gen {
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.remote = None;
+            guard.disconnected = true;
+            return true;
         }
-        if cleared {
-            self.clear_dispatched_agenda_keys();
-        }
-        cleared
+        false
     }
 
     fn commit_connect_result(
@@ -295,41 +284,32 @@ impl MobileService {
         res: Result<Client, RemoteError>,
         on_connected: impl FnOnce(&Client) -> Result<(), RemoteIpcError>,
     ) -> Result<BookStatusDto, RemoteIpcError> {
-        let mut should_clear_agenda = false;
-        let out = {
-            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-            if guard.session_gen != started_gen {
-                return Err(RemoteIpcError::new("locked"));
-            }
-            match res {
-                Ok(client) => {
-                    on_connected(&client)?;
-                    guard.session_gen = guard.session_gen.wrapping_add(1);
-                    guard.host_url = Some(client.url().to_string());
-                    guard.remote = Some(client);
-                    guard.disconnected = false;
-                    should_clear_agenda = true;
-                    Ok(self.build_status(&guard))
-                }
-                Err(RemoteError::Disconnected) => {
-                    guard.session_gen = guard.session_gen.wrapping_add(1);
-                    guard.remote = None;
-                    guard.host_url = Some(fallback_url);
-                    guard.disconnected = true;
-                    should_clear_agenda = true;
-                    Err(RemoteIpcError::new("disconnected"))
-                }
-                Err(err) => {
-                    guard.remote = None;
-                    guard.disconnected = false;
-                    Err(map_remote_error(err))
-                }
-            }
-        };
-        if should_clear_agenda {
-            self.clear_dispatched_agenda_keys();
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        if guard.session_gen != started_gen {
+            return Err(RemoteIpcError::new("locked"));
         }
-        out
+        match res {
+            Ok(client) => {
+                on_connected(&client)?;
+                guard.session_gen = guard.session_gen.wrapping_add(1);
+                guard.host_url = Some(client.url().to_string());
+                guard.remote = Some(client);
+                guard.disconnected = false;
+                Ok(self.build_status(&guard))
+            }
+            Err(RemoteError::Disconnected) => {
+                guard.session_gen = guard.session_gen.wrapping_add(1);
+                guard.remote = None;
+                guard.host_url = Some(fallback_url);
+                guard.disconnected = true;
+                Err(RemoteIpcError::new("disconnected"))
+            }
+            Err(err) => {
+                guard.remote = None;
+                guard.disconnected = false;
+                Err(map_remote_error(err))
+            }
+        }
     }
 
     /// Connects to a hosted `caishen host` endpoint using bearer token + pinned certificate.
@@ -385,16 +365,13 @@ impl MobileService {
     }
 
     fn reset_session_locked(&self, clear_host_url: bool) {
-        {
-            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            guard.remote = None;
-            if clear_host_url {
-                guard.host_url = None;
-            }
-            guard.disconnected = false;
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        guard.session_gen = guard.session_gen.wrapping_add(1);
+        guard.remote = None;
+        if clear_host_url {
+            guard.host_url = None;
         }
-        self.clear_dispatched_agenda_keys();
+        guard.disconnected = false;
     }
 
     /// Wipes any saved keychain token and drops the active client session.
@@ -405,8 +382,8 @@ impl MobileService {
 
     /// Locks the phone session immediately without blocking behind in-flight network RPCs.
     ///
-    /// Drops the in-memory `Client` + zeroized token, invalidates any in-flight RPCs via
-    /// `session_gen`, and clears agenda notification deduplication state.
+    /// Drops the in-memory `Client` + zeroized token and invalidates any in-flight RPCs via
+    /// `session_gen`, while preserving persisted agenda notification deduplication history.
     pub fn lock_book(&self) {
         self.reset_session_locked(false);
     }
@@ -493,6 +470,7 @@ impl MobileService {
         labels: Option<HashMap<String, String>>,
     ) -> Result<Value, RemoteIpcError> {
         let (client, started_gen) = self.snapshot_client()?;
+        let book_scope = format!("hosted:{}", client.url());
         let view = match gateway::fetch_agenda_view(&client, as_of.as_deref()) {
             Ok(v) => v,
             Err(err) => {
@@ -511,10 +489,23 @@ impl MobileService {
             }
         }
 
-        let summary = gateway::dispatch_agenda_notifications(
-            &view,
-            &self.inner.dispatched_agenda_keys,
-            labels.as_ref(),
+        let summary =
+            self.dispatch_agenda_view(&view, &book_scope, started_gen, labels.as_ref());
+        gateway::to_ipc_value(summary)
+    }
+
+    fn dispatch_agenda_view(
+        &self,
+        view: &AgendaView,
+        book_scope: &str,
+        started_gen: u64,
+        labels: Option<&HashMap<String, String>>,
+    ) -> AgendaNotificationSync {
+        gateway::dispatch_agenda_notifications(
+            view,
+            book_scope,
+            &self.inner.agenda_notifications,
+            labels,
             || {
                 self.inner
                     .state
@@ -524,8 +515,7 @@ impl MobileService {
                     == started_gen
             },
             |key, title, body| self.inner.notifier.send(key, title, body),
-        );
-        gateway::to_ipc_value(summary)
+        )
     }
 
     /// Dispatches any register/read/edit command through the connected remote client WITHOUT
@@ -555,23 +545,6 @@ impl MobileService {
                         gateway::zeroize_secret_json_fields(&mut val);
                         return Err(RemoteIpcError::new("locked"));
                     }
-                }
-                if matches!(
-                    command,
-                    "update_agenda_settings"
-                        | "update_book_settings"
-                        | "update_account"
-                        | "close_account"
-                        | "reopen_account"
-                        | "delete_account"
-                        | "create_signup_bonus"
-                        | "update_signup_bonus"
-                        | "delete_signup_bonus"
-                        | "upsert_signup_bonus_requirement"
-                        | "update_signup_bonus_requirement_progress"
-                        | "delete_signup_bonus_requirement"
-                ) {
-                    self.clear_dispatched_agenda_keys();
                 }
                 Ok(val)
             }
@@ -1665,5 +1638,121 @@ mod tests {
             info.opt_in_scopes,
             vec!["ledger:secrets", "ledger:delete", "ledger:admin"]
         );
+    }
+
+    #[test]
+    fn mobile_service_preserves_agenda_notification_dedup_across_lock_and_restart() {
+        use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, Date};
+
+        #[derive(Default)]
+        struct RecordingMobileNotifier {
+            sent: Mutex<Vec<(String, String, String)>>,
+        }
+
+        impl MobileNotificationDispatcher for RecordingMobileNotifier {
+            fn send(&self, item_key: &str, title: &str, body: &str) -> Result<(), String> {
+                self.sent.lock().unwrap().push((
+                    item_key.to_string(),
+                    title.to_string(),
+                    body.to_string(),
+                ));
+                Ok(())
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let settings_path = tmp.path().join("settings.json");
+        let notif_path = caishen_remote::notification_state_path_for_settings(&settings_path);
+        let keychain = Arc::new(MemoryKeychainBackend::default());
+        let notifier = Arc::new(RecordingMobileNotifier::default());
+        let svc = MobileService::new_with_backends(
+            settings_path.clone(),
+            keychain.clone(),
+            Arc::new(PlatformMobileClipboard),
+            notifier.clone(),
+        );
+
+        let scope = "hosted:https://qa-verify-mobile.example.com";
+        let mut item = AgendaItem {
+            item_key: "policy_renewal:7".to_string(),
+            kind: AgendaKind::PolicyRenewal,
+            title: "qa-verify-mobile-policy".to_string(),
+            subtitle: None,
+            source_table: "policy".to_string(),
+            source_id: 7,
+            person_id: None,
+            person_name: None,
+            owner_ids: vec![],
+            due_on: Some(Date::from_ymd(2026, 8, 15)),
+            days_remaining: Some(12),
+            remaining_miles: None,
+            mileage_cap: None,
+            current_odometer_miles: None,
+            percent_used_bps: None,
+            amount_minor: None,
+            currency: None,
+            overdue: false,
+        };
+        let make_view = |i: &AgendaItem| AgendaView {
+            as_of: Date::from_ymd(2026, 8, 3),
+            settings: AgendaSettings {
+                document_expiry_days: 60,
+                policy_renewal_days: 30,
+                warranty_days: 30,
+                warranty_miles: 500,
+                promo_rate_days: 30,
+                signup_bonus_days: 30,
+                annual_fee_days: 30,
+                tax_installment_days: 30,
+                rate_lock_days: 30,
+                manual_premium_days: 14,
+                notifications_enabled: true,
+                version: 1,
+            },
+            items: vec![i.clone()],
+        };
+
+        // 1. Initial sync dispatches 1 notification and persists privacy-preserving state on disk.
+        let gen1 = svc.inner.state.lock().unwrap().session_gen;
+        let sync1 = svc.dispatch_agenda_view(&make_view(&item), scope, gen1, None);
+        assert_eq!(sync1.dispatched_count, 1);
+        assert_eq!(notifier.sent.lock().unwrap().len(), 1);
+        assert!(notif_path.exists());
+        let persisted_raw = std::fs::read_to_string(&notif_path).unwrap();
+        assert!(!persisted_raw.contains("qa-verify-mobile.example.com"));
+        assert!(!persisted_raw.contains("qa-verify-mobile-policy"));
+
+        // 2. lock_book() advances session_gen without clearing persisted notification history -> 0 duplicates.
+        svc.lock_book();
+        let gen2 = svc.inner.state.lock().unwrap().session_gen;
+        assert_ne!(gen2, gen1);
+        let sync2 = svc.dispatch_agenda_view(&make_view(&item), scope, gen2, None);
+        assert_eq!(sync2.dispatched_count, 0);
+        assert_eq!(notifier.sent.lock().unwrap().len(), 1);
+
+        // 3. Simulated app restart (new MobileService with same settings_path) -> still 0 duplicates!
+        let notifier2 = Arc::new(RecordingMobileNotifier::default());
+        let svc2 = MobileService::new_with_backends(
+            settings_path,
+            keychain,
+            Arc::new(PlatformMobileClipboard),
+            notifier2.clone(),
+        );
+        let gen3 = svc2.inner.state.lock().unwrap().session_gen;
+        let sync3 = svc2.dispatch_agenda_view(&make_view(&item), scope, gen3, None);
+        assert_eq!(sync3.dispatched_count, 0);
+        assert!(notifier2.sent.lock().unwrap().is_empty());
+
+        // 4. Transition upcoming -> overdue notifies once, then lock -> 0 duplicates.
+        item.overdue = true;
+        let sync4 = svc2.dispatch_agenda_view(&make_view(&item), scope, gen3, None);
+        assert_eq!(sync4.dispatched_count, 1);
+        assert_eq!(notifier2.sent.lock().unwrap().len(), 1);
+
+        svc2.lock_book();
+        let gen4 = svc2.inner.state.lock().unwrap().session_gen;
+        let sync5 = svc2.dispatch_agenda_view(&make_view(&item), scope, gen4, None);
+        assert_eq!(sync5.dispatched_count, 0);
+        assert_eq!(notifier2.sent.lock().unwrap().len(), 1);
     }
 }

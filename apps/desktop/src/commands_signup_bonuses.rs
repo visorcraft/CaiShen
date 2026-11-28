@@ -303,9 +303,6 @@ impl DesktopService {
         if let Some(res) =
             self.try_hosted_with("create_signup_bonus", || json!({ "input": &input }))
         {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let mut requirements = Vec::with_capacity(input.requirements.len());
@@ -344,7 +341,6 @@ impl DesktopService {
             requirements,
         };
         let created = self.with_book_write(|book| book.create_signup_bonus(core_input))?;
-        self.clear_dispatched_agenda_keys();
         Ok(SignupBonusViewDto::from(created))
     }
 
@@ -356,9 +352,6 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("update_signup_bonus", || {
             json!({ "bonus_id": bonus_id, "patch": &patch })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let core_patch = UpdateSignupBonus {
@@ -380,7 +373,6 @@ impl DesktopService {
         };
         let updated =
             self.with_book_write(|book| book.update_signup_bonus(bonus_id, core_patch))?;
-        self.clear_dispatched_agenda_keys();
         Ok(SignupBonusViewDto::from(updated))
     }
 
@@ -388,13 +380,9 @@ impl DesktopService {
         if let Some(res) =
             self.try_hosted_with("delete_signup_bonus", || json!({ "bonus_id": bonus_id }))
         {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         self.with_book_write(|book| book.delete_signup_bonus(bonus_id))?;
-        self.clear_dispatched_agenda_keys();
         Ok(())
     }
 
@@ -406,9 +394,6 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("upsert_signup_bonus_requirement", || {
             json!({ "bonus_id": bonus_id, "input": &input })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let core_input = UpsertSignupBonusRequirement {
@@ -429,7 +414,6 @@ impl DesktopService {
         };
         let updated = self
             .with_book_write(|book| book.upsert_signup_bonus_requirement(bonus_id, core_input))?;
-        self.clear_dispatched_agenda_keys();
         Ok(SignupBonusViewDto::from(updated))
     }
 
@@ -450,9 +434,6 @@ impl DesktopService {
                 })
             })
         {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let parsed_amount = parse_opt_minor_arg(current_amount_minor.as_ref())?;
@@ -464,7 +445,6 @@ impl DesktopService {
                 completed,
             )
         })?;
-        self.clear_dispatched_agenda_keys();
         Ok(SignupBonusViewDto::from(updated))
     }
 
@@ -475,14 +455,10 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("delete_signup_bonus_requirement", || {
             json!({ "requirement_id": requirement_id })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let updated =
             self.with_book_write(|book| book.delete_signup_bonus_requirement(requirement_id))?;
-        self.clear_dispatched_agenda_keys();
         Ok(SignupBonusViewDto::from(updated))
     }
 }

@@ -1374,6 +1374,8 @@ field-name-on-document = Name on document
 ag-notif-due-prefix = Due
 ag-notif-miles-remaining = mi remaining
 ag-notif-percent-used = % used
+ag-notif-summary-title-prefix = CaiShen reminders
+ag-notif-summary-more-suffix = more
 
 ## Screen Error Recovery
 screen-error-title = Something went wrong on this screen

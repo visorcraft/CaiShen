@@ -3032,3 +3032,269 @@ fn embedded_update_book_settings_refreshes_book_status_immediately() {
     assert_eq!(status.idle_minutes, 30);
     assert_eq!(status.include_entities, Some(false));
 }
+
+#[test]
+fn desktop_agenda_notifications_dedup_across_lock_restart_edits_overdue_and_coalesce_bursts() {
+    use std::sync::Arc;
+    use caishen_desktop::commands_accounts_people::UpdateAccountPatch;
+    use caishen_desktop::commands_agenda::{
+        RecordingNotificationDispatcher, UpdateAgendaSettingsReq,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let settings_path = tmp.path().join("settings.json");
+    let notif_path = caishen_remote::notification_state_path_for_settings(&settings_path);
+    let book_path = tmp.path().join("qa-verify-notif-dedup-book");
+    let pass = "qa-verify-passphrase-1234";
+    let today = Date::from_ymd(2026, 4, 1);
+
+    let notifier = Arc::new(RecordingNotificationDispatcher::new());
+    let svc = DesktopService::new_with_notifier(settings_path.clone(), notifier.clone());
+    svc.set_today_override(Some(today));
+
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().to_string(),
+        passphrase: pass.to_string(),
+        confirmed: pass.to_string(),
+        acknowledged_loss: true,
+        time_zone: "UTC".to_string(),
+    })
+    .unwrap();
+
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-notif-person".to_string(),
+            preferred_name: "qa-verify-notif".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let acc = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-notif-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap();
+
+    // doc1 (+90d) is inside default 180d window; doc2 (+228d) starts outside the window.
+    let doc1 = svc
+        .create_identity_document(CreateIdentityDocumentReq {
+            person_id: person.id,
+            doc_type: "passport".to_string(),
+            issuing_region: Some("US".to_string()),
+            document_number: Some("QA-VERIFY-PASS-001".to_string()),
+            last4: None,
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: Some("2016-07-01".to_string()),
+            expires_on: Some("2026-06-30".to_string()),
+            name_on_document: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let doc2 = svc
+        .create_identity_document(CreateIdentityDocumentReq {
+            person_id: person.id,
+            doc_type: "driver_license".to_string(),
+            issuing_region: Some("WA".to_string()),
+            document_number: Some("QA-VERIFY-DL-002".to_string()),
+            last4: None,
+            license_class: None,
+            endorsements: None,
+            restrictions: None,
+            issued_on: Some("2020-11-15".to_string()),
+            expires_on: Some("2026-11-15".to_string()),
+            name_on_document: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // 1. Initial sync -> 1 notification; Lock -> Unlock -> 0 duplicate notifications!
+    let sync1 = svc.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync1.evaluated_count, 1);
+    assert_eq!(sync1.dispatched_count, 1);
+    assert_eq!(
+        sync1.dispatched_keys,
+        vec![format!("document_expiration:{}", doc1.id)]
+    );
+    assert_eq!(notifier.snapshot().len(), 1);
+    assert!(notif_path.exists());
+    let persisted_raw = std::fs::read_to_string(&notif_path).unwrap();
+    assert!(!persisted_raw.contains("qa-verify-notif-dedup-book"));
+    assert!(!persisted_raw.contains("QA-VERIFY-PASS-001"));
+    assert!(!persisted_raw.contains("document_expiration"));
+
+    svc.lock_book();
+    svc.open_book(OpenBookReq {
+        path: book_path.to_string_lossy().to_string(),
+        passphrase: pass.to_string(),
+    })
+    .unwrap();
+    svc.set_today_override(Some(today));
+
+    let sync_after_unlock = svc.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_after_unlock.evaluated_count, 1);
+    assert_eq!(sync_after_unlock.dispatched_count, 0);
+    assert_eq!(notifier.snapshot().len(), 1);
+
+    // 2. Restart (new DesktopService with same settings_path) -> Unlock -> 0 duplicate notifications!
+    svc.lock_book();
+    drop(svc);
+
+    let notifier2 = Arc::new(RecordingNotificationDispatcher::new());
+    let svc2 = DesktopService::new_with_notifier(settings_path, notifier2.clone());
+    svc2.set_today_override(Some(today));
+    svc2.open_book(OpenBookReq {
+        path: book_path.to_string_lossy().to_string(),
+        passphrase: pass.to_string(),
+    })
+    .unwrap();
+
+    let sync_after_restart = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_after_restart.evaluated_count, 1);
+    assert_eq!(sync_after_restart.dispatched_count, 0);
+    assert!(notifier2.snapshot().is_empty());
+
+    // 3. Account update & agenda lead-time change: already-seen doc1 stays 0, newly eligible doc2 dispatches 1!
+    svc2.update_account(
+        acc.id,
+        UpdateAccountPatch {
+            expected_version: acc.version,
+            name: Some("qa-verify-notif-checking-renamed".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sync_after_acct_edit = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_after_acct_edit.dispatched_count, 0);
+    assert!(notifier2.snapshot().is_empty());
+
+    let settings_before = svc2.get_agenda_settings().unwrap();
+    svc2.update_agenda_settings(UpdateAgendaSettingsReq {
+        expected_version: settings_before.version,
+        document_expiry_days: 250,
+        policy_renewal_days: settings_before.policy_renewal_days,
+        warranty_days: settings_before.warranty_days,
+        warranty_miles: settings_before.warranty_miles,
+        promo_rate_days: settings_before.promo_rate_days,
+        signup_bonus_days: settings_before.signup_bonus_days,
+        annual_fee_days: settings_before.annual_fee_days,
+        tax_installment_days: settings_before.tax_installment_days,
+        rate_lock_days: settings_before.rate_lock_days,
+        manual_premium_days: settings_before.manual_premium_days,
+        notifications_enabled: true,
+    })
+    .unwrap();
+
+    let sync_after_lead_change = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_after_lead_change.evaluated_count, 2);
+    assert_eq!(sync_after_lead_change.dispatched_count, 1);
+    assert_eq!(
+        sync_after_lead_change.dispatched_keys,
+        vec![format!("document_expiration:{}", doc2.id)]
+    );
+    assert_eq!(notifier2.snapshot().len(), 1);
+
+    // 4. Upcoming -> overdue transition notifies once, then lock -> unlock dispatches 0!
+    let overdue_day = Date::from_ymd(2026, 7, 2);
+    svc2.set_today_override(Some(overdue_day));
+    let sync_overdue = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_overdue.evaluated_count, 2);
+    assert_eq!(sync_overdue.dispatched_count, 1);
+    assert_eq!(
+        sync_overdue.dispatched_keys,
+        vec![format!("document_expiration:{}", doc1.id)]
+    );
+    assert_eq!(notifier2.snapshot().len(), 2);
+
+    svc2.lock_book();
+    svc2.open_book(OpenBookReq {
+        path: book_path.to_string_lossy().to_string(),
+        passphrase: pass.to_string(),
+    })
+    .unwrap();
+    svc2.set_today_override(Some(overdue_day));
+    let sync_overdue_relock = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_overdue_relock.dispatched_count, 0);
+    assert_eq!(notifier2.snapshot().len(), 2);
+
+    // 5. 5+ new items at once -> coalesced into 1 OS notification, then lock -> unlock dispatches 0!
+    for idx in 1..=5 {
+        svc2.create_policy(CreatePolicyReq {
+            policy_type: "auto".to_string(),
+            carrier_name: format!("qa-verify-carrier-{idx}"),
+            policy_number: None,
+            last4: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            term_start: None,
+            term_end: None,
+            renewal_date: Some("2026-07-20".to_string()),
+            premium_amount_minor: Some("100000".to_string()),
+            premium_cadence: Some("annual".to_string()),
+            next_premium_on: None,
+            autopay: true,
+            pay_from_account_id: None,
+            agent_name: None,
+            agent_email: None,
+            agent_phone: None,
+            agent_company: None,
+            login_url: None,
+            login_username: None,
+            linked_property_id: None,
+            linked_vehicle_ids: vec![],
+            death_benefit_minor: None,
+            cash_value_bucket: None,
+            cash_value_counts_toward_net_worth: None,
+            no_autopay_warning: false,
+            business: Some(false),
+            notes: None,
+        })
+        .unwrap();
+    }
+
+    let sync_burst = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_burst.evaluated_count, 7);
+    assert_eq!(sync_burst.dispatched_count, 5);
+    assert_eq!(sync_burst.dispatched_keys.len(), 5);
+    let sent_after_burst = notifier2.snapshot();
+    assert_eq!(sent_after_burst.len(), 3);
+    let summary_toast = sent_after_burst.last().unwrap();
+    assert_eq!(summary_toast.item_key, "agenda_summary");
+    assert_eq!(summary_toast.title, "CaiShen reminders (5)");
+    assert!(
+        summary_toast.body.ends_with(" · +2 more"),
+        "unexpected coalesced summary body: {:?}",
+        summary_toast.body
+    );
+
+    svc2.lock_book();
+    svc2.open_book(OpenBookReq {
+        path: book_path.to_string_lossy().to_string(),
+        passphrase: pass.to_string(),
+    })
+    .unwrap();
+    svc2.set_today_override(Some(overdue_day));
+    let sync_burst_relock = svc2.sync_agenda_notifications(None).unwrap();
+    assert_eq!(sync_burst_relock.dispatched_count, 0);
+    assert_eq!(notifier2.snapshot().len(), 3);
+}

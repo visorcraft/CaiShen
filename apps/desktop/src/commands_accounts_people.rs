@@ -279,9 +279,6 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_with("update_account", || {
             json!({ "account_id": account_id, "patch": &patch })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let core_patch = UpdateAccount {
@@ -309,7 +306,6 @@ impl DesktopService {
             owners: patch.owners,
         };
         let updated = self.with_book_write(|book| book.update_account(account_id, core_patch))?;
-        self.clear_dispatched_agenda_keys();
         Ok(AccountRowDto::from(updated))
     }
 
@@ -349,15 +345,11 @@ impl DesktopService {
                 "expected_version": expected_version,
             })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let parsed_date = parse_required_date(&closed_on)?;
         let updated = self
             .with_book_write(|book| book.close_account(account_id, parsed_date, expected_version))?;
-        self.clear_dispatched_agenda_keys();
         Ok(AccountRowDto::from(updated))
     }
 
@@ -372,14 +364,10 @@ impl DesktopService {
                 "expected_version": expected_version,
             })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let updated =
             self.with_book_write(|book| book.reopen_account(account_id, expected_version))?;
-        self.clear_dispatched_agenda_keys();
         Ok(AccountRowDto::from(updated))
     }
 
@@ -394,13 +382,9 @@ impl DesktopService {
                 "expected_version": expected_version,
             })
         }) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         self.with_book_write(|book| book.delete_account(account_id, expected_version))?;
-        self.clear_dispatched_agenda_keys();
         Ok(())
     }
 

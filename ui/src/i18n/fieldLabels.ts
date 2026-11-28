@@ -137,5 +137,7 @@ export function buildAgendaNotificationLabels(t: StaticTranslate): Record<string
     due_prefix: t("ag-notif-due-prefix"),
     miles_remaining: t("ag-notif-miles-remaining"),
     percent_used: t("ag-notif-percent-used"),
+    summary_title_prefix: t("ag-notif-summary-title-prefix"),
+    summary_more_suffix: t("ag-notif-summary-more-suffix"),
   };
 }

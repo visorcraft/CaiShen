@@ -16,7 +16,15 @@ use zeroize::Zeroizing;
 pub mod gateway;
 mod gateway_ext;
 mod gateway_wave_b;
+pub mod notifications;
 pub mod settings;
+
+pub use notifications::{
+    notification_state_path_for_settings, AgendaNotificationStore, AGENDA_NOTIFICATIONS_FILENAME,
+    AGENDA_NOTIFICATION_STATE_VERSION, AGENDA_SUMMARY_ITEM_KEY,
+    MAX_INDIVIDUAL_NOTIFICATIONS_PER_SYNC, MAX_NOTIFICATION_STATE_BYTES,
+    MAX_PERSISTED_NOTIFIED_KEYS,
+};
 
 pub const HEADER_SCHEMA_VERSION: &str = "X-Caishen-Schema-Version";
 pub const HEADER_UNDO_TOKEN: &str = "X-Caishen-Undo-Token";
@@ -1378,7 +1386,6 @@ mod tests {
 
     #[test]
     fn shared_agenda_dispatcher_dedups_rolls_back_errors_and_fences_session_lock() {
-        use std::collections::HashSet;
         use std::sync::atomic::{AtomicBool, Ordering};
         use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, AgendaView, Date};
 
@@ -1422,11 +1429,14 @@ mod tests {
             items: vec![make_item("a"), make_item("b"), make_item("c")],
         };
 
-        let state = Mutex::new((1u64, HashSet::new()));
-        // Disabled notifications dispatch nothing and leave dedup set untouched.
+        let store = Mutex::new(AgendaNotificationStore::in_memory());
+        let scope = "local:/tmp/qa-verify-dispatcher-book";
+
+        // Disabled notifications dispatch nothing and leave store untouched.
         let disabled = gateway::dispatch_agenda_notifications(
             &view,
-            &state,
+            scope,
+            &store,
             None,
             || true,
             |_, _, _| panic!("must not send when disabled"),
@@ -1434,14 +1444,15 @@ mod tests {
         assert!(!disabled.notifications_enabled);
         assert_eq!(disabled.evaluated_count, 3);
         assert_eq!(disabled.dispatched_count, 0);
-        assert!(state.lock().unwrap().1.is_empty());
+        assert!(store.lock().unwrap().is_empty());
 
         view.settings.notifications_enabled = true;
         // "a" succeeds, "b" fails (rolled back), "c" locks mid-send (rolled back).
         let session_active = AtomicBool::new(true);
         let first = gateway::dispatch_agenda_notifications(
             &view,
-            &state,
+            scope,
+            &store,
             None,
             || session_active.load(Ordering::SeqCst),
             |key, _, _| match key {
@@ -1461,7 +1472,8 @@ mod tests {
         session_active.store(true, Ordering::SeqCst);
         let second = gateway::dispatch_agenda_notifications(
             &view,
-            &state,
+            scope,
+            &store,
             None,
             || session_active.load(Ordering::SeqCst),
             |_, _, _| Ok(()),
@@ -1471,6 +1483,490 @@ mod tests {
             vec!["b".to_string(), "c".to_string()]
         );
         assert_eq!(second.dispatched_count, 2);
+
+        // Third sync dispatches nothing.
+        let third = gateway::dispatch_agenda_notifications(
+            &view,
+            scope,
+            &store,
+            None,
+            || true,
+            |_, _, _| panic!("already notified items must not re-dispatch"),
+        );
+        assert_eq!(third.dispatched_count, 0);
+        assert!(third.dispatched_keys.is_empty());
+    }
+
+    #[test]
+    fn agenda_notification_store_persists_privately_handles_transitions_and_isolates_books() {
+        use std::fs;
+        use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, AgendaView, Date};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let settings_path = tmp.path().join("settings.json");
+        let notif_path = notification_state_path_for_settings(&settings_path);
+        assert_eq!(notif_path, tmp.path().join(AGENDA_NOTIFICATIONS_FILENAME));
+
+        let mut item = AgendaItem {
+            item_key: "document_expiration:42".to_string(),
+            kind: AgendaKind::DocumentExpiration,
+            title: "qa-verify-sensitive-passport-title".to_string(),
+            subtitle: Some("qa-verify-person".to_string()),
+            source_table: "identity_document".to_string(),
+            source_id: 42,
+            person_id: Some(1),
+            person_name: Some("qa-verify-person".to_string()),
+            owner_ids: vec![1],
+            due_on: Some(Date::from_ymd(2026, 7, 15)),
+            days_remaining: Some(14),
+            remaining_miles: None,
+            mileage_cap: None,
+            current_odometer_miles: Some(12345),
+            percent_used_bps: None,
+            amount_minor: Some(987654),
+            currency: Some("USD".to_string()),
+            overdue: false,
+        };
+
+        let make_view = |items: Vec<AgendaItem>| AgendaView {
+            as_of: Date::from_ymd(2026, 7, 1),
+            settings: AgendaSettings {
+                document_expiry_days: 60,
+                policy_renewal_days: 30,
+                warranty_days: 30,
+                warranty_miles: 500,
+                promo_rate_days: 30,
+                signup_bonus_days: 30,
+                annual_fee_days: 30,
+                tax_installment_days: 30,
+                rate_lock_days: 30,
+                manual_premium_days: 14,
+                notifications_enabled: true,
+                version: 1,
+            },
+            items,
+        };
+
+        let scope_a = "local:/tmp/qa-verify-book-alpha/CaiShen";
+        let scope_b = "hosted:https://qa-verify-beta.example.com";
+
+        let store = Mutex::new(AgendaNotificationStore::load_for_settings_path(&settings_path));
+        let mut sent = Vec::new();
+        let first = gateway::dispatch_agenda_notifications(
+            &make_view(vec![item.clone()]),
+            scope_a,
+            &store,
+            None,
+            || true,
+            |k, t, b| {
+                sent.push((k.to_string(), t.to_string(), b.to_string()));
+                Ok(())
+            },
+        );
+        assert_eq!(first.dispatched_count, 1);
+        assert_eq!(sent.len(), 1);
+        assert!(notif_path.exists());
+
+        // Verify Unix 0o600 permissions and zero plaintext leakage on disk.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&notif_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let raw_on_disk = fs::read_to_string(&notif_path).unwrap();
+        for forbidden in [
+            "qa-verify-book-alpha",
+            "qa-verify-sensitive-passport-title",
+            "document_expiration:42",
+            "2026-07-15",
+            "987654",
+            "qa-verify-person",
+        ] {
+            assert!(
+                !raw_on_disk.contains(forbidden),
+                "agenda_notifications.json must never leak {forbidden:?}"
+            );
+        }
+        let parsed_json: Value = serde_json::from_str(&raw_on_disk).unwrap();
+        assert_eq!(parsed_json["version"].as_u64(), Some(1));
+        assert!(Uuid::parse_str(parsed_json["salt"].as_str().unwrap()).is_ok());
+        let hashes = parsed_json["notified"].as_array().unwrap();
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(hashes[0].as_str().unwrap().len(), 64);
+
+        // Simulate app restart + next day (days_remaining & current_odometer_miles changed): 0 duplicates!
+        let reloaded = Mutex::new(AgendaNotificationStore::load_for_settings_path(&settings_path));
+        let mut next_day_item = item.clone();
+        next_day_item.days_remaining = Some(13);
+        next_day_item.current_odometer_miles = Some(12500);
+        let after_restart = gateway::dispatch_agenda_notifications(
+            &make_view(vec![next_day_item]),
+            scope_a,
+            &reloaded,
+            None,
+            || true,
+            |_, _, _| panic!("restarted store must deduplicate unchanged item across days"),
+        );
+        assert_eq!(after_restart.dispatched_count, 0);
+
+        // Different book_scope on same device is isolated and notifies once!
+        let other_book = gateway::dispatch_agenda_notifications(
+            &make_view(vec![item.clone()]),
+            scope_b,
+            &reloaded,
+            None,
+            || true,
+            |_, _, _| Ok(()),
+        );
+        assert_eq!(other_book.dispatched_count, 1);
+
+        // Upcoming -> overdue transition notifies once, then deduplicates on reload!
+        item.overdue = true;
+        let became_overdue = gateway::dispatch_agenda_notifications(
+            &make_view(vec![item.clone()]),
+            scope_a,
+            &reloaded,
+            None,
+            || true,
+            |_, _, _| Ok(()),
+        );
+        assert_eq!(became_overdue.dispatched_count, 1);
+        let reloaded2 = Mutex::new(AgendaNotificationStore::load_for_settings_path(&settings_path));
+        let overdue_again = gateway::dispatch_agenda_notifications(
+            &make_view(vec![item.clone()]),
+            scope_a,
+            &reloaded2,
+            None,
+            || true,
+            |_, _, _| panic!("overdue item already notified must not re-fire"),
+        );
+        assert_eq!(overdue_again.dispatched_count, 0);
+
+        // Due date change notifies once, then deduplicates!
+        item.due_on = Some(Date::from_ymd(2026, 8, 1));
+        item.overdue = false;
+        let date_changed = gateway::dispatch_agenda_notifications(
+            &make_view(vec![item.clone()]),
+            scope_a,
+            &reloaded2,
+            None,
+            || true,
+            |_, _, _| Ok(()),
+        );
+        assert_eq!(date_changed.dispatched_count, 1);
+
+        // percent_used_bps and mileage_cap changes notify once!
+        item.percent_used_bps = Some(9000);
+        assert_eq!(
+            gateway::dispatch_agenda_notifications(
+                &make_view(vec![item.clone()]),
+                scope_a,
+                &reloaded2,
+                None,
+                || true,
+                |_, _, _| Ok(()),
+            )
+            .dispatched_count,
+            1
+        );
+        item.mileage_cap = Some(36000);
+        assert_eq!(
+            gateway::dispatch_agenda_notifications(
+                &make_view(vec![item.clone()]),
+                scope_a,
+                &reloaded2,
+                None,
+                || true,
+                |_, _, _| Ok(()),
+            )
+            .dispatched_count,
+            1
+        );
+    }
+
+    #[test]
+    fn agenda_dispatcher_coalesces_bursts_above_three_and_rolls_back_on_error_or_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, AgendaView, Date};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let settings_path = tmp.path().join("settings.json");
+        let notif_path = notification_state_path_for_settings(&settings_path);
+        let scope = "local:/tmp/qa-verify-coalesce-book";
+
+        let make_item = |idx: i64| AgendaItem {
+            item_key: format!("policy_renewal:{idx}"),
+            kind: AgendaKind::PolicyRenewal,
+            title: format!("Item {idx}"),
+            subtitle: None,
+            source_table: "policy".to_string(),
+            source_id: idx,
+            person_id: None,
+            person_name: None,
+            owner_ids: vec![],
+            due_on: Some(Date::from_ymd(2026, 7, 1)),
+            days_remaining: Some(5),
+            remaining_miles: None,
+            mileage_cap: None,
+            current_odometer_miles: None,
+            percent_used_bps: None,
+            amount_minor: None,
+            currency: None,
+            overdue: false,
+        };
+
+        let view = AgendaView {
+            as_of: Date::from_ymd(2026, 6, 26),
+            settings: AgendaSettings {
+                document_expiry_days: 60,
+                policy_renewal_days: 30,
+                warranty_days: 30,
+                warranty_miles: 500,
+                promo_rate_days: 30,
+                signup_bonus_days: 30,
+                annual_fee_days: 30,
+                tax_installment_days: 30,
+                rate_lock_days: 30,
+                manual_premium_days: 14,
+                notifications_enabled: true,
+                version: 1,
+            },
+            items: (1..=5).map(make_item).collect(),
+        };
+
+        let store = Mutex::new(AgendaNotificationStore::load_for_settings_path(&settings_path));
+
+        // 1. Failure during coalesced send rolls back ALL 5 fingerprints (nothing persisted).
+        let failed = gateway::dispatch_agenda_notifications(
+            &view,
+            scope,
+            &store,
+            None,
+            || true,
+            |key, _, _| {
+                assert_eq!(key, AGENDA_SUMMARY_ITEM_KEY);
+                Err("dbus unavailable".to_string())
+            },
+        );
+        assert_eq!(failed.dispatched_count, 0);
+        assert!(failed.dispatched_keys.is_empty());
+        assert!(store.lock().unwrap().is_empty());
+        assert!(!notif_path.exists());
+
+        // 2. Session lock mid-send also rolls back ALL 5 fingerprints (nothing persisted).
+        let active = AtomicBool::new(true);
+        let locked_mid = gateway::dispatch_agenda_notifications(
+            &view,
+            scope,
+            &store,
+            None,
+            || active.load(Ordering::SeqCst),
+            |key, _, _| {
+                assert_eq!(key, AGENDA_SUMMARY_ITEM_KEY);
+                active.store(false, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        assert_eq!(locked_mid.dispatched_count, 0);
+        assert!(store.lock().unwrap().is_empty());
+        assert!(!notif_path.exists());
+
+        // 3. Successful coalesced send with custom localized labels dispatches 1 OS toast for all 5!
+        let mut labels = HashMap::new();
+        labels.insert(
+            "summary_title_prefix".to_string(),
+            "การแจ้งเตือน CaiShen".to_string(),
+        );
+        labels.insert(
+            "summary_more_suffix".to_string(),
+            "รายการเพิ่มเติม".to_string(),
+        );
+        let mut sent = Vec::new();
+        let ok = gateway::dispatch_agenda_notifications(
+            &view,
+            scope,
+            &store,
+            Some(&labels),
+            || true,
+            |key, title, body| {
+                sent.push((key.to_string(), title.to_string(), body.to_string()));
+                Ok(())
+            },
+        );
+        assert_eq!(ok.evaluated_count, 5);
+        assert_eq!(ok.dispatched_count, 5);
+        assert_eq!(ok.dispatched_keys.len(), 5);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "agenda_summary");
+        assert_eq!(sent[0].1, "การแจ้งเตือน CaiShen (5)");
+        assert_eq!(sent[0].2, "Item 1 · Item 2 · Item 3 · +2 รายการเพิ่มเติม");
+
+        // 4. Reload after restart: all 5 are deduplicated -> 0 toasts.
+        let reloaded = Mutex::new(AgendaNotificationStore::load_for_settings_path(&settings_path));
+        let again = gateway::dispatch_agenda_notifications(
+            &view,
+            scope,
+            &reloaded,
+            None,
+            || true,
+            |_, _, _| panic!("coalesced items must stay deduplicated after restart"),
+        );
+        assert_eq!(again.dispatched_count, 0);
+
+        // 5. Fallback English labels when labels=None on a 4-item burst.
+        let view_en = AgendaView {
+            items: (10..=13).map(make_item).collect(),
+            ..view
+        };
+        let mut sent_en = Vec::new();
+        let ok_en = gateway::dispatch_agenda_notifications(
+            &view_en,
+            scope,
+            &reloaded,
+            None,
+            || true,
+            |key, title, body| {
+                sent_en.push((key.to_string(), title.to_string(), body.to_string()));
+                Ok(())
+            },
+        );
+        assert_eq!(ok_en.dispatched_count, 4);
+        assert_eq!(sent_en.len(), 1);
+        assert_eq!(sent_en[0].0, "agenda_summary");
+        assert_eq!(sent_en[0].1, "CaiShen reminders (4)");
+        assert_eq!(sent_en[0].2, "Item 10 · Item 11 · Item 12 · +1 more");
+    }
+
+    #[test]
+    fn agenda_notification_store_enforces_fifo_cap_and_recovers_from_corrupt_files() {
+        use std::fs;
+        use caishen_core::{AgendaItem, AgendaKind, AgendaSettings, AgendaView, Date};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let settings_path = tmp.path().join("settings.json");
+        let notif_path = notification_state_path_for_settings(&settings_path);
+        let scope = "local:/tmp/qa-verify-cap-book";
+
+        let make_item = |idx: i64| AgendaItem {
+            item_key: format!("annual_fee_due:{idx}"),
+            kind: AgendaKind::AnnualFeeDue,
+            title: format!("Card {idx}"),
+            subtitle: None,
+            source_table: "account".to_string(),
+            source_id: idx,
+            person_id: None,
+            person_name: None,
+            owner_ids: vec![],
+            due_on: Some(Date::from_ymd(2026, 9, 1)),
+            days_remaining: Some(10),
+            remaining_miles: None,
+            mileage_cap: None,
+            current_odometer_miles: None,
+            percent_used_bps: None,
+            amount_minor: None,
+            currency: None,
+            overdue: false,
+        };
+
+        let total = MAX_PERSISTED_NOTIFIED_KEYS + 25;
+        let items: Vec<AgendaItem> = (0..total as i64).map(make_item).collect();
+        let view = AgendaView {
+            as_of: Date::from_ymd(2026, 8, 22),
+            settings: AgendaSettings {
+                document_expiry_days: 60,
+                policy_renewal_days: 30,
+                warranty_days: 30,
+                warranty_miles: 500,
+                promo_rate_days: 30,
+                signup_bonus_days: 30,
+                annual_fee_days: 30,
+                tax_installment_days: 30,
+                rate_lock_days: 30,
+                manual_premium_days: 14,
+                notifications_enabled: true,
+                version: 1,
+            },
+            items: items.clone(),
+        };
+
+        let store = Mutex::new(AgendaNotificationStore::load_for_settings_path(&settings_path));
+        let res = gateway::dispatch_agenda_notifications(
+            &view,
+            scope,
+            &store,
+            None,
+            || true,
+            |_, _, _| Ok(()),
+        );
+        assert_eq!(res.dispatched_count, total);
+
+        // FIFO cap keeps newest MAX_PERSISTED_NOTIFIED_KEYS (2048) and evicts oldest 25.
+        {
+            let guard = store.lock().unwrap();
+            assert_eq!(guard.len(), MAX_PERSISTED_NOTIFIED_KEYS);
+            let oldest_fp = guard.fingerprint(scope, &items[0]);
+            let evicted_last_fp = guard.fingerprint(scope, &items[24]);
+            let kept_first_fp = guard.fingerprint(scope, &items[25]);
+            let newest_fp = guard.fingerprint(scope, &items[total - 1]);
+            assert!(!guard.contains_fingerprint(&oldest_fp));
+            assert!(!guard.contains_fingerprint(&evicted_last_fp));
+            assert!(guard.contains_fingerprint(&kept_first_fp));
+            assert!(guard.contains_fingerprint(&newest_fp));
+        }
+
+        // Reload from disk preserves the exact 2048 newest entries.
+        let reloaded = AgendaNotificationStore::load_for_settings_path(&settings_path);
+        assert_eq!(reloaded.len(), MAX_PERSISTED_NOTIFIED_KEYS);
+        assert!(reloaded.contains_fingerprint(&reloaded.fingerprint(scope, &items[25])));
+        assert!(reloaded.contains_fingerprint(&reloaded.fingerprint(scope, &items[total - 1])));
+        assert!(!reloaded.contains_fingerprint(&reloaded.fingerprint(scope, &items[0])));
+
+        // Corrupt JSON, wrong version, invalid hex, oversize file, directory, and symlink all
+        // gracefully fall back to a fresh empty store without panicking or failing unlock.
+        let corrupt_path = tmp.path().join("corrupt.json");
+        fs::write(&corrupt_path, b"{not valid json").unwrap();
+        assert!(AgendaNotificationStore::load_from_path(corrupt_path).is_empty());
+
+        let wrong_ver = tmp.path().join("wrong_ver.json");
+        fs::write(
+            &wrong_ver,
+            serde_json::json!({
+                "version": 99,
+                "salt": Uuid::new_v4().to_string(),
+                "notified": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(AgendaNotificationStore::load_from_path(wrong_ver).is_empty());
+
+        let bad_hex = tmp.path().join("bad_hex.json");
+        fs::write(
+            &bad_hex,
+            serde_json::json!({
+                "version": 1,
+                "salt": Uuid::new_v4().to_string(),
+                "notified": ["plaintext-not-a-sha256"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(AgendaNotificationStore::load_from_path(bad_hex).is_empty());
+
+        let huge = tmp.path().join("huge.json");
+        fs::write(&huge, vec![b' '; MAX_NOTIFICATION_STATE_BYTES + 1]).unwrap();
+        assert!(AgendaNotificationStore::load_from_path(huge).is_empty());
+
+        assert!(AgendaNotificationStore::load_from_path(tmp.path().to_path_buf()).is_empty());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = tmp.path().join("link_notif.json");
+            symlink(&notif_path, &link).unwrap();
+            assert!(AgendaNotificationStore::load_from_path(link).is_empty());
+        }
     }
 
     #[test]

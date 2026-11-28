@@ -1329,6 +1329,8 @@ export interface MessageVariableMap {
   "ag-notif-due-prefix": undefined;
   "ag-notif-miles-remaining": undefined;
   "ag-notif-percent-used": undefined;
+  "ag-notif-summary-title-prefix": undefined;
+  "ag-notif-summary-more-suffix": undefined;
 
   "screen-error-title": undefined;
   "screen-error-body": undefined;

@@ -867,6 +867,10 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     expect((notifCall?.args?.labels as Record<string, string>)?.policy_renewal).toBe(
       "Policy renewal",
     );
+    expect((notifCall?.args?.labels as Record<string, string>)?.summary_title_prefix).toBe(
+      "CaiShen reminders",
+    );
+    expect((notifCall?.args?.labels as Record<string, string>)?.summary_more_suffix).toBe("more");
   });
 
   it("L11: CSV secret-export confirmation compares exact untrimmed book name (allowing leading/trailing spaces)", async () => {

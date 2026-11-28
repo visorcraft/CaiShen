@@ -119,13 +119,9 @@ impl DesktopService {
         if let Some(res) =
             self.try_hosted_with("update_book_settings", || json!({ "patch": &patch }))
         {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let summary = self.with_book_write(|book| book.update_book_settings(patch))?;
-        self.clear_dispatched_agenda_keys();
         Ok(summary)
     }
 

@@ -251,9 +251,6 @@ impl DesktopService {
             "update_agenda_settings",
             || json!({ "req": &req }),
         ) {
-            if res.is_ok() {
-                self.clear_dispatched_agenda_keys();
-            }
             return res;
         }
         let saved = self.with_book_write(|book| {
@@ -272,15 +269,15 @@ impl DesktopService {
                 notifications_enabled: req.notifications_enabled,
             })
         })?;
-        self.clear_dispatched_agenda_keys();
         Ok(AgendaSettingsDto::from(saved))
     }
 
     /// Mirrors current derived agenda items to OS notifications when `notifications_enabled` is on.
     ///
-    /// Works identically in both embedded and hosted modes, deduplicates by `item_key` for the
-    /// current unlock session, releases `DesktopService.state` BEFORE calling OS D-Bus
-    /// notifications, and NEVER notifies on staleness.
+    /// Works identically in both embedded and hosted modes, persists salted SHA-256 notification
+    /// fingerprints across locks/restarts, coalesces bursts of >3 new items into one summary
+    /// notification, releases `DesktopService.state` BEFORE calling OS D-Bus notifications, and
+    /// NEVER notifies on staleness.
     pub fn sync_agenda_notifications(
         &self,
         as_of: Option<String>,
@@ -296,6 +293,7 @@ impl DesktopService {
         // Hosted mode: snapshot client outside lock, fetch `AgendaView` from host, verify
         // session_gen under short read lock, then release ALL locks before calling `notifier.send`.
         if let Some((client, started_gen)) = self.snapshot_hosted_client()? {
+            let book_scope = format!("hosted:{}", client.url());
             let view = match gateway::fetch_agenda_view(&client, as_of.as_deref()) {
                 Ok(v) => v,
                 Err(err) => {
@@ -312,12 +310,12 @@ impl DesktopService {
                     return Err(IpcError::new("locked"));
                 }
             }
-            return Ok(self.dispatch_agenda_view(&view, started_gen, labels.as_ref()));
+            return Ok(self.dispatch_agenda_view(&view, &book_scope, started_gen, labels.as_ref()));
         }
 
         let parsed_as_of = parse_optional_date(as_of.as_deref())?;
         // Read agenda view under shared read lock, then DROP state lock BEFORE D-Bus dispatch!
-        let (view, started_gen) = {
+        let (view, book_path, started_gen) = {
             let guard = self.state().read().expect("desktop state lock poisoned");
             let started_gen = guard.session_gen;
             let book = guard.book.as_ref().ok_or_else(|| IpcError::new("locked"))?;
@@ -326,14 +324,17 @@ impl DesktopService {
                 None => book.today().map_err(map_book_error)?,
             };
             let view = book.agenda_view(today).map_err(map_book_error)?;
-            (view, started_gen)
+            let book_path = guard.book_path.clone();
+            (view, book_path, started_gen)
         };
-        Ok(self.dispatch_agenda_view(&view, started_gen, labels.as_ref()))
+        let book_scope = embedded_book_scope(book_path.as_deref());
+        Ok(self.dispatch_agenda_view(&view, &book_scope, started_gen, labels.as_ref()))
     }
 
     fn dispatch_agenda_view(
         &self,
         view: &AgendaView,
+        book_scope: &str,
         started_gen: u64,
         labels: Option<&HashMap<String, String>>,
     ) -> NotificationSyncDto {
@@ -344,7 +345,8 @@ impl DesktopService {
             dispatched_keys,
         } = gateway::dispatch_agenda_notifications(
             view,
-            self.dispatched_agenda_keys(),
+            book_scope,
+            self.agenda_notifications(),
             labels,
             || {
                 self.state()
@@ -361,6 +363,16 @@ impl DesktopService {
             dispatched_count,
             dispatched_keys,
         }
+    }
+}
+
+fn embedded_book_scope(book_path: Option<&std::path::Path>) -> String {
+    match book_path {
+        Some(path) => {
+            let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            format!("local:{}", resolved.to_string_lossy())
+        }
+        None => "local:".to_string(),
     }
 }
 

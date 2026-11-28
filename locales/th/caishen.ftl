@@ -1368,6 +1368,8 @@ field-name-on-document = ชื่อบนเอกสาร
 ag-notif-due-prefix = ครบกำหนด
 ag-notif-miles-remaining = ไมล์ที่เหลือ
 ag-notif-percent-used = % ที่ใช้แล้ว
+ag-notif-summary-title-prefix = การแจ้งเตือน CaiShen
+ag-notif-summary-more-suffix = รายการเพิ่มเติม
 
 ## Screen Error Recovery
 screen-error-title = เกิดข้อผิดพลาดบนหน้าจอนี้
