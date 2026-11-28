@@ -29,6 +29,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
+import { ContributionsHeaderKpi } from "./ContributionsHeaderKpi";
 import { EmptyState } from "./EmptyState";
 import { ScreenHeader } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
@@ -48,6 +49,9 @@ import {
   useSheetSort,
 } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
+
+const MIN_CONTRIB_TAX_YEAR = 2000;
+const MAX_CONTRIB_TAX_YEAR = 2100;
 
 const CONTRIBUTION_SOURCES: readonly {
   readonly code: ContributionSource;
@@ -711,6 +715,14 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     return filtered;
   }, [collator, entriesQuery, entriesSort.sortCol, entriesSort.sortDir, overview.entries]);
 
+  const parsedTodayYear = useMemo(() => {
+    const match = /^(\d{4})/.exec(today.trim());
+    if (!match) return null;
+    const yr = Number(match[1]);
+    return Number.isInteger(yr) && yr >= 1970 && yr <= 2200 ? yr : null;
+  }, [today]);
+  const isCurrentTaxYear = parsedTodayYear !== null && taxYear === parsedTodayYear;
+
   return (
     <section className="screen-shell" data-testid="contributions-screen">
       <ScreenHeader
@@ -725,37 +737,64 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 testId="contributions-view-mode"
               />
             )}
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => onChangeTaxYear(taxYear - 1)}
-              data-testid="ctr-prev-year"
+            <div
+              className="month-stepper"
+              role="group"
+              aria-label={t("contrib-year-stepper-aria")}
+              data-testid="contrib-year-stepper"
             >
-              {t("ctr-prev-year")}
-            </button>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-              <span className="field-hint">{t("ctr-tax-year")}</span>
-              <input
-                type="number"
-                aria-label={t("ctr-tax-year")}
-                style={{ width: "86px" }}
-                value={taxYear}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
-                    onChangeTaxYear(next);
+              <button
+                type="button"
+                className="month-stepper-btn"
+                disabled={taxYear <= MIN_CONTRIB_TAX_YEAR}
+                onClick={() => onChangeTaxYear(Math.max(MIN_CONTRIB_TAX_YEAR, taxYear - 1))}
+                aria-label={t("contrib-year-prev")}
+                title={t("contrib-year-prev")}
+                data-testid="contrib-year-prev"
+              >
+                <span aria-hidden="true">&lsaquo;</span> {t("contrib-year-prev")}
+              </button>
+              <div className="month-stepper-pickers">
+                <input
+                  type="number"
+                  className="month-stepper-year"
+                  aria-label={t("ctr-tax-year")}
+                  value={taxYear}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
+                      onChangeTaxYear(next);
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="month-stepper-btn"
+                disabled={taxYear >= MAX_CONTRIB_TAX_YEAR}
+                onClick={() => onChangeTaxYear(Math.min(MAX_CONTRIB_TAX_YEAR, taxYear + 1))}
+                aria-label={t("contrib-year-next")}
+                title={t("contrib-year-next")}
+                data-testid="contrib-year-next"
+              >
+                {t("contrib-year-next")} <span aria-hidden="true">&rsaquo;</span>
+              </button>
+              <button
+                type="button"
+                className="month-stepper-current"
+                disabled={isCurrentTaxYear || parsedTodayYear === null}
+                onClick={() => {
+                  if (parsedTodayYear !== null) {
+                    onChangeTaxYear(parsedTodayYear);
                   }
                 }}
-              />
-            </label>
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => onChangeTaxYear(taxYear + 1)}
-              data-testid="ctr-next-year"
-            >
-              {t("ctr-next-year")}
-            </button>
+                aria-label={t("contrib-year-current")}
+                title={t("contrib-year-current")}
+                data-testid="contrib-year-current"
+              >
+                {t("contrib-year-current")}
+              </button>
+            </div>
             <button
               type="button"
               className="btn-primary"
@@ -792,6 +831,13 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       )}
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
+
+      <ContributionsHeaderKpi
+        rooms={overview.rooms}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
+      />
 
       <TabBar
         ariaLabel={t("ctr-title")}

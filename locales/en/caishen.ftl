@@ -2315,3 +2315,18 @@ budget-filter-autopay-manual = Manual pay
 budget-bills-showing-count = Showing { $shown } of { $total }
 budget-bills-empty-filtered = No bills match the current search or filters.
 budget-bills-clear-filters = Clear filters
+
+## Contributions Tax-Year Stepper & Household Progress Header
+contrib-year-stepper-aria = Contribution tax year navigation
+contrib-year-prev = Prev
+contrib-year-next = Next
+contrib-year-current = Current
+contrib-kpi-aria = Household contribution progress summary
+contrib-kpi-contributed = Total contributed
+contrib-kpi-cap = Total annual cap
+contrib-kpi-remaining = Total remaining room
+contrib-kpi-progress = Overall progress
+contrib-kpi-progress-aria = Household contribution progress
+contrib-kpi-over-cap-pill = { $count } over cap
+contrib-kpi-rooms-maxed = { $maxed } of { $total } rooms maxed
+contrib-kpi-no-caps = No caps set

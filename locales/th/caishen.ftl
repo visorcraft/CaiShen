@@ -2303,3 +2303,18 @@ budget-filter-autopay-manual = ชำระเอง
 budget-bills-showing-count = แสดง { $shown } จาก { $total }
 budget-bills-empty-filtered = ไม่มีบิลที่ตรงกับการค้นหาหรือตัวกรองปัจจุบัน
 budget-bills-clear-filters = ล้างตัวกรอง
+
+## ตัวเลื่อนปีภาษีเงินสมทบและสรุปความคืบหน้าของครัวเรือน
+contrib-year-stepper-aria = การนำทางปีภาษีเงินสมทบ
+contrib-year-prev = ก่อนหน้า
+contrib-year-next = ถัดไป
+contrib-year-current = ปีปัจจุบัน
+contrib-kpi-aria = สรุปความคืบหน้าเงินสมทบของครัวเรือน
+contrib-kpi-contributed = เงินสมทบสะสมทั้งหมด
+contrib-kpi-cap = เพดานประจำปีรวม
+contrib-kpi-remaining = สิทธิ์คงเหลือรวม
+contrib-kpi-progress = ความคืบหน้าโดยรวม
+contrib-kpi-progress-aria = ความคืบหน้าเงินสมทบของครัวเรือน
+contrib-kpi-over-cap-pill = เกินเพดาน { $count } รายการ
+contrib-kpi-rooms-maxed = เต็มเพดาน { $maxed } จาก { $total } รายการ
+contrib-kpi-no-caps = ยังไม่กำหนดเพดาน

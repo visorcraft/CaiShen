@@ -2197,6 +2197,19 @@ export interface MessageVariableMap {
   "budget-bills-showing-count": { shown: number; total: number };
   "budget-bills-empty-filtered": undefined;
   "budget-bills-clear-filters": undefined;
+  "contrib-year-stepper-aria": undefined;
+  "contrib-year-prev": undefined;
+  "contrib-year-next": undefined;
+  "contrib-year-current": undefined;
+  "contrib-kpi-aria": undefined;
+  "contrib-kpi-contributed": undefined;
+  "contrib-kpi-cap": undefined;
+  "contrib-kpi-remaining": undefined;
+  "contrib-kpi-progress": undefined;
+  "contrib-kpi-progress-aria": undefined;
+  "contrib-kpi-over-cap-pill": { count: number };
+  "contrib-kpi-rooms-maxed": { maxed: number; total: number };
+  "contrib-kpi-no-caps": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
