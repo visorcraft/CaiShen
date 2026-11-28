@@ -1,7 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
-  computeUtilizationDecimalString,
   defaultCurrencyScale,
   formatInteger,
   minorUnitsToEditableString,
@@ -22,6 +21,10 @@ import type {
 } from "@/ipc/types";
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
+import {
+  CreditCardUtilizationBar,
+  computeCardUtilizationBps,
+} from "./CreditCardUtilizationBar";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { computeFilteredFooter } from "./RegisterGrid";
@@ -343,7 +346,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   onLockedError,
   onSelectRow,
 }: CardsCashExtrasScreenProps) {
-  const { locale, t, formatMoney, formatDate, formatPercent, formatError } = useI18n();
+  const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(
@@ -907,9 +910,10 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 const acc = row.account;
                 const isClosed = isClosedOnDate(acc.closed_on, today);
                 const accScale = acc.currency_scale ?? defaultCurrencyScale(acc.currency);
-                const cardUtilization =
-                  acc.utilization ??
-                  computeUtilizationDecimalString(acc.balance_minor, acc.credit_limit_minor, 3);
+                const cardUtilBps = computeCardUtilizationBps(
+                  acc.balance_minor,
+                  acc.credit_limit_minor,
+                );
                 const draft = cardDrafts[acc.id] ?? cardRowToDraft(row);
                 const priors = priorDrafts[acc.id] ?? [];
                 const authIds = authUserDrafts[acc.id] ?? [];
@@ -1072,10 +1076,17 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                           </div>
                         </div>
                       )}
-                      {cardUtilization != null && (
-                        <div>
+                      {cardUtilBps !== null && (
+                        <div className="inv-amount-util">
                           <div className="metric-label">{t("col-utilization")}</div>
-                          <div className="mono-num">{formatPercent(cardUtilization)}</div>
+                          <CreditCardUtilizationBar
+                            balanceMinor={acc.balance_minor}
+                            creditLimitMinor={acc.credit_limit_minor}
+                            cardName={acc.name}
+                            maskAmounts={maskAmounts}
+                            showDashWhenUnavailable={false}
+                            testId={`card-util-bar-${acc.id}`}
+                          />
                         </div>
                       )}
                       {acc.annual_fee_minor != null && (

@@ -2099,3 +2099,8 @@ cards-kpi-util-moderate = ปานกลาง
 cards-kpi-util-elevated = ค่อนข้างสูง
 cards-kpi-util-high = สูง
 cards-kpi-subs-in-flight = กำลังดำเนินการ
+
+## แถบแสดงอัตราการใช้วงเงินรายบัตร
+card-utilization-aria = อัตราการใช้วงเงินบัตรเครดิต
+card-utilization-aria-named = อัตราการใช้วงเงินบัตรเครดิตของ { $name }
+card-utilization-over-limit = เกินวงเงิน

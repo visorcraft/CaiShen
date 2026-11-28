@@ -2035,6 +2035,130 @@ input[type="checkbox"] {
   border-width: 1.5px;
 }
 
+/* ---- Per-Card Visual Utilization Progress Bar ---- */
+.inv-amount-util {
+  min-width: 120px;
+}
+
+.util-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px;
+}
+
+.util-meter--compact {
+  gap: 3px;
+  min-width: 78px;
+  align-items: flex-end;
+}
+
+.util-meter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.util-meter--compact .util-meter-header {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.util-meter-value {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.util-meter--compact .util-meter-value {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.util-meter-value--over {
+  color: var(--status-stale-text);
+  font-weight: 700;
+}
+
+.util-meter-over-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--status-stale-border);
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.util-meter-track {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  overflow: hidden;
+}
+
+.util-meter--compact .util-meter-track {
+  height: 5px;
+}
+
+.util-meter-track--masked {
+  border-style: dashed;
+  background: var(--surface-2);
+}
+
+.util-meter-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width var(--duration-normal) var(--easing-standard);
+}
+
+.util-meter-fill--fresh {
+  background: var(--status-fresh-border);
+}
+
+.util-meter-fill--info {
+  background: var(--accent);
+}
+
+.util-meter-fill--aging {
+  background: var(--status-aging-border);
+}
+
+.util-meter-fill--stale {
+  background: var(--status-stale-border);
+}
+
+.util-meter-fill--masked {
+  width: 0;
+  background: transparent;
+}
+
+.util-meter-empty {
+  color: var(--text-secondary);
+}
+
+.spreadsheet-td--util {
+  min-width: 94px;
+}
+
+:root[data-contrast="high"] .util-meter-track {
+  border-width: 1.5px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .util-meter-over-badge {
+  border-width: 1.5px;
+}
+
 @media (max-width: 640px) {
   .status-filter-btn {
     padding: 4px 9px;
@@ -6585,6 +6709,7 @@ input[type="checkbox"] {
 :root[data-motion="reduced"] .command-palette,
 :root[data-motion="reduced"] .command-palette-item,
 :root[data-motion="reduced"] .review-progress-fill,
+:root[data-motion="reduced"] .util-meter-fill,
 :root[data-motion="reduced"] .spreadsheet-table thead th,
 :root[data-motion="reduced"] .spreadsheet-table tbody td.spreadsheet-col-sticky,
 :root[data-motion="reduced"] .spreadsheet-totals-row td.spreadsheet-col-sticky,
@@ -6700,7 +6825,8 @@ input[type="checkbox"] {
 
   .sub-progress-track,
   .contrib-progress-track,
-  .review-progress-track {
+  .review-progress-track,
+  .util-meter-track {
     border: 1px solid CanvasText;
   }
 
@@ -6711,7 +6837,11 @@ input[type="checkbox"] {
   .contrib-progress-fill--warn,
   .contrib-progress-fill--over,
   .review-progress-fill,
-  .review-progress-fill--complete {
+  .review-progress-fill--complete,
+  .util-meter-fill--fresh,
+  .util-meter-fill--info,
+  .util-meter-fill--aging,
+  .util-meter-fill--stale {
     background: Highlight;
     forced-color-adjust: none;
   }

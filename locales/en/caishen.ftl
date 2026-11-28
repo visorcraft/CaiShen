@@ -2108,3 +2108,8 @@ cards-kpi-util-moderate = Moderate
 cards-kpi-util-elevated = Elevated
 cards-kpi-util-high = High
 cards-kpi-subs-in-flight = In progress
+
+## Per-Card Utilization Progress Bar
+card-utilization-aria = Credit utilization
+card-utilization-aria-named = { $name } credit utilization
+card-utilization-over-limit = Over limit

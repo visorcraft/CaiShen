@@ -16,6 +16,7 @@ import type {
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
+import { CreditCardUtilizationBar } from "../CreditCardUtilizationBar";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
@@ -394,12 +395,6 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                 const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
                 const closed = isClosedOnDate(account.closed_on, today);
                 const accent = ownerAccentColor(account.is_joint, account.primary_owner_color);
-                const utilStr = formatUtilizationFromMinorUnits(
-                  account.balance_minor,
-                  account.credit_limit_minor,
-                  locale,
-                  dash,
-                );
                 const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
                 const handleNameClick = () => {
                   if (onEditCard) {
@@ -473,7 +468,16 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         }
                       />
                     </td>
-                    <td className="spreadsheet-td--num mono-num">{utilStr}</td>
+                    <td className="spreadsheet-td--num spreadsheet-td--util">
+                      <CreditCardUtilizationBar
+                        balanceMinor={account.balance_minor}
+                        creditLimitMinor={account.credit_limit_minor}
+                        cardName={account.name}
+                        compact
+                        maskAmounts={maskAmounts}
+                        testId={`sheet-card-util-bar-${account.id}`}
+                      />
+                    </td>
                     <td className="spreadsheet-td--compact">
                       <QuickConfirmCell
                         lastChecked={account.last_checked}
@@ -588,7 +592,9 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className="spreadsheet-td--num mono-num">{totals.aggregateUtil}</td>
+                <td className={maskAmounts ? "spreadsheet-td--num mono-num amount-masked" : "spreadsheet-td--num mono-num"}>
+                  {totals.aggregateUtil}
+                </td>
                 <td colSpan={2} />
                 <td className="spreadsheet-td--num">
                   <MaskedMoneyValue

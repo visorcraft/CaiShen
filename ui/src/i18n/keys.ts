@@ -2027,6 +2027,9 @@ export interface MessageVariableMap {
   "cards-kpi-util-elevated": undefined;
   "cards-kpi-util-high": undefined;
   "cards-kpi-subs-in-flight": undefined;
+  "card-utilization-aria": undefined;
+  "card-utilization-aria-named": { name: string };
+  "card-utilization-over-limit": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
