@@ -46,6 +46,7 @@ import type {
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
 import { ColumnLayoutPanel } from "./ColumnLayoutPanel";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
+import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
@@ -1013,6 +1014,7 @@ export interface RegisterGridProps {
   lockEpoch?: number;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
+  onAddAccount?: () => void;
   onRowRender?: (rowId: number) => void;
 }
 
@@ -1058,6 +1060,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   lockEpoch = 0,
   onOpenCustomColumns,
   onOpenAttachments,
+  onAddAccount,
   onRowRender,
 }: RegisterGridProps) {
   const { locale, t, formatMoney } = useI18n();
@@ -3355,10 +3358,30 @@ export const RegisterGrid = memo(function RegisterGrid({
 
             {/* Virtualized body */}
             {sortedRows.length === 0 ? (
-              <div style={{ padding: "24px", color: "var(--text-muted)" }}>
-                {effectiveStatusFilter === "closed"
-                  ? t("status-filter-empty-closed")
-                  : t("register-empty")}
+              <div style={{ padding: "24px", position: "sticky", left: 0, maxWidth: "min(100%, 560px)" }}>
+                {activeFilterChips.length > 0 ? (
+                  <EmptyState
+                    variant="filtered"
+                    testId="register-empty-state"
+                    message={
+                      effectiveStatusFilter === "closed"
+                        ? t("status-filter-empty-closed")
+                        : t("register-empty")
+                    }
+                    actionLabel={t("register-active-filters-reset")}
+                    onAction={handleResetAllFilters}
+                    actionTestId="register-empty-reset-btn"
+                  />
+                ) : (
+                  <EmptyState
+                    variant="default"
+                    testId="register-empty-state"
+                    message={t("register-empty-no-accounts")}
+                    actionLabel={onAddAccount && !readOnly ? `+ ${t("nav-add-account")}` : undefined}
+                    onAction={onAddAccount && !readOnly ? onAddAccount : undefined}
+                    actionTestId="register-empty-add-account-btn"
+                  />
+                )}
               </div>
             ) : (
               <div

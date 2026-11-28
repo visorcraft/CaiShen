@@ -687,10 +687,19 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             >
           {displayedRows.length === 0 ? (
             <EmptyState
+              variant={effectiveStatusFilter === "closed" ? "filtered" : "default"}
               message={
                 effectiveStatusFilter === "closed"
                   ? t("status-filter-empty-closed")
                   : t("inv-empty")
+              }
+              actionLabel={
+                effectiveStatusFilter === "closed" ? t("sub-filter-show-all") : undefined
+              }
+              onAction={
+                effectiveStatusFilter === "closed"
+                  ? () => handleStatusFilterChange("all")
+                  : undefined
               }
             />
           ) : (

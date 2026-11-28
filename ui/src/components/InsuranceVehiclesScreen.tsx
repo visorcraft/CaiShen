@@ -703,17 +703,15 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
           <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
             {displayedPolicies.length === 0 ? (
               policies.length > 0 && hasActiveFilters ? (
-                <div className="sub-filter-empty" data-testid="ins-filtered-empty">
-                  <span>{t("ins-filter-empty")}</span>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    data-testid="ins-clear-filters-btn"
-                    onClick={clearFilters}
-                  >
-                    {t("ins-clear-filters")}
-                  </button>
-                </div>
+                <EmptyState
+                  compact={true}
+                  variant="filtered"
+                  testId="ins-filtered-empty"
+                  message={t("ins-filter-empty")}
+                  actionLabel={t("ins-clear-filters")}
+                  onAction={clearFilters}
+                  actionTestId="ins-clear-filters-btn"
+                />
               ) : (
                 <EmptyState
                   message={

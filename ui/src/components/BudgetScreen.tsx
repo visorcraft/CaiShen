@@ -2527,17 +2527,15 @@ export const BudgetScreen = memo(function BudgetScreen({
                 message={billsFilter === "services" ? t("bgt-svc-empty") : t("bgt-lines-empty")}
               />
             ) : filteredInScopeCount === 0 && hasActiveBillsFilters ? (
-              <div className="sub-filter-empty" data-testid="budget-bills-empty-filtered">
-                <span>{t("budget-bills-empty-filtered")}</span>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  data-testid="budget-bills-empty-clear"
-                  onClick={clearBillsFilters}
-                >
-                  {t("budget-bills-clear-filters")}
-                </button>
-              </div>
+              <EmptyState
+                compact={true}
+                variant="filtered"
+                testId="budget-bills-empty-filtered"
+                message={t("budget-bills-empty-filtered")}
+                actionLabel={t("budget-bills-clear-filters")}
+                onAction={clearBillsFilters}
+                actionTestId="budget-bills-empty-clear"
+              />
             ) : null}
               </>
             )}

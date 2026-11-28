@@ -375,19 +375,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       {selectedPersonId !== null &&
       displayedRows.length === 0 &&
       rowsBeforePersonFilter.length > 0 ? (
-        <div className="empty-state" data-testid="ret-person-empty">
-          <p style={{ margin: "0 0 10px" }}>
-            {t("ret-no-person-matches", { person: selectedPersonName })}
-          </p>
-          <button
-            type="button"
-            className="btn-sm"
-            data-testid="ret-clear-person-filter"
-            onClick={() => setSelectedPersonId(null)}
-          >
-            {t("ret-show-everyone")}
-          </button>
-        </div>
+        <EmptyState
+          variant="filtered"
+          testId="ret-person-empty"
+          message={t("ret-no-person-matches", { person: selectedPersonName })}
+          actionLabel={t("ret-show-everyone")}
+          onAction={() => setSelectedPersonId(null)}
+          actionTestId="ret-clear-person-filter"
+        />
       ) : viewMode === "spreadsheet" ? (
         <div className="nw-scroll" data-testid="retirement-spreadsheet-wrap">
           <RetirementSpreadsheet
@@ -415,10 +410,19 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         >
           {displayedRows.length === 0 ? (
             <EmptyState
+              variant={effectiveStatusFilter === "closed" ? "filtered" : "default"}
               message={
                 effectiveStatusFilter === "closed"
                   ? t("status-filter-empty-closed")
                   : t("ret-empty")
+              }
+              actionLabel={
+                effectiveStatusFilter === "closed" ? t("sub-filter-show-all") : undefined
+              }
+              onAction={
+                effectiveStatusFilter === "closed"
+                  ? () => handleStatusFilterChange("all")
+                  : undefined
               }
             />
           ) : (

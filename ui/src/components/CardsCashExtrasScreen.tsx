@@ -1119,19 +1119,14 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           {selectedPersonId !== null &&
           displayedCards.length === 0 &&
           cardsBeforePersonFilter.length > 0 ? (
-            <div className="empty-state" data-testid="cards-cash-person-empty">
-              <p style={{ margin: "0 0 10px" }}>
-                {t("cards-cash-no-person-matches", { person: selectedPersonName })}
-              </p>
-              <button
-                type="button"
-                className="btn-sm"
-                data-testid="cards-cash-clear-person-filter"
-                onClick={() => setSelectedPersonId(null)}
-              >
-                {t("cards-cash-show-everyone")}
-              </button>
-            </div>
+            <EmptyState
+              variant="filtered"
+              testId="cards-cash-person-empty"
+              message={t("cards-cash-no-person-matches", { person: selectedPersonName })}
+              actionLabel={t("cards-cash-show-everyone")}
+              onAction={() => setSelectedPersonId(null)}
+              actionTestId="cards-cash-clear-person-filter"
+            />
           ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cards-spreadsheet-wrap">
               <CreditCardsSpreadsheet
@@ -1156,10 +1151,19 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           <div className="nw-scroll" data-testid="cards-list">
             {displayedCards.length === 0 ? (
               <EmptyState
+                variant={effectiveCardsStatus === "closed" ? "filtered" : "default"}
                 message={
                   effectiveCardsStatus === "closed"
                     ? t("status-filter-empty-closed")
                     : t("cc-cards-empty")
+                }
+                actionLabel={
+                  effectiveCardsStatus === "closed" ? t("sub-filter-show-all") : undefined
+                }
+                onAction={
+                  effectiveCardsStatus === "closed"
+                    ? () => handleCardsStatusChange("all")
+                    : undefined
                 }
               />
             ) : (
@@ -2188,19 +2192,14 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           {selectedPersonId !== null &&
           displayedCash.length === 0 &&
           cashBeforePersonFilter.length > 0 ? (
-            <div className="empty-state" data-testid="cards-cash-person-empty">
-              <p style={{ margin: "0 0 10px" }}>
-                {t("cards-cash-no-person-matches", { person: selectedPersonName })}
-              </p>
-              <button
-                type="button"
-                className="btn-sm"
-                data-testid="cards-cash-clear-person-filter"
-                onClick={() => setSelectedPersonId(null)}
-              >
-                {t("cards-cash-show-everyone")}
-              </button>
-            </div>
+            <EmptyState
+              variant="filtered"
+              testId="cards-cash-person-empty"
+              message={t("cards-cash-no-person-matches", { person: selectedPersonName })}
+              actionLabel={t("cards-cash-show-everyone")}
+              onAction={() => setSelectedPersonId(null)}
+              actionTestId="cards-cash-clear-person-filter"
+            />
           ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cash-spreadsheet-wrap">
               <BankAccountsSpreadsheet
@@ -2225,10 +2224,19 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
           <div className="nw-scroll" data-testid="cash-list">
             {displayedCash.length === 0 ? (
               <EmptyState
+                variant={effectiveCashStatus === "closed" ? "filtered" : "default"}
                 message={
                   effectiveCashStatus === "closed"
                     ? t("status-filter-empty-closed")
                     : t("cc-cash-empty")
+                }
+                actionLabel={
+                  effectiveCashStatus === "closed" ? t("sub-filter-show-all") : undefined
+                }
+                onAction={
+                  effectiveCashStatus === "closed"
+                    ? () => handleCashStatusChange("all")
+                    : undefined
                 }
               />
             ) : (

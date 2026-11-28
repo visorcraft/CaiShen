@@ -1475,6 +1475,7 @@ function AppInner({
                 lockEpoch={lockEpoch}
                 onOpenCustomColumns={session.handleOpenCustomColumns}
                 onOpenAttachments={session.handleOpenAttachments}
+                onAddAccount={canQuickAddAccount ? openAddAccount : undefined}
               />
             )}
           </ScreenErrorBoundary>

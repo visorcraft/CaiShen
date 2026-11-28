@@ -200,6 +200,7 @@ register-columns-reset = รีเซ็ตการจัดวาง
 register-columns-width = ความกว้าง (px)
 register-col-resize-hint = ลากเพื่อปรับขนาด ดับเบิลคลิกเพื่อรีเซ็ต
 register-empty = ไม่มีบัญชีที่ตรงกับมุมมองปัจจุบัน
+register-empty-no-accounts = ยังไม่มีบัญชีในสมุดบัญชีนี้ เพิ่มบัญชีแรกของคุณเพื่อเริ่มต้น
 register-row-count = { $count ->
    *[other] { $count } แถว
   }

@@ -204,6 +204,7 @@ register-columns-reset = Reset layout
 register-columns-width = Width (px)
 register-col-resize-hint = Drag to resize, double-click to reset
 register-empty = No accounts match the current view.
+register-empty-no-accounts = No accounts in this book yet. Add your first account to get started.
 register-row-count = { $count ->
     [one] { $count } row
    *[other] { $count } rows

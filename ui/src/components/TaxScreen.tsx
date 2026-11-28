@@ -1077,7 +1077,10 @@ export const TaxScreen = memo(function TaxScreen({
                   <EmptyState message={t("tax-pay-empty")} />
                 ) : filteredPayments.length === 0 && selectedQuarter !== null ? (
                   <EmptyState
+                    variant="filtered"
                     message={t("tax-quarter-empty-filtered", { quarter: selectedQuarter })}
+                    actionLabel={t("sub-filter-show-all")}
+                    onAction={() => setSelectedQuarter(null)}
                   />
                 ) : (
                   filteredPayments.map((p) => {

@@ -28,6 +28,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
+import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ownerAccentColor } from "./formHelpers";
 import { ScreenHeader } from "./ScreenHeader";
@@ -1245,7 +1246,11 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
 
       <div className="review-list-scroll">
         {data.rows.length === 0 ? (
-          <div className="banner banner--success">{t("review-empty")}</div>
+          <EmptyState
+            variant="success"
+            testId="review-empty"
+            message={t("review-empty")}
+          />
         ) : viewMode === "spreadsheet" ? (
           <div className="spreadsheet-section" data-testid="needs-review-spreadsheet">
             <SpreadsheetToolbar

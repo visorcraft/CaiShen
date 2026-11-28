@@ -875,19 +875,23 @@ export const AgendaScreen = memo(function AgendaScreen({
           {/* Read-only Derived Reminders List */}
           <div className="panel" data-testid="ag-list">
             {visibleItems.length === 0 ? (
-              <EmptyState compact={true} testId="ag-empty" message={t("ag-empty")} />
+              <EmptyState
+                compact={true}
+                variant="success"
+                testId="ag-empty"
+                message={t("ag-empty")}
+              />
             ) : horizonItems.length === 0 ? (
-              <div className="sub-filter-empty ag-horizon-empty" data-testid="ag-horizon-empty">
-                <span className="muted-text">{t("ag-horizon-empty")}</span>
-                <button
-                  type="button"
-                  className="btn-sm btn-subtle"
-                  data-testid="ag-horizon-reset-btn"
-                  onClick={() => setHorizon("all")}
-                >
-                  {t("ag-horizon-reset")}
-                </button>
-              </div>
+              <EmptyState
+                compact={true}
+                variant="filtered"
+                className="ag-horizon-empty"
+                testId="ag-horizon-empty"
+                message={t("ag-horizon-empty")}
+                actionLabel={t("ag-horizon-reset")}
+                onAction={() => setHorizon("all")}
+                actionTestId="ag-horizon-reset-btn"
+              />
             ) : viewMode === "spreadsheet" ? (
               <div className="spreadsheet-section" data-testid="agenda-spreadsheet">
                 <SpreadsheetToolbar
