@@ -2972,6 +2972,17 @@ export interface MessageVariableMap {
   "settings-reminders-preview-coalesce-hint": undefined;
   "settings-reminders-restore-defaults": undefined;
   "settings-reminders-restore-defaults-hint": undefined;
+  "settings-reset-layout-title": undefined;
+  "settings-reset-layout-desc": undefined;
+  "settings-reset-layout-resets-heading": undefined;
+  "settings-reset-layout-resets-body": undefined;
+  "settings-reset-layout-preserved-heading": undefined;
+  "settings-reset-layout-preserved-body": undefined;
+  "settings-reset-layout-trigger": undefined;
+  "settings-reset-layout-confirm-prompt": undefined;
+  "settings-reset-layout-confirm": undefined;
+  "settings-reset-layout-cancel": undefined;
+  "settings-reset-layout-toast": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

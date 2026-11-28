@@ -3225,3 +3225,16 @@ settings-reminders-preview-warranty-miles = Warranty mileage alert: within { $mi
 settings-reminders-preview-coalesce-hint = Only derived reminders mirror to OS alerts (stale balances are never pushed). Bursts of more than 3 new alerts coalesce into a single summary notification.
 settings-reminders-restore-defaults = Restore recommended defaults
 settings-reminders-restore-defaults-hint = Populates recommended lead days into the form so you can review and save.
+
+# Settings -> Preferences blade: Reset view & layout defaults (Wave 18)
+settings-reset-layout-title = Reset view & layout defaults
+settings-reset-layout-desc = Restore visual appearance, sidebar layout, and register column preferences on this device to factory defaults.
+settings-reset-layout-resets-heading = Will be reset
+settings-reset-layout-resets-body = Theme, density, high contrast, reduced motion, Boxes/Spreadsheet view mode, sidebar collapse and section layout, sidebar counts, hidden $0 and masked-amount toggles, and custom column widths.
+settings-reset-layout-preserved-heading = Untouched
+settings-reset-layout-preserved-body = Encrypted ledger data, passphrases, auto-lock timeout, language, date format, recent books, reminders, and hosted server connection.
+settings-reset-layout-trigger = Reset view & layout defaults
+settings-reset-layout-confirm-prompt = Reset view and layout settings on this device to factory defaults?
+settings-reset-layout-confirm = Confirm reset
+settings-reset-layout-cancel = Cancel
+settings-reset-layout-toast = View and layout defaults restored.

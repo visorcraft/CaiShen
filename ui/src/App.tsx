@@ -60,7 +60,11 @@ import { RetirementEducationScreen } from "./components/RetirementEducationScree
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
 import { SearchBar } from "./components/SearchBar";
 import { QuickAppearanceBar } from "./components/SettingsModal";
-import { SettingsPage, type SettingsBladeId } from "./components/SettingsPage";
+import {
+  SettingsPage,
+  VIEW_LAYOUT_RESET_EVENT,
+  type SettingsBladeId,
+} from "./components/SettingsPage";
 import { SetupWizard } from "./components/SetupWizard";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TaxScreen } from "./components/TaxScreen";
@@ -582,6 +586,20 @@ function AppInner({
       ensureSectionExpandedForScreen(session.screen);
     }
   }, [ensureSectionExpandedForScreen, session.screen]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handleViewLayoutReset = () => {
+      setSidebarCollapsed(false);
+      setCollapsedSections({});
+    };
+    window.addEventListener(VIEW_LAYOUT_RESET_EVENT, handleViewLayoutReset);
+    return () => {
+      window.removeEventListener(VIEW_LAYOUT_RESET_EVENT, handleViewLayoutReset);
+    };
+  }, []);
 
   const handleNavigateScreen = useCallback(
     (target: ActiveScreen) => {

@@ -16980,3 +16980,86 @@ input[type="checkbox"] {
     background: Highlight;
   }
 }
+
+/* ---- Settings -> Preferences: Reset view & layout defaults (Wave 18) ---- */
+.settings-reset-layout-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-s);
+}
+
+.settings-reset-layout-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-s);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator);
+  border-left: 3px solid var(--separator-strong);
+  background: var(--surface-1);
+}
+
+.settings-reset-layout-box--reset {
+  border-left-color: var(--status-aging-border);
+}
+
+.settings-reset-layout-box--preserved {
+  border-left-color: var(--status-fresh-border);
+}
+
+.settings-reset-layout-box-heading {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.settings-reset-layout-box .field-hint {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.settings-reset-layout-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+.settings-reset-layout-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-s);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--danger);
+  background: var(--surface-2);
+}
+
+.settings-reset-layout-confirm-prompt {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-reset-layout-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
+:root[data-contrast="high"] .settings-reset-layout-box,
+:root[data-contrast="high"] .settings-reset-layout-confirm {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .settings-reset-layout-box,
+  .settings-reset-layout-confirm {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}

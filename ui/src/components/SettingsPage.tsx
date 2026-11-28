@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import {
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import {
   DEFAULT_AGENDA_SETTINGS,
+  DEFAULT_SETTINGS,
   START_SCREEN_IDS,
   normalizeClipboardClearSeconds,
 } from "@/hooks/appDefaults";
@@ -84,6 +86,43 @@ export {
   type RemindersHorizonInput,
   type RemindersHorizonPreview,
 };
+
+export const VIEW_LAYOUT_STORAGE_KEYS = [
+  "caishen.sidebarCollapsed",
+  "caishen.sidebar.collapsedSections",
+] as const;
+
+export const VIEW_LAYOUT_RESET_EVENT = "caishen:view-layout-reset";
+
+export function clearViewLayoutStorage(): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return;
+    }
+    for (const key of VIEW_LAYOUT_STORAGE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted WebViews or test environments.
+  }
+}
+
+export function buildResetViewLayoutSettings(
+  current: DeviceSettingsDto,
+): DeviceSettingsDto {
+  return {
+    ...current,
+    theme: DEFAULT_SETTINGS.theme,
+    density: DEFAULT_SETTINGS.density,
+    high_contrast: DEFAULT_SETTINGS.high_contrast,
+    reduced_motion: DEFAULT_SETTINGS.reduced_motion,
+    view_mode: DEFAULT_SETTINGS.view_mode,
+    show_zero_balances: DEFAULT_SETTINGS.show_zero_balances,
+    show_sidebar_counts: DEFAULT_SETTINGS.show_sidebar_counts,
+    mask_amounts: DEFAULT_SETTINGS.mask_amounts,
+    register_layouts: {},
+  };
+}
 
 export type AuditActionCategory = "create" | "update" | "delete" | "security" | "other";
 
@@ -209,6 +248,10 @@ export const SETTINGS_BLADE_KEYWORDS: Record<SettingsBladeId, readonly string[]>
     "sidebar counts",
     "mask amounts",
     "privacy",
+    "reset",
+    "defaults",
+    "layout",
+    "columns",
   ],
   workflow: [
     "start screen",
@@ -668,9 +711,11 @@ export const SettingsPage = memo(function SettingsPage({
   const [clipboardSecondsDraft, setClipboardSecondsDraft] = useState<string>(() =>
     String(normalizeClipboardClearSeconds(settings.clipboard_clear_seconds)),
   );
+  const [resetLayoutConfirmOpen, setResetLayoutConfirmOpen] = useState(false);
 
   const themeGridRef = useRef<HTMLDivElement | null>(null);
   const bladeSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const resetLayoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -702,6 +747,34 @@ export const SettingsPage = memo(function SettingsPage({
       setAboutSubView("about");
     }
   }, [initialBlade]);
+
+  useLayoutEffect(() => {
+    setResetLayoutConfirmOpen(false);
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    if (activeBlade !== "appearance") {
+      setResetLayoutConfirmOpen(false);
+    }
+  }, [activeBlade]);
+
+  useEffect(() => {
+    if (!resetLayoutConfirmOpen || typeof window === "undefined") {
+      return;
+    }
+    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setResetLayoutConfirmOpen(false);
+        resetLayoutTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [resetLayoutConfirmOpen]);
 
   useEffect(() => {
     setBladeSearchQuery("");
@@ -939,6 +1012,25 @@ export const SettingsPage = memo(function SettingsPage({
     },
     [flashSaved, onUpdateSettings, setLocale, settings],
   );
+
+  const handleConfirmResetViewLayout = useCallback(() => {
+    const nextSettings = buildResetViewLayoutSettings(settings);
+    onUpdateSettings(nextSettings);
+    clearViewLayoutStorage();
+    try {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(VIEW_LAYOUT_RESET_EVENT));
+      }
+    } catch {
+      // Ignore event dispatch errors in restricted environments.
+    }
+    setResetLayoutConfirmOpen(false);
+    flashSaved();
+    pushToast({
+      kind: "success",
+      text: t("settings-reset-layout-toast"),
+    });
+  }, [flashSaved, onUpdateSettings, pushToast, settings, t]);
 
   const handleCopySnippet = async (key: string, text: string, targetLabel: string) => {
     const epochAtStart = lockEpochRef.current;
@@ -1993,6 +2085,77 @@ export const SettingsPage = memo(function SettingsPage({
                     <div className="field-hint">{t("settings-mask-amounts-help")}</div>
                   </span>
                 </label>
+              </section>
+
+              <section
+                className="settings-card settings-reset-layout-card"
+                data-testid="settings-reset-layout-card"
+              >
+                <div className="settings-card-head">
+                  <h3>{t("settings-reset-layout-title")}</h3>
+                  <p className="field-hint">{t("settings-reset-layout-desc")}</p>
+                </div>
+
+                <div className="settings-reset-layout-grid">
+                  <div className="settings-reset-layout-box settings-reset-layout-box--reset">
+                    <strong className="settings-reset-layout-box-heading">
+                      {t("settings-reset-layout-resets-heading")}
+                    </strong>
+                    <p className="field-hint">{t("settings-reset-layout-resets-body")}</p>
+                  </div>
+                  <div className="settings-reset-layout-box settings-reset-layout-box--preserved">
+                    <strong className="settings-reset-layout-box-heading">
+                      {t("settings-reset-layout-preserved-heading")}
+                    </strong>
+                    <p className="field-hint">{t("settings-reset-layout-preserved-body")}</p>
+                  </div>
+                </div>
+
+                {!resetLayoutConfirmOpen ? (
+                  <div className="settings-reset-layout-actions">
+                    <button
+                      ref={resetLayoutTriggerRef}
+                      type="button"
+                      className="btn-sm"
+                      data-testid="settings-reset-layout-trigger-btn"
+                      onClick={() => setResetLayoutConfirmOpen(true)}
+                    >
+                      {t("settings-reset-layout-trigger")}
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    className="settings-reset-layout-confirm"
+                    role="group"
+                    aria-label={t("settings-reset-layout-title")}
+                    data-testid="settings-reset-layout-confirm-box"
+                  >
+                    <p className="settings-reset-layout-confirm-prompt">
+                      {t("settings-reset-layout-confirm-prompt")}
+                    </p>
+                    <div className="settings-reset-layout-confirm-actions">
+                      <button
+                        type="button"
+                        className="btn-danger btn-sm"
+                        data-testid="settings-reset-layout-confirm-btn"
+                        onClick={handleConfirmResetViewLayout}
+                      >
+                        {t("settings-reset-layout-confirm")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        data-testid="settings-reset-layout-cancel-btn"
+                        onClick={() => {
+                          setResetLayoutConfirmOpen(false);
+                          resetLayoutTriggerRef.current?.focus();
+                        }}
+                      >
+                        {t("settings-reset-layout-cancel")}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
             </div>
           </div>
