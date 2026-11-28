@@ -2376,6 +2376,18 @@ export interface MessageVariableMap {
   "backup-guide-toast-backup-ok": { files: number; size: string };
   "backup-guide-toast-hosted-backup-ok": undefined;
   "backup-guide-toast-csv-ok": { register: string; rows: number };
+  "settings-search-placeholder": undefined;
+  "settings-search-clear": undefined;
+  "settings-search-empty": undefined;
+  "settings-search-reset": undefined;
+  "settings-blade-keywords-appearance": undefined;
+  "settings-blade-keywords-workflow": undefined;
+  "settings-blade-keywords-language": undefined;
+  "settings-blade-keywords-ledger-security": undefined;
+  "settings-blade-keywords-reminders": undefined;
+  "settings-blade-keywords-backup-export": undefined;
+  "settings-blade-keywords-ai-mcp": undefined;
+  "settings-blade-keywords-about": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

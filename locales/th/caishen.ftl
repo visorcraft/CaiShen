@@ -2500,3 +2500,17 @@ backup-guide-csv-danger-body = ข้อมูลลับ (รหัสผ่�
 backup-guide-toast-backup-ok = บันทึกไฟล์สำรองแบบเข้ารหัสแล้ว ({ $files } ไฟล์, { $size })
 backup-guide-toast-hosted-backup-ok = สำรองข้อมูลแบบเข้ารหัสบนเซิร์ฟเวอร์สำเร็จแล้ว
 backup-guide-toast-csv-ok = ส่งออก CSV "{ $register }" แล้ว ({ $rows } แถว)
+
+# Settings sidebar quick search
+settings-search-placeholder = ค้นหาการตั้งค่า...
+settings-search-clear = ล้างการค้นหาการตั้งค่า
+settings-search-empty = ไม่พบการตั้งค่าที่ตรงกัน
+settings-search-reset = ล้างการค้นหา
+settings-blade-keywords-appearance = ธีม, มืด, สว่าง, โหมดตาราง, สเปรดชีต, กล่อง, ความหนาแน่น, คอนทราสต์สูง, ลดการเคลื่อนไหว, การเข้าถึง, ซ่อนจำนวนเงิน, ความเป็นส่วนตัว
+settings-blade-keywords-workflow = หน้าจอเริ่มต้น, สถานะเริ่มต้น, รูปแบบวันที่, คลิปบอร์ด, ล้างอัตโนมัติ, ซ่อนยอดศูนย์, บันทึกด่วน, ยืนยันก่อนลบ
+settings-blade-keywords-language = ภาษา, ภาษาไทย, ภาษาอังกฤษ, ค่าเริ่มต้นของระบบ, การแปล
+settings-blade-keywords-ledger-security = ล็อกอัตโนมัติ, ไม่เคย, หมดเวลา, รหัสผ่าน, เปลี่ยนรหัสผ่าน, สกุลเงิน, เขตเวลา, ตรวจสอบสุขภาพ, บันทึกการเปลี่ยนแปลง, นิติบุคคล, ล็อกสมุดบัญชี
+settings-blade-keywords-reminders = การแจ้งเตือน, เตือนความจำ, เอกสารหมดอายุ, ต่ออายุกรมธรรม์, รับประกัน, เลขไมล์, โปรโมชัน, โบนัสสมัครบัตร, ค่าธรรมเนียมรายปี, ภาษี
+settings-blade-keywords-backup-export = สำรองข้อมูล, ส่งออก, ซีเอสวี, เข้ารหัส, ความลับ, เซิร์ฟเวอร์
+settings-blade-keywords-ai-mcp = เอไอ, โอออท, สิทธิ์การเข้าถึง, เครื่องมือ, พรอมต์, เซิร์ฟเวอร์ระยะไกล
+settings-blade-keywords-about = เกี่ยวกับ, เวอร์ชัน, สัญญาอนุญาต, โอเพนซอร์ส, เครดิต, คีย์ลัด, ข้อมูลระบบ

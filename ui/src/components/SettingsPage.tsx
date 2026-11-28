@@ -21,6 +21,7 @@ import {
   resolveLocale,
   useI18n,
 } from "@/i18n/I18nProvider";
+import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AboutInfoDto,
@@ -63,6 +64,239 @@ export type SettingsBladeId =
   | "backup-export"
   | "ai-mcp"
   | "about";
+
+interface SettingsBladeMeta {
+  id: SettingsBladeId;
+  labelKey: StaticMessageId;
+  keywordsKey: StaticMessageId;
+  testId: string;
+}
+
+interface SettingsBladeGroupMeta {
+  id: string;
+  labelKey: StaticMessageId;
+  requiresUnlocked?: boolean;
+  blades: readonly SettingsBladeMeta[];
+}
+
+export const SETTINGS_BLADE_KEYWORDS: Record<SettingsBladeId, readonly string[]> = {
+  appearance: [
+    "theme",
+    "dark",
+    "light",
+    "oled",
+    "oled-black",
+    "grexa",
+    "gentle-gecko",
+    "black-knight",
+    "diamond",
+    "dreams",
+    "paranoid",
+    "red-velvet",
+    "subspace",
+    "tiefling",
+    "vibes",
+    "view mode",
+    "boxes",
+    "spreadsheet",
+    "density",
+    "compact",
+    "spacious",
+    "high contrast",
+    "reduced motion",
+    "accessibility",
+    "sidebar counts",
+    "mask amounts",
+    "privacy",
+  ],
+  workflow: [
+    "start screen",
+    "default status",
+    "open",
+    "closed",
+    "date format",
+    "iso",
+    "clipboard",
+    "auto-clear",
+    "pin",
+    "card number",
+    "zero balances",
+    "enter",
+    "quick save",
+    "confirm delete",
+  ],
+  language: [
+    "language",
+    "locale",
+    "english",
+    "thai",
+    "system default",
+    "translation",
+    "region",
+  ],
+  "ledger-security": [
+    "auto-lock",
+    "autolock",
+    "never",
+    "idle",
+    "timeout",
+    "passphrase",
+    "rekey",
+    "currency",
+    "reporting currency",
+    "timezone",
+    "time zone",
+    "staleness",
+    "fresh",
+    "aging",
+    "needs review",
+    "business entities",
+    "health check",
+    "diagnostics",
+    "audit log",
+    "setup wizard",
+    "lock book",
+    "host",
+    "connection",
+  ],
+  reminders: [
+    "reminders",
+    "alerts",
+    "notifications",
+    "desktop",
+    "os notifications",
+    "document expiry",
+    "policy renewal",
+    "warranty",
+    "odometer",
+    "miles",
+    "promo rate",
+    "signup bonus",
+    "annual fee",
+    "tax installment",
+    "rate lock",
+    "manual premium",
+    "lead time",
+  ],
+  "backup-export": [
+    "backup",
+    "export",
+    "csv",
+    "encrypted",
+    "argon2",
+    "aes",
+    "plaintext",
+    "secrets",
+    "server backup",
+    "restore",
+    "archive",
+    "download",
+  ],
+  "ai-mcp": [
+    "ai",
+    "mcp",
+    "model context protocol",
+    "claude",
+    "chatgpt",
+    "gemini",
+    "grok",
+    "oauth",
+    "pkce",
+    "scopes",
+    "tools",
+    "resources",
+    "prompts",
+    "stdio",
+    "streamable http",
+    "remote",
+    "tls",
+    "bearer token",
+    "endpoint",
+  ],
+  about: [
+    "about",
+    "version",
+    "license",
+    "gpl",
+    "open source",
+    "credits",
+    "attributions",
+    "runtime",
+    "system info",
+    "shortcuts",
+    "support",
+  ],
+};
+
+const SETTINGS_BLADE_GROUPS: readonly SettingsBladeGroupMeta[] = [
+  {
+    id: "preferences",
+    labelKey: "settings-group-preferences",
+    blades: [
+      {
+        id: "appearance",
+        labelKey: "settings-blade-appearance",
+        keywordsKey: "settings-blade-keywords-appearance",
+        testId: "settings-blade-appearance",
+      },
+      {
+        id: "workflow",
+        labelKey: "settings-blade-workflow",
+        keywordsKey: "settings-blade-keywords-workflow",
+        testId: "settings-blade-workflow",
+      },
+      {
+        id: "language",
+        labelKey: "settings-blade-language",
+        keywordsKey: "settings-blade-keywords-language",
+        testId: "settings-blade-language",
+      },
+    ],
+  },
+  {
+    id: "ledger",
+    labelKey: "settings-group-ledger",
+    requiresUnlocked: true,
+    blades: [
+      {
+        id: "ledger-security",
+        labelKey: "settings-blade-ledger-security",
+        keywordsKey: "settings-blade-keywords-ledger-security",
+        testId: "settings-blade-ledger-security",
+      },
+      {
+        id: "reminders",
+        labelKey: "settings-blade-reminders",
+        keywordsKey: "settings-blade-keywords-reminders",
+        testId: "settings-blade-reminders",
+      },
+      {
+        id: "backup-export",
+        labelKey: "nav-backup-export",
+        keywordsKey: "settings-blade-keywords-backup-export",
+        testId: "settings-blade-backup-export",
+      },
+      {
+        id: "ai-mcp",
+        labelKey: "settings-blade-ai-mcp",
+        keywordsKey: "settings-blade-keywords-ai-mcp",
+        testId: "settings-blade-ai-mcp",
+      },
+    ],
+  },
+  {
+    id: "info",
+    labelKey: "settings-group-info",
+    blades: [
+      {
+        id: "about",
+        labelKey: "nav-about",
+        keywordsKey: "settings-blade-keywords-about",
+        testId: "settings-blade-about",
+      },
+    ],
+  },
+];
 
 const IDLE_PRESETS = [1, 5, 10, 15, 30, 60] as const;
 
@@ -227,6 +461,7 @@ export const SettingsPage = memo(function SettingsPage({
 }: SettingsPageProps) {
   const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatError } = useI18n();
   const [activeBlade, setActiveBlade] = useState<SettingsBladeId>(initialBlade);
+  const [bladeSearchQuery, setBladeSearchQuery] = useState("");
   const [aboutSubView, setAboutSubView] = useState<AboutSubView>("about");
   const [aboutInfo, setAboutInfo] = useState<AboutInfoDto>(FALLBACK_ABOUT_INFO);
   const [mcpInfo, setMcpInfo] = useState<McpInfoDto>(FALLBACK_MCP_INFO);
@@ -279,6 +514,7 @@ export const SettingsPage = memo(function SettingsPage({
   );
 
   const themeGridRef = useRef<HTMLDivElement | null>(null);
+  const bladeSearchInputRef = useRef<HTMLInputElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -299,6 +535,10 @@ export const SettingsPage = memo(function SettingsPage({
       setAboutSubView("about");
     }
   }, [initialBlade]);
+
+  useEffect(() => {
+    setBladeSearchQuery("");
+  }, [lockEpoch]);
 
   useEffect(() => {
     setClipboardSecondsDraft(
@@ -794,6 +1034,82 @@ export const SettingsPage = memo(function SettingsPage({
     }
   };
 
+  const trimmedBladeQuery = bladeSearchQuery.trim().toLowerCase();
+
+  const filteredBladeGroups = useMemo(() => {
+    const tokens = trimmedBladeQuery ? trimmedBladeQuery.split(/\s+/).filter(Boolean) : [];
+    return SETTINGS_BLADE_GROUPS.filter((group) => !group.requiresUnlocked || unlocked)
+      .map((group) => {
+        const groupLabel = t(group.labelKey);
+        const matchedBlades = group.blades
+          .map((blade) => {
+            const title = t(blade.labelKey);
+            if (tokens.length === 0) {
+              return { blade, title, matchedHint: null as string | null };
+            }
+            const localizedKeywords = t(blade.keywordsKey)
+              .split(",")
+              .map((kw) => kw.trim())
+              .filter(Boolean);
+            const englishKeywords = SETTINGS_BLADE_KEYWORDS[blade.id];
+            const haystack = [title, groupLabel, ...localizedKeywords, ...englishKeywords]
+              .join(" ")
+              .toLowerCase();
+            const matchesAll = tokens.every((tok) => haystack.includes(tok));
+            if (!matchesAll) {
+              return null;
+            }
+            const titleLower = title.toLowerCase();
+            const matchedDirectlyInTitle = tokens.every((tok) => titleLower.includes(tok));
+            let matchedHint: string | null = null;
+            if (!matchedDirectlyInTitle) {
+              const allKeywords = [...localizedKeywords, ...englishKeywords];
+              matchedHint =
+                allKeywords.find((kw) => kw.toLowerCase().includes(trimmedBladeQuery)) ??
+                allKeywords.find((kw) => tokens.some((tok) => kw.toLowerCase().includes(tok))) ??
+                null;
+            }
+            return { blade, title, matchedHint };
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+        return {
+          id: group.id,
+          label: groupLabel,
+          blades: matchedBlades,
+        };
+      })
+      .filter((group) => group.blades.length > 0);
+  }, [trimmedBladeQuery, unlocked, t]);
+
+  const flatMatchedBlades = useMemo(
+    () => filteredBladeGroups.flatMap((group) => group.blades),
+    [filteredBladeGroups],
+  );
+
+  const handleBladeSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      if (bladeSearchQuery.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        setBladeSearchQuery("");
+      }
+      return;
+    }
+    if (e.key === "Enter") {
+      const firstMatch = flatMatchedBlades[0];
+      if (firstMatch) {
+        e.preventDefault();
+        handleSelectBlade(firstMatch.blade.id);
+      }
+    }
+  };
+
+  const handleClearBladeSearch = () => {
+    setBladeSearchQuery("");
+    bladeSearchInputRef.current?.focus();
+  };
+
   return (
     <div className="settings-shell" data-testid="settings-page">
       <aside className="settings-sidebar" aria-label={t("settings-nav-label")}>
@@ -812,94 +1128,93 @@ export const SettingsPage = memo(function SettingsPage({
               <span className="field-hint">{t("app-name")}</span>
             </div>
           </div>
+          <div className="settings-search-wrap">
+            <svg
+              className="settings-search-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              ref={bladeSearchInputRef}
+              type="text"
+              className="settings-search-input"
+              data-testid="settings-blade-search"
+              value={bladeSearchQuery}
+              placeholder={t("settings-search-placeholder")}
+              aria-label={t("settings-search-placeholder")}
+              onChange={(e) => setBladeSearchQuery(e.target.value)}
+              onKeyDown={handleBladeSearchKeyDown}
+            />
+            {bladeSearchQuery.length > 0 && (
+              <button
+                type="button"
+                className="settings-search-clear"
+                data-testid="settings-blade-search-clear"
+                aria-label={t("settings-search-clear")}
+                onClick={handleClearBladeSearch}
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
 
         <nav className="settings-blade-nav" aria-label={t("settings-nav-label")}>
-          <div className="settings-blade-group">
-            <div className="settings-blade-group-label">{t("settings-group-preferences")}</div>
-            <button
-              type="button"
-              className="settings-blade-item"
-              aria-current={activeBlade === "appearance" ? "page" : undefined}
-              data-testid="settings-blade-appearance"
-              onClick={() => handleSelectBlade("appearance")}
+          {filteredBladeGroups.length === 0 ? (
+            <div
+              className="settings-search-empty"
+              role="status"
+              data-testid="settings-search-empty"
             >
-              <span>{t("settings-blade-appearance")}</span>
-            </button>
-            <button
-              type="button"
-              className="settings-blade-item"
-              aria-current={activeBlade === "workflow" ? "page" : undefined}
-              data-testid="settings-blade-workflow"
-              onClick={() => handleSelectBlade("workflow")}
-            >
-              <span>{t("settings-blade-workflow")}</span>
-            </button>
-            <button
-              type="button"
-              className="settings-blade-item"
-              aria-current={activeBlade === "language" ? "page" : undefined}
-              data-testid="settings-blade-language"
-              onClick={() => handleSelectBlade("language")}
-            >
-              <span>{t("settings-blade-language")}</span>
-            </button>
-          </div>
-
-          {unlocked && (
-            <div className="settings-blade-group">
-              <div className="settings-blade-group-label">{t("settings-group-ledger")}</div>
+              <p>{t("settings-search-empty")}</p>
               <button
                 type="button"
-                className="settings-blade-item"
-                aria-current={activeBlade === "ledger-security" ? "page" : undefined}
-                data-testid="settings-blade-ledger-security"
-                onClick={() => handleSelectBlade("ledger-security")}
+                className="btn-sm"
+                data-testid="settings-search-reset-btn"
+                onClick={handleClearBladeSearch}
               >
-                <span>{t("settings-blade-ledger-security")}</span>
-              </button>
-              <button
-                type="button"
-                className="settings-blade-item"
-                aria-current={activeBlade === "reminders" ? "page" : undefined}
-                data-testid="settings-blade-reminders"
-                onClick={() => handleSelectBlade("reminders")}
-              >
-                <span>{t("settings-blade-reminders")}</span>
-              </button>
-              <button
-                type="button"
-                className="settings-blade-item"
-                aria-current={activeBlade === "backup-export" ? "page" : undefined}
-                data-testid="settings-blade-backup-export"
-                onClick={() => handleSelectBlade("backup-export")}
-              >
-                <span>{t("nav-backup-export")}</span>
-              </button>
-              <button
-                type="button"
-                className="settings-blade-item"
-                aria-current={activeBlade === "ai-mcp" ? "page" : undefined}
-                data-testid="settings-blade-ai-mcp"
-                onClick={() => handleSelectBlade("ai-mcp")}
-              >
-                <span>{t("settings-blade-ai-mcp")}</span>
+                {t("settings-search-reset")}
               </button>
             </div>
+          ) : (
+            filteredBladeGroups.map((group) => (
+              <div key={group.id} className="settings-blade-group">
+                <div className="settings-blade-group-label">{group.label}</div>
+                {group.blades.map(({ blade, title, matchedHint }) => (
+                  <button
+                    key={blade.id}
+                    type="button"
+                    className="settings-blade-item"
+                    aria-current={activeBlade === blade.id ? "page" : undefined}
+                    data-testid={blade.testId}
+                    onClick={() => handleSelectBlade(blade.id)}
+                  >
+                    <span className="settings-blade-item-body">
+                      <span>{title}</span>
+                      {matchedHint && (
+                        <span
+                          className="settings-blade-match-hint"
+                          data-testid={`settings-blade-match-${blade.id}`}
+                        >
+                          {matchedHint}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))
           )}
-
-          <div className="settings-blade-group">
-            <div className="settings-blade-group-label">{t("settings-group-info")}</div>
-            <button
-              type="button"
-              className="settings-blade-item"
-              aria-current={activeBlade === "about" ? "page" : undefined}
-              data-testid="settings-blade-about"
-              onClick={() => handleSelectBlade("about")}
-            >
-              <span>{t("nav-about")}</span>
-            </button>
-          </div>
         </nav>
 
         <div className="settings-sidebar-footer">

@@ -2512,3 +2512,17 @@ backup-guide-csv-danger-body = Secrets (passwords, PINs, full numbers, and secre
 backup-guide-toast-backup-ok = Encrypted backup saved ({ $files } files, { $size }).
 backup-guide-toast-hosted-backup-ok = Encrypted server backup completed.
 backup-guide-toast-csv-ok = Exported "{ $register }" CSV ({ $rows } rows).
+
+# Settings sidebar quick search
+settings-search-placeholder = Find a setting...
+settings-search-clear = Clear settings search
+settings-search-empty = No matching settings
+settings-search-reset = Clear search
+settings-blade-keywords-appearance = theme, dark, light, oled, grexa, spreadsheet, boxes, view mode, density, compact, spacious, high contrast, reduced motion, accessibility, sidebar counts, mask amounts, privacy
+settings-blade-keywords-workflow = start screen, default status, open, closed, date format, iso, clipboard, auto-clear, pin, card number, zero balances, enter, quick save, confirm delete
+settings-blade-keywords-language = language, locale, english, thai, system default, translation, region
+settings-blade-keywords-ledger-security = auto-lock, never, idle, timeout, passphrase, rekey, currency, reporting currency, timezone, time zone, staleness, fresh, aging, needs review, business entities, health check, diagnostics, audit log, setup wizard, lock book, host, connection
+settings-blade-keywords-reminders = reminders, alerts, notifications, desktop, os notifications, document expiry, policy renewal, warranty, odometer, miles, promo rate, signup bonus, annual fee, tax installment, rate lock, manual premium, lead time
+settings-blade-keywords-backup-export = backup, export, csv, encrypted, argon2, aes, plaintext, secrets, server backup, restore, archive, download
+settings-blade-keywords-ai-mcp = ai, mcp, model context protocol, claude, chatgpt, gemini, grok, oauth, pkce, scopes, tools, resources, prompts, stdio, streamable http, remote, tls, bearer token, endpoint
+settings-blade-keywords-about = about, version, license, gpl, open source, credits, attributions, runtime, system info, shortcuts, support
