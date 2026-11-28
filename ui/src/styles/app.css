@@ -4401,6 +4401,74 @@ input[type="checkbox"] {
   color: var(--text-secondary);
 }
 
+.spreadsheet-table tbody tr.spreadsheet-row--selected,
+.spreadsheet-table tbody tr.spreadsheet-row--selected:nth-child(even) {
+  background: var(--accent-mute);
+}
+
+.spreadsheet-table tbody tr.spreadsheet-row--selected:hover {
+  background: var(--accent-mute-strong);
+}
+
+.spreadsheet-table tbody tr.spreadsheet-row--selected td.spreadsheet-col-sticky {
+  background: var(--accent-mute);
+}
+
+.spreadsheet-table tbody tr.spreadsheet-row--selected:hover td.spreadsheet-col-sticky {
+  background: var(--accent-mute-strong);
+}
+
+.spreadsheet-th--select,
+.spreadsheet-td--select {
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  padding: 3px 4px !important;
+  text-align: center !important;
+}
+
+.spreadsheet-th--select input[type="checkbox"],
+.spreadsheet-td--select input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.spreadsheet-th--select input[type="checkbox"]:disabled,
+.spreadsheet-td--select input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+.review-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+  padding: 6px 10px;
+  margin-bottom: var(--space-xs);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-input);
+  background: var(--accent-mute);
+}
+
+.review-bulk-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.review-bulk-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .spreadsheet-table tbody td {
   height: 30px;
   padding: 3px 7px;
@@ -5231,6 +5299,18 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .spreadsheet-action-btn:hover:not(:disabled),
 :root[data-contrast="high"] .spreadsheet-action-btn:focus-visible:not(:disabled) {
   border-color: var(--focus-ring, var(--accent));
+}
+
+:root[data-contrast="high"] .review-bulk-bar {
+  border-width: 1.5px;
+  border-color: var(--focus-ring, var(--accent));
+  background: var(--accent-mute-strong);
+}
+
+:root[data-contrast="high"] .spreadsheet-table tbody tr.spreadsheet-row--selected,
+:root[data-contrast="high"] .spreadsheet-table tbody tr.spreadsheet-row--selected td.spreadsheet-col-sticky {
+  background: var(--accent-mute-strong);
+  box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
 }
 
 :root[data-contrast="high"] .kbd-key {

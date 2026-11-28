@@ -153,6 +153,21 @@ review-saved-cleared = Cleared balance to unknown for { $name }.
 review-saved-replay = Duplicate submission ignored; preserved balance for { $name }.
 review-closed-success = Marked { $name } as closed.
 review-reopened-success = Reopened { $name }.
+review-select-all = Select all visible accounts
+review-select-row = Select { $name }
+review-bulk-selected = { $count } selected
+review-bulk-confirm = Confirm selected unchanged
+review-bulk-close = Mark selected closed
+review-bulk-clear = Clear selection
+review-bulk-confirmed-result = { $count ->
+    [one] Confirmed { $count } account unchanged.
+   *[other] Confirmed { $count } accounts unchanged.
+  }
+review-bulk-closed-result = { $count ->
+    [one] Marked { $count } account as closed.
+   *[other] Marked { $count } accounts as closed.
+  }
+review-bulk-partial-error = Completed { $succeeded }; { $failed } failed.
 
 ## Register Grid & Controls
 register-title = Accounts register

@@ -151,6 +151,19 @@ review-saved-cleared = ล้างยอดคงเหลือของ { $na
 review-saved-replay = ข้ามการส่งซ้ำ โดยคงยอดเดิมของ { $name } ไว้
 review-closed-success = ทำเครื่องหมายว่าปิดบัญชี { $name } แล้ว
 review-reopened-success = เปิดบัญชี { $name } อีกครั้งแล้ว
+review-select-all = เลือกบัญชีที่แสดงทั้งหมด
+review-select-row = เลือก { $name }
+review-bulk-selected = เลือก { $count } รายการ
+review-bulk-confirm = ยืนยันยอดไม่เปลี่ยนแปลงที่เลือก
+review-bulk-close = ปิดบัญชีที่เลือก
+review-bulk-clear = ล้างการเลือก
+review-bulk-confirmed-result = { $count ->
+   *[other] ยืนยันว่ายอดไม่เปลี่ยนแปลงแล้ว { $count } บัญชี
+  }
+review-bulk-closed-result = { $count ->
+   *[other] ทำเครื่องหมายว่าปิดบัญชีแล้ว { $count } บัญชี
+  }
+review-bulk-partial-error = ดำเนินการสำเร็จ { $succeeded } รายการ ล้มเหลว { $failed } รายการ
 
 ## Register Grid & Controls
 register-title = ทะเบียนบัญชี

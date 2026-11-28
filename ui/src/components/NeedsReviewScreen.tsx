@@ -20,7 +20,7 @@ import {
   parseSanitizedDecimalToMinor,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
-import { createIdempotencyKey, type CaiShenClient } from "@/ipc/client";
+import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   NeedsReviewDto,
@@ -310,6 +310,8 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   );
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState<"confirm" | "close" | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
@@ -323,6 +325,17 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   const draftsRef = useRef(drafts);
   const rowErrorsRef = useRef(rowErrors);
   const inFlightRowsRef = useRef<Set<number>>(new Set());
+  const lastToggledRowIdRef = useRef<number | null>(null);
+  const shiftHeldRef = useRef(false);
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     draftsRef.current = drafts;
@@ -330,6 +343,28 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   });
 
   useEffect(() => {
+    if (data.rows.length === 0) {
+      setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
+      lastToggledRowIdRef.current = null;
+    } else {
+      const validIds = new Set(data.rows.map((r) => r.id));
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Set<number>();
+        for (const id of prev) {
+          if (validIds.has(id)) {
+            next.add(id);
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      if (lastToggledRowIdRef.current !== null && !validIds.has(lastToggledRowIdRef.current)) {
+        lastToggledRowIdRef.current = null;
+      }
+    }
     if (prevRowsRef.current === data.rows) {
       return;
     }
@@ -785,6 +820,268 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     return filtered;
   }, [collator, data.rows, sheetQuery, sortCol, sortDir, t]);
 
+  const visibleSelectedCount = useMemo(() => {
+    let count = 0;
+    for (const row of visibleSheetRows) {
+      if (selectedIds.has(row.id)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [selectedIds, visibleSheetRows]);
+
+  const allVisibleSelected =
+    visibleSheetRows.length > 0 && visibleSelectedCount === visibleSheetRows.length;
+  const someVisibleSelected =
+    visibleSelectedCount > 0 && visibleSelectedCount < visibleSheetRows.length;
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const selectedOpenCount = useMemo(() => {
+    let count = 0;
+    for (const row of data.rows) {
+      if (selectedIds.has(row.id) && !isClosedOnDate(row.closed_on, data.today)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [data.rows, data.today, selectedIds]);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    lastToggledRowIdRef.current = null;
+  }, []);
+
+  const handleToggleSelectAll = useCallback(() => {
+    if (readOnly || bulkBusy !== null || visibleSheetRows.length === 0) {
+      return;
+    }
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const row of visibleSheetRows) {
+          next.delete(row.id);
+        }
+      } else {
+        for (const row of visibleSheetRows) {
+          next.add(row.id);
+        }
+      }
+      return next;
+    });
+    lastToggledRowIdRef.current = null;
+  }, [allVisibleSelected, bulkBusy, readOnly, visibleSheetRows]);
+
+  const handleToggleRowSelect = useCallback(
+    (rowId: number, idx: number, shiftKey: boolean) => {
+      if (readOnly || bulkBusy !== null) {
+        return;
+      }
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        const anchorId = lastToggledRowIdRef.current;
+        if (shiftKey && anchorId !== null) {
+          const anchorIdx = visibleSheetRows.findIndex((r) => r.id === anchorId);
+          if (anchorIdx !== -1) {
+            const targetSelected = !prev.has(rowId);
+            const start = Math.min(anchorIdx, idx);
+            const end = Math.max(anchorIdx, idx);
+            for (let i = start; i <= end; i += 1) {
+              const entry = visibleSheetRows[i];
+              if (!entry) continue;
+              if (targetSelected) {
+                next.add(entry.id);
+              } else {
+                next.delete(entry.id);
+              }
+            }
+            return next;
+          }
+        }
+        if (next.has(rowId)) {
+          next.delete(rowId);
+        } else {
+          next.add(rowId);
+        }
+        return next;
+      });
+      lastToggledRowIdRef.current = rowId;
+    },
+    [bulkBusy, readOnly, visibleSheetRows],
+  );
+
+  const handleBulkConfirm = useCallback(async () => {
+    if (readOnly || bulkBusy !== null || selectedIds.size === 0) {
+      return;
+    }
+    const targets = data.rows.filter((row) => selectedIds.has(row.id));
+    if (targets.length === 0) {
+      return;
+    }
+    setBulkBusy("confirm");
+    setBanner(null);
+
+    let succeeded = 0;
+    let failed = 0;
+    let aborted = false;
+    const succeededIds: number[] = [];
+
+    try {
+      for (const row of targets) {
+        if (!mountedRef.current) {
+          aborted = true;
+          break;
+        }
+        const expectedVersion = draftsRef.current[row.id]?.baseVersion ?? row.version;
+        try {
+          const res = await client.saveBalance({
+            account_id: row.id,
+            expected_version: expectedVersion,
+            idempotency_key: createIdempotencyKey(),
+            edit: { kind: "confirm_unchanged" },
+          });
+          if (res.outcome === "conflict") {
+            failed += 1;
+          } else {
+            succeeded += 1;
+            succeededIds.push(row.id);
+          }
+        } catch (err) {
+          const ipcErr = normalizeIpcError(err);
+          if (ipcErr.code === "locked" || ipcErr.code === "disconnected") {
+            aborted = true;
+            if (ipcErr.code === "locked") {
+              onLockedError();
+            } else {
+              handleError(err);
+            }
+            break;
+          }
+          failed += 1;
+        }
+      }
+
+      if (!mountedRef.current || aborted) {
+        return;
+      }
+
+      if (succeededIds.length > 0) {
+        const doneSet = new Set(succeededIds);
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const id of doneSet) {
+            delete next[id];
+          }
+          return next;
+        });
+        setRowErrors((prev) => {
+          const next = { ...prev };
+          for (const id of doneSet) {
+            delete next[id];
+          }
+          return next;
+        });
+      }
+
+      setSelectedIds(new Set());
+      lastToggledRowIdRef.current = null;
+      await onDataUpdated();
+
+      if (!mountedRef.current) {
+        return;
+      }
+
+      if (failed === 0 && succeeded > 0) {
+        const msg = t("review-bulk-confirmed-result", { count: succeeded });
+        setBanner({ kind: "success", text: msg });
+        pushToast({ kind: "success", text: msg });
+      } else if (failed > 0) {
+        const msg = t("review-bulk-partial-error", { succeeded, failed });
+        const kind = succeeded > 0 ? "warning" : "error";
+        setBanner({ kind, text: msg });
+        pushToast({ kind, text: msg });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBulkBusy(null);
+      }
+    }
+  }, [bulkBusy, client, data.rows, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
+
+  const handleBulkClose = useCallback(async () => {
+    if (readOnly || bulkBusy !== null || selectedIds.size === 0) {
+      return;
+    }
+    const targets = data.rows.filter(
+      (row) => selectedIds.has(row.id) && !isClosedOnDate(row.closed_on, data.today),
+    );
+    if (targets.length === 0) {
+      return;
+    }
+    setBulkBusy("close");
+    setBanner(null);
+
+    let succeeded = 0;
+    let failed = 0;
+    let aborted = false;
+
+    try {
+      for (const row of targets) {
+        if (!mountedRef.current) {
+          aborted = true;
+          break;
+        }
+        try {
+          await client.closeAccount(row.id, data.today, row.version);
+          succeeded += 1;
+        } catch (err) {
+          const ipcErr = normalizeIpcError(err);
+          if (ipcErr.code === "locked" || ipcErr.code === "disconnected") {
+            aborted = true;
+            if (ipcErr.code === "locked") {
+              onLockedError();
+            } else {
+              handleError(err);
+            }
+            break;
+          }
+          failed += 1;
+        }
+      }
+
+      if (!mountedRef.current || aborted) {
+        return;
+      }
+
+      setSelectedIds(new Set());
+      lastToggledRowIdRef.current = null;
+      await onDataUpdated();
+
+      if (!mountedRef.current) {
+        return;
+      }
+
+      if (failed === 0 && succeeded > 0) {
+        const msg = t("review-bulk-closed-result", { count: succeeded });
+        setBanner({ kind: "success", text: msg });
+        pushToast({ kind: "success", text: msg });
+      } else if (failed > 0) {
+        const msg = t("review-bulk-partial-error", { succeeded, failed });
+        const kind = succeeded > 0 ? "warning" : "error";
+        setBanner({ kind, text: msg });
+        pushToast({ kind, text: msg });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBulkBusy(null);
+      }
+    }
+  }, [bulkBusy, client, data.rows, data.today, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
+
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
@@ -820,6 +1117,47 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
               totalCount={data.rows.length}
               testId="needs-review-sheet-toolbar"
             />
+            {selectedIds.size > 0 && !readOnly && (
+              <div
+                className="review-bulk-bar"
+                role="region"
+                aria-label={t("review-bulk-selected", { count: selectedIds.size })}
+                data-testid="review-bulk-bar"
+              >
+                <span className="review-bulk-count" data-testid="review-bulk-count">
+                  {t("review-bulk-selected", { count: selectedIds.size })}
+                </span>
+                <div className="review-bulk-actions">
+                  <button
+                    type="button"
+                    className="spreadsheet-action-btn spreadsheet-action-btn--primary"
+                    data-testid="review-bulk-confirm-btn"
+                    disabled={bulkBusy !== null || busyRowId !== null}
+                    onClick={() => void handleBulkConfirm()}
+                  >
+                    {t("review-bulk-confirm")}
+                  </button>
+                  <button
+                    type="button"
+                    className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                    data-testid="review-bulk-close-btn"
+                    disabled={bulkBusy !== null || busyRowId !== null || selectedOpenCount === 0}
+                    onClick={() => void handleBulkClose()}
+                  >
+                    {t("review-bulk-close")}
+                  </button>
+                  <button
+                    type="button"
+                    className="spreadsheet-action-btn"
+                    data-testid="review-bulk-clear-btn"
+                    disabled={bulkBusy !== null}
+                    onClick={handleClearSelection}
+                  >
+                    {t("review-bulk-clear")}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="spreadsheet-wrap">
               <table
                 ref={sheetTableRef}
@@ -828,6 +1166,17 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
               >
                 <thead>
                   <tr>
+                    <th scope="col" className="spreadsheet-th--select">
+                      <input
+                        ref={selectAllCheckboxRef}
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        disabled={readOnly || bulkBusy !== null || visibleSheetRows.length === 0}
+                        aria-label={t("review-select-all")}
+                        data-testid="review-select-all"
+                        onChange={handleToggleSelectAll}
+                      />
+                    </th>
                     <SortableHeader
                       column="account"
                       label={t("sheet-col-account")}
@@ -881,7 +1230,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                 <tbody>
                   {visibleSheetRows.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="spreadsheet-empty-cell">
+                      <td colSpan={9} className="spreadsheet-empty-cell">
                         {t("sheet-empty")}
                       </td>
                     </tr>
@@ -891,7 +1240,8 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                       const draftValue =
                         drafts[row.id]?.value ?? minorUnitsToEditableString(row.balance_minor, scale);
                       const errorText = rowErrors[row.id];
-                      const isBusy = busyRowId === row.id;
+                      const isBusy = busyRowId === row.id || bulkBusy !== null;
+                      const isSelected = selectedIds.has(row.id);
                       const accent = ownerAccentColor(row.is_joint, row.primary_owner_color);
                       const isClosed = isClosedOnDate(row.closed_on, data.today);
                       const formattedCheckedDate = row.last_checked
@@ -904,11 +1254,32 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
                       return (
                         <tr
                           key={row.id}
-                          className="spreadsheet-row row-owner-bar"
+                          className={
+                            isSelected
+                              ? "spreadsheet-row row-owner-bar spreadsheet-row--selected"
+                              : "spreadsheet-row row-owner-bar"
+                          }
                           style={{ "--owner-accent": accent } as CSSProperties}
                           data-testid={`review-row-${row.id}`}
                           onContextMenu={(e) => handleRowContextMenu(e, row)}
                         >
+                          <td className="spreadsheet-td--select">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              disabled={isBusy || readOnly}
+                              aria-label={t("review-select-row", { name: row.name })}
+                              data-testid={`review-select-${row.id}`}
+                              onClick={(e) => {
+                                shiftHeldRef.current = e.shiftKey;
+                              }}
+                              onChange={() => {
+                                const shiftKey = shiftHeldRef.current;
+                                shiftHeldRef.current = false;
+                                handleToggleRowSelect(row.id, idx, shiftKey);
+                              }}
+                            />
+                          </td>
                           <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                             <button
                               type="button"

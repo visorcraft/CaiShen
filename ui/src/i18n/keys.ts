@@ -144,6 +144,15 @@ export interface MessageVariableMap {
   "review-saved-replay": { name: string };
   "review-closed-success": { name: string };
   "review-reopened-success": { name: string };
+  "review-select-all": undefined;
+  "review-select-row": { name: string };
+  "review-bulk-selected": { count: number };
+  "review-bulk-confirm": undefined;
+  "review-bulk-close": undefined;
+  "review-bulk-clear": undefined;
+  "review-bulk-confirmed-result": { count: number };
+  "review-bulk-closed-result": { count: number };
+  "review-bulk-partial-error": { succeeded: number; failed: number };
 
   "register-title": undefined;
   "register-all-accounts": undefined;
