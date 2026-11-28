@@ -2436,6 +2436,28 @@ export interface MessageVariableMap {
   "settings-density-preview-type-checking": undefined;
   "settings-density-preview-type-savings": undefined;
   "settings-density-preview-type-card": undefined;
+  "settings-mcp-table-title": undefined;
+  "settings-mcp-table-desc": undefined;
+  "settings-mcp-table-col-profile": undefined;
+  "settings-mcp-table-col-tools": undefined;
+  "settings-mcp-table-col-summary": undefined;
+  "settings-mcp-table-tools-count": { count: string | number };
+  "settings-mcp-table-core-desc": undefined;
+  "settings-mcp-table-daily-desc": undefined;
+  "settings-mcp-table-readonly-desc": undefined;
+  "settings-mcp-table-note": undefined;
+  "settings-mcp-scope-default-on": undefined;
+  "settings-mcp-scope-optin-off": undefined;
+  "settings-mcp-scope-read-desc": undefined;
+  "settings-mcp-scope-write-desc": undefined;
+  "settings-mcp-scope-secrets-desc": undefined;
+  "settings-mcp-scope-delete-desc": undefined;
+  "settings-mcp-scope-admin-desc": undefined;
+  "settings-mcp-copied": undefined;
+  "settings-mcp-copy-url": undefined;
+  "settings-mcp-copy-command": undefined;
+  "settings-mcp-copy-toast": { target: string };
+  "settings-mcp-copy-error-toast": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

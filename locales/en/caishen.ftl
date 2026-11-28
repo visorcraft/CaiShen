@@ -2576,3 +2576,27 @@ settings-density-preview-sample-card = Sample Credit Card
 settings-density-preview-type-checking = Checking
 settings-density-preview-type-savings = Savings
 settings-density-preview-type-card = Credit card
+
+# Settings AI & MCP toolset comparison, scopes matrix, and copy feedback
+settings-mcp-table-title = Toolset profiles
+settings-mcp-table-desc = Compare the three official CaiShen MCP toolset profiles to match your workflow and context budget.
+settings-mcp-table-col-profile = Profile
+settings-mcp-table-col-tools = Tools
+settings-mcp-table-col-summary = Included capabilities
+settings-mcp-table-tools-count = { $count } tools
+settings-mcp-table-core-desc = Full ledger management (accounts, balances, budget, tax, contributions, insurance, loyalty, identity, education, property, backup/health)
+settings-mcp-table-daily-desc = Everyday balance checks, Needs review, reminders, budget, credit cards & quick queries
+settings-mcp-table-readonly-desc = Strictly read-only inspection & reporting (no mutations)
+settings-mcp-table-note = Switch profiles dynamically with enable_toolset. Permission scopes remain enforced independently: ledger:read and ledger:write are ON by default, while ledger:secrets, ledger:delete, and ledger:admin stay strictly opt-in OFF.
+settings-mcp-scope-default-on = Default ON
+settings-mcp-scope-optin-off = Opt-in OFF
+settings-mcp-scope-read-desc = Read accounts, balances, net worth, reminders, and reports
+settings-mcp-scope-write-desc = Record balances, create or update ledger entries
+settings-mcp-scope-secrets-desc = Reveal stored login passwords, PINs, card numbers, and secret notes
+settings-mcp-scope-delete-desc = Permanently delete ledger records and attachments
+settings-mcp-scope-admin-desc = Run backups, health diagnostics, compaction, and book administration
+settings-mcp-copied = ✓ Copied
+settings-mcp-copy-url = Copy URL
+settings-mcp-copy-command = Copy command
+settings-mcp-copy-toast = Copied { $target } to clipboard.
+settings-mcp-copy-error-toast = Could not copy to clipboard.

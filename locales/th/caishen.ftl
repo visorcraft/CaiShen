@@ -2564,3 +2564,27 @@ settings-density-preview-sample-card = บัตรเครดิตตัว�
 settings-density-preview-type-checking = กระแสรายวัน
 settings-density-preview-type-savings = ออมทรัพย์
 settings-density-preview-type-card = บัตรเครดิต
+
+# Settings AI & MCP toolset comparison, scopes matrix, and copy feedback
+settings-mcp-table-title = โปรไฟล์ชุดเครื่องมือ
+settings-mcp-table-desc = เปรียบเทียบโปรไฟล์ชุดเครื่องมือ MCP อย่างเป็นทางการทั้ง 3 แบบของ CaiShen ให้เหมาะกับการใช้งานและขนาดบริบทของคุณ
+settings-mcp-table-col-profile = โปรไฟล์
+settings-mcp-table-col-tools = เครื่องมือ
+settings-mcp-table-col-summary = ความสามารถที่รวมอยู่
+settings-mcp-table-tools-count = { $count } เครื่องมือ
+settings-mcp-table-core-desc = จัดการสมุดบัญชีครบวงจร (บัญชี ยอดคงเหลือ งบประมาณ ภาษี เงินสมทบ ประกันภัย แต้มสะสม เอกสารยืนยันตัวตน การศึกษา ทรัพย์สิน สำรองข้อมูล/สุขภาพ)
+settings-mcp-table-daily-desc = ตรวจสอบยอดประจำวัน รายการที่ต้องตรวจสอบ การแจ้งเตือน งบประมาณ บัตรเครดิต และคำค้นด่วน
+settings-mcp-table-readonly-desc = ตรวจสอบและสร้างรายงานแบบอ่านอย่างเดียวเท่านั้น (ไม่มีการแก้ไขข้อมูล)
+settings-mcp-table-note = สลับโปรไฟล์แบบไดนามิกด้วย enable_toolset โดยสิทธิ์การเข้าถึงยังคงถูกบังคับใช้แยกกัน: ledger:read และ ledger:write เปิดเป็นค่าเริ่มต้น ส่วน ledger:secrets, ledger:delete และ ledger:admin ปิดไว้และต้องเปิดใช้งานเองเท่านั้น
+settings-mcp-scope-default-on = เปิดเป็นค่าเริ่มต้น
+settings-mcp-scope-optin-off = ปิดไว้ (ต้องเปิดเอง)
+settings-mcp-scope-read-desc = อ่านข้อมูลบัญชี ยอดคงเหลือ มูลค่าสุทธิ การแจ้งเตือน และรายงาน
+settings-mcp-scope-write-desc = บันทึกยอดคงเหลือ สร้างหรืออัปเดตรายการในสมุดบัญชี
+settings-mcp-scope-secrets-desc = เปิดดูรหัสผ่านเข้าสู่ระบบ รหัส PIN หมายเลขบัตร และบันทึกความลับ
+settings-mcp-scope-delete-desc = ลบรายการในสมุดบัญชีและไฟล์แนบอย่างถาวร
+settings-mcp-scope-admin-desc = สำรองข้อมูล ตรวจสอบสุขภาพ บีบอัดฐานข้อมูล และจัดการสมุดบัญชี
+settings-mcp-copied = ✓ คัดลอกแล้ว
+settings-mcp-copy-url = คัดลอก URL
+settings-mcp-copy-command = คัดลอกคำสั่ง
+settings-mcp-copy-toast = คัดลอก { $target } ไปยังคลิปบอร์ดแล้ว
+settings-mcp-copy-error-toast = ไม่สามารถคัดลอกไปยังคลิปบอร์ดได้

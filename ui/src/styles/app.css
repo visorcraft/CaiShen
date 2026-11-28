@@ -6049,6 +6049,124 @@ input[type="checkbox"] {
   border-color: var(--status-aging-border);
 }
 
+.mcp-toolset-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  background: var(--surface-0);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-input);
+  overflow: hidden;
+}
+
+.mcp-toolset-table th,
+.mcp-toolset-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--separator);
+  vertical-align: top;
+}
+
+.mcp-toolset-table thead th {
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mcp-toolset-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.mcp-toolset-table tbody tr:hover {
+  background: var(--surface-1);
+}
+
+.mcp-toolset-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--separator-strong);
+}
+
+.mcp-toolset-count {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mcp-scopes-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.mcp-scopes-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+  padding: 8px 12px;
+  background: var(--surface-0);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-input);
+}
+
+.mcp-scope-row-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-inline-copy-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.mcp-copy-btn {
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.mcp-copy-btn--copied {
+  background: var(--status-fresh-bg);
+  color: var(--status-fresh-text);
+  border-color: var(--status-fresh-border);
+  font-weight: 600;
+}
+
+:root[data-contrast="high"] .mcp-toolset-table,
+:root[data-contrast="high"] .mcp-toolset-table th,
+:root[data-contrast="high"] .mcp-toolset-table td,
+:root[data-contrast="high"] .mcp-scope-row,
+:root[data-contrast="high"] .mcp-copy-btn--copied {
+  border-width: 2px;
+}
+
+:root[data-motion="reduced"] .mcp-copy-btn,
+:root[data-motion="reduced"] .mcp-copy-btn--copied {
+  transition: none;
+}
+
 .mcp-code-block {
   margin: 0;
   padding: var(--space-m);

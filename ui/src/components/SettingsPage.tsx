@@ -478,6 +478,26 @@ const FALLBACK_MCP_INFO: McpInfoDto = {
   stdio_command: "caishen mcp --book /path/to/household.caishen",
 };
 
+const MCP_COPY_FEEDBACK_MS = 1600;
+
+const MCP_TOOLSET_PROFILES: readonly {
+  readonly id: "core" | "daily" | "readonly";
+  readonly toolCount: number;
+  readonly descKey: StaticMessageId;
+}[] = [
+  { id: "core", toolCount: 38, descKey: "settings-mcp-table-core-desc" },
+  { id: "daily", toolCount: 16, descKey: "settings-mcp-table-daily-desc" },
+  { id: "readonly", toolCount: 14, descKey: "settings-mcp-table-readonly-desc" },
+];
+
+const MCP_SCOPE_DESC_KEYS: Record<string, StaticMessageId> = {
+  "ledger:read": "settings-mcp-scope-read-desc",
+  "ledger:write": "settings-mcp-scope-write-desc",
+  "ledger:secrets": "settings-mcp-scope-secrets-desc",
+  "ledger:delete": "settings-mcp-scope-delete-desc",
+  "ledger:admin": "settings-mcp-scope-admin-desc",
+};
+
 async function copyText(text: string): Promise<boolean> {
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -634,6 +654,11 @@ export const SettingsPage = memo(function SettingsPage({
     setHealthBusy(false);
     setAuditCategoryFilter("all");
     setAuditSearchQuery("");
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopiedTarget(null);
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -838,17 +863,33 @@ export const SettingsPage = memo(function SettingsPage({
     [flashSaved, onUpdateSettings, setLocale, settings],
   );
 
-  const handleCopySnippet = async (key: string, text: string) => {
+  const handleCopySnippet = async (key: string, text: string, targetLabel: string) => {
+    const epochAtStart = lockEpochRef.current;
     const ok = await copyText(text);
+    if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+      return;
+    }
     if (ok) {
       setCopiedTarget(key);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
-        setCopiedTarget(null);
         copyTimerRef.current = null;
-      }, 1800);
+        if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+          return;
+        }
+        setCopiedTarget(null);
+      }, MCP_COPY_FEEDBACK_MS);
+      pushToast({
+        kind: "success",
+        text: t("settings-mcp-copy-toast", { target: targetLabel }),
+      });
+    } else {
+      pushToast({
+        kind: "error",
+        text: t("settings-mcp-copy-error-toast"),
+      });
     }
   };
 
@@ -3075,34 +3116,95 @@ export const SettingsPage = memo(function SettingsPage({
                 </div>
               </section>
 
+              <section className="settings-card" data-testid="mcp-toolset-card">
+                <div className="settings-card-head">
+                  <h3>{t("settings-mcp-table-title")}</h3>
+                  <p className="field-hint">{t("settings-mcp-table-desc")}</p>
+                </div>
+
+                <table className="mcp-toolset-table" data-testid="mcp-toolset-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("settings-mcp-table-col-profile")}</th>
+                      <th scope="col">{t("settings-mcp-table-col-tools")}</th>
+                      <th scope="col">{t("settings-mcp-table-col-summary")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {MCP_TOOLSET_PROFILES.map((profile) => (
+                      <tr key={profile.id} data-testid={`mcp-toolset-row-${profile.id}`}>
+                        <td>
+                          <span className="mcp-toolset-profile-pill">{profile.id}</span>
+                        </td>
+                        <td className="mcp-toolset-count mono-num">
+                          {t("settings-mcp-table-tools-count", {
+                            count: formatInt(profile.toolCount),
+                          })}
+                        </td>
+                        <td>{t(profile.descKey)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="field-hint" data-testid="mcp-toolset-note">
+                  {t("settings-mcp-table-note")}
+                </p>
+              </section>
+
               <section className="settings-card" data-testid="mcp-scopes-card">
                 <div className="settings-card-head">
                   <h3>{t("mcp-scopes-title")}</h3>
                   <p className="field-hint">{t("mcp-scopes-desc")}</p>
                 </div>
 
-                <div className="secret-box">
-                  <div className="secret-row">
-                    <span className="field-label">{t("mcp-scopes-default-label")}</span>
-                    <div className="mcp-scopes-row" data-testid="mcp-default-scopes">
-                      {(mcpInfo.default_scopes ?? ["ledger:read", "ledger:write"]).map((scope) => (
-                        <span key={scope} className="mcp-scope-pill mcp-scope-pill--default">
-                          {scope}
-                        </span>
-                      ))}
-                    </div>
+                <div className="mcp-scopes-grid" data-testid="mcp-scopes-summary">
+                  <div className="mcp-scopes-group" data-testid="mcp-default-scopes">
+                    {(mcpInfo.default_scopes ?? ["ledger:read", "ledger:write"]).map((scope) => {
+                      const descKey = MCP_SCOPE_DESC_KEYS[scope];
+                      return (
+                        <div
+                          key={scope}
+                          className="mcp-scope-row"
+                          data-testid={`mcp-scope-row-${scope}`}
+                        >
+                          <div className="mcp-scope-row-main">
+                            <span className="mcp-scope-pill mcp-scope-pill--default">{scope}</span>
+                            {descKey && <span className="field-hint">{t(descKey)}</span>}
+                          </div>
+                          <span
+                            className="badge badge--fresh"
+                            data-testid={`mcp-scope-badge-${scope}`}
+                          >
+                            {t("settings-mcp-scope-default-on")}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="secret-row secret-row--bordered">
-                    <span className="field-label">{t("mcp-scopes-optin-label")}</span>
-                    <div className="mcp-scopes-row" data-testid="mcp-opt-in-scopes">
-                      {(
-                        mcpInfo.opt_in_scopes ?? ["ledger:secrets", "ledger:delete", "ledger:admin"]
-                      ).map((scope) => (
-                        <span key={scope} className="mcp-scope-pill mcp-scope-pill--opt-in">
-                          {scope}
-                        </span>
-                      ))}
-                    </div>
+                  <div className="mcp-scopes-group" data-testid="mcp-opt-in-scopes">
+                    {(
+                      mcpInfo.opt_in_scopes ?? ["ledger:secrets", "ledger:delete", "ledger:admin"]
+                    ).map((scope) => {
+                      const descKey = MCP_SCOPE_DESC_KEYS[scope];
+                      return (
+                        <div
+                          key={scope}
+                          className="mcp-scope-row"
+                          data-testid={`mcp-scope-row-${scope}`}
+                        >
+                          <div className="mcp-scope-row-main">
+                            <span className="mcp-scope-pill mcp-scope-pill--opt-in">{scope}</span>
+                            {descKey && <span className="field-hint">{t(descKey)}</span>}
+                          </div>
+                          <span
+                            className="badge badge--aging"
+                            data-testid={`mcp-scope-badge-${scope}`}
+                          >
+                            {t("settings-mcp-scope-optin-off")}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
                 <p className="field-hint">{t("mcp-scopes-flags-hint")}</p>
@@ -3116,11 +3218,17 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                   <button
                     type="button"
-                    className="btn-sm"
+                    className={
+                      copiedTarget === "oauth"
+                        ? "btn-sm mcp-copy-btn mcp-copy-btn--copied"
+                        : "btn-sm mcp-copy-btn"
+                    }
                     data-testid="mcp-copy-oauth-btn"
-                    onClick={() => void handleCopySnippet("oauth", oauthDiscoveryUrl)}
+                    onClick={() =>
+                      void handleCopySnippet("oauth", oauthDiscoveryUrl, t("mcp-oauth-discovery-label"))
+                    }
                   >
-                    {copiedTarget === "oauth" ? t("about-copied") : t("secret-copy")}
+                    {copiedTarget === "oauth" ? t("settings-mcp-copied") : t("secret-copy")}
                   </button>
                 </div>
 
@@ -3142,11 +3250,17 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                   <button
                     type="button"
-                    className="btn-sm"
+                    className={
+                      copiedTarget === "client"
+                        ? "btn-sm mcp-copy-btn mcp-copy-btn--copied"
+                        : "btn-sm mcp-copy-btn"
+                    }
                     data-testid="mcp-copy-client-snippet-btn"
-                    onClick={() => void handleCopySnippet("client", clientSnippetJson)}
+                    onClick={() =>
+                      void handleCopySnippet("client", clientSnippetJson, t("mcp-clients-title"))
+                    }
                   >
-                    {copiedTarget === "client" ? t("about-copied") : t("mcp-copy-config")}
+                    {copiedTarget === "client" ? t("settings-mcp-copied") : t("mcp-copy-config")}
                   </button>
                 </div>
 
@@ -3175,20 +3289,48 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                   <button
                     type="button"
-                    className="btn-sm"
+                    className={
+                      copiedTarget === "remote"
+                        ? "btn-sm mcp-copy-btn mcp-copy-btn--copied"
+                        : "btn-sm mcp-copy-btn"
+                    }
                     data-testid="mcp-copy-remote-config-btn"
-                    onClick={() => void handleCopySnippet("remote", remoteConfigJson)}
+                    onClick={() =>
+                      void handleCopySnippet("remote", remoteConfigJson, t("mcp-remote-title"))
+                    }
                   >
-                    {copiedTarget === "remote" ? t("about-copied") : t("mcp-copy-config")}
+                    {copiedTarget === "remote" ? t("settings-mcp-copied") : t("mcp-copy-config")}
                   </button>
                 </div>
 
                 <div className="secret-box">
                   <div className="secret-row">
                     <span className="field-label">{t("mcp-endpoint-label")}</span>
-                    <span className="mono" data-testid="mcp-remote-endpoint">
-                      {remoteEndpointUrl}
-                    </span>
+                    <div className="mcp-inline-copy-value">
+                      <span className="mono" data-testid="mcp-remote-endpoint">
+                        {remoteEndpointUrl}
+                      </span>
+                      <button
+                        type="button"
+                        className={
+                          copiedTarget === "remote-url"
+                            ? "btn-sm mcp-copy-btn mcp-copy-btn--copied"
+                            : "btn-sm mcp-copy-btn"
+                        }
+                        data-testid="mcp-copy-remote-url-btn"
+                        onClick={() =>
+                          void handleCopySnippet(
+                            "remote-url",
+                            remoteEndpointUrl,
+                            t("mcp-endpoint-label"),
+                          )
+                        }
+                      >
+                        {copiedTarget === "remote-url"
+                          ? t("settings-mcp-copied")
+                          : t("settings-mcp-copy-url")}
+                      </button>
+                    </div>
                   </div>
                   <div className="secret-row secret-row--bordered">
                     <span className="field-label">{t("mcp-path-label")}</span>
@@ -3211,20 +3353,48 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                   <button
                     type="button"
-                    className="btn-sm"
+                    className={
+                      copiedTarget === "stdio"
+                        ? "btn-sm mcp-copy-btn mcp-copy-btn--copied"
+                        : "btn-sm mcp-copy-btn"
+                    }
                     data-testid="mcp-copy-stdio-config-btn"
-                    onClick={() => void handleCopySnippet("stdio", stdioConfigJson)}
+                    onClick={() =>
+                      void handleCopySnippet("stdio", stdioConfigJson, t("mcp-stdio-title"))
+                    }
                   >
-                    {copiedTarget === "stdio" ? t("about-copied") : t("mcp-copy-config")}
+                    {copiedTarget === "stdio" ? t("settings-mcp-copied") : t("mcp-copy-config")}
                   </button>
                 </div>
 
                 <div className="secret-box">
                   <div className="secret-row">
                     <span className="field-label">{t("mcp-command-label")}</span>
-                    <span className="mono" data-testid="mcp-stdio-command">
-                      {mcpInfo.stdio_command}
-                    </span>
+                    <div className="mcp-inline-copy-value">
+                      <span className="mono" data-testid="mcp-stdio-command">
+                        {mcpInfo.stdio_command}
+                      </span>
+                      <button
+                        type="button"
+                        className={
+                          copiedTarget === "stdio-cmd"
+                            ? "btn-sm mcp-copy-btn mcp-copy-btn--copied"
+                            : "btn-sm mcp-copy-btn"
+                        }
+                        data-testid="mcp-copy-stdio-cmd-btn"
+                        onClick={() =>
+                          void handleCopySnippet(
+                            "stdio-cmd",
+                            mcpInfo.stdio_command,
+                            t("mcp-command-label"),
+                          )
+                        }
+                      >
+                        {copiedTarget === "stdio-cmd"
+                          ? t("settings-mcp-copied")
+                          : t("settings-mcp-copy-command")}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
