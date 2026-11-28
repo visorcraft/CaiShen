@@ -33,6 +33,10 @@ import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { AnnualFeeCountdownPill } from "./AnnualFeeCountdownPill";
 import { BankAccountsKpiStrip } from "./BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
+import {
+  CardAutopayBadge,
+  CardStatementClosePill,
+} from "./CardAutopayAndCloseBadges";
 import { CardDueCountdownPill } from "./CardDueCountdownPill";
 import {
   CreditCardsFilterBar,
@@ -1421,6 +1425,11 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         )}
                         <span className="field-hint">{acc.owner_names.join(", ")}</span>
                         <StalenessBadge staleness={acc.staleness} />
+                        <CardAutopayBadge
+                          card={row}
+                          today={today}
+                          testId={`card-autopay-badge-${acc.id}`}
+                        />
                         {(() => {
                           const snippet = formatNotesSnippet(acc.notes);
                           return snippet ? (
@@ -1556,6 +1565,22 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                               today={today}
                               closed={isClosed}
                               testId={`card-due-countdown-${acc.id}`}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {acc.statement_close_day != null && (
+                        <div>
+                          <div className="metric-label">{t("col-close-day")}</div>
+                          <div className="due-day-metric-value">
+                            <span className="mono-num">
+                              {formatInteger(locale, acc.statement_close_day)}
+                            </span>
+                            <CardStatementClosePill
+                              closeDay={acc.statement_close_day}
+                              today={today}
+                              closed={isClosed}
+                              testId={`card-close-pill-${acc.id}`}
                             />
                           </div>
                         </div>

@@ -2330,6 +2330,17 @@ card-due-today = ครบกำหนดวันนี้
 card-due-tomorrow = ครบกำหนดพรุ่งนี้
 card-due-in-days = ครบกำหนดใน { $days } วัน
 
+## ป้ายสถานะการหักชำระอัตโนมัติและวันตัดรอบบิลบัตรเครดิต
+card-autopay-badge-on = หักอัตโนมัติ
+card-autopay-badge-manual = ชำระด้วยตนเอง
+card-autopay-tooltip-on = เปิดหักชำระอัตโนมัติ ({ $mode })
+card-autopay-tooltip-manual = ต้องชำระด้วยตนเอง
+card-autopay-tooltip-manual-balance = ต้องชำระด้วยตนเอง - บัตรมียอดคงค้าง
+card-close-today = ตัดรอบวันนี้
+card-close-in-days = ตัดรอบใน { $days } วัน
+card-close-day = ตัดรอบวันที่ { $day }
+card-close-tooltip-day = วันตัดรอบใบแจ้งหนี้วันที่ { $day }
+
 ## ป้ายนับถอยหลังวันต่ออายุค่าธรรมเนียมรายปี
 card-af-overdue = เลยกำหนดค่าธรรมเนียม
 card-af-due-today = ค่าธรรมเนียมครบกำหนดวันนี้

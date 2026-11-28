@@ -2353,6 +2353,17 @@ card-due-today = Due today
 card-due-tomorrow = Due tomorrow
 card-due-in-days = Due in { $days }d
 
+## Credit Card Autopay & Statement Close Badges
+card-autopay-badge-on = Autopay
+card-autopay-badge-manual = Manual pay
+card-autopay-tooltip-on = Autopay enabled ({ $mode })
+card-autopay-tooltip-manual = Manual payment required
+card-autopay-tooltip-manual-balance = Manual payment required - card has an open balance
+card-close-today = Closes today
+card-close-in-days = Closes in { $days }d
+card-close-day = Closes day { $day }
+card-close-tooltip-day = Statement closes on day { $day }
+
 ## Credit Card Annual-Fee Renewal Countdown Pills
 card-af-overdue = Fee overdue
 card-af-due-today = Fee due today

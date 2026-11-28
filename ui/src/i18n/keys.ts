@@ -2247,6 +2247,15 @@ export interface MessageVariableMap {
   "card-due-today": undefined;
   "card-due-tomorrow": undefined;
   "card-due-in-days": { days: number };
+  "card-autopay-badge-on": undefined;
+  "card-autopay-badge-manual": undefined;
+  "card-autopay-tooltip-on": { mode: string };
+  "card-autopay-tooltip-manual": undefined;
+  "card-autopay-tooltip-manual-balance": undefined;
+  "card-close-today": undefined;
+  "card-close-in-days": { days: number };
+  "card-close-day": { day: number };
+  "card-close-tooltip-day": { day: number };
   "card-af-overdue": undefined;
   "card-af-due-today": undefined;
   "card-af-due-in-days": { days: number };

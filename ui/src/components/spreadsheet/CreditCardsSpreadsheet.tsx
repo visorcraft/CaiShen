@@ -17,6 +17,12 @@ import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
 import { AnnualFeeCountdownPill } from "../AnnualFeeCountdownPill";
+import {
+  CardAutopayBadge,
+  CardStatementClosePill,
+  classifyAutopayBadge,
+  daysUntilStatementClose,
+} from "../CardAutopayAndCloseBadges";
 import { CardDueCountdownPill } from "../CardDueCountdownPill";
 import { CreditCardUtilizationBar } from "../CreditCardUtilizationBar";
 import { Last4CopyPill } from "../Last4CopyPill";
@@ -452,15 +458,28 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                       </span>
                     </td>
                     <td className="spreadsheet-td--num spreadsheet-td--due mono-num">
-                      {account.due_day != null ? (
+                      {account.due_day != null ||
+                      (!closed &&
+                        daysUntilStatementClose(account.statement_close_day, today) !== null) ? (
                         <span className="spreadsheet-due-cell">
-                          <span>{account.due_day}</span>
-                          <CardDueCountdownPill
-                            dueDay={account.due_day}
+                          {account.due_day != null && (
+                            <>
+                              <span>{account.due_day}</span>
+                              <CardDueCountdownPill
+                                dueDay={account.due_day}
+                                today={today}
+                                closed={closed}
+                                compact
+                                testId={`sheet-card-due-countdown-${account.id}`}
+                              />
+                            </>
+                          )}
+                          <CardStatementClosePill
+                            closeDay={account.statement_close_day}
                             today={today}
                             closed={closed}
                             compact
-                            testId={`sheet-card-due-countdown-${account.id}`}
+                            testId={`sheet-card-close-pill-${account.id}`}
                           />
                         </span>
                       ) : (
@@ -531,7 +550,27 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                       </span>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
-                      {localizeSheetAutopay(row.autopay_kind, row.autopay_day, t)}
+                      {(() => {
+                        const apClass = classifyAutopayBadge(row, today);
+                        if (!apClass) {
+                          return localizeSheetAutopay(row.autopay_kind, row.autopay_day, t);
+                        }
+                        return (
+                          <span className="spreadsheet-autopay-cell">
+                            <CardAutopayBadge
+                              card={row}
+                              today={today}
+                              compact
+                              testId={`sheet-card-autopay-badge-${account.id}`}
+                            />
+                            {apClass.status === "autopay" && (
+                              <span className="spreadsheet-autopay-detail">
+                                {localizeSheetAutopay(row.autopay_kind, row.autopay_day, t)}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="spreadsheet-cell-sub">
                       {sub.active ? (
