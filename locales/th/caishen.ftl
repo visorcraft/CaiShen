@@ -3275,3 +3275,7 @@ folder-path-status-absolute = เส้นทางแบบเต็ม
 folder-path-status-relative = เส้นทางแบบสัมพัทธ์ - แนะนำให้ใช้เส้นทางแบบเต็ม
 folder-path-status-invalid = พบอักขระควบคุมที่ไม่ถูกต้องในเส้นทาง
 folder-path-status-create-ready = เส้นทางแบบเต็ม - โฟลเดอร์สมุดบัญชี CaiShen
+
+# ปุ่มลอยกลับขึ้นด้านบน (Wave 19)
+back-to-top-label = กลับขึ้นด้านบน
+back-to-top-aria = เลื่อนกลับขึ้นด้านบน

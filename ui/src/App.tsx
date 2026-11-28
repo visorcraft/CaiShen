@@ -29,6 +29,7 @@ import { AddAccountDialog, defaultAccountKindForScreen } from "./components/AddA
 import { AddPersonDialog } from "./components/AddPersonDialog";
 import { AgendaScreen } from "./components/AgendaScreen";
 import { AttachmentsDrawer } from "./components/AttachmentsDrawer";
+import { BackToTopButton } from "./components/BackToTopButton";
 import { BackupExportScreen } from "./components/BackupExportScreen";
 import { BenefitsScreen } from "./components/BenefitsScreen";
 import { BudgetScreen } from "./components/BudgetScreen";
@@ -2069,6 +2070,13 @@ function AppInner({
           </ScreenErrorBoundary>
         </main>
       </div>
+
+      <BackToTopButton
+        scrollContainerRef={mainContentRef}
+        activeScreen={screen}
+        lockEpoch={lockEpoch}
+        reducedMotion={settings.reduced_motion}
+      />
 
       {isMobile && (
         <MobileBottomNav

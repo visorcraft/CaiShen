@@ -3063,6 +3063,8 @@ export interface MessageVariableMap {
   "folder-path-status-relative": undefined;
   "folder-path-status-invalid": undefined;
   "folder-path-status-create-ready": undefined;
+  "back-to-top-label": undefined;
+  "back-to-top-aria": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -3326,3 +3326,7 @@ folder-path-status-absolute = Absolute path
 folder-path-status-relative = Relative path - full path recommended
 folder-path-status-invalid = Invalid control characters in path
 folder-path-status-create-ready = Absolute path - CaiShen book folder
+
+# Floating Back to Top button (Wave 19)
+back-to-top-label = Back to top
+back-to-top-aria = Scroll back to top
