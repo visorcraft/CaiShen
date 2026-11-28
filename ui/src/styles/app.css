@@ -3592,7 +3592,8 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-.tab-row {
+.tab-row,
+.tab-bar {
   display: flex;
   align-items: center;
   gap: var(--space-s);
@@ -3600,6 +3601,7 @@ input[type="checkbox"] {
 }
 
 .tab-btn {
+  position: relative;
   padding: 6px 12px;
   font-size: 12px;
   font-weight: 600;
@@ -3607,27 +3609,95 @@ input[type="checkbox"] {
   background: var(--surface-card);
   color: var(--text-primary);
   border: 1px solid var(--separator-strong);
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tab-btn:hover:not(:disabled):not([aria-selected="true"]):not(.is-active):not(.tab-btn--active) {
+  background: var(--surface-2);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.tab-btn:disabled {
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  border-color: var(--separator);
+  cursor: not-allowed;
 }
 
 .tab-btn[aria-selected="true"],
-.tab-btn.is-active {
+.tab-btn.is-active,
+.tab-btn--active {
   background: var(--accent);
   color: var(--color-on-accent);
   border-color: var(--accent);
 }
 
+.tab-btn[aria-selected="true"]::after,
+.tab-btn.is-active::after,
+.tab-btn--active::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: -4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .tab-btn[aria-selected="true"]:hover:not(:disabled),
-.tab-btn.is-active:hover:not(:disabled) {
+.tab-btn.is-active:hover:not(:disabled),
+.tab-btn--active:hover:not(:disabled) {
   background: var(--accent-hover);
   color: var(--color-on-accent);
   border-color: var(--accent-hover);
 }
 
 .tab-btn[aria-selected="true"]:active:not(:disabled),
-.tab-btn.is-active:active:not(:disabled) {
+.tab-btn.is-active:active:not(:disabled),
+.tab-btn--active:active:not(:disabled) {
   background: var(--accent-pressed);
   color: var(--color-on-accent);
   border-color: var(--accent-pressed);
+}
+
+:root[data-contrast="high"] .tab-btn {
+  border-width: 2px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .tab-btn[aria-selected="true"],
+:root[data-contrast="high"] .tab-btn.is-active,
+:root[data-contrast="high"] .tab-btn--active {
+  border-color: var(--accent);
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+:root[data-contrast="high"] .tab-btn[aria-selected="true"]::after,
+:root[data-contrast="high"] .tab-btn.is-active::after,
+:root[data-contrast="high"] .tab-btn--active::after {
+  height: 3px;
+}
+
+:root[data-motion="reduced"] .tab-btn,
+:root[data-motion="reduced"] .auth-tab {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-btn,
+  .auth-tab {
+    transition: none;
+  }
 }
 
 .toolbar-row {
@@ -9397,6 +9467,8 @@ input[type="checkbox"] {
   .spreadsheet-action-btn--primary,
   .auth-tab[aria-selected="true"],
   .tab-btn[aria-selected="true"],
+  .tab-btn.is-active,
+  .tab-btn--active,
   .chip[aria-pressed="true"],
   .chip[aria-selected="true"],
   .nav-item[aria-current="page"],
@@ -9406,6 +9478,12 @@ input[type="checkbox"] {
   .recent-book-item--active {
     border: 2px solid Highlight;
     forced-color-adjust: auto;
+  }
+
+  .tab-btn[aria-selected="true"]::after,
+  .tab-btn.is-active::after,
+  .tab-btn--active::after {
+    background: Highlight;
   }
 
   .theme-palette-dot,

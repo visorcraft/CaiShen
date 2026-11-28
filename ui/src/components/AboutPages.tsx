@@ -13,6 +13,7 @@ import {
 import { useI18n } from "@/i18n/I18nProvider";
 import { isLockedIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AboutInfoDto, BookMode } from "@/ipc/types";
+import { TabBar } from "./TabBar";
 import { useDialogA11y } from "./useDialogA11y";
 
 export const FALLBACK_ABOUT_INFO: AboutInfoDto = {
@@ -404,31 +405,20 @@ export const AboutPages = memo(function AboutPages({
 
         <div className="licenses-body">
           <div className="licenses-tabs-bar">
-            <div className="tab-row" role="tablist" aria-label={t("licenses-title")}>
-              {(
-                [
-                  [0, "licenses-tab-caishen"],
-                  [1, "licenses-tab-third-party"],
-                  [2, "licenses-tab-acknowledgments"],
-                  [3, "licenses-tab-runtime"],
-                ] as const
-              ).map(([idx, labelKey]) => (
-                <button
-                  key={idx}
-                  type="button"
-                  role="tab"
-                  className="tab-btn"
-                  aria-selected={licenseTab === idx}
-                  data-testid={`licenses-tab-${idx}`}
-                  onClick={() => {
-                    setLicenseTab(idx);
-                    setLicenseQuery("");
-                  }}
-                >
-                  {t(labelKey)}
-                </button>
-              ))}
-            </div>
+            <TabBar
+              ariaLabel={t("licenses-title")}
+              activeTab={String(licenseTab)}
+              tabs={[
+                { id: "0", label: t("licenses-tab-caishen"), testId: "licenses-tab-0" },
+                { id: "1", label: t("licenses-tab-third-party"), testId: "licenses-tab-1" },
+                { id: "2", label: t("licenses-tab-acknowledgments"), testId: "licenses-tab-2" },
+                { id: "3", label: t("licenses-tab-runtime"), testId: "licenses-tab-3" },
+              ]}
+              onSelect={(tabId) => {
+                setLicenseTab(Number(tabId) as 0 | 1 | 2 | 3);
+                setLicenseQuery("");
+              }}
+            />
             <div className="btn-row">
               <button
                 type="button"
