@@ -2090,6 +2090,11 @@ export interface MessageVariableMap {
   "nw-tf-all": undefined;
   "nw-tf-empty": undefined;
   "nw-tf-show-all": undefined;
+  "nw-chart-hover-hint": undefined;
+  "nw-chart-readout-assets": undefined;
+  "nw-chart-readout-liabilities": undefined;
+  "nw-chart-readout-change": undefined;
+  "nw-chart-keyboard-aria": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

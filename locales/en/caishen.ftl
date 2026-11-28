@@ -2185,3 +2185,10 @@ nw-tf-ytd = YTD
 nw-tf-all = All
 nw-tf-empty = No snapshots in this timeframe.
 nw-tf-show-all = Show all
+
+## Net Worth Interactive Chart Crosshair & Readout
+nw-chart-hover-hint = Hover or use Left/Right arrow keys to inspect a snapshot.
+nw-chart-readout-assets = Assets
+nw-chart-readout-liabilities = Liabilities
+nw-chart-readout-change = vs. prev
+nw-chart-keyboard-aria = Net worth history chart. Focus and use Left or Right arrow keys to inspect snapshots, Escape to clear.

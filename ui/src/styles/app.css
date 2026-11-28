@@ -3911,10 +3911,17 @@ input[type="checkbox"] {
   width: 100%;
   height: 260px;
   display: block;
+  border-radius: var(--radius-input);
+}
+
+.nw-chart-svg:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
 }
 
 .nw-chart-point {
   cursor: pointer;
+  transition: r var(--duration-snap) var(--easing-standard);
 }
 
 .nw-chart-point:focus-visible {
@@ -3922,16 +3929,91 @@ input[type="checkbox"] {
   outline-offset: 3px;
 }
 
+.nw-chart-crosshair {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0.78;
+}
+
+.nw-chart-point-halo {
+  fill: var(--accent);
+  fill-opacity: 0.2;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-opacity: 0.75;
+}
+
+.nw-chart-hit-band,
+.nw-chart-hit-target {
+  cursor: pointer;
+}
+
+.nw-chart-readout-slot {
+  min-height: 40px;
+  display: flex;
+  align-items: stretch;
+}
+
 .nw-chart-readout {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-s) var(--space-m);
   flex-wrap: wrap;
-  padding: var(--space-s) var(--space-m);
+  padding: var(--space-xs) var(--space-m);
   border-radius: var(--radius-input);
-  border: 1px solid var(--separator);
+  border: 1px solid var(--separator-strong);
   background: var(--surface-0);
   font-size: 12px;
+}
+
+.nw-chart-readout--idle {
+  border-color: var(--separator);
+  color: var(--text-muted);
+}
+
+.nw-chart-readout-date {
+  color: var(--text-primary);
+}
+
+.nw-chart-readout-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nw-chart-readout-label {
+  color: var(--text-secondary);
+}
+
+:root[data-contrast="high"] .nw-chart-crosshair {
+  stroke-width: 2;
+  opacity: 1;
+}
+
+:root[data-contrast="high"] .nw-chart-point-halo {
+  fill-opacity: 0.28;
+  stroke-width: 2;
+  stroke-opacity: 1;
+}
+
+:root[data-contrast="high"] .nw-chart-readout {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .nw-chart-readout--idle {
+  border-width: 1px;
+  border-color: var(--separator-strong);
+  color: var(--text-secondary);
+}
+
+:root[data-motion="reduced"] .nw-chart-point,
+:root[data-motion="reduced"] .nw-chart-point-halo,
+:root[data-motion="reduced"] .nw-chart-crosshair,
+:root[data-motion="reduced"] .nw-chart-readout {
+  transition: none !important;
+  animation: none !important;
 }
 
 .nw-legend {
