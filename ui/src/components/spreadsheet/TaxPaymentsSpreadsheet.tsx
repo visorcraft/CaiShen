@@ -216,7 +216,9 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         label: t("ctx-copy"),
                         onSelect: () => {
                           void copyPlainText(
-                            `${formatDate(row.paid_on)}: ${formatMoney(row.amount_minor, reportingCurrency, reportingScale)}`,
+                            maskAmounts
+                              ? formatDate(row.paid_on)
+                              : `${formatDate(row.paid_on)}: ${formatMoney(row.amount_minor, reportingCurrency, reportingScale)}`,
                           );
                         },
                       });

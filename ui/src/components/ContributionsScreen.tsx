@@ -619,7 +619,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         label: t("ctx-copy"),
         onSelect: () => {
           void copyPlainText(
-            `${room.person_name} - ${room.subtype_label}: ${formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}`,
+            maskAmounts
+              ? `${room.person_name} - ${room.subtype_label}`
+              : `${room.person_name} - ${room.subtype_label}: ${formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}`,
           );
         },
       },
@@ -638,7 +640,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         label: t("ctx-copy"),
         onSelect: () => {
           void copyPlainText(
-            `${lim.person_name} - ${lim.subtype_label}: ${formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}`,
+            maskAmounts
+              ? `${lim.person_name} - ${lim.subtype_label}`
+              : `${lim.person_name} - ${lim.subtype_label}: ${formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}`,
           );
         },
       },
@@ -665,7 +669,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
         label: t("ctx-copy"),
         onSelect: () => {
           void copyPlainText(
-            `${entry.account_name} (${formatDate(entry.contributed_on)}): ${formatMoney(entry.amount_minor, reportingCurrency, reportingScale)}`,
+            maskAmounts
+              ? `${entry.account_name} (${formatDate(entry.contributed_on)})`
+              : `${entry.account_name} (${formatDate(entry.contributed_on)}): ${formatMoney(entry.amount_minor, reportingCurrency, reportingScale)}`,
           );
         },
       },

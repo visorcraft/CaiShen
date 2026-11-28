@@ -1255,6 +1255,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         buildAccountContextMenuEntries({
                           account: acc,
                           today,
+                          maskAmounts,
                           formatMoney,
                           t,
                           onConfirmUnchanged: () => confirmInlineAccountUnchanged(accountCtx, acc),
@@ -2321,6 +2322,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         buildAccountContextMenuEntries({
                           account: acc,
                           today,
+                          maskAmounts,
                           formatMoney,
                           t,
                           onConfirmUnchanged: () => confirmInlineAccountUnchanged(accountCtx, acc),

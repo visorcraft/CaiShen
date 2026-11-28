@@ -359,6 +359,7 @@ function AppInner({
   const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
     const entries: ContextMenuEntry[] = [];
     if (isInteractiveUnlocked && settingsBlade === null && !session.setupWizardOpen) {
+      // Group 1: View & Screen actions
       entries.push({
         id: "page-refresh",
         label: t("ctx-refresh"),
@@ -373,33 +374,39 @@ function AppInner({
         onSelect: () =>
           handleChangeViewMode(viewMode === "spreadsheet" ? "boxes" : "spreadsheet"),
       });
-      entries.push({
-        id: "page-toggle-mask-amounts",
-        label: maskAmounts ? t("ctx-mask-amounts-show") : t("ctx-mask-amounts-hide"),
-        onSelect: handleToggleMaskAmounts,
-      });
       if (!session.isMobile) {
         entries.push({
           id: "page-toggle-sidebar",
           label: sidebarCollapsed ? t("ctx-sidebar-expand") : t("ctx-sidebar-collapse"),
+          shortcut: "Ctrl+B",
           onSelect: toggleSidebarCollapsed,
         });
       }
+      entries.push({
+        id: "page-toggle-mask-amounts",
+        label: maskAmounts ? t("ctx-mask-amounts-show") : t("ctx-mask-amounts-hide"),
+        shortcut: "Ctrl+Shift+M",
+        onSelect: handleToggleMaskAmounts,
+      });
+
+      // Group 2: Quick Navigation & Creation
+      entries.push({ id: "page-div-nav", kind: "divider" });
+      entries.push({
+        id: "page-command-palette",
+        label: t("ctx-command-palette"),
+        shortcut: "Ctrl+J",
+        onSelect: openCommandPalette,
+      });
       entries.push({
         id: "page-add-account",
         label: t("ctx-add-account"),
         disabled: session.isReadOnlyMismatch,
         onSelect: openAddAccount,
       });
-      entries.push({ id: "page-div-1", kind: "divider" });
-      entries.push({
-        id: "page-command-palette",
-        label: t("ctx-command-palette"),
-        onSelect: openCommandPalette,
-      });
       entries.push({
         id: "page-shortcuts",
         label: t("ctx-shortcuts"),
+        shortcut: "?",
         onSelect: openShortcuts,
       });
       entries.push({
@@ -407,9 +414,13 @@ function AppInner({
         label: t("ctx-settings"),
         onSelect: openSettings,
       });
+
+      // Group 3: Session & Security
+      entries.push({ id: "page-div-security", kind: "divider" });
       entries.push({
         id: "page-lock-ledger",
         label: t("ctx-lock-ledger"),
+        shortcut: "Ctrl+Shift+L",
         danger: true,
         onSelect: triggerManualLock,
       });
@@ -427,6 +438,7 @@ function AppInner({
         entries.push({
           id: "page-lock-ledger",
           label: t("ctx-lock-ledger"),
+          shortcut: "Ctrl+Shift+L",
           danger: true,
           onSelect: triggerManualLock,
         });
@@ -455,6 +467,7 @@ function AppInner({
       entries.push({
         id: "page-lock-ledger",
         label: t("ctx-lock-ledger"),
+        shortcut: "Ctrl+Shift+L",
         danger: true,
         onSelect: triggerManualLock,
       });

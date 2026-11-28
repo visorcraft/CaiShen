@@ -226,7 +226,9 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         label: t("ctx-copy"),
                         onSelect: () => {
                           void copyPlainText(
-                            `${row.carrier_name} (${row.policy_type}): ${formatMoney(row.premium_amount_minor, reportingCurrency, reportingScale)}`,
+                            maskAmounts
+                              ? `${row.carrier_name} (${row.policy_type})`
+                              : `${row.carrier_name} (${row.policy_type}): ${formatMoney(row.premium_amount_minor, reportingCurrency, reportingScale)}`,
                           );
                         },
                       });

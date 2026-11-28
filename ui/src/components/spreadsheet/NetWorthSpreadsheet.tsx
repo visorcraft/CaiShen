@@ -622,7 +622,11 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         {
                           id: "copy-total",
                           label: t("ctx-copy-total"),
+                          disabled: maskAmounts,
                           onSelect: () => {
+                            if (maskAmounts) {
+                              return;
+                            }
                             void copyPlainText(
                               formatMoney(snap.total_minor, reportingCurrency, reportingScale),
                             );

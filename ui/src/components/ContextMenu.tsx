@@ -203,7 +203,9 @@ function replaceEditableSelection(
   }
 }
 
-function normalizeEntries(entries: readonly ContextMenuEntry[]): ContextMenuEntry[] {
+export function normalizeContextMenuEntries(
+  entries: readonly ContextMenuEntry[],
+): ContextMenuEntry[] {
   const cleaned: ContextMenuEntry[] = [];
   for (const entry of entries) {
     if (entry.kind === "divider") {
@@ -224,12 +226,15 @@ function normalizeEntries(entries: readonly ContextMenuEntry[]): ContextMenuEntr
   return cleaned;
 }
 
+const normalizeEntries = normalizeContextMenuEntries;
+
 type TranslateFn = ReturnType<typeof useI18n>["t"];
 
 export interface BuildAccountContextMenuOptions {
   account: AccountRowDto;
   today?: string;
   readOnly?: boolean;
+  maskAmounts?: boolean;
   formatMoney: (
     minor: MinorUnitsString | null | undefined,
     currency: string,
@@ -255,6 +260,7 @@ export function buildAccountContextMenuEntries({
   account,
   today,
   readOnly = false,
+  maskAmounts = false,
   formatMoney,
   t,
   onSaveBalance,
@@ -335,8 +341,13 @@ export function buildAccountContextMenuEntries({
   entries.push({
     id: "copy-balance",
     label: t("ctx-copy-balance"),
-    disabled: account.balance_minor === null,
-    onSelect: () => copyPlainText(formatMoney(account.balance_minor, account.currency, scale)),
+    disabled: maskAmounts || account.balance_minor === null,
+    onSelect: () => {
+      if (maskAmounts || account.balance_minor === null) {
+        return false;
+      }
+      return copyPlainText(formatMoney(account.balance_minor, account.currency, scale));
+    },
   });
 
   if (!closed && onCloseAccount) {
@@ -800,9 +811,12 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
               >
                 <span className="context-menu-item-label">{entry.label}</span>
                 {entry.shortcut && (
-                  <span className="context-menu-item-shortcut mono-num">
+                  <kbd
+                    className="context-menu-shortcut context-menu-item-shortcut mono-num"
+                    aria-hidden="true"
+                  >
                     {entry.shortcut}
-                  </span>
+                  </kbd>
                 )}
               </button>
             );

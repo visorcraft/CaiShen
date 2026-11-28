@@ -2206,7 +2206,9 @@ export const BudgetScreen = memo(function BudgetScreen({
                         label: t("ctx-copy"),
                         onSelect: () => {
                           void copyPlainText(
-                            `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
+                            maskAmounts
+                              ? line.name
+                              : `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
                           );
                         },
                       },

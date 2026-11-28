@@ -486,6 +486,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       buildAccountContextMenuEntries({
                         account: acct,
                         today,
+                        maskAmounts,
                         formatMoney,
                         t,
                         onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),

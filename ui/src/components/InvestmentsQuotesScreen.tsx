@@ -747,6 +747,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                       buildAccountContextMenuEntries({
                         account: acct,
                         today,
+                        maskAmounts,
                         formatMoney,
                         t,
                         onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),

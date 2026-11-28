@@ -431,7 +431,9 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           label: t("ctx-copy"),
                           onSelect: () => {
                             void copyPlainText(
-                              `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
+                              maskAmounts
+                                ? line.name
+                                : `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
                             );
                           },
                         });

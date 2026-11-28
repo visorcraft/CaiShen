@@ -787,7 +787,9 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
                         label: t("ctx-copy"),
                         onSelect: () => {
                           void copyPlainText(
-                            `${p.carrier_name} (${p.policy_type}): ${formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}`,
+                            maskAmounts
+                              ? `${p.carrier_name} (${p.policy_type})`
+                              : `${p.carrier_name} (${p.policy_type}): ${formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}`,
                           );
                         },
                       });

@@ -122,6 +122,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
       return buildAccountContextMenuEntries({
         account,
         today,
+        maskAmounts,
         formatMoney,
         t,
         onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
@@ -133,7 +134,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
       });
     },
-    [formatMoney, mutationCtx, onEditAccount, onSelectRow, t, today],
+    [formatMoney, maskAmounts, mutationCtx, onEditAccount, onSelectRow, t, today],
   );
 
   const handleConfirmUnchanged = useCallback(

@@ -1161,7 +1161,9 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                           label: t("ctx-copy"),
                           onSelect: () => {
                             void copyPlainText(
-                              `${v.nickname}: ${formatMoney(v.value_minor, reportingCurrency, reportingScale)}`,
+                              maskAmounts
+                                ? v.nickname
+                                : `${v.nickname}: ${formatMoney(v.value_minor, reportingCurrency, reportingScale)}`,
                             );
                           },
                         },
@@ -1677,6 +1679,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         buildAccountContextMenuEntries({
                           account: acct,
                           today,
+                          maskAmounts,
                           formatMoney,
                           t,
                           onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),
@@ -2028,7 +2031,9 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                             label: t("ctx-copy"),
                             onSelect: () => {
                               void copyPlainText(
-                                `${prop.nickname}: ${formatMoney(prop.value_minor, reportingCurrency, reportingScale)}`,
+                                maskAmounts
+                                  ? prop.nickname
+                                  : `${prop.nickname}: ${formatMoney(prop.value_minor, reportingCurrency, reportingScale)}`,
                               );
                             },
                           },

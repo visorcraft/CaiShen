@@ -127,6 +127,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
       return buildAccountContextMenuEntries({
         account,
         today,
+        maskAmounts,
         formatMoney,
         t,
         onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
@@ -137,7 +138,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
         onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
       });
     },
-    [formatMoney, mutationCtx, onSelectRow, t, today],
+    [formatMoney, maskAmounts, mutationCtx, onSelectRow, t, today],
   );
 
   const handleConfirmUnchanged = useCallback(

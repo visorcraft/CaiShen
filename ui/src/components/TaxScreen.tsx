@@ -1117,7 +1117,9 @@ export const TaxScreen = memo(function TaxScreen({
                               label: t("ctx-copy"),
                               onSelect: () => {
                                 void copyPlainText(
-                                  `${formatDate(p.paid_on)}: ${formatMoney(p.amount_minor, reportingCurrency, reportingScale)}`,
+                                  maskAmounts
+                                    ? formatDate(p.paid_on)
+                                    : `${formatDate(p.paid_on)}: ${formatMoney(p.amount_minor, reportingCurrency, reportingScale)}`,
                                 );
                               },
                             },

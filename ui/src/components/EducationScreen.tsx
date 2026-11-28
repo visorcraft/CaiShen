@@ -560,6 +560,7 @@ export const EducationScreen = memo(function EducationScreen({
                           buildAccountContextMenuEntries({
                             account: acct,
                             today,
+                            maskAmounts,
                             formatMoney,
                             t,
                             onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),

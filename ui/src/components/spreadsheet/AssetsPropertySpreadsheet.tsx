@@ -227,7 +227,9 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         label: t("ctx-copy"),
         onSelect: () => {
           void copyPlainText(
-            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
+            maskAmounts
+              ? row.nickname
+              : `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
           );
         },
       });
@@ -242,7 +244,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
       }
       return entries;
     },
-    [formatMoney, onDeleteProperty, onEditProperty, reportingCurrency, reportingScale, t],
+    [formatMoney, maskAmounts, onDeleteProperty, onEditProperty, reportingCurrency, reportingScale, t],
   );
 
   const savePropertyVal = useCallback(
@@ -734,7 +736,9 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         label: t("ctx-copy"),
         onSelect: () => {
           void copyPlainText(
-            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
+            maskAmounts
+              ? row.nickname
+              : `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
           );
         },
       });
@@ -749,7 +753,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
       }
       return entries;
     },
-    [formatMoney, onDeleteVehicle, onEditVehicle, reportingCurrency, reportingScale, t],
+    [formatMoney, maskAmounts, onDeleteVehicle, onEditVehicle, reportingCurrency, reportingScale, t],
   );
 
   const saveVehicleVal = useCallback(
@@ -1203,6 +1207,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
       return buildAccountContextMenuEntries({
         account,
         today,
+        maskAmounts,
         formatMoney,
         t,
         onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
@@ -1213,7 +1218,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
         onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
       });
     },
-    [formatMoney, mutationCtx, onSelectLoanRow, t, today],
+    [formatMoney, maskAmounts, mutationCtx, onSelectLoanRow, t, today],
   );
 
   const handleConfirmUnchanged = useCallback(

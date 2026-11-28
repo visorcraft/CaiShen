@@ -9223,10 +9223,41 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.context-menu-shortcut,
 .context-menu-item-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-badge);
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
+  font-family: inherit;
   font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
   color: var(--text-muted);
   flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.context-menu-item:hover:not(:disabled) .context-menu-shortcut,
+.context-menu-item:focus-visible:not(:disabled) .context-menu-shortcut {
+  background: var(--surface-1);
+  border-color: var(--separator-strong);
+  color: var(--text-secondary);
+}
+
+.context-menu-item--danger:hover:not(:disabled) .context-menu-shortcut,
+.context-menu-item--danger:focus-visible:not(:disabled) .context-menu-shortcut {
+  background: transparent;
+  border-color: var(--status-stale-border);
+  color: var(--status-stale-text);
+}
+
+.context-menu-item:disabled .context-menu-shortcut {
+  opacity: 0.7;
 }
 
 .context-menu-divider {
@@ -9240,6 +9271,12 @@ input[type="checkbox"] {
   border-color: var(--separator-strong);
 }
 
+:root[data-contrast="high"] .context-menu-shortcut,
+:root[data-contrast="high"] .context-menu-item-shortcut {
+  border-color: var(--separator-strong);
+  color: var(--text-primary);
+}
+
 :root[data-contrast="high"] .context-menu-item:hover:not(:disabled),
 :root[data-contrast="high"] .context-menu-item:focus-visible:not(:disabled) {
   background: var(--accent);
@@ -9247,11 +9284,25 @@ input[type="checkbox"] {
   border-color: var(--focus-ring);
 }
 
+:root[data-contrast="high"] .context-menu-item:hover:not(:disabled) .context-menu-shortcut,
+:root[data-contrast="high"] .context-menu-item:focus-visible:not(:disabled) .context-menu-shortcut {
+  background: transparent;
+  border-color: var(--color-on-accent);
+  color: var(--color-on-accent);
+}
+
 :root[data-contrast="high"] .context-menu-item--danger:hover:not(:disabled),
 :root[data-contrast="high"] .context-menu-item--danger:focus-visible:not(:disabled) {
   background: var(--status-stale-bg);
   color: var(--status-stale-text);
   border-color: var(--status-stale-border);
+}
+
+:root[data-contrast="high"] .context-menu-item--danger:hover:not(:disabled) .context-menu-shortcut,
+:root[data-contrast="high"] .context-menu-item--danger:focus-visible:not(:disabled) .context-menu-shortcut {
+  background: transparent;
+  border-color: var(--status-stale-border);
+  color: var(--status-stale-text);
 }
 
 :root[data-contrast="high"] .spreadsheet-action-btn {
@@ -10262,6 +10313,21 @@ input[type="checkbox"] {
   .command-palette-item--active {
     background-color: Highlight;
     color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .context-menu-shortcut,
+  .context-menu-item-shortcut {
+    background-color: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .context-menu-item:hover:not(:disabled) .context-menu-shortcut,
+  .context-menu-item:focus-visible:not(:disabled) .context-menu-shortcut {
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: HighlightText;
     forced-color-adjust: none;
   }
 
