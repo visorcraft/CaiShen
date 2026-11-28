@@ -9473,6 +9473,230 @@ input[type="checkbox"] {
   transition: none;
 }
 
+/* ---- Settings Health Status Card ---- */
+
+.health-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+}
+
+.health-status-card--healthy {
+  border-color: var(--status-fresh-border, var(--separator));
+}
+
+.health-status-card--issues {
+  border-color: var(--status-stale-border, var(--status-aging-border, var(--separator)));
+}
+
+.health-status-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.health-status-summary {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.health-metrics-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.health-metric-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--separator);
+  background: var(--surface-1);
+  font-size: var(--font-size-xs);
+}
+
+.health-metric-label {
+  color: var(--text-secondary);
+}
+
+.health-metric-value {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.health-issues-box {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--status-stale-border, var(--separator));
+  background: var(--status-stale-bg, var(--surface-1));
+  color: var(--status-stale-text, var(--text-primary));
+  font-size: var(--font-size-xs);
+}
+
+.health-issues-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.health-issues-ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.health-tables-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border-top: 1px solid var(--separator);
+  padding-top: var(--space-2);
+}
+
+.health-tables-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.health-tables-toggle:hover {
+  background: var(--surface-1);
+  border-color: var(--separator);
+}
+
+.health-tables-caret {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.health-tables-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.health-tables-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.health-tables-empty-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.health-tables-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-xs);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.health-tables-grid th,
+.health-tables-grid td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--separator);
+}
+
+.health-tables-grid th {
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.health-tables-grid tbody tr:nth-child(even) {
+  background: var(--surface-1);
+}
+
+.health-tables-grid tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.health-tables-col-rows,
+.health-tables-cell-rows {
+  text-align: right;
+}
+
+.health-table-name {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--text-primary);
+}
+
+.health-table-count-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 110px;
+}
+
+.health-table-bar-track {
+  width: 64px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2, var(--separator));
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.health-table-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+:root[data-contrast="high"] .health-status-card,
+:root[data-contrast="high"] .health-metric-pill,
+:root[data-contrast="high"] .health-issues-box,
+:root[data-contrast="high"] .health-tables-grid {
+  border-width: 2px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .health-tables-disclosure {
+  border-top-width: 2px;
+  border-top-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .health-tables-grid th,
+:root[data-contrast="high"] .health-tables-grid td {
+  border-bottom-width: 2px;
+}
+
+:root[data-motion="reduced"] .health-tables-toggle {
+  transition: none;
+}
+
 /* ---- Clean Statement Printing ---- */
 @media print {
   html,

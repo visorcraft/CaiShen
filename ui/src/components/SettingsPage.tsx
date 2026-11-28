@@ -53,6 +53,7 @@ import {
 import { BackupExportScreen } from "./BackupExportScreen";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { useToast } from "./ToastProvider";
 import { ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
@@ -497,6 +498,9 @@ export const SettingsPage = memo(function SettingsPage({
   // Diagnostics: Health check + Audit log
   const [healthReport, setHealthReport] = useState<BookHealthReportDto | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [healthTablesExpanded, setHealthTablesExpanded] = useState(false);
+  const [healthShowEmptyTables, setHealthShowEmptyTables] = useState(false);
+  const [healthTableSort, setHealthTableSort] = useState<"rows" | "name">("rows");
   const [auditEntries, setAuditEntries] = useState<AuditLogEntryDto[]>([]);
   const [auditBusy, setAuditBusy] = useState(false);
   const [auditLoaded, setAuditLoaded] = useState(false);
@@ -519,6 +523,10 @@ export const SettingsPage = memo(function SettingsPage({
   const bladeSearchInputRef = useRef<HTMLInputElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const { pushToast } = useToast();
 
   const { handleError: handleLedgerError } = useScreenActions({
     client,
@@ -532,6 +540,13 @@ export const SettingsPage = memo(function SettingsPage({
   });
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     setActiveBlade(initialBlade);
     if (initialBlade === "about") {
       setAboutSubView("about");
@@ -540,6 +555,10 @@ export const SettingsPage = memo(function SettingsPage({
 
   useEffect(() => {
     setBladeSearchQuery("");
+    setHealthReport(null);
+    setHealthTablesExpanded(false);
+    setHealthShowEmptyTables(false);
+    setHealthBusy(false);
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -959,17 +978,103 @@ export const SettingsPage = memo(function SettingsPage({
   };
 
   const handleRunHealthCheck = async () => {
+    const epochAtStart = lockEpochRef.current;
     setHealthBusy(true);
     setLedgerBanner(null);
     try {
       const report = await client.bookHealthCheck();
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setHealthReport(report);
+      const issueCount =
+        report.check_issues.length +
+        (report.internal_tables_ok ? 0 : 1) +
+        (report.dropped_corrupt_runs.length > 0 ? 1 : 0);
+      const isHealthy = report.healthy && issueCount === 0;
+      if (isHealthy) {
+        pushToast({
+          kind: "success",
+          text: t("settings-health-toast-healthy", {
+            version: report.schema_version,
+            rows: report.total_rows.toLocaleString(),
+          }),
+        });
+      } else {
+        pushToast({
+          kind: "warning",
+          text: t("settings-health-toast-issues", {
+            count: Math.max(issueCount, 1),
+          }),
+        });
+      }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       handleLedgerError(err);
     } finally {
-      setHealthBusy(false);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        setHealthBusy(false);
+      }
     }
   };
+
+  const healthSummary = useMemo(() => {
+    if (!healthReport) {
+      return null;
+    }
+    const issues: string[] = [...healthReport.check_issues];
+    if (!healthReport.internal_tables_ok) {
+      issues.push(t("settings-health-internal-tables-issue"));
+    }
+    if (healthReport.dropped_corrupt_runs.length > 0) {
+      issues.push(
+        t("settings-health-corrupt-runs-issue", {
+          count: healthReport.dropped_corrupt_runs.length,
+          runs: healthReport.dropped_corrupt_runs.join(", "),
+        }),
+      );
+    }
+    const isHealthy = healthReport.healthy && issues.length === 0;
+    const badgeClass = isHealthy
+      ? "badge badge--fresh"
+      : !healthReport.healthy || healthReport.dropped_corrupt_runs.length > 0
+        ? "badge badge--stale"
+        : "badge badge--aging";
+    const totalTables = healthReport.table_row_counts.length;
+    const emptyTablesCount = healthReport.table_row_counts.filter(([, rows]) => rows === 0).length;
+    const nonEmptyTablesCount = totalTables - emptyTablesCount;
+    const maxRows = Math.max(
+      1,
+      ...healthReport.table_row_counts.map(([, rows]) => rows),
+    );
+    const filteredTables =
+      emptyTablesCount > 0 && nonEmptyTablesCount > 0 && !healthShowEmptyTables
+        ? healthReport.table_row_counts.filter(([, rows]) => rows > 0)
+        : [...healthReport.table_row_counts];
+    filteredTables.sort((a, b) =>
+      healthTableSort === "rows"
+        ? b[1] - a[1] || a[0].localeCompare(b[0])
+        : a[0].localeCompare(b[0]),
+    );
+    const schemaLabel =
+      healthReport.schema_version === healthReport.expected_schema_version
+        ? `v${healthReport.schema_version}`
+        : `v${healthReport.schema_version} / v${healthReport.expected_schema_version}`;
+
+    return {
+      issues,
+      isHealthy,
+      badgeClass,
+      totalTables,
+      emptyTablesCount,
+      nonEmptyTablesCount,
+      maxRows,
+      visibleTables: filteredTables,
+      schemaLabel,
+    };
+  }, [healthReport, healthShowEmptyTables, healthTableSort, t]);
 
   const handleSaveReminders = async (e: FormEvent) => {
     e.preventDefault();
@@ -2133,24 +2238,225 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                 </div>
 
-                {healthReport && (
+                {healthReport && healthSummary && (
                   <div
-                    className={
-                      healthReport.healthy ? "banner banner--success" : "banner banner--warning"
-                    }
+                    className={`health-status-card ${
+                      healthSummary.isHealthy
+                        ? "health-status-card--healthy"
+                        : "health-status-card--issues"
+                    }`}
                     role="status"
-                    data-testid="settings-health-result"
+                    data-testid="health-status-card"
                   >
-                    <span>
-                      {healthReport.healthy
-                        ? t("settings-health-ok", {
-                            version: healthReport.schema_version,
-                            rows: healthReport.total_rows,
-                          })
-                        : t("settings-health-issues", {
-                            count: healthReport.check_issues.length,
+                    <div className="health-status-header">
+                      <span
+                        className={healthSummary.badgeClass}
+                        data-testid="health-status-badge"
+                      >
+                        {healthSummary.isHealthy
+                          ? t("settings-health-status-healthy")
+                          : t("settings-health-status-issues")}
+                      </span>
+                      <span
+                        className="health-status-summary"
+                        data-testid="settings-health-result"
+                      >
+                        {healthSummary.isHealthy
+                          ? t("settings-health-ok", {
+                              version: healthReport.schema_version,
+                              rows: healthReport.total_rows.toLocaleString(),
+                            })
+                          : t("settings-health-issues", {
+                              count: Math.max(healthSummary.issues.length, 1),
+                            })}
+                      </span>
+                    </div>
+
+                    <div className="health-metrics-row">
+                      <div className="health-metric-pill" data-testid="health-metric-schema">
+                        <span className="health-metric-label">
+                          {t("settings-health-metric-schema")}
+                        </span>
+                        <span className="health-metric-value mono-num">
+                          {healthSummary.schemaLabel}
+                        </span>
+                      </div>
+                      <div className="health-metric-pill" data-testid="health-metric-tables">
+                        <span className="health-metric-label">
+                          {t("settings-health-metric-tables")}
+                        </span>
+                        <span className="health-metric-value mono-num">
+                          {healthSummary.totalTables.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="health-metric-pill" data-testid="health-metric-rows">
+                        <span className="health-metric-label">
+                          {t("settings-health-metric-rows")}
+                        </span>
+                        <span className="health-metric-value mono-num">
+                          {healthReport.total_rows.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="health-metric-pill" data-testid="health-metric-migrations">
+                        <span className="health-metric-label">
+                          {t("settings-health-metric-migrations")}
+                        </span>
+                        <span className="health-metric-value mono-num">
+                          {healthReport.applied_migrations.length.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="health-metric-pill" data-testid="health-metric-internal">
+                        <span className="health-metric-label">
+                          {t("settings-health-metric-internal")}
+                        </span>
+                        <span className="health-metric-value">
+                          {healthReport.internal_tables_ok
+                            ? t("settings-health-metric-internal-ok")
+                            : t("settings-health-metric-internal-error")}
+                        </span>
+                      </div>
+                      <div className="health-metric-pill" data-testid="health-metric-encryption">
+                        <span className="health-metric-label">
+                          {t("settings-health-metric-encryption")}
+                        </span>
+                        <span className="health-metric-value">
+                          {t("settings-health-encryption-value")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {healthSummary.issues.length > 0 && (
+                      <div className="health-issues-box" data-testid="health-issues-list">
+                        <div className="health-issues-title">
+                          {t("settings-health-issues-heading")}
+                        </div>
+                        <ul className="health-issues-ul">
+                          {healthSummary.issues.map((issue, idx) => (
+                            <li key={`${idx}-${issue}`}>{issue}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="health-tables-disclosure">
+                      <button
+                        type="button"
+                        className="health-tables-toggle"
+                        aria-expanded={healthTablesExpanded}
+                        aria-controls="settings-health-table-counts-panel"
+                        data-testid="health-table-counts-toggle"
+                        onClick={() => setHealthTablesExpanded((prev) => !prev)}
+                      >
+                        <span className="health-tables-caret" aria-hidden="true">
+                          {healthTablesExpanded ? "▾" : "▸"}
+                        </span>
+                        <span>
+                          {t("settings-health-tables-toggle", {
+                            count: healthSummary.totalTables,
                           })}
-                    </span>
+                        </span>
+                      </button>
+
+                      {healthTablesExpanded && (
+                        <div
+                          id="settings-health-table-counts-panel"
+                          className="health-tables-panel"
+                          data-testid="health-table-counts"
+                        >
+                          <div className="health-tables-controls">
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              data-testid="health-table-sort-toggle"
+                              onClick={() =>
+                                setHealthTableSort((prev) =>
+                                  prev === "rows" ? "name" : "rows",
+                                )
+                              }
+                            >
+                              {healthTableSort === "rows"
+                                ? t("settings-health-tables-sort-rows")
+                                : t("settings-health-tables-sort-name")}
+                            </button>
+
+                            {healthSummary.emptyTablesCount > 0 &&
+                              healthSummary.nonEmptyTablesCount > 0 && (
+                                <label className="health-tables-empty-toggle">
+                                  <input
+                                    type="checkbox"
+                                    checked={healthShowEmptyTables}
+                                    data-testid="health-show-empty-tables"
+                                    onChange={(e) =>
+                                      setHealthShowEmptyTables(e.target.checked)
+                                    }
+                                  />
+                                  <span>
+                                    {t("settings-health-tables-show-empty", {
+                                      count: healthSummary.emptyTablesCount,
+                                    })}
+                                  </span>
+                                </label>
+                              )}
+                          </div>
+
+                          {healthSummary.visibleTables.length === 0 ? (
+                            <div className="field-hint">
+                              {t("settings-health-tables-empty")}
+                            </div>
+                          ) : (
+                            <table className="health-tables-grid">
+                              <thead>
+                                <tr>
+                                  <th>{t("settings-health-tables-col-table")}</th>
+                                  <th className="health-tables-col-rows">
+                                    {t("settings-health-tables-col-rows")}
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {healthSummary.visibleTables.map(([tableName, rowCount]) => {
+                                  const barPct =
+                                    rowCount > 0
+                                      ? Math.max(
+                                          4,
+                                          Math.round(
+                                            (rowCount / healthSummary.maxRows) * 100,
+                                          ),
+                                        )
+                                      : 0;
+                                  return (
+                                    <tr
+                                      key={tableName}
+                                      data-testid={`health-table-row-${tableName}`}
+                                    >
+                                      <td>
+                                        <code className="health-table-name">{tableName}</code>
+                                      </td>
+                                      <td className="health-tables-cell-rows">
+                                        <div className="health-table-count-wrap">
+                                          <div
+                                            className="health-table-bar-track"
+                                            aria-hidden="true"
+                                          >
+                                            <div
+                                              className="health-table-bar-fill"
+                                              style={{ width: `${barPct}%` }}
+                                            />
+                                          </div>
+                                          <span className="mono-num">
+                                            {rowCount.toLocaleString()}
+                                          </span>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
