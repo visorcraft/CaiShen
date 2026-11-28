@@ -17,7 +17,11 @@ import type {
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
-import { LoanAprPill, LoanPayoffBadge } from "../LoanSummaryTelemetry";
+import {
+  LoanAprPill,
+  LoanPayoffBadge,
+  computeLoansSummaryMetrics,
+} from "../LoanSummaryTelemetry";
 import { VehicleWarrantyTelemetry } from "../VehicleWarrantyTelemetry";
 import {
   buildAccountContextMenuEntries,
@@ -41,8 +45,6 @@ import {
   computeShareBps,
   formatSharePercent,
   isZeroMinorUnits,
-  sumMinorUnits,
-  sumPositiveMinorUnits,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import {
@@ -410,16 +412,45 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   }, [collator, metricsByPropertyId, query, rows, showZeroBalances, sortCol, sortDir, today]);
 
   const totals = useMemo(() => {
-    const valueMinor = sumMinorUnits(visibleRows.map((r) => r.value_minor));
-    const loanMinor = sumMinorUnits(
-      visibleRows.map((r) => metricsByPropertyId.get(r.id)?.linkedDebtMinor ?? null),
-    );
-    const equityMinor = sumMinorUnits(
-      visibleRows.map((r) => metricsByPropertyId.get(r.id)?.netEquityMinor ?? null),
-    );
-    const positiveValueTotal = sumPositiveMinorUnits(visibleRows.map((r) => r.value_minor));
+    let valueSum = 0n;
+    let valueCount = 0;
+    let loanSum = 0n;
+    let loanCount = 0;
+    let equitySum = 0n;
+    let equityCount = 0;
+    let positiveValueTotal = 0n;
+
+    for (const row of visibleRows) {
+      const val = row.value_minor != null ? parseStrictBigInt(row.value_minor) : null;
+      if (val !== null) {
+        valueSum += val;
+        valueCount += 1;
+        if (val > 0n) {
+          positiveValueTotal += val;
+        }
+      }
+      const metrics = metricsByPropertyId.get(row.id);
+      const debt =
+        metrics?.linkedDebtMinor != null ? parseStrictBigInt(metrics.linkedDebtMinor) : null;
+      if (debt !== null) {
+        loanSum += debt;
+        loanCount += 1;
+      }
+      const eq =
+        metrics?.netEquityMinor != null ? parseStrictBigInt(metrics.netEquityMinor) : null;
+      if (eq !== null) {
+        equitySum += eq;
+        equityCount += 1;
+      }
+    }
+
+    const valueMinor = valueCount > 0 ? valueSum.toString() : null;
+    const loanMinor = loanCount > 0 ? loanSum.toString() : null;
+    const equityMinor = equityCount > 0 ? equitySum.toString() : null;
     const ltvBps =
-      positiveValueTotal > 0n ? computeShareBps(loanMinor, positiveValueTotal) : null;
+      positiveValueTotal > 0n && loanMinor !== null
+        ? computeShareBps(loanMinor, positiveValueTotal)
+        : null;
     return { valueMinor, loanMinor, equityMinor, ltvBps };
   }, [metricsByPropertyId, visibleRows]);
 
@@ -630,12 +661,15 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="prop-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="prop-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={3}>
-                  <strong>{t("sheet-totals")}</strong>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="prop-sheet-total-value"
+                >
                   <MaskedMoneyValue
                     valueMinor={totals.valueMinor}
                     currency={reportingCurrency}
@@ -643,7 +677,10 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="prop-sheet-total-loan"
+                >
                   <MaskedMoneyValue
                     valueMinor={totals.loanMinor}
                     currency={reportingCurrency}
@@ -651,7 +688,10 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className="spreadsheet-td--num" data-testid="prop-sheet-total-equity">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="prop-sheet-total-equity"
+                >
                   <MaskedMoneyValue
                     valueMinor={totals.equityMinor}
                     currency={reportingCurrency}
@@ -663,7 +703,16 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                   className="spreadsheet-td--num mono-num"
                   data-testid="prop-sheet-total-ltv"
                 >
-                  {formatSharePercent(totals.ltvBps, dash)}
+                  {totals.ltvBps !== null ? (
+                    <span
+                      className={maskAmounts ? "amount-masked" : undefined}
+                      data-masked={maskAmounts ? "true" : undefined}
+                    >
+                      {maskAmounts ? "••••" : formatSharePercent(totals.ltvBps, dash)}
+                    </span>
+                  ) : (
+                    dash
+                  )}
                 </td>
                 <td colSpan={3} />
               </tr>
@@ -899,10 +948,33 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
     return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
   }, [collator, query, rows, showZeroBalances, sortCol, sortDir]);
 
-  const totalValueMinor = useMemo(
-    () => sumMinorUnits(visibleRows.map((r) => r.value_minor)),
-    [visibleRows],
-  );
+  const vehicleTotals = useMemo(() => {
+    let valueSum = 0n;
+    let valueCount = 0;
+    let odometerSum = 0n;
+    let odometerCount = 0;
+
+    for (const row of visibleRows) {
+      const val = row.value_minor != null ? parseStrictBigInt(row.value_minor) : null;
+      if (val !== null) {
+        valueSum += val;
+        valueCount += 1;
+      }
+      if (
+        typeof row.current_odometer_miles === "number" &&
+        Number.isSafeInteger(row.current_odometer_miles) &&
+        row.current_odometer_miles >= 0
+      ) {
+        odometerSum += BigInt(row.current_odometer_miles);
+        odometerCount += 1;
+      }
+    }
+
+    return {
+      totalValueMinor: valueCount > 0 ? valueSum.toString() : null,
+      totalOdometerStr: odometerCount > 0 ? odometerSum.toString() : null,
+    };
+  }, [visibleRows]);
 
   const buildTsv = useCallback(
     () => ({
@@ -1099,14 +1171,25 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="veh-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="veh-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={3}>
-                  <strong>{t("sheet-totals")}</strong>
+                <td className="spreadsheet-col-sticky" colSpan={2}>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="veh-sheet-total-odometer"
+                >
+                  {vehicleTotals.totalOdometerStr !== null
+                    ? formatInteger(locale, vehicleTotals.totalOdometerStr)
+                    : dash}
+                </td>
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="veh-sheet-total-value"
+                >
                   <MaskedMoneyValue
-                    valueMinor={totalValueMinor}
+                    valueMinor={vehicleTotals.totalValueMinor}
                     currency={reportingCurrency}
                     scale={reportingScale}
                     maskAmounts={maskAmounts}
@@ -1326,12 +1409,23 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
     return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
   }, [collator, linkedAssetLabel, query, rows, showZeroBalances, sortCol, sortDir, today]);
 
-  const totalBalanceMinor = useMemo(
-    () =>
-      sumMinorUnits(
-        visibleRows.map((r) => reportingAmountForAccount(r.account, reportingCurrency)),
-      ),
-    [reportingCurrency, visibleRows],
+  const totalBalanceMinor = useMemo(() => {
+    let sum = 0n;
+    let count = 0;
+    for (const row of visibleRows) {
+      const balRaw = reportingAmountForAccount(row.account, reportingCurrency);
+      const parsed = balRaw != null ? parseStrictBigInt(balRaw) : null;
+      if (parsed !== null) {
+        sum += parsed;
+        count += 1;
+      }
+    }
+    return count > 0 ? sum.toString() : null;
+  }, [reportingCurrency, visibleRows]);
+
+  const loansSummary = useMemo(
+    () => computeLoansSummaryMetrics(visibleRows, reportingCurrency, reportingScale),
+    [reportingCurrency, reportingScale, visibleRows],
   );
 
   const buildTsv = useCallback(
@@ -1572,12 +1666,36 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="loans-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="loan-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={4}>
-                  <strong>{t("sheet-totals")}</strong>
+                <td className="spreadsheet-col-sticky" colSpan={2}>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
-                <td className="spreadsheet-td--num">
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="loans-sheet-avg-apr"
+                >
+                  {loansSummary.weightedAvgAprBps !== null ? (
+                    <LoanAprPill aprBps={loansSummary.weightedAvgAprBps} compact />
+                  ) : (
+                    <span className="spreadsheet-muted">{dash}</span>
+                  )}
+                </td>
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="loans-sheet-total-monthly"
+                >
+                  <MaskedMoneyValue
+                    valueMinor={loansSummary.totalMonthlyPaymentMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                </td>
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="loans-sheet-total-balance"
+                >
                   <MaskedMoneyValue
                     valueMinor={totalBalanceMinor}
                     currency={reportingCurrency}
