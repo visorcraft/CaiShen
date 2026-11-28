@@ -131,7 +131,8 @@ following in one commit:
 7. `ui/src/components/AboutPages.tsx` -> `FALLBACK_ABOUT_INFO.version`.
 8. `ui/src/test/mockTransport.ts` -> `get_about_info` mock response `version`.
 9. `ui/src/test/revampFeatures.test.tsx` -> About page version assertion.
-10. `README.md` -> `CaiShen v<next>` release version string.
+10. `ui/src/test/qolAboutHighlightsAndShortcuts.test.tsx` -> About modal and About page version assertions.
+11. `README.md` -> `CaiShen v<next>` release version string.
 
 Verify zero stale version strings remain:
 
