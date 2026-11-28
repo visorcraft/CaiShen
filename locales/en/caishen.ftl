@@ -3367,7 +3367,6 @@ announce-hide-zero-on = Hiding zero-balance accounts
 announce-hide-zero-off = Showing zero-balance accounts
 announce-locale-th = Language switched to Thai
 announce-locale-en = Language switched to English
-announce-ledger-locked = Ledger locked
 
 # WCAG 2.1 AA keyboard skip links (Wave 19)
 skip-links-aria = Skip links

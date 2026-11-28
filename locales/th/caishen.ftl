@@ -3124,7 +3124,7 @@ loy-expiry-in-days = หมดอายุใน { $days } วัน
 
 # Loyalty quick points adjustment and collapsible form (Wave 17)
 loy-prog-form-toggle-add = เพิ่มโปรแกรม
-loy-prog-form-toggle-hide = ซ่อนฟอร์ม
+loy-prog-form-toggle-hide = ซ่อนแบบฟอร์ม
 loy-quick-adjust-aria = ปรับยอดคะแนนด่วนสำหรับ { $name }
 loy-quick-adjust-preset-aria = ปรับยอด { $name } จำนวน { $delta } { $unit }
 loy-quick-adjust-input-aria = ระบุจำนวน { $unit } ที่ต้องการปรับสำหรับ { $name }
@@ -3313,7 +3313,6 @@ announce-hide-zero-on = ซ่อนบัญชีที่มียอดเ�
 announce-hide-zero-off = แสดงบัญชีที่มียอดเป็นศูนย์แล้ว
 announce-locale-th = เปลี่ยนภาษาเป็นภาษาไทยแล้ว
 announce-locale-en = เปลี่ยนภาษาเป็นภาษาอังกฤษแล้ว
-announce-ledger-locked = ล็อกสมุดบัญชีแล้ว
 
 # ลิงก์ข้ามเนื้อหาสำหรับคีย์บอร์ดตามมาตรฐาน WCAG 2.1 AA (Wave 19)
 skip-links-aria = ลิงก์ข้ามเนื้อหา

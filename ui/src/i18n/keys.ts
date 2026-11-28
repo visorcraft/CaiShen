@@ -3097,7 +3097,6 @@ export interface MessageVariableMap {
   "announce-hide-zero-off": undefined;
   "announce-locale-th": undefined;
   "announce-locale-en": undefined;
-  "announce-ledger-locked": undefined;
   "skip-links-aria": undefined;
   "skip-to-main": undefined;
   "skip-to-search": undefined;
