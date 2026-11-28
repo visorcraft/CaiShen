@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -84,11 +84,20 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
   onEditAccount,
 }: BankAccountsSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
+  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
+  const mountedRef = useRef(true);
   const { sortCol, sortDir, toggleSort } = useSheetSort<BankSortCol>("bank");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mutationCtx = useMemo(
     () => ({
@@ -101,6 +110,45 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
       formatError,
     }),
     [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+  );
+
+  const buildRowMenuEntries = useCallback(
+    (row: CashAccountRowDto) => {
+      const { account } = row;
+      return buildAccountContextMenuEntries({
+        account,
+        today,
+        formatMoney,
+        t,
+        onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
+        onClearBalance: () => saveInlineAccountBalance(mutationCtx, account, null),
+        onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
+        onEdit: onEditAccount ? () => onEditAccount(row) : undefined,
+        onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+        onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+        onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+      });
+    },
+    [formatMoney, mutationCtx, onEditAccount, onSelectRow, t, today],
+  );
+
+  const handleConfirmUnchanged = useCallback(
+    async (account: AccountRowDto) => {
+      if (busyConfirmId !== null) {
+        return;
+      }
+      setBusyConfirmId(account.id);
+      try {
+        await confirmInlineAccountUnchanged(mutationCtx, account);
+      } catch {
+        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
+      } finally {
+        if (mountedRef.current) {
+          setBusyConfirmId(null);
+        }
+      }
+    },
+    [busyConfirmId, mutationCtx],
   );
 
   const { visibleRows, hiddenZeroCount } = useMemo(() => {
@@ -222,12 +270,13 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
               <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={10} className="spreadsheet-empty-cell">
+                <td colSpan={11} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -239,6 +288,12 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                 const accent = ownerAccentColor(account.is_joint, account.primary_owner_color);
                 const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t);
                 const apyDisplay = formatBpsPercent(row.apy_bps) || dash;
+                const apyTier =
+                  row.apy_bps !== null && row.apy_bps !== undefined && row.apy_bps >= 300
+                    ? "high"
+                    : row.apy_bps !== null && row.apy_bps !== undefined && row.apy_bps > 0
+                      ? "standard"
+                      : null;
 
                 return (
                   <tr
@@ -250,26 +305,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`bank-sheet-row-${account.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(
-                        e,
-                        buildAccountContextMenuEntries({
-                          account,
-                          today,
-                          formatMoney,
-                          t,
-                          onConfirmUnchanged: () =>
-                            confirmInlineAccountUnchanged(mutationCtx, account),
-                          onClearBalance: () =>
-                            saveInlineAccountBalance(mutationCtx, account, null),
-                          onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
-                          onEdit: onEditAccount ? () => onEditAccount(row) : undefined,
-                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
-                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
-                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
-                        }),
-                      )
-                    }
+                    onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -300,7 +336,22 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         <span>{account.owner_names.join(", ") || dash}</span>
                       </span>
                     </td>
-                    <td className="spreadsheet-td--num mono-num">{apyDisplay}</td>
+                    <td className="spreadsheet-td--num mono-num">
+                      {apyTier === "high" ? (
+                        <span
+                          className="badge badge--fresh mono-num"
+                          data-apy-tier="high"
+                        >
+                          {apyDisplay}
+                        </span>
+                      ) : apyTier === "standard" ? (
+                        <span className="mono-num" data-apy-tier="standard">
+                          {apyDisplay}
+                        </span>
+                      ) : (
+                        apyDisplay
+                      )}
+                    </td>
                     <td className="spreadsheet-td--editable spreadsheet-td--num">
                       <InlineMoneyCell
                         valueMinor={account.balance_minor}
@@ -367,6 +418,32 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         </span>
                       )}
                     </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          disabled={closed || busyConfirmId !== null}
+                          title={t("review-confirm-unchanged")}
+                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
+                          data-testid={`bank-sheet-action-confirm-${account.id}`}
+                          onClick={() => void handleConfirmUnchanged(account)}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${account.name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`bank-sheet-more-${account.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildRowMenuEntries(row))}
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -386,7 +463,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={5} />
+                <td colSpan={6} />
               </tr>
             </tfoot>
           )}
