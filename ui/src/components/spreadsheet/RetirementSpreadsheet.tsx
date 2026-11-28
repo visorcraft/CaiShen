@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -21,9 +21,13 @@ import {
   SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
+  compareNullableNumbers,
   compareStrings,
+  computeShareBps,
+  formatSharePercent,
   isZeroMinorUnits,
   sumMinorUnits,
+  sumPositiveMinorUnits,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import {
@@ -41,6 +45,7 @@ type RetSortCol =
   | "subtype"
   | "owner"
   | "balance"
+  | "share"
   | "checked"
   | "beneficiaries"
   | "notes"
@@ -88,11 +93,20 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
   onSelectRow,
 }: RetirementSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
+  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
+  const mountedRef = useRef(true);
   const { sortCol, sortDir, toggleSort } = useSheetSort<RetSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mutationCtx = useMemo(
     () => ({
@@ -107,7 +121,45 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
     [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
   );
 
-  const { visibleRows, hiddenZeroCount } = useMemo(() => {
+  const buildRowMenuEntries = useCallback(
+    (row: RetirementEducationRowDto) => {
+      const { account } = row;
+      return buildAccountContextMenuEntries({
+        account,
+        today,
+        formatMoney,
+        t,
+        onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
+        onClearBalance: () => saveInlineAccountBalance(mutationCtx, account, null),
+        onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
+        onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+        onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+        onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+      });
+    },
+    [formatMoney, mutationCtx, onSelectRow, t, today],
+  );
+
+  const handleConfirmUnchanged = useCallback(
+    async (account: AccountRowDto) => {
+      if (busyConfirmId !== null) {
+        return;
+      }
+      setBusyConfirmId(account.id);
+      try {
+        await confirmInlineAccountUnchanged(mutationCtx, account);
+      } catch {
+        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
+      } finally {
+        if (mountedRef.current) {
+          setBusyConfirmId(null);
+        }
+      }
+    },
+    [busyConfirmId, mutationCtx],
+  );
+
+  const { visibleRows, hiddenZeroCount, totalPositiveBalanceMinor } = useMemo(() => {
     const q = query.trim().toLowerCase();
     let zeroHidden = 0;
     const filtered: RetirementEducationRowDto[] = [];
@@ -134,6 +186,10 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
       filtered.push(row);
     }
 
+    const positiveTotal = sumPositiveMinorUnits(
+      filtered.map((r) => reportingAmountForAccount(r.account, reportingCurrency)),
+    );
+
     const dir = sortDir === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
       let cmp = 0;
@@ -157,6 +213,18 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
           break;
         case "balance":
           cmp = compareMinorUnits(a.account.balance_minor, b.account.balance_minor);
+          break;
+        case "share":
+          cmp = compareNullableNumbers(
+            computeShareBps(
+              reportingAmountForAccount(a.account, reportingCurrency),
+              positiveTotal,
+            ),
+            computeShareBps(
+              reportingAmountForAccount(b.account, reportingCurrency),
+              positiveTotal,
+            ),
+          );
           break;
         case "checked":
           cmp = compareStrings(a.account.last_checked, b.account.last_checked, collator);
@@ -183,8 +251,12 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
       return cmp * dir;
     });
 
-    return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
-  }, [collator, query, rows, showZeroBalances, sortCol, sortDir, t, today]);
+    return {
+      visibleRows: filtered,
+      hiddenZeroCount: zeroHidden,
+      totalPositiveBalanceMinor: positiveTotal,
+    };
+  }, [collator, query, reportingCurrency, rows, showZeroBalances, sortCol, sortDir, t, today]);
 
   const totalBalanceMinor = useMemo(
     () =>
@@ -213,16 +285,18 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
               <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="share" label={t("sheet-col-share")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="beneficiaries" label={t("sheet-col-beneficiaries")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="spreadsheet-empty-cell">
+                <td colSpan={10} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -235,6 +309,8 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                 const subtypeDisplay =
                   row.subtype_label ?? row.account.subtype ?? localizeKind(account.kind, t);
                 const benSummary = formatBeneficiariesSummary(row.beneficiaries);
+                const reportingMinor = reportingAmountForAccount(account, reportingCurrency);
+                const shareBps = computeShareBps(reportingMinor, totalPositiveBalanceMinor);
 
                 return (
                   <tr
@@ -246,25 +322,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`ret-sheet-row-${account.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(
-                        e,
-                        buildAccountContextMenuEntries({
-                          account,
-                          today,
-                          formatMoney,
-                          t,
-                          onConfirmUnchanged: () =>
-                            confirmInlineAccountUnchanged(mutationCtx, account),
-                          onClearBalance: () =>
-                            saveInlineAccountBalance(mutationCtx, account, null),
-                          onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
-                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
-                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
-                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
-                        }),
-                      )
-                    }
+                    onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -303,6 +361,12 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                         }
                       />
                     </td>
+                    <td
+                      className="spreadsheet-td--num mono-num"
+                      data-testid={`ret-sheet-share-${account.id}`}
+                    >
+                      {formatSharePercent(shareBps, dash)}
+                    </td>
                     <td className="spreadsheet-td--compact">
                       <QuickConfirmCell
                         lastChecked={account.last_checked}
@@ -337,6 +401,32 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                         </span>
                       )}
                     </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          disabled={closed || busyConfirmId !== null}
+                          title={t("review-confirm-unchanged")}
+                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
+                          data-testid={`ret-sheet-action-confirm-${account.id}`}
+                          onClick={() => void handleConfirmUnchanged(account)}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${account.name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`ret-sheet-more-${account.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildRowMenuEntries(row))}
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -356,7 +446,15 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={4} />
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="ret-sheet-total-share"
+                >
+                  {totalPositiveBalanceMinor > 0n
+                    ? formatSharePercent(10000, dash)
+                    : dash}
+                </td>
+                <td colSpan={5} />
               </tr>
             </tfoot>
           )}

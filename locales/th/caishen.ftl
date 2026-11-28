@@ -1853,6 +1853,7 @@ sheet-col-due = ครบกำหนด
 sheet-col-limit = วงเงิน
 sheet-col-balance = ยอดคงเหลือ
 sheet-col-reporting-value = มูลค่าสกุลหลัก
+sheet-col-share = สัดส่วน %
 sheet-col-util = ใช้ไป %
 sheet-col-checked = ตรวจล่าสุด
 sheet-col-opened = วันที่เปิด

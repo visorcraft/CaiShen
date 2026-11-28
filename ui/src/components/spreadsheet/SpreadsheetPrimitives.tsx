@@ -78,6 +78,58 @@ export function sumMinorUnits(
   return total.toString();
 }
 
+export function sumPositiveMinorUnits(
+  values: Iterable<MinorUnitsString | null | undefined>,
+): bigint {
+  let total = 0n;
+  for (const raw of values) {
+    if (!raw) {
+      continue;
+    }
+    const parsed = parseStrictBigInt(raw);
+    if (parsed !== null && parsed > 0n) {
+      total += parsed;
+    }
+  }
+  return total;
+}
+
+/**
+ * Exact BigInt portfolio share in basis points (0..10000 for 0.0%..100.0%),
+ * rounded half-up. Returns null when `partMinor` is unknown/null/negative
+ * or when `totalPositiveMinor <= 0n`.
+ */
+export function computeShareBps(
+  partMinor: MinorUnitsString | null | undefined,
+  totalPositiveMinor: bigint,
+): number | null {
+  if (!partMinor || totalPositiveMinor <= 0n) {
+    return null;
+  }
+  const part = parseStrictBigInt(partMinor);
+  if (part === null || part < 0n) {
+    return null;
+  }
+  return Number((part * 10000n + totalPositiveMinor / 2n) / totalPositiveMinor);
+}
+
+/**
+ * Formats basis points (e.g. 4250 -> "42.5%", 10000 -> "100.0%") using exact
+ * integer arithmetic rounded half-up to 1 decimal place.
+ */
+export function formatSharePercent(
+  bps: number | null | undefined,
+  dash: string,
+): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps) || bps < 0) {
+    return dash;
+  }
+  const tenths = Math.floor((Math.trunc(bps) + 5) / 10);
+  const whole = Math.floor(tenths / 10);
+  const frac = tenths % 10;
+  return `${whole}.${frac}%`;
+}
+
 export function compareMinorUnits(
   a: MinorUnitsString | null | undefined,
   b: MinorUnitsString | null | undefined,

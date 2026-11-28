@@ -1862,6 +1862,7 @@ sheet-col-due = Due
 sheet-col-limit = Limit
 sheet-col-balance = Balance
 sheet-col-reporting-value = Reporting value
+sheet-col-share = Share %
 sheet-col-util = Util %
 sheet-col-checked = Checked
 sheet-col-opened = Opened

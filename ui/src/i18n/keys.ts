@@ -1797,6 +1797,7 @@ export interface MessageVariableMap {
   "sheet-col-limit": undefined;
   "sheet-col-balance": undefined;
   "sheet-col-reporting-value": undefined;
+  "sheet-col-share": undefined;
   "sheet-col-util": undefined;
   "sheet-col-checked": undefined;
   "sheet-col-opened": undefined;

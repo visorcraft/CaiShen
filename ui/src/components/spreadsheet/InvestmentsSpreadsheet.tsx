@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -17,9 +17,13 @@ import {
   SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   compareMinorUnits,
+  compareNullableNumbers,
   compareStrings,
+  computeShareBps,
+  formatSharePercent,
   isZeroMinorUnits,
   sumMinorUnits,
+  sumPositiveMinorUnits,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import {
@@ -39,6 +43,7 @@ type InvSortCol =
   | "currency"
   | "balance"
   | "reporting"
+  | "share"
   | "checked"
   | "notes"
   | "status";
@@ -73,11 +78,20 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
   onSelectRow,
 }: InvestmentsSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
+  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
+  const mountedRef = useRef(true);
   const { sortCol, sortDir, toggleSort } = useSheetSort<InvSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mutationCtx = useMemo(
     () => ({
@@ -92,7 +106,45 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
     [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
   );
 
-  const { visibleRows, hiddenZeroCount } = useMemo(() => {
+  const buildRowMenuEntries = useCallback(
+    (row: InvestmentRowDto) => {
+      const { account } = row;
+      return buildAccountContextMenuEntries({
+        account,
+        today,
+        formatMoney,
+        t,
+        onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
+        onClearBalance: () => saveInlineAccountBalance(mutationCtx, account, null),
+        onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
+        onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+        onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+        onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+      });
+    },
+    [formatMoney, mutationCtx, onSelectRow, t, today],
+  );
+
+  const handleConfirmUnchanged = useCallback(
+    async (account: AccountRowDto) => {
+      if (busyConfirmId !== null) {
+        return;
+      }
+      setBusyConfirmId(account.id);
+      try {
+        await confirmInlineAccountUnchanged(mutationCtx, account);
+      } catch {
+        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
+      } finally {
+        if (mountedRef.current) {
+          setBusyConfirmId(null);
+        }
+      }
+    },
+    [busyConfirmId, mutationCtx],
+  );
+
+  const { visibleRows, hiddenZeroCount, totalPositiveReportingMinor } = useMemo(() => {
     const q = query.trim().toLowerCase();
     let zeroHidden = 0;
     const filtered: InvestmentRowDto[] = [];
@@ -120,6 +172,12 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
       }
       filtered.push(row);
     }
+
+    const positiveTotal = sumPositiveMinorUnits(
+      filtered.map((r) =>
+        r.missing_quote ? null : reportingAmountForAccount(r.account, reportingCurrency),
+      ),
+    );
 
     const dir = sortDir === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
@@ -150,8 +208,20 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
           break;
         case "reporting":
           cmp = compareMinorUnits(
-            reportingAmountForAccount(a.account, reportingCurrency),
-            reportingAmountForAccount(b.account, reportingCurrency),
+            a.missing_quote ? null : reportingAmountForAccount(a.account, reportingCurrency),
+            b.missing_quote ? null : reportingAmountForAccount(b.account, reportingCurrency),
+          );
+          break;
+        case "share":
+          cmp = compareNullableNumbers(
+            computeShareBps(
+              a.missing_quote ? null : reportingAmountForAccount(a.account, reportingCurrency),
+              positiveTotal,
+            ),
+            computeShareBps(
+              b.missing_quote ? null : reportingAmountForAccount(b.account, reportingCurrency),
+              positiveTotal,
+            ),
           );
           break;
         case "checked":
@@ -172,7 +242,11 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
       return cmp * dir;
     });
 
-    return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
+    return {
+      visibleRows: filtered,
+      hiddenZeroCount: zeroHidden,
+      totalPositiveReportingMinor: positiveTotal,
+    };
   }, [collator, query, reportingCurrency, rows, showZeroBalances, sortCol, sortDir, t, today]);
 
   const totalReportingMinor = useMemo(
@@ -204,15 +278,17 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
               <SortableHeader column="currency" label={t("sheet-col-currency")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="reporting" label={t("sheet-col-reporting-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="share" label={t("sheet-col-share")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={9} className="spreadsheet-empty-cell">
+                <td colSpan={11} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -222,7 +298,10 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                 const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
                 const closed = isClosedOnDate(account.closed_on, today);
                 const accent = ownerAccentColor(account.is_joint, account.primary_owner_color);
-                const reportingMinor = reportingAmountForAccount(account, reportingCurrency);
+                const reportingMinor = row.missing_quote
+                  ? null
+                  : reportingAmountForAccount(account, reportingCurrency);
+                const shareBps = computeShareBps(reportingMinor, totalPositiveReportingMinor);
 
                 return (
                   <tr
@@ -234,25 +313,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`inv-sheet-row-${account.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(
-                        e,
-                        buildAccountContextMenuEntries({
-                          account,
-                          today,
-                          formatMoney,
-                          t,
-                          onConfirmUnchanged: () =>
-                            confirmInlineAccountUnchanged(mutationCtx, account),
-                          onClearBalance: () =>
-                            saveInlineAccountBalance(mutationCtx, account, null),
-                          onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
-                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
-                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
-                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
-                        }),
-                      )
-                    }
+                    onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -310,6 +371,12 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                         />
                       )}
                     </td>
+                    <td
+                      className="spreadsheet-td--num mono-num"
+                      data-testid={`inv-sheet-share-${account.id}`}
+                    >
+                      {formatSharePercent(shareBps, dash)}
+                    </td>
                     <td className="spreadsheet-td--compact">
                       <QuickConfirmCell
                         lastChecked={account.last_checked}
@@ -341,6 +408,32 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                         </span>
                       )}
                     </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          disabled={closed || busyConfirmId !== null}
+                          title={t("review-confirm-unchanged")}
+                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
+                          data-testid={`inv-sheet-action-confirm-${account.id}`}
+                          onClick={() => void handleConfirmUnchanged(account)}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${account.name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`inv-sheet-more-${account.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildRowMenuEntries(row))}
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -360,7 +453,15 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={3} />
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="inv-sheet-total-share"
+                >
+                  {totalPositiveReportingMinor > 0n
+                    ? formatSharePercent(10000, dash)
+                    : dash}
+                </td>
+                <td colSpan={4} />
               </tr>
             </tfoot>
           )}
