@@ -1985,6 +1985,7 @@ function AppInner({
                 exportable={session.exportableRegisters}
                 mode={bookMode}
                 readOnly={isReadOnlyMismatch}
+                today={today}
                 lockEpoch={lockEpoch}
                 sessionGenRef={sessionGenRef}
                 onLockedError={session.handleLockedError}

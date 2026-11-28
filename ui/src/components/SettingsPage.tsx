@@ -3080,6 +3080,7 @@ export const SettingsPage = memo(function SettingsPage({
                 exportable={exportableRegisters}
                 mode={bookMode}
                 readOnly={isReadOnlyMismatch}
+                today={today}
                 lockEpoch={lockEpoch}
                 sessionGenRef={sessionGenRef}
                 onLockedError={onLockedError ?? (() => {})}

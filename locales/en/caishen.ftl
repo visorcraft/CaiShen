@@ -3141,3 +3141,24 @@ ag-urgency-overdue = Overdue
 ag-urgency-this-week = Due this week (0-7d)
 ag-urgency-this-month = Due this month (8-30d)
 ag-urgency-later = Later (31d+)
+
+# Backup freshness status card & CSV quick-selection presets (Wave 17)
+bk-freshness-title = Backup freshness
+bk-freshness-never = Never backed up
+bk-freshness-today = Backed up today
+bk-freshness-days-ago = Backed up { $days }d ago
+bk-freshness-overdue = Backup overdue ({ $days }d ago)
+bk-freshness-last-date = Last recorded backup: { $date }
+bk-freshness-never-hint = Run an encrypted backup to protect your ledger against device loss.
+bk-freshness-overdue-hint = Over 30 days since your last recorded backup. Create a fresh encrypted copy soon.
+bk-freshness-aging-hint = Consider creating a fresh encrypted backup to keep your archive current.
+bk-freshness-fresh-hint = Your encrypted backup is up to date.
+bk-csv-presets-label = Quick filter
+bk-csv-preset-all = All tables
+bk-csv-preset-financial = Financial only
+bk-csv-preset-household = Household & docs
+bk-csv-preset-safe = Safe / non-secret
+bk-csv-table-count = { $shown } / { $total } tables
+bk-csv-popular-label = Popular tables
+bk-csv-format-safe = UTF-8 CSV · Secrets excluded
+bk-csv-format-secrets = UTF-8 CSV · Plaintext secrets included

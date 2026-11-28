@@ -3103,3 +3103,24 @@ ag-urgency-overdue = เลยกำหนด
 ag-urgency-this-week = ครบกำหนดสัปดาห์นี้ (0-7 วัน)
 ag-urgency-this-month = ครบกำหนดเดือนนี้ (8-30 วัน)
 ag-urgency-later = ภายหลัง (31 วันขึ้นไป)
+
+# การ์ดสถานะความใหม่ของการสำรองข้อมูลและชุดตัวกรอง CSV ด่วน (Wave 17)
+bk-freshness-title = สถานะการสำรองข้อมูลล่าสุด
+bk-freshness-never = ยังไม่เคยสำรองข้อมูล
+bk-freshness-today = สำรองข้อมูลวันนี้แล้ว
+bk-freshness-days-ago = สำรองข้อมูลเมื่อ { $days } วันที่แล้ว
+bk-freshness-overdue = เกินกำหนดสำรองข้อมูล ({ $days } วันที่แล้ว)
+bk-freshness-last-date = สำรองข้อมูลล่าสุดเมื่อ: { $date }
+bk-freshness-never-hint = สำรองข้อมูลแบบเข้ารหัสเพื่อปกป้องสมุดบัญชีของคุณจากความเสียหายหรือการสูญหายของอุปกรณ์
+bk-freshness-overdue-hint = ผ่านมามากกว่า 30 วันนับจากการสำรองข้อมูลล่าสุด ควรสร้างสำเนาเข้ารหัสใหม่โดยเร็ว
+bk-freshness-aging-hint = ควรสร้างสำเนาสำรองข้อมูลแบบเข้ารหัสใหม่เพื่อให้ข้อมูลของคุณเป็นปัจจุบัน
+bk-freshness-fresh-hint = ข้อมูลสำรองแบบเข้ารหัสของคุณเป็นปัจจุบันแล้ว
+bk-csv-presets-label = ตัวกรองด่วน
+bk-csv-preset-all = ทุกตาราง
+bk-csv-preset-financial = เฉพาะการเงิน
+bk-csv-preset-household = ครัวเรือนและเอกสาร
+bk-csv-preset-safe = ปลอดภัย / ไม่มีข้อมูลลับ
+bk-csv-table-count = { $shown } / { $total } ตาราง
+bk-csv-popular-label = ตารางยอดนิยม
+bk-csv-format-safe = UTF-8 CSV · ไม่รวมข้อมูลลับ
+bk-csv-format-secrets = UTF-8 CSV · รวมข้อมูลลับแบบไม่เข้ารหัส

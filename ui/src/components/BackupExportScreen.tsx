@@ -21,6 +21,137 @@ import { ScreenHeader } from "./ScreenHeader";
 import { useToast } from "./ToastProvider";
 import { formatByteSize } from "./formHelpers";
 
+export type BackupFreshnessTier = "never" | "fresh" | "aging" | "overdue";
+
+export interface BackupFreshnessInfo {
+  tier: BackupFreshnessTier;
+  daysAgo: number | null;
+  lastBackupDate: string | null;
+}
+
+export type CsvRegisterPreset = "all" | "financial" | "household" | "safe";
+
+const FINANCIAL_REGISTERS: ReadonlySet<string> = new Set([
+  "account",
+  "balance_observation",
+  "budget_line",
+  "income_line",
+  "contribution_entry",
+  "contribution_limit",
+  "snapshot",
+  "tax_year",
+  "tax_installment",
+  "tax_payment",
+  "quote",
+  "property",
+]);
+
+const REGISTERS_WITH_SECRETS: ReadonlySet<string> = new Set([
+  "account",
+  "login",
+  "person",
+  "policy",
+  "vehicle",
+  "service",
+  "tax_payment",
+  "identity_document",
+]);
+
+const POPULAR_CSV_REGISTERS: readonly string[] = [
+  "account",
+  "balance_observation",
+  "budget_line",
+  "snapshot",
+  "tax_payment",
+  "contribution_entry",
+];
+
+const MS_PER_UTC_DAY = 86_400_000;
+
+/**
+ * Extracts a strict validated civil `YYYY-MM-DD` date from a civil date string
+ * or ISO-8601 timestamp (e.g. `2026-11-28T18:22:37Z`).
+ */
+export function extractCivilDate(value: string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function civilDateToUtcMs(civilDate: string): number {
+  const year = Number(civilDate.slice(0, 4));
+  const month = Number(civilDate.slice(5, 7));
+  const day = Number(civilDate.slice(8, 10));
+  return Date.UTC(year, month - 1, day);
+}
+
+/**
+ * Classifies backup freshness strictly in UTC civil days against book `today`:
+ * - null / blank / invalid -> "never"
+ * - 0..=7 days -> "fresh"
+ * - 8..=30 days -> "aging"
+ * - > 30 days -> "overdue"
+ */
+export function classifyBackupFreshness(
+  lastBackupDateOrIso: string | null | undefined,
+  today: string,
+): BackupFreshnessInfo {
+  const lastBackupDate = extractCivilDate(lastBackupDateOrIso);
+  if (!lastBackupDate) {
+    return { tier: "never", daysAgo: null, lastBackupDate: null };
+  }
+  const todayDate = extractCivilDate(today);
+  if (!todayDate) {
+    return { tier: "never", daysAgo: null, lastBackupDate };
+  }
+  const rawDelta = Math.floor(
+    (civilDateToUtcMs(todayDate) - civilDateToUtcMs(lastBackupDate)) / MS_PER_UTC_DAY,
+  );
+  const daysAgo = Math.max(0, rawDelta);
+  if (daysAgo <= 7) {
+    return { tier: "fresh", daysAgo, lastBackupDate };
+  }
+  if (daysAgo <= 30) {
+    return { tier: "aging", daysAgo, lastBackupDate };
+  }
+  return { tier: "overdue", daysAgo, lastBackupDate };
+}
+
+export function filterRegistersByPreset(
+  registers: readonly string[],
+  preset: CsvRegisterPreset,
+): string[] {
+  switch (preset) {
+    case "financial":
+      return registers.filter((r) => FINANCIAL_REGISTERS.has(r));
+    case "household":
+      return registers.filter((r) => !FINANCIAL_REGISTERS.has(r));
+    case "safe":
+      return registers.filter((r) => !REGISTERS_WITH_SECRETS.has(r));
+    case "all":
+    default:
+      return [...registers];
+  }
+}
+
 const REGISTER_LABEL_KEYS: Record<string, StaticMessageId> = {
   account: "ccol-reg-account",
   balance_observation: "bk-reg-balance-observation",
@@ -104,6 +235,9 @@ interface ScopedExportState {
   backupResult: BackupResultDto | null;
   hostedBackupDone: boolean | null;
   backupError: string | null;
+  sessionBackupAt: string | null;
+  auditBackupAt: string | null;
+  csvPreset: CsvRegisterPreset;
   outputPath: string;
   includeSecrets: boolean;
   plaintextConfirmed: boolean;
@@ -119,6 +253,9 @@ function emptyScopedExportState(lockEpoch: number): ScopedExportState {
     backupResult: null,
     hostedBackupDone: null,
     backupError: null,
+    sessionBackupAt: null,
+    auditBackupAt: null,
+    csvPreset: "all",
     outputPath: "",
     includeSecrets: false,
     plaintextConfirmed: false,
@@ -133,6 +270,8 @@ export interface BackupExportScreenProps {
   exportable: ExportableRegistersDto;
   mode?: "embedded" | "hosted";
   readOnly?: boolean;
+  today?: string;
+  lastBackupAt?: string | null;
   lockEpoch: number;
   sessionGenRef?: MutableRefObject<number>;
   onLockedError: () => void;
@@ -143,11 +282,13 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   exportable,
   mode = "embedded",
   readOnly = false,
+  today,
+  lastBackupAt,
   lockEpoch,
   sessionGenRef,
   onLockedError,
 }: BackupExportScreenProps) {
-  const { locale, t, formatError } = useI18n();
+  const { locale, t, formatError, formatDate } = useI18n();
   const { pushToast } = useToast();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const isHosted = mode === "hosted";
@@ -209,21 +350,85 @@ export const BackupExportScreen = memo(function BackupExportScreen({
     localGenRef.current === token.localGen &&
     latestLockEpochRef.current === token.lockEpoch;
 
+  // Discover most recent backup timestamp from encrypted audit_log when not explicitly provided.
+  useEffect(() => {
+    if (lastBackupAt !== undefined || typeof client.listAuditLog !== "function") {
+      return;
+    }
+    const token = captureSessionToken();
+    let cancelled = false;
+    void client
+      .listAuditLog({ limit: 50 })
+      .then((entries) => {
+        if (cancelled || !isSessionTokenValid(token) || !Array.isArray(entries)) {
+          return;
+        }
+        const latestBackup = entries.find((entry) => {
+          const action = (entry.action ?? "").toLowerCase();
+          const tool = (entry.tool_name ?? "").toLowerCase();
+          return action.includes("backup") || tool.includes("backup");
+        });
+        if (latestBackup?.recorded_at) {
+          patchScoped({ auditBackupAt: latestBackup.recorded_at });
+        }
+      })
+      .catch(() => {
+        // Silently ignore audit-log lookup failures; freshness stays "never" until a backup runs.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, lockEpoch, lastBackupAt]);
+
+  const effectiveToday = useMemo(
+    () => extractCivilDate(today) ?? new Date().toISOString().slice(0, 10),
+    [today],
+  );
+  const effectiveLastBackupAt =
+    viewState.sessionBackupAt ?? lastBackupAt ?? viewState.auditBackupAt ?? null;
+  const freshness = useMemo(
+    () => classifyBackupFreshness(effectiveLastBackupAt, effectiveToday),
+    [effectiveLastBackupAt, effectiveToday],
+  );
+
   // Per-register CSV export state (include_secrets STRICTLY defaults false)
   const safeRegisters = useMemo(
     () => exportable.registers.filter((r) => !r.startsWith("__kit_")),
     [exportable.registers],
   );
+  const filteredRegisters = useMemo(
+    () => filterRegistersByPreset(safeRegisters, viewState.csvPreset),
+    [safeRegisters, viewState.csvPreset],
+  );
+  const popularRegisters = useMemo(
+    () => POPULAR_CSV_REGISTERS.filter((r) => safeRegisters.includes(r)),
+    [safeRegisters],
+  );
   const [selectedRegister, setSelectedRegister] = useState<string>(
     safeRegisters[0] ?? "account",
   );
 
-  // Keep selected register valid when exportable list updates.
+  // Keep selected register valid when exportable list or preset filter updates.
   useEffect(() => {
-    if (safeRegisters.length > 0 && !safeRegisters.includes(selectedRegister)) {
-      setSelectedRegister(safeRegisters[0]!);
+    if (filteredRegisters.length > 0 && !filteredRegisters.includes(selectedRegister)) {
+      setSelectedRegister(filteredRegisters[0]!);
     }
-  }, [safeRegisters, selectedRegister]);
+  }, [filteredRegisters, selectedRegister]);
+
+  const handleSelectPreset = (preset: CsvRegisterPreset) => {
+    patchScoped({ csvPreset: preset });
+    const nextFiltered = filterRegistersByPreset(safeRegisters, preset);
+    if (nextFiltered.length > 0 && !nextFiltered.includes(selectedRegister)) {
+      setSelectedRegister(nextFiltered[0]!);
+    }
+  };
+
+  const handlePickPopularRegister = (reg: string) => {
+    if (!filteredRegisters.includes(reg)) {
+      patchScoped({ csvPreset: "all" });
+    }
+    setSelectedRegister(reg);
+  };
 
   const localizeRegister = (reg: string): string => {
     const key = REGISTER_LABEL_KEYS[reg];
@@ -283,7 +488,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
       if (!isSessionTokenValid(token)) {
         return;
       }
-      patchScoped({ backupResult: res });
+      patchScoped({ backupResult: res, sessionBackupAt: effectiveToday });
       pushToast({
         kind: "success",
         text: t("backup-guide-toast-backup-ok", {
@@ -321,7 +526,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
         return;
       }
       if (res.backup_completed) {
-        patchScoped({ hostedBackupDone: true });
+        patchScoped({ hostedBackupDone: true, sessionBackupAt: effectiveToday });
         pushToast({
           kind: "success",
           text: t("backup-guide-toast-hosted-backup-ok"),
@@ -432,9 +637,58 @@ export const BackupExportScreen = memo(function BackupExportScreen({
     }
   };
 
+  const freshnessBadgeClass =
+    freshness.tier === "fresh"
+      ? "badge badge--fresh"
+      : freshness.tier === "aging"
+        ? "badge badge--aging"
+        : "badge badge--stale";
+
+  const freshnessBadgeText =
+    freshness.tier === "never"
+      ? t("bk-freshness-never")
+      : freshness.tier === "fresh" && freshness.daysAgo === 0
+        ? t("bk-freshness-today")
+        : freshness.tier === "overdue"
+          ? t("bk-freshness-overdue", { days: freshness.daysAgo ?? 0 })
+          : t("bk-freshness-days-ago", { days: freshness.daysAgo ?? 0 });
+
+  const freshnessHintText =
+    freshness.tier === "never"
+      ? t("bk-freshness-never-hint")
+      : freshness.tier === "overdue"
+        ? t("bk-freshness-overdue-hint")
+        : freshness.tier === "aging"
+          ? t("bk-freshness-aging-hint")
+          : t("bk-freshness-fresh-hint");
+
   return (
     <section className="screen-shell" data-testid="backup-export-screen">
       <ScreenHeader title={t("bk-title")} subtitle={t("bk-subtitle")} />
+
+      <div
+        className={`backup-freshness-card backup-freshness-card--${freshness.tier}`}
+        data-testid="bk-freshness-card"
+        data-freshness={freshness.tier}
+        role="status"
+      >
+        <div className="backup-freshness-meta">
+          <div className="backup-freshness-title-row">
+            <span className="backup-freshness-title">{t("bk-freshness-title")}</span>
+            <span className={freshnessBadgeClass} data-testid="bk-freshness-badge">
+              {freshnessBadgeText}
+            </span>
+          </div>
+          <p className="backup-freshness-hint">{freshnessHintText}</p>
+        </div>
+        {freshness.lastBackupDate && (
+          <span className="backup-freshness-date" data-testid="bk-freshness-date">
+            {t("bk-freshness-last-date", {
+              date: formatDate(freshness.lastBackupDate),
+            })}
+          </span>
+        )}
+      </div>
 
       <div className="banner banner--info" data-testid="bk-policy-note">
         <span>{t("bk-policy-note")}</span>
@@ -651,6 +905,90 @@ export const BackupExportScreen = memo(function BackupExportScreen({
             </div>
           )}
 
+          <div className="backup-csv-presets-bar" data-testid="bk-csv-presets-bar">
+            <div className="backup-csv-presets-header">
+              <span className="backup-csv-presets-label">{t("bk-csv-presets-label")}</span>
+              <span
+                className="badge badge--info backup-csv-count-badge"
+                data-testid="bk-csv-table-count"
+              >
+                {t("bk-csv-table-count", {
+                  shown: filteredRegisters.length,
+                  total: safeRegisters.length,
+                })}
+              </span>
+            </div>
+            <div
+              className="backup-csv-presets-row"
+              role="group"
+              aria-label={t("bk-csv-presets-label")}
+              data-testid="bk-csv-presets"
+            >
+              {(
+                [
+                  ["all", "bk-csv-preset-all"],
+                  ["financial", "bk-csv-preset-financial"],
+                  ["household", "bk-csv-preset-household"],
+                  ["safe", "bk-csv-preset-safe"],
+                ] as const
+              ).map(([presetId, labelKey]) => {
+                const active = viewState.csvPreset === presetId;
+                return (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className={
+                      active
+                        ? "backup-csv-preset-btn backup-csv-preset-btn--active"
+                        : "backup-csv-preset-btn"
+                    }
+                    aria-pressed={active}
+                    data-testid={`bk-csv-preset-${presetId}`}
+                    onClick={() => handleSelectPreset(presetId)}
+                  >
+                    {t(labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+            {popularRegisters.length > 0 && (
+              <div className="backup-csv-popular-row" data-testid="bk-csv-popular-chips">
+                <span className="backup-csv-presets-label">{t("bk-csv-popular-label")}:</span>
+                {popularRegisters.map((reg) => {
+                  const active = selectedRegister === reg;
+                  return (
+                    <button
+                      key={reg}
+                      type="button"
+                      className={
+                        active
+                          ? "backup-csv-popular-chip backup-csv-popular-chip--active"
+                          : "backup-csv-popular-chip"
+                      }
+                      aria-pressed={active}
+                      data-testid={`bk-csv-popular-${reg}`}
+                      onClick={() => handlePickPopularRegister(reg)}
+                    >
+                      {localizeRegister(reg)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="backup-csv-format-row">
+              <span
+                className={
+                  viewState.includeSecrets ? "badge badge--stale" : "badge badge--fresh"
+                }
+                data-testid="bk-csv-format-chip"
+              >
+                {viewState.includeSecrets
+                  ? t("bk-csv-format-secrets")
+                  : t("bk-csv-format-safe")}
+              </span>
+            </div>
+          </div>
+
           <div className="form-grid">
             <label className="field">
               <span>{t("bk-register-label")}</span>
@@ -659,7 +997,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
                 value={selectedRegister}
                 onChange={(e) => setSelectedRegister(e.target.value)}
               >
-                {safeRegisters.map((reg) => (
+                {filteredRegisters.map((reg) => (
                   <option key={reg} value={reg}>
                     {localizeRegister(reg)}
                   </option>

@@ -16321,3 +16321,200 @@ input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
 }
+
+/* ---- Backup Freshness Status Card & CSV Quick-Selection Presets ---- */
+.backup-freshness-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s) var(--space-m);
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--separator-strong);
+  border-left: 4px solid var(--separator-strong);
+  background: var(--surface-card);
+}
+
+.backup-freshness-card--fresh {
+  border-left-color: var(--status-fresh-border);
+  background: var(--status-fresh-bg);
+}
+
+.backup-freshness-card--aging {
+  border-left-color: var(--status-aging-border);
+  background: var(--status-aging-bg);
+}
+
+.backup-freshness-card--never,
+.backup-freshness-card--overdue {
+  border-left-color: var(--status-stale-border);
+  background: var(--status-stale-bg);
+}
+
+.backup-freshness-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.backup-freshness-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.backup-freshness-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.backup-freshness-hint {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.backup-freshness-date {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.backup-csv-presets-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-s);
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-2);
+}
+
+.backup-csv-presets-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.backup-csv-presets-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.backup-csv-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.backup-csv-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.backup-csv-preset-btn:hover {
+  background: var(--surface-row-hover);
+}
+
+.backup-csv-preset-btn:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.backup-csv-preset-btn--active {
+  border-color: var(--accent);
+  background: var(--accent-mute);
+  color: var(--text-primary);
+}
+
+.backup-csv-popular-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.backup-csv-popular-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--separator);
+  background: var(--surface-0);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.backup-csv-popular-chip:hover {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+}
+
+.backup-csv-popular-chip:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.backup-csv-popular-chip--active {
+  border-color: var(--accent);
+  background: var(--accent-mute-strong);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.backup-csv-format-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.backup-csv-count-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-contrast="high"] .backup-freshness-card {
+  border-width: 2px;
+  border-left-width: 5px;
+}
+
+:root[data-contrast="high"] .backup-csv-preset-btn--active,
+:root[data-contrast="high"] .backup-csv-popular-chip--active {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .backup-freshness-card,
+  .backup-csv-presets-bar,
+  .backup-csv-preset-btn,
+  .backup-csv-popular-chip {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .backup-freshness-card {
+    border-left-width: 4px;
+  }
+}

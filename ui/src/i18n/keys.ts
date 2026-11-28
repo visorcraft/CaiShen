@@ -2909,6 +2909,25 @@ export interface MessageVariableMap {
   "ag-urgency-this-week": undefined;
   "ag-urgency-this-month": undefined;
   "ag-urgency-later": undefined;
+  "bk-freshness-title": undefined;
+  "bk-freshness-never": undefined;
+  "bk-freshness-today": undefined;
+  "bk-freshness-days-ago": { days: number };
+  "bk-freshness-overdue": { days: number };
+  "bk-freshness-last-date": { date: string };
+  "bk-freshness-never-hint": undefined;
+  "bk-freshness-overdue-hint": undefined;
+  "bk-freshness-aging-hint": undefined;
+  "bk-freshness-fresh-hint": undefined;
+  "bk-csv-presets-label": undefined;
+  "bk-csv-preset-all": undefined;
+  "bk-csv-preset-financial": undefined;
+  "bk-csv-preset-household": undefined;
+  "bk-csv-preset-safe": undefined;
+  "bk-csv-table-count": { shown: number; total: number };
+  "bk-csv-popular-label": undefined;
+  "bk-csv-format-safe": undefined;
+  "bk-csv-format-secrets": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
