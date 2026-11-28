@@ -15563,9 +15563,66 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+.collapsible-form-card__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.collapsible-form-card__title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+}
+
 .collapsible-form-card__title {
   font-size: var(--text-body-emphasis);
   color: var(--text-primary);
+}
+
+.collapsible-form-card__subtitle {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.collapsible-form-card__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--accent);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.collapsible-form-card__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-shrink: 0;
+}
+
+.collapsible-esc-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-button);
+  white-space: nowrap;
+  user-select: none;
 }
 
 .collapsible-form-card__toggle {
@@ -15615,6 +15672,12 @@ input[type="checkbox"] {
   border-top-color: var(--text-primary);
 }
 
+:root[data-contrast="high"] .collapsible-form-card__badge,
+:root[data-contrast="high"] .collapsible-esc-hint {
+  color: var(--text-primary);
+  border-color: var(--text-primary);
+}
+
 @media (forced-colors: active) {
   .collapsible-form-card {
     background: Canvas;
@@ -15624,6 +15687,13 @@ input[type="checkbox"] {
 
   .collapsible-form-card__body {
     border-top-color: CanvasText;
+  }
+
+  .collapsible-form-card__badge,
+  .collapsible-esc-hint {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
   }
 }
 

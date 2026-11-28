@@ -1224,6 +1224,7 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
               toggleLabel={
                 isPolicyFormExpanded ? t("ins-form-toggle-hide") : t("ins-form-toggle-add")
               }
+              badgeText={editingPolicyId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={isPolicyFormExpanded}
               onExpandedChange={handlePolicyFormExpandedChange}
               testId="policy-form-card"

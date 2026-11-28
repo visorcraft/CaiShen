@@ -866,6 +866,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
           <CollapsibleFormCard
             title={editingBenefitId !== null ? t("ben-form-edit-title") : t("ret-benefits-title")}
             toggleLabel={isFormExpanded ? t("ben-form-toggle-hide") : t("ben-form-toggle-add")}
+            badgeText={editingBenefitId !== null ? t("collapsible-editing-badge") : undefined}
             expanded={isFormExpanded}
             onExpandedChange={handleFormExpandedChange}
             testId="benefits-form-card"

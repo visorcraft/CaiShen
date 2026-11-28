@@ -3349,3 +3349,12 @@ skip-links-aria = Skip links
 skip-to-main = Skip to main content
 skip-to-search = Skip to search
 skip-to-nav = Skip to navigation
+
+# CollapsibleFormCard polish & Tax/Contributions inline form toggles (Wave 19)
+collapsible-editing-badge = Editing
+tax-pay-form-toggle-add = Add payment
+tax-pay-form-toggle-hide = Hide form
+ctr-limit-form-toggle-add = Add limit
+ctr-limit-form-toggle-hide = Hide form
+ctr-entry-form-toggle-add = Log contribution
+ctr-entry-form-toggle-hide = Hide form

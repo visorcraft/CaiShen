@@ -969,6 +969,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
               toggleLabel={
                 isDocFormExpanded ? t("id-doc-form-toggle-hide") : t("id-doc-form-toggle-add")
               }
+              badgeText={editingDocId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={isDocFormExpanded}
               onExpandedChange={handleDocFormExpandedChange}
               testId="id-doc-form-card"
@@ -1437,6 +1438,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
               toggleLabel={
                 isScoreFormExpanded ? t("id-score-form-toggle-hide") : t("id-score-form-toggle-add")
               }
+              badgeText={editingScoreId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={isScoreFormExpanded}
               onExpandedChange={handleScoreFormExpandedChange}
               testId="id-score-form-card"

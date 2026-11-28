@@ -858,6 +858,7 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
               toggleLabel={
                 isFormExpanded ? t("loy-prog-form-toggle-hide") : t("loy-prog-form-toggle-add")
               }
+              badgeText={editingProgId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={isFormExpanded}
               onExpandedChange={handleFormExpandedChange}
               testId="loy-program-form-card"

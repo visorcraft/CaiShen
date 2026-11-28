@@ -3298,3 +3298,12 @@ skip-links-aria = ลิงก์ข้ามเนื้อหา
 skip-to-main = ข้ามไปยังเนื้อหาหลัก
 skip-to-search = ข้ามไปยังช่องค้นหา
 skip-to-nav = ข้ามไปยังเมนูนำทาง
+
+# การปรับปรุงการ์ดแบบฟอร์มพับได้และปุ่มพับเก็บแบบฟอร์มภาษี/เงินสมทบ (Wave 19)
+collapsible-editing-badge = กำลังแก้ไข
+tax-pay-form-toggle-add = เพิ่มการชำระภาษี
+tax-pay-form-toggle-hide = ซ่อนแบบฟอร์ม
+ctr-limit-form-toggle-add = เพิ่มวงเงิน
+ctr-limit-form-toggle-hide = ซ่อนแบบฟอร์ม
+ctr-entry-form-toggle-add = บันทึกเงินสมทบ
+ctr-entry-form-toggle-hide = ซ่อนแบบฟอร์ม

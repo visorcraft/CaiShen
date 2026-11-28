@@ -1853,6 +1853,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 editingVehicleId !== null ? t("iv-vehicle-edit-title") : t("iv-vehicle-add-title")
               }
               toggleLabel={vehFormExpanded ? t("lp-form-hide") : t("lp-veh-add-toggle")}
+              badgeText={editingVehicleId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={vehFormExpanded}
               onExpandedChange={handleVehFormExpandedChange}
               testId="vehicle-form-card"
@@ -2809,6 +2810,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                   editingPropId !== null ? t("lp-prop-edit-title") : t("lp-prop-add-title")
                 }
                 toggleLabel={propFormExpanded ? t("lp-form-hide") : t("lp-prop-add-toggle")}
+                badgeText={editingPropId !== null ? t("collapsible-editing-badge") : undefined}
                 expanded={propFormExpanded}
                 onExpandedChange={handlePropFormExpandedChange}
                 testId="property-form-card"

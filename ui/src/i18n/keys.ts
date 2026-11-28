@@ -3080,6 +3080,13 @@ export interface MessageVariableMap {
   "skip-to-main": undefined;
   "skip-to-search": undefined;
   "skip-to-nav": undefined;
+  "collapsible-editing-badge": undefined;
+  "tax-pay-form-toggle-add": undefined;
+  "tax-pay-form-toggle-hide": undefined;
+  "ctr-limit-form-toggle-add": undefined;
+  "ctr-limit-form-toggle-hide": undefined;
+  "ctr-entry-form-toggle-add": undefined;
+  "ctr-entry-form-toggle-hide": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

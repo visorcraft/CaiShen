@@ -30,6 +30,7 @@ import type {
   PersonDto,
   ViewMode,
 } from "@/ipc/types";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import { ContributionDeadlinePill } from "./ContributionDeadlinePill";
 import {
@@ -283,6 +284,10 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   const [seedBusy, setSeedBusy] = useState(false);
 
   // Limit upsert form state
+  const [limitFormExpanded, setLimitFormExpanded] = useState<boolean>(
+    () => overview.limits.length === 0,
+  );
+  const [editingLimitMode, setEditingLimitMode] = useState(false);
   const [limitPersonId, setLimitPersonId] = useState<number>(eligiblePeople[0]?.id ?? 0);
   const [limitSubtypeId, setLimitSubtypeId] = useState<number>(subtypes[0]?.id ?? 0);
   const [limitAmount, setLimitAmount] = useState("");
@@ -290,6 +295,9 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   const [limitBusy, setLimitBusy] = useState(false);
 
   // Contribution entry form state
+  const [entryFormExpanded, setEntryFormExpanded] = useState<boolean>(
+    () => overview.entries.length === 0,
+  );
   const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
   const [editingEntryVersion, setEditingEntryVersion] = useState(1);
   const [entryAccountId, setEntryAccountId] = useState<number>(eligibleAccounts[0]?.id ?? 0);
@@ -313,8 +321,11 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     setLimitsQuery("");
     setEntriesQuery("");
     setBanner(null);
+    setLimitFormExpanded(false);
+    setEditingLimitMode(false);
     setLimitAmount("");
     setLimitNote("");
+    setEntryFormExpanded(false);
     setEditingEntryId(null);
     setEditingEntryVersion(1);
     setEntryAmount("");
@@ -431,6 +442,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       });
       setLimitAmount("");
       setLimitNote("");
+      setEditingLimitMode(false);
       await onDataUpdated();
       setBanner({
         kind: "success",
@@ -448,6 +460,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   };
 
   const startEditLimit = (lim: ContributionLimitDto) => {
+    setLimitFormExpanded(true);
+    setEditingLimitMode(true);
     setLimitPersonId(lim.person_id);
     setLimitSubtypeId(lim.subtype_id);
     setLimitAmount(minorUnitsToEditableString(lim.limit_amount_minor, reportingScale));
@@ -484,6 +498,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   };
 
   const startEditEntry = (entry: ContributionEntryDto) => {
+    setEntryFormExpanded(true);
     setEditingEntryId(entry.id);
     setEditingEntryVersion(entry.version);
     setEntryAccountId(entry.account_id);
@@ -722,6 +737,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
       setEntryAccountId(preferredAccountId);
     }
     setQuickLogRoomKey(room ? `${room.person_id}-${room.subtype_id}` : null);
+    setEntryFormExpanded(true);
     setTab("entries");
     setQuickLogFocusSeq((n) => n + 1);
   };
@@ -731,6 +747,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     setLimitSubtypeId(room.subtype_id);
     setLimitAmount(minorUnitsToEditableString(room.limit_amount_minor, reportingScale));
     setLimitNote(room.limit_note ?? "");
+    setEditingLimitMode(true);
+    setLimitFormExpanded(true);
     setTab("limits");
   };
 
@@ -1878,13 +1896,31 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
         {tab === "limits" && (
           <>
-            <form
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSaveLimit(e)}
-              data-testid="ctr-limit-form"
+            <CollapsibleFormCard
+              title={t("ctr-limit-add-title")}
+              toggleLabel={
+                limitFormExpanded
+                  ? t("ctr-limit-form-toggle-hide")
+                  : t("ctr-limit-form-toggle-add")
+              }
+              badgeText={editingLimitMode ? t("collapsible-editing-badge") : undefined}
+              expanded={limitFormExpanded}
+              onExpandedChange={(next) => {
+                setLimitFormExpanded(next);
+                if (!next) {
+                  setEditingLimitMode(false);
+                }
+              }}
+              testId="ctr-limit-form-card"
+              toggleTestId="toggle-ctr-limit-form"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
             >
-              <strong>{t("ctr-limit-add-title")}</strong>
-              <div className="inv-detail-editor inv-detail-editor--flush">
+              <form
+                onSubmit={(e) => void handleSaveLimit(e)}
+                data-testid="ctr-limit-form"
+              >
+                <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="ctr-lim-person">{t("ctr-limit-person")}</label>
                   <select
@@ -1936,7 +1972,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   {t("ctr-limit-save")}
                 </button>
               </div>
-            </form>
+              </form>
+            </CollapsibleFormCard>
 
             {overview.limits.length === 0 ? (
               <EmptyState message={t("ctr-limits-empty", { year: taxYear })} />
@@ -2093,16 +2130,36 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
         {tab === "entries" && (
           <>
-            <form
-              ref={entryFormRef}
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSubmitEntry(e)}
-              data-testid="ctr-entry-form"
+            <CollapsibleFormCard
+              title={
+                editingEntryId !== null ? t("ctr-entry-edit-title") : t("ctr-entry-add-title")
+              }
+              toggleLabel={
+                entryFormExpanded
+                  ? t("ctr-entry-form-toggle-hide")
+                  : t("ctr-entry-form-toggle-add")
+              }
+              badgeText={
+                editingEntryId !== null ? t("collapsible-editing-badge") : undefined
+              }
+              expanded={entryFormExpanded}
+              onExpandedChange={(next) => {
+                setEntryFormExpanded(next);
+                if (!next && editingEntryId !== null) {
+                  resetEntryForm();
+                }
+              }}
+              testId="ctr-entry-form-card"
+              toggleTestId="toggle-ctr-entry-form"
+              lockEpoch={lockEpoch}
+              autoFocusFirstInput={true}
             >
-              <strong>
-                {editingEntryId !== null ? t("ctr-entry-edit-title") : t("ctr-entry-add-title")}
-              </strong>
-              <div className="inv-detail-editor inv-detail-editor--flush">
+              <form
+                ref={entryFormRef}
+                onSubmit={(e) => void handleSubmitEntry(e)}
+                data-testid="ctr-entry-form"
+              >
+                <div className="inv-detail-editor inv-detail-editor--flush">
                 <div className="field-group">
                   <label htmlFor="ctr-ent-acct">{t("ctr-entry-account")}</label>
                   <select
@@ -2213,7 +2270,8 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   </button>
                 )}
               </div>
-            </form>
+              </form>
+            </CollapsibleFormCard>
 
             {overview.entries.length === 0 ? (
               <EmptyState message={t("ctr-entries-empty", { year: taxYear })} />

@@ -15,6 +15,7 @@ import type {
   TaxYearDto,
   ViewMode,
 } from "@/ipc/types";
+import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
@@ -267,6 +268,7 @@ export const TaxScreen = memo(function TaxScreen({
         yearNum: matched ? matched.year : (prev.epoch === lockEpoch ? prev.yearNum : null),
         yearId: matched ? matched.id : null,
       }));
+      setPayFormExpanded((matched?.payments.length ?? 0) === 0);
     },
     [lockEpoch, taxYears],
   );
@@ -290,6 +292,7 @@ export const TaxScreen = memo(function TaxScreen({
         yearId: preferred?.id ?? null,
       }));
       setNewYearNum(String(clamped));
+      setPayFormExpanded((preferred?.payments.length ?? 0) === 0);
     },
     [lockEpoch, selectedPersonId, taxYears],
   );
@@ -321,6 +324,9 @@ export const TaxScreen = memo(function TaxScreen({
   const [instBusy, setInstBusy] = useState(false);
 
   // Payment form
+  const [payFormExpanded, setPayFormExpanded] = useState<boolean>(
+    () => (defaultTaxYear?.payments.length ?? 0) === 0,
+  );
   const [editingPayId, setEditingPayId] = useState<number | null>(null);
   const [editingPayVersion, setEditingPayVersion] = useState(1);
   const [payInstId, setPayInstId] = useState("");
@@ -362,8 +368,23 @@ export const TaxScreen = memo(function TaxScreen({
       });
       setNewYearNum(String(defaultYear));
       setBanner(null);
+      setPayFormExpanded(false);
+      setEditingPayId(null);
+      setEditingPayVersion(1);
+      setPayInstId("");
+      setPayDate(today || `${defaultYear}-04-15`);
+      setPayAmount("");
+      setPayFee("");
+      setPayMethodId("");
+      setPayProcessor("");
+      setPaySiteUrl("");
+      setPayConf("");
+      setPayClearConf(false);
+      setPayEft("");
+      setPayClearEft(false);
+      setPayNotes("");
     }
-  }, [defaultYear, lockEpoch]);
+  }, [defaultYear, lockEpoch, today]);
 
   const personResolveContext = useMemo<TaxPaymentPersonResolveContext>(
     () => ({
@@ -634,6 +655,7 @@ export const TaxScreen = memo(function TaxScreen({
   };
 
   const startEditPay = (p: TaxPaymentDto) => {
+    setPayFormExpanded(true);
     setEditingPayId(p.id);
     setEditingPayVersion(p.version);
     setPayInstId(p.installment_id != null ? String(p.installment_id) : "");
@@ -1283,18 +1305,38 @@ export const TaxScreen = memo(function TaxScreen({
 
             {tab === "payments" && (
               <>
-                <form
-                  className="nw-chart-card"
-                  onSubmit={(e) => void handleSubmitPay(e)}
-                  data-testid="tax-pay-form"
+                <CollapsibleFormCard
+                  title={
+                    editingPayId !== null ? t("tax-pay-edit-title") : t("tax-pay-add-title")
+                  }
+                  toggleLabel={
+                    payFormExpanded
+                      ? t("tax-pay-form-toggle-hide")
+                      : t("tax-pay-form-toggle-add")
+                  }
+                  badgeText={
+                    editingPayId !== null ? t("collapsible-editing-badge") : undefined
+                  }
+                  expanded={payFormExpanded}
+                  onExpandedChange={(next) => {
+                    setPayFormExpanded(next);
+                    if (!next && editingPayId !== null) {
+                      resetPayForm();
+                    }
+                  }}
+                  testId="tax-pay-form-card"
+                  toggleTestId="toggle-tax-pay-form"
+                  lockEpoch={lockEpoch}
+                  autoFocusFirstInput={true}
                 >
-                  <strong>
-                    {editingPayId !== null ? t("tax-pay-edit-title") : t("tax-pay-add-title")}
-                  </strong>
-                  <div className="field-hint" data-testid="tax-pay-fee-help">
-                    {t("tax-pay-fee-help")}
-                  </div>
-                  <div className="inv-detail-editor inv-detail-editor--flush">
+                  <form
+                    onSubmit={(e) => void handleSubmitPay(e)}
+                    data-testid="tax-pay-form"
+                  >
+                    <div className="field-hint" data-testid="tax-pay-fee-help">
+                      {t("tax-pay-fee-help")}
+                    </div>
+                    <div className="inv-detail-editor inv-detail-editor--flush">
                     <div className="field-group">
                       <label htmlFor="tax-pay-inst">{t("tax-pay-installment")}</label>
                       <select
@@ -1431,7 +1473,8 @@ export const TaxScreen = memo(function TaxScreen({
                       </button>
                     )}
                   </div>
-                </form>
+                  </form>
+                </CollapsibleFormCard>
 
                 {selectedJurisdiction !== null && (
                   <div

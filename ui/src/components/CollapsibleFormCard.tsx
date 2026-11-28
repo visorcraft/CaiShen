@@ -15,6 +15,9 @@ export interface CollapsibleFormCardProps {
   toggleLabel: string;
   expanded: boolean;
   onExpandedChange: (next: boolean) => void;
+  badgeText?: string;
+  subtitle?: string;
+  showEscapeHint?: boolean;
   testId?: string;
   toggleTestId?: string;
   lockEpoch?: number;
@@ -25,6 +28,7 @@ export interface CollapsibleFormCardProps {
 /**
  * Reusable accessible collapsible card for inline Add / Edit forms.
  * - Supports aria-expanded / aria-controls and rotating chevron indicator.
+ * - Optional badgeText pill (e.g. Editing or item count), subtitle, and subtle Esc collapse hint.
  * - Pressing Escape inside the open form collapses it and restores focus to the toggle button.
  * - Synchronously collapses whenever lockEpoch changes so partially typed inputs never linger.
  * - Optionally focuses the first enabled input/select/textarea when expanded by user interaction.
@@ -34,6 +38,9 @@ export function CollapsibleFormCard({
   toggleLabel,
   expanded,
   onExpandedChange,
+  badgeText,
+  subtitle,
+  showEscapeHint = true,
   testId,
   toggleTestId,
   lockEpoch = 0,
@@ -129,38 +136,69 @@ export function CollapsibleFormCard({
       onKeyDown={handleKeyDown}
     >
       <div className="collapsible-form-card__header">
-        <strong className="collapsible-form-card__title">{title}</strong>
-        <button
-          ref={toggleBtnRef}
-          type="button"
-          className="btn-sm btn-subtle collapsible-form-card__toggle"
-          aria-expanded={effectiveExpanded}
-          aria-controls={panelId}
-          data-testid={toggleTestId}
-          onClick={handleToggleClick}
-        >
-          <svg
-            className={
-              effectiveExpanded
-                ? "collapsible-form-card__chevron collapsible-form-card__chevron--open"
-                : "collapsible-form-card__chevron"
-            }
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
+        <div className="collapsible-form-card__heading">
+          <div className="collapsible-form-card__title-row">
+            <strong className="collapsible-form-card__title">{title}</strong>
+            {badgeText && (
+              <span
+                className="collapsible-form-card__badge"
+                data-testid={testId ? `${testId}-badge` : "collapsible-form-badge"}
+              >
+                {badgeText}
+              </span>
+            )}
+          </div>
+          {subtitle && (
+            <span
+              className="collapsible-form-card__subtitle"
+              data-testid={testId ? `${testId}-subtitle` : "collapsible-form-subtitle"}
+            >
+              {subtitle}
+            </span>
+          )}
+        </div>
+        <div className="collapsible-form-card__controls">
+          {effectiveExpanded && showEscapeHint && (
+            <kbd
+              className="collapsible-esc-hint"
+              aria-hidden="true"
+              data-testid={testId ? `${testId}-esc-hint` : "collapsible-esc-hint"}
+            >
+              Esc
+            </kbd>
+          )}
+          <button
+            ref={toggleBtnRef}
+            type="button"
+            className="btn-sm btn-subtle collapsible-form-card__toggle"
+            aria-expanded={effectiveExpanded}
+            aria-controls={panelId}
+            data-testid={toggleTestId}
+            onClick={handleToggleClick}
           >
-            <path
-              d="M6 4L10 8L6 12"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span>{toggleLabel}</span>
-        </button>
+            <svg
+              className={
+                effectiveExpanded
+                  ? "collapsible-form-card__chevron collapsible-form-card__chevron--open"
+                  : "collapsible-form-card__chevron"
+              }
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M6 4L10 8L6 12"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{toggleLabel}</span>
+          </button>
+        </div>
       </div>
       {effectiveExpanded && (
         <div ref={bodyRef} id={panelId} className="collapsible-form-card__body">

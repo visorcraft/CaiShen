@@ -1885,6 +1885,7 @@ export const BudgetScreen = memo(function BudgetScreen({
             <CollapsibleFormCard
               title={editingLineId !== null ? t("bgt-line-edit-title") : t("bgt-line-add-title")}
               toggleLabel={lineFormExpanded ? t("bgt-form-hide") : t("bgt-add-bill-btn")}
+              badgeText={editingLineId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={lineFormExpanded}
               onExpandedChange={handleLineFormExpandedChange}
               testId="budget-line-form-card"
@@ -3321,6 +3322,7 @@ export const BudgetScreen = memo(function BudgetScreen({
             <CollapsibleFormCard
               title={editingIncId !== null ? t("bgt-inc-edit-title") : t("bgt-inc-add-title")}
               toggleLabel={incFormExpanded ? t("bgt-form-hide") : t("bgt-inc-add-toggle")}
+              badgeText={editingIncId !== null ? t("collapsible-editing-badge") : undefined}
               expanded={incFormExpanded}
               onExpandedChange={handleIncFormExpandedChange}
               testId="budget-income-form-card"
