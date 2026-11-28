@@ -5,6 +5,7 @@ import {
   defaultCurrencyScale,
   formatInteger,
   minorUnitsToEditableString,
+  parseBalanceExpressionToMinor,
   parseStrictBigInt,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -20,6 +21,7 @@ import type {
   UpdateSignupBonusPatch,
 } from "@/ipc/types";
 import type { BannerMessage } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import {
   parseOptionalInt,
   parseOptionalMoneyMinor,
@@ -232,6 +234,47 @@ export function isSignupBonusActive(status: string): boolean {
   return status === "active" || status === "in_progress";
 }
 
+export const I64_MAX_MINOR = 9223372036854775807n;
+
+export const QUICK_SPEND_MAJOR_PRESETS = [50n, 100n, 500n] as const;
+
+/**
+ * Converts a major-unit quick-spend preset (e.g. 50n, 100n, 500n) into exact
+ * minor units for the given currency scale using BigInt exponentiation only.
+ */
+export function majorPresetToMinor(majorUnits: bigint, scale: number): bigint {
+  const safeScale = Number.isInteger(scale) && scale >= 0 && scale <= 18 ? scale : 2;
+  return majorUnits * 10n ** BigInt(safeScale);
+}
+
+/**
+ * Adds a strictly positive `deltaMinor` onto `currentSpendMinor` (defaulting
+ * null/undefined/blank to `0n`) using exact BigInt math, guarding against
+ * invalid inputs, non-positive deltas, and signed 64-bit (`i64::MAX`) overflow.
+ *
+ * Returns `null` when the delta is non-positive, the base is invalid/negative,
+ * or the sum would exceed `9223372036854775807n`.
+ */
+export function computeAddedSpendMinor(
+  currentSpendMinor: string | null | undefined,
+  deltaMinor: bigint,
+): bigint | null {
+  if (deltaMinor <= 0n || deltaMinor > I64_MAX_MINOR) {
+    return null;
+  }
+  const base =
+    currentSpendMinor == null || currentSpendMinor.trim() === ""
+      ? 0n
+      : parseStrictBigInt(currentSpendMinor);
+  if (base === null || base < 0n || base > I64_MAX_MINOR) {
+    return null;
+  }
+  if (base > I64_MAX_MINOR - deltaMinor) {
+    return null;
+  }
+  return base + deltaMinor;
+}
+
 export interface SubSpendMetrics {
   targetMinor: bigint;
   currentMinor: bigint;
@@ -392,6 +435,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   onBanner,
 }: SignupBonusPanelProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { pushToast } = useToast();
   const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
   const accountBonuses = useMemo(
     () => bonuses.filter((b) => b.account_id === account.id),
@@ -434,8 +478,21 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   const [busy, setBusy] = useState(false);
   const [reqAmountDrafts, setReqAmountDrafts] = useState<Record<number, string>>({});
   const [reqCountDrafts, setReqCountDrafts] = useState<Record<number, string>>({});
+  const [quickSpendDrafts, setQuickSpendDrafts] = useState<Record<number, string>>({});
+  const [quickSpendErrors, setQuickSpendErrors] = useState<Record<number, string>>({});
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const prevLockEpochRef = useRef(lockEpoch);
+  const lockEpochRef = useRef(lockEpoch);
+  const mountedRef = useRef(true);
+
+  lockEpochRef.current = lockEpoch;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (prevLockEpochRef.current === lockEpoch) {
@@ -446,8 +503,15 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     setModalOpen(false);
     setModalError(null);
     setBusy(false);
+    setQuickSpendDrafts({});
+    setQuickSpendErrors({});
     setModalDraft(makeDefaultModalDraft(account, today));
   }, [account, lockEpoch, today]);
+
+  const closeForm = () => {
+    setModalOpen(false);
+    setModalError(null);
+  };
 
   const { handleError } = useScreenActions({
     client,
@@ -458,7 +522,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   useDialogA11y({
     open: modalOpen,
     containerRef: dialogRef,
-    onClose: () => setModalOpen(false),
+    onClose: closeForm,
   });
 
   // Sync inline requirement progress drafts whenever backend rows refresh.
@@ -839,6 +903,85 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     }
   };
 
+  const handleAddSpendDelta = async (
+    req: SignupBonusRequirementViewDto,
+    deltaMinor: bigint,
+    reqCurr: string,
+    reqScale: number,
+  ) => {
+    if (busy) {
+      return;
+    }
+    const nextMinor = computeAddedSpendMinor(req.current_amount_minor, deltaMinor);
+    if (nextMinor === null) {
+      const msg = deltaMinor > 0n ? formatError("overflow") : t("sub-quick-spend-invalid");
+      setQuickSpendErrors((prev) => ({ ...prev, [req.id]: msg }));
+      onBanner?.({ kind: "error", text: msg });
+      return;
+    }
+
+    const epochAtStart = lockEpochRef.current;
+    setBusy(true);
+    setQuickSpendErrors((prev) => {
+      if (!(req.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[req.id];
+      return next;
+    });
+    onBanner?.(null);
+    try {
+      await client.updateSignupBonusRequirementProgress(req.id, {
+        current_amount_minor: nextMinor.toString(),
+      });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
+      setQuickSpendDrafts((prev) => {
+        if (!(req.id in prev) || prev[req.id] === "") return prev;
+        return { ...prev, [req.id]: "" };
+      });
+      await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
+      const feedbackText = maskAmounts
+        ? t("sub-quick-spend-added-masked")
+        : t("sub-quick-spend-added", {
+            delta: formatMoney(deltaMinor.toString(), reqCurr, reqScale),
+            total: formatMoney(nextMinor.toString(), reqCurr, reqScale),
+          });
+      pushToast({ kind: "success", text: feedbackText });
+      onBanner?.({ kind: "success", text: feedbackText });
+    } catch (err) {
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        handleError(err);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const handleAddCustomSpend = async (
+    req: SignupBonusRequirementViewDto,
+    reqCurr: string,
+    reqScale: number,
+  ) => {
+    const raw = (quickSpendDrafts[req.id] ?? "").trim();
+    const parsed = parseBalanceExpressionToMinor(raw, reqScale, locale);
+    if (!parsed.ok) {
+      const msg = parsed.error === "overflow" ? formatError("overflow") : t("sub-quick-spend-invalid");
+      setQuickSpendErrors((prev) => ({ ...prev, [req.id]: msg }));
+      return;
+    }
+    if (parsed.minor <= 0n) {
+      setQuickSpendErrors((prev) => ({ ...prev, [req.id]: t("sub-quick-spend-invalid") }));
+      return;
+    }
+    await handleAddSpendDelta(req, parsed.minor, reqCurr, reqScale);
+  };
+
   const handleToggleReqComplete = async (req: SignupBonusRequirementViewDto, checked: boolean) => {
     setBusy(true);
     onBanner?.(null);
@@ -902,10 +1045,12 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           type="button"
           className="btn-sm"
           disabled={busy}
+          aria-expanded={modalOpen}
+          aria-controls={`sub-form-${account.id}`}
           data-testid={`sub-add-btn-${account.id}`}
-          onClick={openAddModal}
+          onClick={() => (modalOpen ? closeForm() : openAddModal())}
         >
-          {t("sub-add-btn")}
+          {modalOpen ? t("sub-hide-form") : t("sub-add-btn")}
         </button>
       </div>
 
@@ -1281,7 +1426,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                             {req.target_amount_minor != null && (
                               <input
                                 type="text"
-                                className="mono-num"
+                                className={`mono-num${maskAmounts ? " amount-masked" : ""}`}
                                 style={{ width: "112px" }}
                                 aria-label={`${req.label || localizeReqKind(req.kind)} ${t("sub-current-amount-label")}`}
                                 data-testid={`sub-req-amount-input-${req.id}`}
@@ -1320,6 +1465,102 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                               <span>{t("sub-completed-label")}</span>
                             </label>
                           </div>
+
+                          {isSignupBonusActive(bonus.status) && req.target_amount_minor != null && (
+                            <div
+                              className="sub-quick-spend-row"
+                              role="group"
+                              aria-label={t("sub-quick-spend-aria", {
+                                label: req.label || localizeReqKind(req.kind),
+                              })}
+                              data-testid={`sub-quick-spend-${req.id}`}
+                            >
+                              <div className="sub-quick-spend-presets">
+                                {QUICK_SPEND_MAJOR_PRESETS.map((major) => {
+                                  const deltaMinor = majorPresetToMinor(major, reqScale);
+                                  const formattedDelta = formatMoney(
+                                    deltaMinor.toString(),
+                                    reqCurr,
+                                    reqScale,
+                                  );
+                                  return (
+                                    <button
+                                      key={major.toString()}
+                                      type="button"
+                                      className="btn-sm mono-num"
+                                      disabled={busy}
+                                      aria-label={t("sub-quick-spend-preset-aria", {
+                                        amount: formattedDelta,
+                                        label: req.label || localizeReqKind(req.kind),
+                                      })}
+                                      data-testid={`sub-quick-spend-preset-${req.id}-${major.toString()}`}
+                                      onClick={() =>
+                                        void handleAddSpendDelta(req, deltaMinor, reqCurr, reqScale)
+                                      }
+                                    >
+                                      +{formattedDelta}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="sub-quick-spend-custom">
+                                <input
+                                  type="text"
+                                  className="mono-num sub-quick-spend-input"
+                                  aria-label={t("sub-quick-spend-input-aria", {
+                                    label: req.label || localizeReqKind(req.kind),
+                                  })}
+                                  placeholder={t("sub-quick-spend-placeholder")}
+                                  data-testid={`sub-quick-spend-input-${req.id}`}
+                                  value={quickSpendDrafts[req.id] ?? ""}
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    setQuickSpendDrafts((prev) => ({ ...prev, [req.id]: nextVal }));
+                                    setQuickSpendErrors((prev) => {
+                                      if (!(req.id in prev)) return prev;
+                                      const next = { ...prev };
+                                      delete next[req.id];
+                                      return next;
+                                    });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      void handleAddCustomSpend(req, reqCurr, reqScale);
+                                    } else if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      setQuickSpendDrafts((prev) => ({ ...prev, [req.id]: "" }));
+                                      setQuickSpendErrors((prev) => {
+                                        if (!(req.id in prev)) return prev;
+                                        const next = { ...prev };
+                                        delete next[req.id];
+                                        return next;
+                                      });
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  disabled={busy || !(quickSpendDrafts[req.id] ?? "").trim()}
+                                  data-testid={`sub-quick-spend-add-${req.id}`}
+                                  onClick={() => void handleAddCustomSpend(req, reqCurr, reqScale)}
+                                >
+                                  {t("sub-quick-spend-add-btn")}
+                                </button>
+                              </div>
+                              {quickSpendErrors[req.id] && (
+                                <span
+                                  className="sub-quick-spend-error"
+                                  role="alert"
+                                  data-testid={`sub-quick-spend-error-${req.id}`}
+                                >
+                                  {quickSpendErrors[req.id]}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1333,6 +1574,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
 
       {modalOpen && (
         <div
+          id={`sub-form-${account.id}`}
           ref={dialogRef}
           tabIndex={-1}
           className="modal-backdrop"
@@ -1342,7 +1584,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           data-testid={`sub-modal-${account.id}`}
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              setModalOpen(false);
+              closeForm();
             }
           }}
         >
@@ -1357,7 +1599,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                   ? t("sub-modal-add-title")
                   : t("sub-modal-edit-title")}
               </h2>
-              <button type="button" className="btn-sm" onClick={() => setModalOpen(false)}>
+              <button type="button" className="btn-sm" onClick={closeForm}>
                 {t("dialog-cancel")}
               </button>
             </div>
@@ -1682,7 +1924,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
             </div>
 
             <div className="modal-footer">
-              <button type="button" onClick={() => setModalOpen(false)}>
+              <button type="button" onClick={closeForm}>
                 {t("dialog-cancel")}
               </button>
               <button

@@ -1756,6 +1756,15 @@ export interface MessageVariableMap {
   "sub-filter-completed": undefined;
   "sub-filter-empty": undefined;
   "sub-filter-show-all": undefined;
+  "sub-hide-form": undefined;
+  "sub-quick-spend-aria": { label: string };
+  "sub-quick-spend-preset-aria": { amount: string; label: string };
+  "sub-quick-spend-input-aria": { label: string };
+  "sub-quick-spend-placeholder": undefined;
+  "sub-quick-spend-add-btn": undefined;
+  "sub-quick-spend-added": { delta: string; total: string };
+  "sub-quick-spend-added-masked": undefined;
+  "sub-quick-spend-invalid": undefined;
 
   "acct-notes-title": undefined;
   "acct-notes-placeholder": undefined;

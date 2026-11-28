@@ -1812,6 +1812,15 @@ sub-filter-active = กำลังดำเนินการ
 sub-filter-completed = เสร็จสิ้นแล้ว
 sub-filter-empty = ไม่มีโบนัสสมัครใหม่ที่ตรงกับตัวกรองนี้
 sub-filter-show-all = แสดงทั้งหมด
+sub-hide-form = ซ่อนแบบฟอร์ม
+sub-quick-spend-aria = เพิ่มยอดใช้จ่ายด่วนสำหรับ { $label }
+sub-quick-spend-preset-aria = เพิ่ม { $amount } ให้กับ { $label }
+sub-quick-spend-input-aria = จำนวนยอดใช้จ่ายที่ต้องการเพิ่มให้ { $label }
+sub-quick-spend-placeholder = + จำนวนเงิน
+sub-quick-spend-add-btn = + เพิ่มยอดใช้จ่าย
+sub-quick-spend-added = เพิ่ม { $delta } แล้ว (รวม { $total })
+sub-quick-spend-added-masked = เพิ่มยอดใช้จ่ายในโบนัสสมัครใหม่แล้ว
+sub-quick-spend-invalid = กรุณาระบุจำนวนเงินที่มากกว่าศูนย์
 
 acct-notes-title = หมายเหตุบัญชี
 acct-notes-placeholder = เพิ่มหมายเหตุเกี่ยวกับสิทธิประโยชน์ ข้อเสนอรักษาสิทธิ์ หรือรายละเอียดบัญชี...

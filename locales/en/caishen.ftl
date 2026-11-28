@@ -1829,6 +1829,15 @@ sub-filter-active = Active
 sub-filter-completed = Completed
 sub-filter-empty = No sign-up bonuses match this filter.
 sub-filter-show-all = Show all
+sub-hide-form = Hide form
+sub-quick-spend-aria = Quick add spend for { $label }
+sub-quick-spend-preset-aria = Add { $amount } to { $label }
+sub-quick-spend-input-aria = Custom spend amount to add to { $label }
+sub-quick-spend-placeholder = + Amount
+sub-quick-spend-add-btn = + Add spend
+sub-quick-spend-added = Added { $delta } (total { $total }).
+sub-quick-spend-added-masked = Added spend to sign-up bonus.
+sub-quick-spend-invalid = Enter a positive amount to add.
 
 acct-notes-title = Account notes
 acct-notes-placeholder = Add notes about perks, retention offers, reminders, or account details...

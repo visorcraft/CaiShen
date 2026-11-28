@@ -8173,6 +8173,38 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+.sub-quick-spend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed var(--separator);
+}
+
+.sub-quick-spend-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sub-quick-spend-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sub-quick-spend-input {
+  width: 108px;
+}
+
+.sub-quick-spend-error {
+  font-size: var(--text-caption);
+  color: var(--status-stale-text);
+}
+
 .sub-preset-row {
   display: flex;
   align-items: center;
