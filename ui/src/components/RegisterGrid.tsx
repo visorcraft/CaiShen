@@ -3116,6 +3116,7 @@ export const RegisterGrid = memo(function RegisterGrid({
               aria-label={t("register-quick-search-placeholder")}
               placeholder={t("register-quick-search-placeholder")}
               data-testid="register-quick-search"
+              data-screen-filter-input="true"
               value={quickSearch}
               onChange={(e) => setQuickSearch(e.target.value)}
               onKeyDown={(e) => {

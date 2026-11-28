@@ -114,6 +114,37 @@ function writePersistedSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
+function isVisibleFilterInput(input: HTMLInputElement): boolean {
+  if (input.disabled || input.hidden || input.type === "hidden") {
+    return false;
+  }
+  if (input.closest('[hidden], [aria-hidden="true"]')) {
+    return false;
+  }
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const style = window.getComputedStyle(input);
+    if (style.display === "none" || style.visibility === "hidden") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findFirstVisibleFilterInput(root: ParentNode | null): HTMLInputElement | null {
+  if (!root) {
+    return null;
+  }
+  const candidates = root.querySelectorAll<HTMLInputElement>(
+    'input[data-screen-filter-input="true"]:not([disabled])',
+  );
+  for (const input of candidates) {
+    if (isVisibleFilterInput(input)) {
+      return input;
+    }
+  }
+  return null;
+}
+
 interface AppInnerProps {
   client: CaiShenClient;
   settings: DeviceSettingsDto;
@@ -139,6 +170,7 @@ function AppInner({
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readPersistedSidebarCollapsed);
   const topbarRef = useRef<HTMLElement | null>(null);
+  const mainContentRef = useRef<HTMLElement | null>(null);
 
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
   const openSettingsBlade = useCallback((blade: SettingsBladeId) => setSettingsBlade(blade), []);
@@ -383,6 +415,32 @@ function AppInner({
     }
   }, [session.setupWizardOpen, settingsBlade]);
 
+  const focusActiveScreenFilter = useCallback(() => {
+    if (session.setupWizardOpen || typeof document === "undefined") {
+      return;
+    }
+    if (settingsBlade !== null) {
+      const settingsMain = document.querySelector<HTMLElement>("main.settings-main");
+      const settingsRoot = document.querySelector<HTMLElement>('[data-testid="settings-page"]');
+      const target =
+        findFirstVisibleFilterInput(settingsMain) ?? findFirstVisibleFilterInput(settingsRoot);
+      if (target) {
+        target.focus();
+        target.select();
+      }
+      return;
+    }
+    const activeInput = findFirstVisibleFilterInput(
+      mainContentRef.current ?? document.querySelector<HTMLElement>("main.content-area"),
+    );
+    if (activeInput) {
+      activeInput.focus();
+      activeInput.select();
+      return;
+    }
+    focusGlobalSearch();
+  }, [focusGlobalSearch, session.setupWizardOpen, settingsBlade]);
+
   const triggerManualLock = useCallback(() => {
     closeContextMenu();
     clearToasts();
@@ -442,6 +500,7 @@ function AppInner({
   useGlobalShortcuts({
     enabled: isInteractiveUnlocked,
     onFocusSearch: focusGlobalSearch,
+    onFocusScreenFilter: session.setupWizardOpen ? undefined : focusActiveScreenFilter,
     onLockBook: triggerManualLock,
     onToggleMaskAmounts: handleToggleMaskAmounts,
     onToggleShortcuts: toggleShortcuts,
@@ -1230,7 +1289,7 @@ function AppInner({
           </div>
         </header>
 
-        <main className="content-area">
+        <main className="content-area" ref={mainContentRef}>
           {schemaMismatch && (
             <div
               className="banner banner--error"

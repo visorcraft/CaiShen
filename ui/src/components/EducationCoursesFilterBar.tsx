@@ -170,6 +170,7 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
             placeholder={t("edu-courses-filter-search-placeholder")}
             aria-label={t("edu-courses-filter-search-placeholder")}
             data-testid="edu-courses-search"
+            data-screen-filter-input="true"
             onChange={(e) => onSearchQueryChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape" && searchQuery) {

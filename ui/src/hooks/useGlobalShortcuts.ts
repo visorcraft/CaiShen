@@ -5,6 +5,7 @@ import { ALT_NUMBER_SCREENS, type AltNavDigit } from "./appNav";
 export interface UseGlobalShortcutsOptions {
   enabled: boolean;
   onFocusSearch: () => void;
+  onFocusScreenFilter?: () => void;
   onLockBook: () => void;
   onToggleMaskAmounts?: () => void;
   onToggleShortcuts?: () => void;
@@ -61,6 +62,9 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  * Registers unlocked-session global keyboard shortcuts:
  * - `Ctrl+K` / `Cmd+K`: focuses the global book search bar (suppressed while an
  *   `aria-modal="true"` dialog is open so modal focus traps stay intact)
+ * - `Ctrl+F` / `Cmd+F`: focuses and selects the active screen's local filter/search
+ *   input (falling back to global search; suppressed while an `aria-modal="true"`
+ *   dialog is open)
  * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
  * - `Ctrl+B` / `Cmd+B` (outside text inputs): collapses or expands the left sidebar rail
  * - `Alt+1` .. `Alt+9` (outside text inputs and modals): jumps to screens 1-9
@@ -72,6 +76,7 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
 export function useGlobalShortcuts({
   enabled,
   onFocusSearch,
+  onFocusScreenFilter,
   onLockBook,
   onToggleMaskAmounts,
   onToggleShortcuts,
@@ -80,6 +85,7 @@ export function useGlobalShortcuts({
   onNavigateToScreen,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
+  const onFocusScreenFilterRef = useRef(onFocusScreenFilter);
   const onLockBookRef = useRef(onLockBook);
   const onToggleMaskAmountsRef = useRef(onToggleMaskAmounts);
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
@@ -89,6 +95,7 @@ export function useGlobalShortcuts({
 
   useLayoutEffect(() => {
     onFocusSearchRef.current = onFocusSearch;
+    onFocusScreenFilterRef.current = onFocusScreenFilter;
     onLockBookRef.current = onLockBook;
     onToggleMaskAmountsRef.current = onToggleMaskAmounts;
     onToggleShortcutsRef.current = onToggleShortcuts;
@@ -97,6 +104,7 @@ export function useGlobalShortcuts({
     onNavigateToScreenRef.current = onNavigateToScreen;
   }, [
     onFocusSearch,
+    onFocusScreenFilter,
     onLockBook,
     onToggleMaskAmounts,
     onToggleShortcuts,
@@ -150,6 +158,15 @@ export function useGlobalShortcuts({
           }
           e.preventDefault();
           onFocusSearchRef.current();
+        } else if (!e.shiftKey && key === "f" && onFocusScreenFilterRef.current) {
+          if (
+            typeof document !== "undefined" &&
+            document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+          ) {
+            return;
+          }
+          e.preventDefault();
+          onFocusScreenFilterRef.current();
         } else if (
           ((!e.shiftKey && key === "j") || (e.shiftKey && key === "p")) &&
           onToggleCommandPaletteRef.current

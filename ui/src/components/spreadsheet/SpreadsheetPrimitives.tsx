@@ -1384,6 +1384,7 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
             aria-label={t("sheet-search-placeholder")}
             value={query}
             data-testid={testId ? `${testId}-search` : "spreadsheet-search"}
+            data-screen-filter-input="true"
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={handleKeyDown}
           />

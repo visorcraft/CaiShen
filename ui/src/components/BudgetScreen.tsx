@@ -1521,6 +1521,7 @@ export const BudgetScreen = memo(function BudgetScreen({
                       placeholder={t("budget-bills-search-placeholder")}
                       aria-label={t("budget-bills-search-placeholder")}
                       data-testid="budget-bills-search"
+                      data-screen-filter-input="true"
                       onChange={(e) => setBillsSearchQuery(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Escape" && billsSearchQuery) {
