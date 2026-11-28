@@ -2451,6 +2451,12 @@ nw-chart-readout-change = vs. prev
 nw-chart-keyboard-aria = Net worth history chart. Focus and use Left or Right arrow keys to inspect snapshots, Escape to clear.
 nw-sheet-col-delta = Change vs. prev
 
+## Net Worth Chart Overlay Series Toggles
+nw-series-toggle-aria = Chart overlay series
+nw-series-net-worth = Net worth
+nw-series-assets = Assets
+nw-series-liabilities = Liabilities
+
 ## Investments KPI Strip & Asset-Mix Bar
 inv-kpi-aria = Investments summary
 inv-kpi-total = Total invested

@@ -2327,6 +2327,10 @@ export interface MessageVariableMap {
   "nw-chart-readout-change": undefined;
   "nw-chart-keyboard-aria": undefined;
   "nw-sheet-col-delta": undefined;
+  "nw-series-toggle-aria": undefined;
+  "nw-series-net-worth": undefined;
+  "nw-series-assets": undefined;
+  "nw-series-liabilities": undefined;
   "inv-kpi-aria": undefined;
   "inv-kpi-total": undefined;
   "inv-kpi-brokerage": undefined;

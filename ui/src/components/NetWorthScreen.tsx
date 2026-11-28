@@ -140,6 +140,58 @@ const BUCKET_SERIES = [
   { key: "liability", color: "var(--chart-liability)" },
 ] as const;
 
+export type NetWorthOverlaySeriesKey = "netWorth" | "assets" | "liabilities";
+
+export interface NetWorthSeriesVisibility {
+  netWorth: boolean;
+  assets: boolean;
+  liabilities: boolean;
+}
+
+export const DEFAULT_NET_WORTH_SERIES_VISIBILITY: NetWorthSeriesVisibility = {
+  netWorth: true,
+  assets: false,
+  liabilities: false,
+};
+
+export interface SnapshotSeriesValues {
+  netWorthMinor: bigint;
+  assetsMinor: bigint;
+  /** Signed negative sum of liability buckets (<= 0n) for signed readout display. */
+  signedLiabilitiesMinor: bigint;
+  /** Non-negative magnitude of liabilities (>= 0n) for positive-axis overlay plotting. */
+  liabilitiesMinor: bigint;
+}
+
+export interface NetWorthChartDomain {
+  minMinor: bigint;
+  maxMinor: bigint;
+}
+
+const OVERLAY_SERIES_OPTIONS = [
+  {
+    key: "netWorth",
+    testId: "nw-series-toggle-net-worth",
+    labelKey: "nw-series-net-worth",
+    stroke: "var(--chart-total-line)",
+    dashArray: undefined,
+  },
+  {
+    key: "assets",
+    testId: "nw-series-toggle-assets",
+    labelKey: "nw-series-assets",
+    stroke: "var(--chart-cash)",
+    dashArray: "6 4",
+  },
+  {
+    key: "liabilities",
+    testId: "nw-series-toggle-liabilities",
+    labelKey: "nw-series-liabilities",
+    stroke: "var(--chart-liability)",
+    dashArray: "2 4",
+  },
+] as const;
+
 const CHART_WIDTH = 760;
 const CHART_HEIGHT = 260;
 const PAD_LEFT = 86;
@@ -166,6 +218,81 @@ function snapshotBucketMap(snap: SnapshotDto): Map<string, bigint> {
   return map;
 }
 
+/**
+ * Extracts exact BigInt Net worth, Assets (sum of positive buckets), and
+ * Liabilities (both signed negative sum and positive magnitude) for a snapshot.
+ */
+export function extractSnapshotSeriesValues(snap: SnapshotDto): SnapshotSeriesValues {
+  const bMap = snapshotBucketMap(snap);
+  let assetsMinor = 0n;
+  let signedLiabilitiesMinor = 0n;
+  for (const val of bMap.values()) {
+    if (val > 0n) {
+      assetsMinor += val;
+    } else if (val < 0n) {
+      signedLiabilitiesMinor += val;
+    }
+  }
+  const liabilitiesMinor = signedLiabilitiesMinor < 0n ? -signedLiabilitiesMinor : 0n;
+  const netWorthMinor = safeBigInt(snap.total_minor);
+  return {
+    netWorthMinor,
+    assetsMinor,
+    signedLiabilitiesMinor,
+    liabilitiesMinor,
+  };
+}
+
+/**
+ * Toggles an overlay series while guaranteeing at least one series stays enabled.
+ */
+export function toggleNetWorthSeries(
+  current: NetWorthSeriesVisibility,
+  key: NetWorthOverlaySeriesKey,
+): NetWorthSeriesVisibility {
+  const nextValue = !current[key];
+  if (!nextValue) {
+    const activeCount =
+      (current.netWorth ? 1 : 0) + (current.assets ? 1 : 0) + (current.liabilities ? 1 : 0);
+    if (activeCount <= 1) {
+      return current;
+    }
+  }
+  return { ...current, [key]: nextValue };
+}
+
+/**
+ * Computes exact BigInt Y-axis min/max bounds across all currently enabled overlay series.
+ */
+export function computeNetWorthChartDomain(
+  items: readonly SnapshotSeriesValues[],
+  visibility: NetWorthSeriesVisibility,
+): NetWorthChartDomain {
+  let minMinor = 0n;
+  let maxMinor = 0n;
+  for (const item of items) {
+    if (visibility.netWorth) {
+      if (item.netWorthMinor > maxMinor) maxMinor = item.netWorthMinor;
+      if (item.netWorthMinor < minMinor) minMinor = item.netWorthMinor;
+    }
+    if (visibility.assets) {
+      if (item.assetsMinor > maxMinor) maxMinor = item.assetsMinor;
+      if (item.assetsMinor < minMinor) minMinor = item.assetsMinor;
+    }
+    if (visibility.liabilities) {
+      if (item.liabilitiesMinor > maxMinor) maxMinor = item.liabilitiesMinor;
+      if (item.liabilitiesMinor < minMinor) minMinor = item.liabilitiesMinor;
+    }
+  }
+  return { minMinor, maxMinor };
+}
+
+function buildSvgLinePath(coords: ReadonlyArray<{ x: number; y: number }>): string {
+  return coords
+    .map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+    .join(" ");
+}
+
 interface NetWorthChartPoint {
   snap: SnapshotDto;
   cx: number;
@@ -174,8 +301,11 @@ interface NetWorthChartPoint {
   slotW: number;
   barW: number;
   totalY: number;
+  assetsY: number;
+  liabilitiesY: number;
   total: bigint;
   assetsMinor: bigint;
+  signedLiabilitiesMinor: bigint;
   liabilitiesMinor: bigint;
   segments: Array<{
     key: string;
@@ -190,6 +320,8 @@ interface NetWorthChartModel {
   zeroY: number;
   points: NetWorthChartPoint[];
   polylinePoints: string;
+  assetsPath: string;
+  liabilitiesPath: string;
   guideTicks: Array<{ value: bigint; y: number; isZero: boolean }>;
   labelStride: number;
 }
@@ -202,6 +334,8 @@ interface NetWorthHistoryChartProps {
   timeframe: NetWorthTimeframe;
   filteredCount: number;
   timeframeBar: ReactNode;
+  seriesVisibility: NetWorthSeriesVisibility;
+  onToggleSeries: (key: NetWorthOverlaySeriesKey) => void;
   onResetTimeframe: () => void;
   reportingCurrency: string;
   reportingScale: number;
@@ -217,6 +351,8 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
   timeframe,
   filteredCount,
   timeframeBar,
+  seriesVisibility,
+  onToggleSeries,
   onResetTimeframe,
   reportingCurrency,
   reportingScale,
@@ -362,7 +498,49 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
     <section className="nw-chart-card" data-testid="nw-chart-section">
       <div className="nw-section-header">
         <strong>{t("nw-chart-title")}</strong>
-        {viewMode === "boxes" && timeframeBar}
+        <div className="nw-chart-controls">
+          <div
+            className="nw-series-toggle-bar"
+            role="group"
+            aria-label={t("nw-series-toggle-aria")}
+            data-testid="nw-series-toggle-bar"
+          >
+            {OVERLAY_SERIES_OPTIONS.map((opt) => {
+              const active = seriesVisibility[opt.key];
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={active ? "nw-series-pill nw-series-pill--active" : "nw-series-pill"}
+                  data-testid={opt.testId}
+                  aria-pressed={active}
+                  onClick={() => onToggleSeries(opt.key)}
+                >
+                  <svg
+                    className="nw-series-swatch"
+                    width="18"
+                    height="8"
+                    viewBox="0 0 18 8"
+                    aria-hidden="true"
+                  >
+                    <line
+                      x1="1"
+                      y1="4"
+                      x2="17"
+                      y2="4"
+                      stroke={opt.stroke}
+                      strokeWidth="2.5"
+                      strokeDasharray={opt.dashArray}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span>{t(opt.labelKey)}</span>
+                </button>
+              );
+            })}
+          </div>
+          {viewMode === "boxes" && timeframeBar}
+        </div>
       </div>
       <div className="nw-legend">
         {BUCKET_SERIES.filter((s) => s.key !== "unallocated" || hasUnallocated).map((s) => (
@@ -425,7 +603,13 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                     )}
                   </strong>
                 </span>
-                <span className="nw-chart-readout-metric mono-num">
+                <span
+                  className={
+                    seriesVisibility.assets
+                      ? "nw-chart-readout-metric nw-chart-readout-metric--active mono-num"
+                      : "nw-chart-readout-metric mono-num"
+                  }
+                >
                   <span className="nw-chart-readout-label">
                     {t("nw-chart-readout-assets")}:
                   </span>{" "}
@@ -440,7 +624,13 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                     )}
                   </span>
                 </span>
-                <span className="nw-chart-readout-metric mono-num">
+                <span
+                  className={
+                    seriesVisibility.liabilities
+                      ? "nw-chart-readout-metric nw-chart-readout-metric--active mono-num"
+                      : "nw-chart-readout-metric mono-num"
+                  }
+                >
                   <span className="nw-chart-readout-label">
                     {t("nw-chart-readout-liabilities")}:
                   </span>{" "}
@@ -449,7 +639,7 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                     data-testid="nw-chart-readout-liabilities"
                   >
                     {formatMoney(
-                      activeChartPoint.liabilitiesMinor.toString(),
+                      activeChartPoint.signedLiabilitiesMinor.toString(),
                       reportingCurrency,
                       reportingScale,
                     )}
@@ -527,6 +717,7 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                   fontSize="10"
                   className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                   fill="var(--text-muted)"
+                  data-testid="nw-chart-y-tick"
                 >
                   {formatMoney(tick.value.toString(), reportingCurrency, reportingScale)}
                 </text>
@@ -614,7 +805,7 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
             )}
 
             {/* Net worth total line connecting existing snapshot points */}
-            {chartModel.points.length >= 2 && (
+            {seriesVisibility.netWorth && chartModel.points.length >= 2 && (
               <polyline
                 data-testid="nw-chart-total-line"
                 fill="none"
@@ -625,8 +816,40 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
               />
             )}
 
+            {/* Assets overlay line (dashed) */}
+            {seriesVisibility.assets && chartModel.points.length >= 2 && (
+              <path
+                className="nw-chart-overlay-path nw-chart-overlay-path--assets"
+                data-testid="nw-chart-assets-line"
+                d={chartModel.assetsPath}
+                fill="none"
+                stroke="var(--chart-cash)"
+                strokeWidth="2.25"
+                strokeDasharray="6 4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Liabilities magnitude overlay line (dotted) */}
+            {seriesVisibility.liabilities && chartModel.points.length >= 2 && (
+              <path
+                className="nw-chart-overlay-path nw-chart-overlay-path--liabilities"
+                data-testid="nw-chart-liabilities-line"
+                d={chartModel.liabilitiesPath}
+                fill="none"
+                stroke="var(--chart-liability)"
+                strokeWidth="2.25"
+                strokeDasharray="2 4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+            )}
+
             {/* Outer halo ring highlighting active point */}
-            {activeChartPoint && (
+            {activeChartPoint && seriesVisibility.netWorth && (
               <circle
                 className="nw-chart-point-halo"
                 data-testid="nw-chart-point-halo"
@@ -637,7 +860,30 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
               />
             )}
 
-            {chartModel.points.map((pt, index) => {
+            {/* Active overlay point markers */}
+            {activeChartPoint && seriesVisibility.assets && (
+              <circle
+                className="nw-chart-overlay-marker nw-chart-overlay-marker--assets"
+                data-testid="nw-chart-assets-marker"
+                cx={activeChartPoint.cx}
+                cy={activeChartPoint.assetsY}
+                r="5.5"
+                pointerEvents="none"
+              />
+            )}
+            {activeChartPoint && seriesVisibility.liabilities && (
+              <circle
+                className="nw-chart-overlay-marker nw-chart-overlay-marker--liabilities"
+                data-testid="nw-chart-liabilities-marker"
+                cx={activeChartPoint.cx}
+                cy={activeChartPoint.liabilitiesY}
+                r="5.5"
+                pointerEvents="none"
+              />
+            )}
+
+            {seriesVisibility.netWorth &&
+              chartModel.points.map((pt, index) => {
               const isSelected = selectedSnapshotId === pt.snap.id;
               const isActive = activePointIndex === index;
               const dotLabel = maskAmounts
@@ -740,11 +986,24 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   const [compareOpen, setCompareOpen] = useState(false);
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   const [timeframe, setTimeframe] = useState<NetWorthTimeframe>("all");
+  const [seriesVisibility, setSeriesVisibility] = useState<NetWorthSeriesVisibility>(
+    DEFAULT_NET_WORTH_SERIES_VISIBILITY,
+  );
 
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
     if (compareOpen) {
       setCompareOpen(false);
+    }
+    if (timeframe !== "all") {
+      setTimeframe("all");
+    }
+    if (
+      seriesVisibility.netWorth !== DEFAULT_NET_WORTH_SERIES_VISIBILITY.netWorth ||
+      seriesVisibility.assets !== DEFAULT_NET_WORTH_SERIES_VISIBILITY.assets ||
+      seriesVisibility.liabilities !== DEFAULT_NET_WORTH_SERIES_VISIBILITY.liabilities
+    ) {
+      setSeriesVisibility(DEFAULT_NET_WORTH_SERIES_VISIBILITY);
     }
   }
   const { handleError } = useScreenActions({
@@ -753,9 +1012,9 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     onBanner: setBanner,
   });
 
-  useEffect(() => {
-    setTimeframe("all");
-  }, [lockEpoch]);
+  const handleToggleSeries = useCallback((key: NetWorthOverlaySeriesKey) => {
+    setSeriesVisibility((prev) => toggleNetWorthSeries(prev, key));
+  }, []);
 
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const activePerson = useMemo(
@@ -800,25 +1059,32 @@ export const NetWorthScreen = memo(function NetWorthScreen({
       return null;
     }
 
-    let maxPos = 0n;
-    let minNeg = 0n;
-
     const prepared = chronological.map((snap) => {
       const bMap = snapshotBucketMap(snap);
-      let posSum = 0n;
-      let negSum = 0n;
-      for (const series of BUCKET_SERIES) {
-        const val = bMap.get(series.key) ?? 0n;
-        if (val > 0n) posSum += val;
-        if (val < 0n) negSum += val;
-      }
-      const total = safeBigInt(snap.total_minor);
-      if (posSum > maxPos) maxPos = posSum;
-      if (total > maxPos) maxPos = total;
-      if (negSum < minNeg) minNeg = negSum;
-      if (total < minNeg) minNeg = total;
-      return { snap, bMap, total, assetsMinor: posSum, liabilitiesMinor: negSum };
+      const series = extractSnapshotSeriesValues(snap);
+      return {
+        snap,
+        bMap,
+        total: series.netWorthMinor,
+        assetsMinor: series.assetsMinor,
+        signedLiabilitiesMinor: series.signedLiabilitiesMinor,
+        liabilitiesMinor: series.liabilitiesMinor,
+        series,
+      };
     });
+
+    const seriesDomain = computeNetWorthChartDomain(
+      prepared.map((item) => item.series),
+      seriesVisibility,
+    );
+    let maxPos = seriesDomain.maxMinor;
+    let minNeg = seriesDomain.minMinor;
+
+    // Keep stacked bucket bars within the plotted Y-axis bounds.
+    for (const item of prepared) {
+      if (item.assetsMinor > maxPos) maxPos = item.assetsMinor;
+      if (item.signedLiabilitiesMinor < minNeg) minNeg = item.signedLiabilitiesMinor;
+    }
 
     const span = maxPos - minNeg > 0n ? maxPos - minNeg : 1n;
     const toY = (val: bigint): number => {
@@ -882,14 +1148,19 @@ export const NetWorthScreen = memo(function NetWorthScreen({
         slotW,
         barW,
         totalY: toY(item.total),
+        assetsY: toY(item.assetsMinor),
+        liabilitiesY: toY(item.liabilitiesMinor),
         total: item.total,
         assetsMinor: item.assetsMinor,
+        signedLiabilitiesMinor: item.signedLiabilitiesMinor,
         liabilitiesMinor: item.liabilitiesMinor,
         segments,
       };
     });
 
     const polylinePoints = points.map((p) => `${p.cx.toFixed(1)},${p.totalY.toFixed(1)}`).join(" ");
+    const assetsPath = buildSvgLinePath(points.map((p) => ({ x: p.cx, y: p.assetsY })));
+    const liabilitiesPath = buildSvgLinePath(points.map((p) => ({ x: p.cx, y: p.liabilitiesY })));
     const guideTicks: Array<{ value: bigint; y: number; isZero: boolean }> = [];
     if (maxPos > 0n) {
       guideTicks.push({ value: maxPos, y: toY(maxPos), isZero: false });
@@ -899,8 +1170,8 @@ export const NetWorthScreen = memo(function NetWorthScreen({
       guideTicks.push({ value: minNeg, y: toY(minNeg), isZero: false });
     }
     const labelStride = Math.max(1, Math.ceil(points.length / 8));
-    return { zeroY, points, polylinePoints, guideTicks, labelStride };
-  }, [chronological]);
+    return { zeroY, points, polylinePoints, assetsPath, liabilitiesPath, guideTicks, labelStride };
+  }, [chronological, seriesVisibility]);
 
   const formatGapReason = (reason: string): string => {
     if (reason === "unknown_balance") return t("nw-gap-reason-unknown");
@@ -1244,6 +1515,8 @@ export const NetWorthScreen = memo(function NetWorthScreen({
             timeframe={timeframe}
             filteredCount={filteredSnapshots.length}
             timeframeBar={timeframeBar}
+            seriesVisibility={seriesVisibility}
+            onToggleSeries={handleToggleSeries}
             onResetTimeframe={handleResetTimeframe}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
