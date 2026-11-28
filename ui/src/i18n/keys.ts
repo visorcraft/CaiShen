@@ -187,6 +187,14 @@ export interface MessageVariableMap {
   "register-columns-reset": undefined;
   "register-columns-width": undefined;
   "register-col-resize-hint": undefined;
+  "col-layout-visible-count": { visible: number; total: number };
+  "col-layout-search-placeholder": undefined;
+  "col-layout-presets-label": undefined;
+  "col-layout-preset-all": undefined;
+  "col-layout-preset-compact": undefined;
+  "col-layout-preset-reconciliation": undefined;
+  "col-layout-reset-width": undefined;
+  "col-layout-no-matches": undefined;
   "register-empty": undefined;
   "register-empty-no-accounts": undefined;
   "register-row-count": { count: number };

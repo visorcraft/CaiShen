@@ -44,7 +44,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { DENSITY_ROW_HEIGHTS, type DensityMode } from "@/themes/themes";
-import { ColumnLayoutPanel } from "./ColumnLayoutPanel";
+import { ColumnLayoutPanel, type ColumnLayoutPreset } from "./ColumnLayoutPanel";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
@@ -130,6 +130,19 @@ const ALL_COLUMNS: readonly ColumnDef[] = [
   { id: "login", labelKey: "col-login", defaultWidth: 165 },
   { id: "notes", labelKey: "col-notes", defaultWidth: 220, sortField: "notes" },
 ] as const;
+
+const COMPACT_PRESET_COLUMNS = new Set(["name", "owners", "balance", "staleness", "kind"]);
+
+const RECONCILIATION_PRESET_COLUMNS = new Set([
+  "name",
+  "owners",
+  "balance",
+  "staleness",
+  "last_checked",
+  "last4",
+  "notes",
+  "credit_limit",
+]);
 
 export type RegisterTabId = "all" | "cards" | "cash" | "investments" | "retirement" | "loans";
 
@@ -1743,6 +1756,20 @@ export const RegisterGrid = memo(function RegisterGrid({
     updateLayout(defaultLayout(allColumns));
   }, [allColumns, updateLayout]);
 
+  const handleApplyPreset = useCallback(
+    (preset: ColumnLayoutPreset) => {
+      if (preset === "all") {
+        updateLayout({ ...layout, hidden: [] });
+        return;
+      }
+      const keepSet =
+        preset === "compact" ? COMPACT_PRESET_COLUMNS : RECONCILIATION_PRESET_COLUMNS;
+      const nextHidden = layout.order.filter((colId) => colId !== "name" && !keepSet.has(colId));
+      updateLayout({ ...layout, hidden: nextHidden });
+    },
+    [layout, updateLayout],
+  );
+
   const handleCloseColumnMenu = useCallback(() => {
     setShowColumnMenu(false);
     columnsButtonRef.current?.focus();
@@ -3326,6 +3353,7 @@ export const RegisterGrid = memo(function RegisterGrid({
           onToggleVisibility={toggleColumnVisibility}
           onResize={resizeColumn}
           onMove={moveColumn}
+          onApplyPreset={handleApplyPreset}
         />
       )}
 
