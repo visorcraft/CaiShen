@@ -686,6 +686,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
           <NetWorthSpreadsheet
             overview={overview}
             snapshots={filteredSnapshots}
+            allSnapshots={overview.snapshots}
             timeframeControls={timeframeBar}
             isTimeframeEmpty={isTimeframeEmpty}
             onResetTimeframe={() => setTimeframe("all")}

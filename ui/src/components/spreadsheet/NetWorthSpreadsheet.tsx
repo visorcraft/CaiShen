@@ -11,6 +11,7 @@ import type {
   SnapshotGapDto,
 } from "@/ipc/types";
 import { copyPlainText, useContextMenu } from "../ContextMenu";
+import { computeDeltaPctBps, formatDeltaPctBps } from "../NetWorthDeltaKpiStrip";
 import { localizeSnapshotBucket } from "../StalenessBadge";
 import {
   MaskedMoneyValue,
@@ -45,7 +46,50 @@ type NetWorthSortCol =
   | "unallocated"
   | "liability"
   | "total"
+  | "delta"
   | "gaps";
+
+export interface SnapshotDelta {
+  deltaMinor: bigint | null;
+  deltaPctBps: bigint | null;
+}
+
+/**
+ * Computes exact BigInt period-over-period delta for each snapshot against its
+ * chronologically immediately preceding snapshot (sorted ascending by `as_of`,
+ * tie-broken by `id`). The earliest snapshot has `deltaMinor: null`.
+ */
+export function computeSnapshotDeltas(
+  snapshots: readonly SnapshotDto[],
+): Map<number, SnapshotDelta> {
+  const sorted = [...snapshots].sort((a, b) =>
+    a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of),
+  );
+  const map = new Map<number, SnapshotDelta>();
+  let prevTotal: bigint | null = null;
+  for (const snap of sorted) {
+    const currTotal = parseStrictBigInt(snap.total_minor);
+    if (currTotal === null) {
+      map.set(snap.id, { deltaMinor: null, deltaPctBps: null });
+      continue;
+    }
+    if (prevTotal === null) {
+      map.set(snap.id, { deltaMinor: null, deltaPctBps: null });
+    } else {
+      const deltaMinor = currTotal - prevTotal;
+      const deltaPctBps = computeDeltaPctBps(deltaMinor, prevTotal);
+      map.set(snap.id, { deltaMinor, deltaPctBps });
+    }
+    prevTotal = currTotal;
+  }
+  return map;
+}
+
+function deltaToneClass(delta: bigint): "nw-delta--up" | "nw-delta--down" | "nw-delta--flat" {
+  if (delta > 0n) return "nw-delta--up";
+  if (delta < 0n) return "nw-delta--down";
+  return "nw-delta--flat";
+}
 
 function safeBigInt(raw: string | null | undefined): bigint {
   if (!raw) return 0n;
@@ -82,6 +126,7 @@ function bucketMinorForLive(
 export interface NetWorthSpreadsheetProps {
   overview: NetWorthOverviewDto;
   snapshots?: readonly SnapshotDto[];
+  allSnapshots?: readonly SnapshotDto[];
   timeframeControls?: ReactNode;
   isTimeframeEmpty?: boolean;
   onResetTimeframe?: () => void;
@@ -98,6 +143,7 @@ export interface NetWorthSpreadsheetProps {
 export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
   overview,
   snapshots,
+  allSnapshots,
   timeframeControls,
   isTimeframeEmpty = false,
   onResetTimeframe,
@@ -118,6 +164,20 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
   const dash = t("balance-unknown-dash");
 
   const activeSnapshots = snapshots ?? overview.snapshots;
+  const deltaSourceSnapshots = allSnapshots ?? activeSnapshots;
+
+  const deltaMap = useMemo(
+    () => computeSnapshotDeltas(deltaSourceSnapshots),
+    [deltaSourceSnapshots],
+  );
+
+  const formatSignedMoney = useCallback(
+    (minor: bigint): string => {
+      const formatted = formatMoney(minor.toString(), reportingCurrency, reportingScale);
+      return minor > 0n ? `+${formatted}` : formatted;
+    },
+    [formatMoney, reportingCurrency, reportingScale],
+  );
 
   const hasUnallocated = useMemo(
     () => activeSnapshots.some((s) => safeBigInt(s.unallocated_minor) !== 0n),
@@ -163,6 +223,21 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
 
     const dir = sortDir === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
+      if (sortCol === "delta") {
+        const da = deltaMap.get(a.id)?.deltaMinor ?? null;
+        const db = deltaMap.get(b.id)?.deltaMinor ?? null;
+        if (da === null && db === null) {
+          const tie = a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of);
+          return tie * dir;
+        }
+        if (da === null) return 1;
+        if (db === null) return -1;
+        if (da < db) return -1 * dir;
+        if (da > db) return 1 * dir;
+        const tie = a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of);
+        return tie * dir;
+      }
+
       let cmp = 0;
       switch (sortCol) {
         case "date":
@@ -202,9 +277,9 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
     });
 
     return filtered;
-  }, [activeSnapshots, collator, formatDate, query, sortCol, sortDir]);
+  }, [activeSnapshots, collator, deltaMap, formatDate, query, sortCol, sortDir]);
 
-  const colCount = hasUnallocated ? 13 : 12;
+  const colCount = hasUnallocated ? 14 : 13;
 
   const buildTsv = useCallback(() => {
     const headers: string[] = [
@@ -223,6 +298,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
     headers.push(
       localizeSnapshotBucket("liability", t),
       t("snapshot-total"),
+      t("nw-sheet-col-delta"),
       t("sheet-col-gaps"),
     );
 
@@ -231,6 +307,11 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
         snap.origin === "imported" ? t("nw-origin-imported") : t("nw-origin-computed");
       const origin = snap.revised ? `${originBase} (${t("nw-badge-revised")})` : originBase;
       const unalloc = safeBigInt(snap.unallocated_minor);
+      const snapDelta = deltaMap.get(snap.id);
+      const deltaText =
+        snapDelta && snapDelta.deltaMinor !== null
+          ? formatSignedMoney(snapDelta.deltaMinor)
+          : dash;
       const cells: string[] = [
         formatDate(snap.as_of),
         origin,
@@ -253,13 +334,25 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
       cells.push(
         formatMoney(bucketMinorForSnapshot(snap, "liability"), reportingCurrency, reportingScale),
         formatMoney(snap.total_minor, reportingCurrency, reportingScale),
+        deltaText,
         String(snap.gaps.length),
       );
       return cells;
     });
 
     return { headers, rows };
-  }, [formatDate, formatMoney, hasUnallocated, reportingCurrency, reportingScale, t, visibleSnapshots]);
+  }, [
+    dash,
+    deltaMap,
+    formatDate,
+    formatMoney,
+    formatSignedMoney,
+    hasUnallocated,
+    reportingCurrency,
+    reportingScale,
+    t,
+    visibleSnapshots,
+  ]);
 
   return (
     <div className="spreadsheet-section" data-testid="net-worth-spreadsheet">
@@ -463,6 +556,14 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                 numeric
               />
               <SortableHeader
+                column="delta"
+                label={t("nw-sheet-col-delta")}
+                activeCol={sortCol}
+                direction={sortDir}
+                onSort={toggleSort}
+                numeric
+              />
+              <SortableHeader
                 column="gaps"
                 label={t("sheet-col-gaps")}
                 activeCol={sortCol}
@@ -639,6 +740,54 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         />
                       </strong>
                     </td>
+                    {(() => {
+                      const snapDelta = deltaMap.get(snap.id);
+                      const deltaMinor = snapDelta?.deltaMinor ?? null;
+                      const deltaPctBps = snapDelta?.deltaPctBps ?? null;
+                      if (deltaMinor === null) {
+                        return (
+                          <td
+                            className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap"
+                            data-testid={`nw-sheet-delta-${snap.id}`}
+                          >
+                            <span className="spreadsheet-muted">{dash}</span>
+                          </td>
+                        );
+                      }
+                      if (maskAmounts) {
+                        return (
+                          <td
+                            className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap"
+                            data-testid={`nw-sheet-delta-${snap.id}`}
+                          >
+                            <span
+                              className="mono-num amount-masked"
+                              data-masked="true"
+                              data-mask-dots="true"
+                            >
+                              ••••
+                            </span>
+                          </td>
+                        );
+                      }
+                      const toneClass = deltaToneClass(deltaMinor);
+                      const signedText = formatSignedMoney(deltaMinor);
+                      const pctText =
+                        deltaPctBps !== null
+                          ? formatDeltaPctBps(deltaPctBps, deltaMinor)
+                          : null;
+                      return (
+                        <td
+                          className={`spreadsheet-td--num mono-num spreadsheet-cell-nowrap ${toneClass}`}
+                          data-testid={`nw-sheet-delta-${snap.id}`}
+                        >
+                          <span>{signedText}</span>
+                          {pctText !== null && (
+                            <span className="nw-sheet-delta-pct"> ({pctText})</span>
+                          )}
+                        </td>
+                      );
+                    })()}
                     <td className="spreadsheet-td--num" title={gapSummary || undefined}>
                       {snap.gaps.length > 0 ? (
                         <span className="status-badge status-badge--unknown">

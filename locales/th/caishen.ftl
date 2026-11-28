@@ -2183,3 +2183,4 @@ nw-chart-readout-assets = สินทรัพย์
 nw-chart-readout-liabilities = หนี้สิน
 nw-chart-readout-change = เทียบก่อนหน้า
 nw-chart-keyboard-aria = กราฟประวัติความมั่งคั่งสุทธิ โฟกัสแล้วใช้ปุ่มลูกศรซ้ายหรือขวาเพื่อดูสแนปช็อต กด Escape เพื่อล้างการเลือก
+nw-sheet-col-delta = เปลี่ยนแปลงเทียบก่อนหน้า

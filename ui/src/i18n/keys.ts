@@ -2095,6 +2095,7 @@ export interface MessageVariableMap {
   "nw-chart-readout-liabilities": undefined;
   "nw-chart-readout-change": undefined;
   "nw-chart-keyboard-aria": undefined;
+  "nw-sheet-col-delta": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

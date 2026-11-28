@@ -2066,6 +2066,15 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
+.nw-sheet-delta-pct {
+  font-size: 0.85em;
+  opacity: 0.85;
+}
+
+:root[data-contrast="high"] .nw-sheet-delta-pct {
+  opacity: 1;
+}
+
 /* ---- Net Worth Timeframe Selector ---- */
 .nw-section-header {
   display: flex;
