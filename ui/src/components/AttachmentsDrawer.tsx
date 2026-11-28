@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type MutableRefObject,
 } from "react";
@@ -14,8 +15,182 @@ import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AttachmentMetaDto } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { formatByteSize } from "./formHelpers";
 import { useDialogA11y } from "./useDialogA11y";
+
+export type AttachmentMimeKind =
+  | "pdf"
+  | "image"
+  | "spreadsheet"
+  | "text"
+  | "archive"
+  | "generic";
+
+export function formatHumanFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  const safeBytes = Math.floor(bytes);
+  if (safeBytes < 1024) {
+    return `${safeBytes} B`;
+  }
+  if (safeBytes < 1024 * 1024) {
+    const kib = (safeBytes / 1024).toFixed(1).replace(/\.0$/, "");
+    return `${kib} KiB`;
+  }
+  return `${(safeBytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+export function classifyAttachmentMime(
+  mime: string | null | undefined,
+  filename?: string | null,
+): AttachmentMimeKind {
+  const normMime = (mime ?? "").trim().toLowerCase().split(";")[0]?.trim() ?? "";
+  const normName = (filename ?? "").trim().toLowerCase();
+
+  if (normMime === "application/pdf" || normName.endsWith(".pdf")) {
+    return "pdf";
+  }
+  if (
+    normMime.startsWith("image/") ||
+    /\.(png|jpe?g|webp|gif|svg|bmp|avif|heic)$/.test(normName)
+  ) {
+    return "image";
+  }
+  if (
+    normMime === "text/csv" ||
+    normMime === "application/csv" ||
+    normMime === "application/vnd.ms-excel" ||
+    normMime.includes("spreadsheetml") ||
+    normMime.includes("opendocument.spreadsheet") ||
+    /\.(csv|xlsx?|ods)$/.test(normName)
+  ) {
+    return "spreadsheet";
+  }
+  if (
+    normMime.startsWith("text/") ||
+    normMime === "application/json" ||
+    /\.(txt|md|markdown|json|log|ya?ml|xml)$/.test(normName)
+  ) {
+    return "text";
+  }
+  if (
+    normMime === "application/zip" ||
+    normMime === "application/x-zip-compressed" ||
+    normMime === "application/gzip" ||
+    normMime === "application/x-gzip" ||
+    normMime === "application/x-tar" ||
+    normMime === "application/x-7z-compressed" ||
+    normMime === "application/vnd.rar" ||
+    /\.(zip|tar|gz|tgz|7z|rar)$/.test(normName)
+  ) {
+    return "archive";
+  }
+  return "generic";
+}
+
+function mimeKindLabelKey(
+  kind: AttachmentMimeKind,
+):
+  | "att-mime-pdf"
+  | "att-mime-image"
+  | "att-mime-spreadsheet"
+  | "att-mime-text"
+  | "att-mime-archive"
+  | "att-mime-generic" {
+  switch (kind) {
+    case "pdf":
+      return "att-mime-pdf";
+    case "image":
+      return "att-mime-image";
+    case "spreadsheet":
+      return "att-mime-spreadsheet";
+    case "text":
+      return "att-mime-text";
+    case "archive":
+      return "att-mime-archive";
+    case "generic":
+      return "att-mime-generic";
+  }
+}
+
+function AttachmentMimeIcon({
+  attId,
+  kind,
+  title,
+}: {
+  attId: number;
+  kind: AttachmentMimeKind;
+  title: string;
+}) {
+  return (
+    <span
+      className={`att-mime-badge att-mime-badge--${kind}`}
+      data-testid={`att-mime-icon-${attId}`}
+      data-mime-kind={kind}
+      aria-hidden="true"
+      title={title}
+    >
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        focusable="false"
+      >
+        {kind === "pdf" && (
+          <>
+            <path d="M4 1.75h5.25L12.5 5v9.25H4z" />
+            <path d="M9.25 1.75V5h3.25" />
+            <path d="M6 9.5h4" />
+            <path d="M6 11.75h2.5" />
+          </>
+        )}
+        {kind === "image" && (
+          <>
+            <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+            <circle cx="5.75" cy="6" r="1" />
+            <path d="M3 11.5l3.25-3 2.25 2 2-2 2.5 3" />
+          </>
+        )}
+        {kind === "spreadsheet" && (
+          <>
+            <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+            <path d="M2 6h12" />
+            <path d="M2 9.75h12" />
+            <path d="M6.5 2.5v11" />
+          </>
+        )}
+        {kind === "text" && (
+          <>
+            <path d="M4 1.75h5.25L12.5 5v9.25H4z" />
+            <path d="M9.25 1.75V5h3.25" />
+            <path d="M6 8h4" />
+            <path d="M6 10.75h4" />
+          </>
+        )}
+        {kind === "archive" && (
+          <>
+            <rect x="2.25" y="2.5" width="11.5" height="3.25" rx="1" />
+            <path d="M3.25 5.75v7.75h9.5V5.75" />
+            <path d="M6.75 8.5h2.5" />
+          </>
+        )}
+        {kind === "generic" && (
+          <>
+            <path d="M4 1.75h5.25L12.5 5v9.25H4z" />
+            <path d="M9.25 1.75V5h3.25" />
+          </>
+        )}
+      </svg>
+    </span>
+  );
+}
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -129,9 +304,11 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
   onLockedError,
 }: AttachmentsDrawerProps) {
   const { locale, t, formatError } = useI18n();
+  const { pushToast } = useToast();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const dragDepthRef = useRef(0);
   const localGenRef = useRef(0);
   const mountedRef = useRef(true);
   const activeTargetKey = target ? `${target.recordTable}:${target.recordId}` : null;
@@ -144,6 +321,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     emptyAttachmentState(lockEpoch, activeTargetKey),
   );
   const [busy, setBusy] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
 
   // Pure render-time derivation: idempotent across StrictMode double-renders.
   const viewState =
@@ -170,6 +348,8 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     if (prev.lockEpoch !== lockEpoch || prev.targetKey !== activeTargetKey) {
       latestScopeRef.current = { lockEpoch, targetKey: activeTargetKey };
       localGenRef.current += 1;
+      dragDepthRef.current = 0;
+      setIsDragging(false);
       setScoped(emptyAttachmentState(lockEpoch, activeTargetKey));
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -182,6 +362,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     return () => {
       mountedRef.current = false;
       localGenRef.current += 1;
+      dragDepthRef.current = 0;
     };
   }, []);
 
@@ -259,12 +440,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     return null;
   }
 
-  const handleUpload = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!viewState.selectedFile) {
-      return;
-    }
-    const fileToUpload = viewState.selectedFile;
+  const uploadFile = async (fileToUpload: File) => {
     const notesText = viewState.notesInput.trim() || null;
     const token = captureSessionToken();
     setBusy(true);
@@ -301,6 +477,10 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
       patchScoped({
         banner: { kind: "success", text: t("att-uploaded", { filename: saved.filename }) },
       });
+      pushToast({
+        kind: "success",
+        text: t("att-toast-uploaded", { filename: saved.filename }),
+      });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -316,6 +496,58 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
         setBusy(false);
       }
     }
+  };
+
+  const handleUpload = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!viewState.selectedFile) {
+      return;
+    }
+    await uploadFile(viewState.selectedFile);
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busy) {
+      return;
+    }
+    dragDepthRef.current += 1;
+    if (dragDepthRef.current === 1) {
+      setIsDragging(true);
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = busy ? "none" : "copy";
+    }
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    if (busy) {
+      return;
+    }
+    const droppedFile = e.dataTransfer?.files?.[0] ?? null;
+    if (!droppedFile) {
+      return;
+    }
+    void uploadFile(droppedFile);
   };
 
   // Explicit single-item blob read ONLY on user download click.
@@ -399,6 +631,10 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
       patchScoped({
         banner: { kind: "success", text: t("att-deleted", { filename: meta.filename }) },
       });
+      pushToast({
+        kind: "info",
+        text: t("att-toast-deleted", { filename: meta.filename }),
+      });
     } catch (err) {
       if (!isSessionTokenValid(token)) {
         return;
@@ -457,15 +693,44 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
           onSubmit={(e) => void handleUpload(e)}
         >
           <strong>{t("att-upload-title")}</strong>
-          <label className="field">
-            <span>{t("att-file-label")}</span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              data-testid="att-file-input"
-              onChange={(e) => patchScoped({ selectedFile: e.target.files?.[0] ?? null })}
-            />
-          </label>
+          <div
+            className={`att-dropzone${isDragging ? " att-dropzone--active" : ""}`}
+            data-testid="att-dropzone"
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+          >
+            <div className="att-dropzone-prompt" data-testid="att-dropzone-prompt">
+              <span className="att-dropzone-icon" aria-hidden="true">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  focusable="false"
+                >
+                  <path d="M8 10.5V2.75" />
+                  <path d="M5 5.5 8 2.5l3 3" />
+                  <path d="M2.5 10.25v2a1.25 1.25 0 0 0 1.25 1.25h8.5a1.25 1.25 0 0 0 1.25-1.25v-2" />
+                </svg>
+              </span>
+              <span>{isDragging ? t("att-drop-active") : t("att-drop-prompt")}</span>
+            </div>
+            <label className="field">
+              <span>{t("att-file-label")}</span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                data-testid="att-file-input"
+                onChange={(e) => patchScoped({ selectedFile: e.target.files?.[0] ?? null })}
+              />
+            </label>
+          </div>
           <label className="field">
             <span>{t("att-notes-label")}</span>
             <input
@@ -500,38 +765,59 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
                   </tr>
                 </thead>
                 <tbody>
-                  {viewState.items.map((att) => (
-                    <tr key={att.id} data-testid={`att-row-${att.id}`}>
-                      <td>
-                        <strong>{att.filename}</strong>
-                        {att.notes && <div className="muted-text">{att.notes}</div>}
-                      </td>
-                      <td className="mono">{att.mime_type}</td>
-                      <td className="mono">{formatByteSize(att.byte_len, t, numFmt)}</td>
-                      <td>
-                        <div className="inline-meta">
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={busy}
-                            data-testid={`att-download-${att.id}`}
-                            onClick={() => void handleDownload(att)}
-                          >
-                            {t("att-download")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-sm btn-danger"
-                            disabled={busy}
-                            data-testid={`att-delete-${att.id}`}
-                            onClick={() => void handleDelete(att)}
-                          >
-                            {t("att-delete")}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {viewState.items.map((att) => {
+                    const mimeKind = classifyAttachmentMime(att.mime_type, att.filename);
+                    const exactBytesTitle = t("att-size-exact-bytes", {
+                      bytes: numFmt.format(att.byte_len),
+                    });
+                    return (
+                      <tr key={att.id} data-testid={`att-row-${att.id}`}>
+                        <td>
+                          <div className="att-file-cell">
+                            <AttachmentMimeIcon
+                              attId={att.id}
+                              kind={mimeKind}
+                              title={t(mimeKindLabelKey(mimeKind))}
+                            />
+                            <div className="att-file-meta">
+                              <strong>{att.filename}</strong>
+                              {att.notes && <div className="muted-text">{att.notes}</div>}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="mono">{att.mime_type}</td>
+                        <td
+                          className="mono"
+                          title={exactBytesTitle}
+                          data-testid={`att-size-${att.id}`}
+                        >
+                          {formatHumanFileSize(att.byte_len)}
+                        </td>
+                        <td>
+                          <div className="inline-meta">
+                            <button
+                              type="button"
+                              className="btn-sm"
+                              disabled={busy}
+                              data-testid={`att-download-${att.id}`}
+                              onClick={() => void handleDownload(att)}
+                            >
+                              {t("att-download")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-sm btn-danger"
+                              disabled={busy}
+                              data-testid={`att-delete-${att.id}`}
+                              onClick={() => void handleDelete(att)}
+                            >
+                              {t("att-delete")}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

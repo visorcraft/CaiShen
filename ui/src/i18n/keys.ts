@@ -1298,6 +1298,17 @@ export interface MessageVariableMap {
   "att-size-bytes": { value: string };
   "att-size-kb": { value: string };
   "att-size-mb": { value: string };
+  "att-size-exact-bytes": { bytes: string };
+  "att-drop-prompt": undefined;
+  "att-drop-active": undefined;
+  "att-mime-pdf": undefined;
+  "att-mime-image": undefined;
+  "att-mime-spreadsheet": undefined;
+  "att-mime-text": undefined;
+  "att-mime-archive": undefined;
+  "att-mime-generic": undefined;
+  "att-toast-uploaded": { filename: string };
+  "att-toast-deleted": { filename: string };
 
   "error-secrets-export-confirmation-required": undefined;
   "about-title": undefined;

@@ -1340,6 +1340,17 @@ att-deleted = ลบไฟล์แนบ "{ $filename }" แล้ว
 att-size-bytes = { $value } ไบต์
 att-size-kb = { $value } KB
 att-size-mb = { $value } MB
+att-size-exact-bytes = { $bytes } ไบต์
+att-drop-prompt = ลากไฟล์มาวางที่นี่ หรือเลือกไฟล์เพื่อเข้ารหัสและแนบ
+att-drop-active = ปล่อยไฟล์เพื่อเข้ารหัสและแนบ
+att-mime-pdf = เอกสาร PDF
+att-mime-image = รูปภาพ
+att-mime-spreadsheet = สเปรดชีต
+att-mime-text = เอกสารข้อความ
+att-mime-archive = ไฟล์บีบอัด
+att-mime-generic = ไฟล์
+att-toast-uploaded = เข้ารหัสและแนบไฟล์ "{ $filename }" แล้ว
+att-toast-deleted = ลบไฟล์แนบ "{ $filename }" แล้ว
 
 ## About, Backup & CSV Export
 error-secrets-export-confirmation-required = การรวมข้อมูลลับต้องพิมพ์ชื่อสมุดบัญชีให้ตรงกันและยืนยันว่าไฟล์ CSV นี้ไม่ถูกเข้ารหัส

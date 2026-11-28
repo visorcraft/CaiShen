@@ -1352,6 +1352,17 @@ att-deleted = Deleted attachment "{ $filename }".
 att-size-bytes = { $value } B
 att-size-kb = { $value } KB
 att-size-mb = { $value } MB
+att-size-exact-bytes = { $bytes } bytes
+att-drop-prompt = Drop a file here or choose a file to encrypt and attach
+att-drop-active = Drop to encrypt & attach
+att-mime-pdf = PDF document
+att-mime-image = Image
+att-mime-spreadsheet = Spreadsheet
+att-mime-text = Text document
+att-mime-archive = Archive
+att-mime-generic = File
+att-toast-uploaded = Encrypted and attached "{ $filename }".
+att-toast-deleted = Deleted attachment "{ $filename }".
 
 ## About, Backup & CSV Export
 error-secrets-export-confirmation-required = Including secrets requires typing the exact book name and confirming that the CSV file is plaintext.
