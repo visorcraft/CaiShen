@@ -1756,6 +1756,7 @@ function AppInner({
               <InvestmentsQuotesScreen
                 client={client}
                 view={session.investmentsView}
+                people={session.people}
                 currencies={session.currencies}
                 quotes={session.quotes}
                 signupBonuses={session.signupBonuses}

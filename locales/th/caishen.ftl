@@ -2842,3 +2842,11 @@ nw-compare-span-days = { $days } วัน
 nw-compare-same-day = วันเดียวกัน
 nw-compare-liability-down = หนี้สินลดลง
 nw-compare-liability-up = หนี้สินเพิ่มขึ้น
+
+# Investments quick filters
+inv-filter-kind-aria = กรองการลงทุนตามประเภท
+inv-filter-all = ทั้งหมด
+inv-filter-showing-count = แสดง { $shown } จาก { $total }
+inv-filter-clear = ล้างตัวกรอง
+inv-filter-empty = ไม่มีบัญชีการลงทุนที่ตรงกับตัวกรองปัจจุบัน
+inv-filter-no-person-matches = ไม่พบบัญชีการลงทุนที่ตรงกันสำหรับ { $person }

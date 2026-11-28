@@ -2680,6 +2680,12 @@ export interface MessageVariableMap {
   "nw-compare-same-day": undefined;
   "nw-compare-liability-down": undefined;
   "nw-compare-liability-up": undefined;
+  "inv-filter-kind-aria": undefined;
+  "inv-filter-all": undefined;
+  "inv-filter-showing-count": { shown: number; total: number };
+  "inv-filter-clear": undefined;
+  "inv-filter-empty": undefined;
+  "inv-filter-no-person-matches": { person: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

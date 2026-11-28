@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   civilDaysBetween,
@@ -17,6 +17,7 @@ import type {
   InvestmentRowDto,
   InvestmentsViewDto,
   MinorUnitsString,
+  PersonDto,
   QuoteDto,
   SignupBonusViewDto,
   ViewMode,
@@ -26,7 +27,14 @@ import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
+import {
+  InvestmentsFilterBar,
+  computeInvestmentPersonCounts,
+  filterInvestmentAccounts,
+  type InvestmentKindFilter,
+} from "./InvestmentsFilterBar";
 import { InvestmentsKpiStrip } from "./InvestmentsKpiStrip";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import {
   confirmDeleteAction,
@@ -207,6 +215,7 @@ export function convertAmountWithRationalRate(params: {
 export interface InvestmentsQuotesScreenProps {
   client: CaiShenClient;
   view: InvestmentsViewDto;
+  people?: readonly PersonDto[];
   currencies: CurrencyDto[];
   quotes: QuoteDto[];
   signupBonuses?: readonly SignupBonusViewDto[];
@@ -275,6 +284,7 @@ function buildInflowDrafts(
 export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   client,
   view,
+  people = [],
   currencies,
   quotes,
   signupBonuses = [],
@@ -335,11 +345,69 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   const [converterPairKey, setConverterPairKey] = useState("");
   const prevLockEpochRef = useRef(lockEpoch);
 
+  // Person and account-kind filter state (resets synchronously on lockEpoch change)
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const [invFilterState, setInvFilterState] = useState<{
+    epoch: number;
+    personId: number | null;
+    kindFilter: InvestmentKindFilter;
+  }>({
+    epoch: lockEpoch,
+    personId: null,
+    kindFilter: "all",
+  });
+  const rawSelectedPersonId: number | null =
+    invFilterState.epoch === lockEpoch ? invFilterState.personId : null;
+  const selectedPersonId: number | null =
+    rawSelectedPersonId !== null && activePeople.some((p) => p.id === rawSelectedPersonId)
+      ? rawSelectedPersonId
+      : null;
+  const kindFilter: InvestmentKindFilter =
+    invFilterState.epoch === lockEpoch ? invFilterState.kindFilter : "all";
+  const hasActiveKindFilter = kindFilter !== "all";
+  const hasActiveFilters = selectedPersonId !== null || hasActiveKindFilter;
+  const selectedPersonName = useMemo(
+    () => activePeople.find((p) => p.id === selectedPersonId)?.preferred_name ?? "",
+    [activePeople, selectedPersonId],
+  );
+
+  const handleSelectPerson = useCallback(
+    (nextPersonId: number | null) => {
+      setInvFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: nextPersonId,
+        kindFilter: prev.epoch === lockEpoch ? prev.kindFilter : "all",
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleKindFilterChange = useCallback(
+    (nextKind: InvestmentKindFilter) => {
+      setInvFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        kindFilter: nextKind,
+      }));
+    },
+    [lockEpoch],
+  );
+  const handleClearKindFilter = useCallback(() => {
+    setInvFilterState((prev) => ({
+      epoch: lockEpoch,
+      personId: prev.epoch === lockEpoch ? prev.personId : null,
+      kindFilter: "all",
+    }));
+  }, [lockEpoch]);
+  const handleClearAllFilters = useCallback(() => {
+    setInvFilterState({ epoch: lockEpoch, personId: null, kindFilter: "all" });
+  }, [lockEpoch]);
+
   useEffect(() => {
     if (prevLockEpochRef.current === lockEpoch) {
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    setInvFilterState({ epoch: lockEpoch, personId: null, kindFilter: "all" });
     setConverterAmount("1000");
     setConverterPairKey("");
     setQuoteBase("");
@@ -602,7 +670,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
     [view.rows, effectiveStatusFilter, showZeroBalances, today],
   );
 
-  const displayedRows = useMemo(
+  const rowsBeforePersonFilter = useMemo(
     () =>
       view.rows.filter(
         (item) =>
@@ -610,6 +678,18 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
           (showZeroBalances || !isZeroMinorBalance(item.account.balance_minor)),
       ),
     [view.rows, effectiveStatusFilter, showZeroBalances, today],
+  );
+  const countsByPerson = useMemo(
+    () => computeInvestmentPersonCounts(rowsBeforePersonFilter),
+    [rowsBeforePersonFilter],
+  );
+  const rowsAfterPersonFilter = useMemo(
+    () => filterInvestmentAccounts(rowsBeforePersonFilter, selectedPersonId, "all"),
+    [rowsBeforePersonFilter, selectedPersonId],
+  );
+  const displayedRows = useMemo(
+    () => filterInvestmentAccounts(rowsBeforePersonFilter, selectedPersonId, kindFilter),
+    [kindFilter, rowsBeforePersonFilter, selectedPersonId],
   );
   const hiddenZeroCount = useMemo(() => {
     if (showZeroBalances) {
@@ -619,20 +699,39 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
     for (const item of view.rows) {
       if (
         matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveStatusFilter) &&
+        (selectedPersonId === null || item.account.owner_ids.includes(selectedPersonId)) &&
         isZeroMinorBalance(item.account.balance_minor)
       ) {
         count += 1;
       }
     }
     return count;
-  }, [effectiveStatusFilter, showZeroBalances, today, view.rows]);
+  }, [effectiveStatusFilter, selectedPersonId, showZeroBalances, today, view.rows]);
   const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
   const effectiveFooter = useMemo(
     () =>
-      effectiveStatusFilter === "closed" || !showZeroBalances
-        ? computeFilteredFooter(accountRows, view.footer, null, reportingCurrency, today)
+      effectiveStatusFilter === "closed" ||
+      !showZeroBalances ||
+      selectedPersonId !== null ||
+      hasActiveKindFilter
+        ? computeFilteredFooter(
+            accountRows,
+            view.footer,
+            selectedPersonId,
+            reportingCurrency,
+            today,
+          )
         : view.footer,
-    [accountRows, effectiveStatusFilter, reportingCurrency, showZeroBalances, today, view.footer],
+    [
+      accountRows,
+      effectiveStatusFilter,
+      hasActiveKindFilter,
+      reportingCurrency,
+      selectedPersonId,
+      showZeroBalances,
+      today,
+      view.footer,
+    ],
   );
 
   return (
@@ -683,6 +782,20 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
               counts={statusCounts}
               testId="investments-status-filter"
             />
+            {activePeople.length > 0 && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("register-person-all")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="person"
+                testId="investments-person-filter"
+                totalCount={rowsBeforePersonFilter.length}
+                countsByPersonId={countsByPerson}
+                onSelectPerson={handleSelectPerson}
+              />
+            )}
             <span className="tag-badge" data-testid="inv-row-count">
               {t("register-row-count", { count: displayedRows.length })}
             </span>
@@ -696,6 +809,14 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             )}
           </div>
 
+          <InvestmentsFilterBar
+            rows={rowsAfterPersonFilter}
+            filteredCount={displayedRows.length}
+            kindFilter={kindFilter}
+            onKindFilterChange={handleKindFilterChange}
+            onClearFilters={handleClearKindFilter}
+          />
+
           <InvestmentsKpiStrip
             rows={displayedRows}
             reportingCurrency={reportingCurrency}
@@ -703,7 +824,22 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             maskAmounts={maskAmounts}
           />
 
-          {viewMode === "spreadsheet" ? (
+          {hasActiveFilters &&
+          displayedRows.length === 0 &&
+          rowsBeforePersonFilter.length > 0 ? (
+            <EmptyState
+              variant="filtered"
+              testId="inv-filter-empty"
+              message={
+                selectedPersonId !== null && !hasActiveKindFilter
+                  ? t("inv-filter-no-person-matches", { person: selectedPersonName })
+                  : t("inv-filter-empty")
+              }
+              actionLabel={t("inv-filter-clear")}
+              onAction={handleClearAllFilters}
+              actionTestId="inv-filter-empty-clear"
+            />
+          ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="investments-spreadsheet-wrap">
               <InvestmentsSpreadsheet
                 client={client}

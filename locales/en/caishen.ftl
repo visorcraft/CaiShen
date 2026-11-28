@@ -2871,3 +2871,11 @@ nw-compare-span-days = { $days ->
 nw-compare-same-day = Same day
 nw-compare-liability-down = Debt reduced
 nw-compare-liability-up = Debt increased
+
+# Investments quick filters
+inv-filter-kind-aria = Filter investments by type
+inv-filter-all = All
+inv-filter-showing-count = Showing { $shown } of { $total }
+inv-filter-clear = Clear filters
+inv-filter-empty = No investment accounts match the current filter.
+inv-filter-no-person-matches = No matching investment accounts for { $person }.
