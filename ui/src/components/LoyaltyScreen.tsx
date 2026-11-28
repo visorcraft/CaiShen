@@ -14,6 +14,12 @@ import type {
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { EmptyState } from "./EmptyState";
 import { confirmDeleteAction, isZeroMinorBalance, parseStrictPointsInteger } from "./formHelpers";
+import {
+  LoyaltyKpiStrip,
+  classifyLoyaltyCategory,
+  type LoyaltyCategory,
+} from "./LoyaltyKpiStrip";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -30,6 +36,16 @@ const PROGRAM_KINDS: readonly {
   { code: "airline", labelKey: "loy-kind-airline" },
   { code: "hotel", labelKey: "loy-kind-hotel" },
   { code: "other", labelKey: "loy-kind-other" },
+];
+
+const CATEGORY_PILLS: readonly {
+  readonly code: LoyaltyCategory;
+  readonly labelKey: StaticMessageId;
+}[] = [
+  { code: "airline", labelKey: "loy-filter-category-airline" },
+  { code: "hotel", labelKey: "loy-filter-category-hotel" },
+  { code: "bank", labelKey: "loy-filter-category-bank" },
+  { code: "other", labelKey: "loy-filter-category-other" },
 ];
 
 const MANUAL_ACTIVITY_KINDS: readonly {
@@ -74,6 +90,7 @@ export interface LoyaltyScreenProps {
   showZeroBalances?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
+  lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -91,20 +108,68 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
   showZeroBalances = true,
   confirmBeforeDelete = true,
   today,
+  lockEpoch,
   onDataUpdated,
   onLockedError,
 }: LoyaltyScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const amountClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
-  const displayedPrograms = useMemo(
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<LoyaltyCategory | null>(null);
+
+  useEffect(() => {
+    setSelectedPersonId(null);
+    setSelectedCategory(null);
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
+      setSelectedPersonId(null);
+    }
+  }, [activePeople, selectedPersonId]);
+
+  const basePrograms = useMemo(
     () =>
       showZeroBalances
         ? programs
         : programs.filter((p) => !isZeroMinorBalance(p.balance)),
     [programs, showZeroBalances],
   );
-  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const personFilteredPrograms = useMemo(
+    () =>
+      selectedPersonId === null
+        ? basePrograms
+        : basePrograms.filter((p) => p.owner_ids.includes(selectedPersonId)),
+    [basePrograms, selectedPersonId],
+  );
+  const categoryCounts = useMemo(() => {
+    const counts: Record<LoyaltyCategory, number> = {
+      airline: 0,
+      hotel: 0,
+      bank: 0,
+      other: 0,
+    };
+    for (const p of personFilteredPrograms) {
+      counts[classifyLoyaltyCategory(p.kind)] += 1;
+    }
+    return counts;
+  }, [personFilteredPrograms]);
+  const displayedPrograms = useMemo(
+    () =>
+      selectedCategory === null
+        ? personFilteredPrograms
+        : personFilteredPrograms.filter(
+            (p) => classifyLoyaltyCategory(p.kind) === selectedCategory,
+          ),
+    [personFilteredPrograms, selectedCategory],
+  );
+  const hasActiveFilters = selectedPersonId !== null || selectedCategory !== null;
+  const clearFilters = () => {
+    setSelectedPersonId(null);
+    setSelectedCategory(null);
+  };
   const openCards = useMemo(
     () =>
       accounts.filter(
@@ -466,6 +531,59 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
       <div className="nw-scroll">
         {tab === "programs" && (
           <>
+            <LoyaltyKpiStrip
+              programs={displayedPrograms}
+              today={today}
+              maskAmounts={maskAmounts}
+            />
+
+            {(programs.length > 0 || hasActiveFilters) && (
+              <div className="screen-filter-bar" data-testid="loy-filters-bar">
+                {activePeople.length > 0 && (
+                  <PersonFilterBar
+                    people={activePeople}
+                    selectedPersonId={selectedPersonId}
+                    allLabel={t("loy-filter-person-all")}
+                    ariaLabel={t("loy-filter-person-aria")}
+                    onSelectPerson={setSelectedPersonId}
+                    toggleOffOnReselect
+                    testId="loy-person-filter"
+                  />
+                )}
+                <div
+                  className="chip-group"
+                  role="group"
+                  aria-label={t("loy-filter-category-aria")}
+                  data-testid="loy-category-filter"
+                >
+                  <button
+                    type="button"
+                    className={selectedCategory === null ? "chip chip--active" : "chip"}
+                    aria-pressed={selectedCategory === null}
+                    data-testid="loy-category-pill-all"
+                    onClick={() => setSelectedCategory(null)}
+                  >
+                    {t("loy-filter-category-all")} ({personFilteredPrograms.length})
+                  </button>
+                  {CATEGORY_PILLS.map((cat) => {
+                    const isSelected = selectedCategory === cat.code;
+                    return (
+                      <button
+                        key={cat.code}
+                        type="button"
+                        className={isSelected ? "chip chip--active" : "chip"}
+                        aria-pressed={isSelected}
+                        data-testid={`loy-category-pill-${cat.code}`}
+                        onClick={() => setSelectedCategory(isSelected ? null : cat.code)}
+                      >
+                        {t(cat.labelKey)} ({categoryCounts[cat.code]})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <form
               className="nw-chart-card"
               onSubmit={(e) => void handleSubmitProg(e)}
@@ -635,6 +753,21 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                   maskAmounts={maskAmounts}
                   enterAdvancesRow={enterAdvancesRow}
                   showZeroBalances={showZeroBalances}
+                  emptyMessage={
+                    basePrograms.length > 0 && hasActiveFilters ? t("loy-filter-empty") : undefined
+                  }
+                  emptyAction={
+                    basePrograms.length > 0 && hasActiveFilters ? (
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        data-testid="loy-clear-filters-btn"
+                        onClick={clearFilters}
+                      >
+                        {t("loy-filter-clear")}
+                      </button>
+                    ) : undefined
+                  }
                   onDataUpdated={onDataUpdated}
                   onLockedError={onLockedError}
                   onBanner={setBanner}
@@ -646,7 +779,21 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                 />
               </div>
             ) : displayedPrograms.length === 0 ? (
-              <EmptyState message={t("loy-programs-empty")} />
+              basePrograms.length > 0 && hasActiveFilters ? (
+                <div className="sub-filter-empty" data-testid="loy-filtered-empty">
+                  <span>{t("loy-filter-empty")}</span>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    data-testid="loy-clear-filters-btn"
+                    onClick={clearFilters}
+                  >
+                    {t("loy-filter-clear")}
+                  </button>
+                </div>
+              ) : (
+                <EmptyState message={t("loy-programs-empty")} />
+              )
             ) : (
               displayedPrograms.map((prog) => {
                 const accent = prog.is_joint

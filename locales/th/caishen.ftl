@@ -2405,3 +2405,31 @@ ins-type-disability = ทุพพลภาพ
 ins-type-other = อื่นๆ
 ins-filter-empty = ไม่มีกรมธรรม์ที่ตรงกับตัวกรองปัจจุบัน
 ins-clear-filters = ล้างตัวกรอง
+
+## ตัวกรองหมวดหมู่คะแนนสะสมและแถบตัวชี้วัดสรุป
+loy-kpi-aria = สรุปคะแนนสะสม
+loy-kpi-programs = โปรแกรมสะสมคะแนน
+loy-kpi-programs-empty = ไม่มีโปรแกรม
+loy-kpi-breakdown-airline = สายการบิน { $count }
+loy-kpi-breakdown-hotel = โรงแรม { $count }
+loy-kpi-breakdown-bank = ธนาคาร { $count }
+loy-kpi-breakdown-other = อื่นๆ { $count }
+loy-kpi-points = คะแนน / ไมล์รวม
+loy-kpi-known-count = มียอด { $count } รายการ
+loy-kpi-unknown-count = ไม่ทราบยอด { $count } รายการ
+loy-kpi-expiring = ใกล้หมดอายุ (<= 60 วัน)
+loy-kpi-expiring-due = หมดอายุภายใน 60 วัน
+loy-kpi-expiring-none = ไม่มีรายการใน 60 วันข้างหน้า
+loy-kpi-expired-count = หมดอายุแล้ว { $count } รายการ
+loy-kpi-top-program = โปรแกรมคะแนนสูงสุด
+loy-kpi-top-none = ยังไม่มียอดคะแนนที่ทราบ
+loy-filter-person-aria = กรองโปรแกรมสะสมคะแนนตามบุคคล
+loy-filter-person-all = ทุกคน
+loy-filter-category-aria = กรองโปรแกรมสะสมคะแนนตามหมวดหมู่
+loy-filter-category-all = ทั้งหมด
+loy-filter-category-airline = สายการบิน
+loy-filter-category-hotel = โรงแรม
+loy-filter-category-bank = ธนาคาร
+loy-filter-category-other = อื่นๆ
+loy-filter-empty = ไม่มีโปรแกรมสะสมคะแนนที่ตรงกับตัวกรองปัจจุบัน
+loy-filter-clear = ล้างตัวกรอง

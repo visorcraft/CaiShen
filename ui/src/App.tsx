@@ -1404,6 +1404,7 @@ function AppInner({
                 showZeroBalances={showZeroBalances}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
+                lockEpoch={lockEpoch}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
               />

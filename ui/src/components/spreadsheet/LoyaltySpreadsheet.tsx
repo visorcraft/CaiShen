@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatInteger, getCachedCollator } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -43,6 +43,8 @@ export interface LoyaltySpreadsheetProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  emptyMessage?: string;
+  emptyAction?: ReactNode;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
@@ -57,6 +59,8 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  emptyMessage,
+  emptyAction,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -228,7 +232,10 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={7} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <span>{query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}</span>
+                  {!query.trim() && emptyAction ? (
+                    <div style={{ marginTop: "8px" }}>{emptyAction}</div>
+                  ) : null}
                 </td>
               </tr>
             ) : (

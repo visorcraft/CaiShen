@@ -2417,3 +2417,31 @@ ins-type-disability = Disability
 ins-type-other = Other
 ins-filter-empty = No policies match the current filters.
 ins-clear-filters = Clear filters
+
+## Loyalty Category Filters & Summary KPI Strip
+loy-kpi-aria = Loyalty summary
+loy-kpi-programs = Programs
+loy-kpi-programs-empty = No programs
+loy-kpi-breakdown-airline = Airline { $count }
+loy-kpi-breakdown-hotel = Hotel { $count }
+loy-kpi-breakdown-bank = Bank { $count }
+loy-kpi-breakdown-other = Other { $count }
+loy-kpi-points = Total points / miles
+loy-kpi-known-count = { $count } with balance
+loy-kpi-unknown-count = { $count } unknown
+loy-kpi-expiring = Expiring soon (<= 60d)
+loy-kpi-expiring-due = Expiring within 60 days
+loy-kpi-expiring-none = None in next 60 days
+loy-kpi-expired-count = { $count } expired
+loy-kpi-top-program = Top program
+loy-kpi-top-none = No known balances
+loy-filter-person-aria = Filter loyalty programs by person
+loy-filter-person-all = All people
+loy-filter-category-aria = Filter loyalty programs by category
+loy-filter-category-all = All
+loy-filter-category-airline = Airline
+loy-filter-category-hotel = Hotel
+loy-filter-category-bank = Bank
+loy-filter-category-other = Other
+loy-filter-empty = No loyalty programs match the current filters.
+loy-filter-clear = Clear filters

@@ -2289,6 +2289,32 @@ export interface MessageVariableMap {
   "ins-type-other": undefined;
   "ins-filter-empty": undefined;
   "ins-clear-filters": undefined;
+  "loy-kpi-aria": undefined;
+  "loy-kpi-programs": undefined;
+  "loy-kpi-programs-empty": undefined;
+  "loy-kpi-breakdown-airline": { count: number };
+  "loy-kpi-breakdown-hotel": { count: number };
+  "loy-kpi-breakdown-bank": { count: number };
+  "loy-kpi-breakdown-other": { count: number };
+  "loy-kpi-points": undefined;
+  "loy-kpi-known-count": { count: number };
+  "loy-kpi-unknown-count": { count: number };
+  "loy-kpi-expiring": undefined;
+  "loy-kpi-expiring-due": undefined;
+  "loy-kpi-expiring-none": undefined;
+  "loy-kpi-expired-count": { count: number };
+  "loy-kpi-top-program": undefined;
+  "loy-kpi-top-none": undefined;
+  "loy-filter-person-aria": undefined;
+  "loy-filter-person-all": undefined;
+  "loy-filter-category-aria": undefined;
+  "loy-filter-category-all": undefined;
+  "loy-filter-category-airline": undefined;
+  "loy-filter-category-hotel": undefined;
+  "loy-filter-category-bank": undefined;
+  "loy-filter-category-other": undefined;
+  "loy-filter-empty": undefined;
+  "loy-filter-clear": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
