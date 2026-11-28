@@ -30,14 +30,24 @@ over TLS.
   derivation and AES-256-GCM storage encryption via `mongreldb-kit 0.67.1`.
   There is no plaintext mode and no hidden recovery backdoor.
 - **Exact integer money math**: all balances, limits, and valuations are stored
-  as exact `i64` minor units with `i128` / `BigInt` arithmetic and multi-currency
-  FX conversion (zero floating-point rounding). Blank means unknown, never zero.
+  as exact `i64` minor units with `i128` / `BigInt` arithmetic, inline BigInt
+  `+/-` balance math, and multi-currency FX conversion (zero floating-point
+  rounding). Blank means unknown, never zero.
 - **Boxes and Spreadsheet view modes across all 17 screens**: switch seamlessly
   between structured card/box layouts and rapid Excel-style inline spreadsheet
   entry (including Net worth, Needs review, Contributions, Benefits, Identity &
   credit scores, and Reminders) with sticky totals footers, compact single-line
   row actions, 1-click Confirm unchanged and Mark closed / Reopen controls,
-  keyboard cell navigation, and Open / Closed / All filtering.
+  Hide `$0` quick toggle, formula-safe TSV copy, keyboard cell navigation, and
+  Open / Closed / All filtering.
+- **Power-user navigation & visual telemetry**: Command Palette (`Ctrl+J`),
+  Keyboard Shortcuts reference (`?`), instant Privacy Mask (`Ctrl+Shift+M`),
+  collapsible icon-rail sidebar (`Ctrl+B`), and `Alt+1..9` screen jumps;
+  Account Details drawer with Quick Balance entry, inline Notes, balance history
+  sparkline, and drag-and-drop encrypted attachments; screen KPI strips,
+  credit utilization bars, UTC deadline countdowns, Net Worth timeframes with
+  hover crosshair, guided Backup & Export security cards, and clean
+  print-to-PDF stylesheets.
 - **Native-style right-click context menus**: custom Grexa-themed context menus
   across every register row, spreadsheet table, text input, and page background
   (replacing default WebView menus and clearing synchronously on lock).
@@ -53,7 +63,8 @@ over TLS.
   programs & sold points, Identity & credit scores, and Reminders.
 - **13 Grexa themes + accessibility**: Follow system, Light, Dark, OLED Black,
   Gentle Gecko, Black Knight, Diamond, Dreams, Paranoid, Red Velvet, Subspace,
-  Tiefling, and Vibes, paired with High Contrast and Reduced Motion modes.
+  Tiefling, and Vibes with live palette swatches and density preview, paired
+  with High Contrast and Reduced Motion modes.
 - **Day-one localization**: Mozilla Fluent (`en` and `th`) with live language
   switching, offline static bundles, and automated key/variable parity checks.
 - **100% headless MCP**: 38 consolidated tools (`core`, `daily`, `readonly`
@@ -62,7 +73,7 @@ over TLS.
   (secrets, destructive deletes, and admin ops require explicit opt-in) and
   OAuth 2.1 + PKCE support.
 - **Desktop, zero-engine Mobile, and TLS Container Host**: shared React 19 /
-  TypeScript frontend in Tauri 2 across desktop and mobile with 185/185 IPC
+  TypeScript frontend in Tauri 2 across desktop and mobile with 186/186 IPC
   command parity. Mobile builds depend on `caishen-remote` and engine-free
   `caishen-core` with zero `mongreldb-core` or `mongreldb-query` edges.
 
@@ -146,12 +157,18 @@ cargo tree -p caishen-mobile -i mongreldb-query --target aarch64-linux-android
 Keyboard shortcuts and context controls:
 
 - `Ctrl+K` / `Cmd+K`: focus global search across the unlocked book.
+- `Ctrl+J` / `Cmd+J`: open the Command Palette for quick actions and screen jumps.
+- `?`: open the Keyboard Shortcuts reference modal.
+- `Ctrl+Shift+M` / `Cmd+Shift+M`: toggle Privacy Mask to hide/show monetary amounts.
+- `Ctrl+B` / `Cmd+B`: toggle the collapsible icon-rail sidebar.
+- `Alt+1..9`: jump directly to the first nine ledger screens.
 - `Ctrl+Shift+L` / `Cmd+Shift+L`: lock the book immediately.
 - `Ctrl+Z` / `Cmd+Z`: undo the last edit in the register grid (up to 50 steps).
 - `Ctrl+Shift+O` / `Cmd+Shift+O`: open the selected account's login URL in your
   system browser.
 - `Arrow keys`, `Tab` / `Shift+Tab`, `Enter`, `Esc`, or typing directly into a
-  selected balance cell for rapid inline editing.
+  selected balance cell (including inline BigInt `+/-` math) for rapid inline
+  editing.
 - **Right-click** any row, spreadsheet cell, text field, or page background (or
   click `⋯` on a row) for contextual actions (`Confirm unchanged`, `Mark closed`
   / `Reopen`, `Clear to unknown`, `Details`, `Attachments`, `Copy`, `Delete`).

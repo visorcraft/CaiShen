@@ -157,11 +157,11 @@ crates/
   caishen-remote/               Engine-free HTTPS client, shared gateway DTOs, atomic DeviceSettings,
                                 persistent salted-SHA-256 AgendaNotificationStore (`notifications.rs`)
 apps/
-  desktop/                      Tauri 2 desktop app (`caishen-desktop`), 185 IPC commands,
+  desktop/                      Tauri 2 desktop app (`caishen-desktop`), 186 IPC commands,
                                 embedded Book + hosted mode, dedicated clipboard worker thread
   host/                         Headless CLI binary (`caishen`) providing `caishen host` (TLS-fronted
                                 loopback API + Streamable HTTP MCP + OAuth 2.1) and `caishen mcp`
-  mobile/                       Zero-engine Tauri 2 mobile app (`caishen-mobile`), 185 IPC commands,
+  mobile/                       Zero-engine Tauri 2 mobile app (`caishen-mobile`), 186 IPC commands,
                                 OS keychain token store, screen privacy curtain (FLAG_SECURE)
 ui/                             Shared React 19 + TypeScript + Vite frontend (`ui/dist` consumed by
                                 both apps/desktop and apps/mobile)
@@ -229,6 +229,10 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
   back to `i64`. Across IPC, minor units serialize as decimal integer strings
   (`MinorUnitsString`) and format in TypeScript via `BigInt` + ES2023 string
   `Intl.NumberFormat` (never JS `number` floats).
+- **Exact BigInt inline balance math (`parseBalanceExpressionToMinor`)**:
+  supports up to 16 `+`/`-` terms with `i64` bounds checking across Needs
+  review, `RegisterGrid`, `RowDetailDrawer`, and `InlineMoneyCell` (zero `eval`,
+  zero JS floats).
 - **Blank vs. zero**: a blank (`None`) balance is `Unknown`, never `0`. Unknown
   balances and accounts missing FX quotes stay out of totals and increment
   excluded counts.
@@ -258,11 +262,12 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
 
 ### 4. Desktop/Mobile IPC parity, async execution, notifications, and clipboard safety
 
-- **185/185 IPC parity**: `apps/desktop/src/lib.rs` and `apps/mobile/src/lib.rs`
-  expose the exact same 185 Tauri IPC commands so the shared `ui/` frontend runs
-  identically on desktop and mobile. Adding a command to one shell requires
-  adding the matching handler (or explicit mobile stub/remote forwarder) to the
-  other.
+- **186/186 IPC parity**: `apps/desktop/src/lib.rs` and `apps/mobile/src/lib.rs`
+  expose the exact same 186 Tauri IPC commands (including
+  `list_balance_observations` wired in desktop, mobile, and the
+  `caishen-remote` gateway) so the shared `ui/` frontend runs identically on
+  desktop and mobile. Adding a command to one shell requires adding the matching
+  handler (or explicit mobile stub/remote forwarder) to the other.
 - **Off-main-thread blocking work**: desktop Tauri IPC handlers wrap synchronous
   `mongreldb-kit` / `DesktopService` calls in `tauri::async_runtime::spawn_blocking`
   so WebView rendering and input never stall during Argon2id unlock, migrations,
@@ -335,6 +340,20 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
   mutations in drawers (`RowDetailDrawer.tsx` Close/Reopen) MUST fence
   post-`await` state updates against unmount, `lockEpoch`, and row changes
   (`selectedRowIdRef` + `bookUnlockedRef`).
+- **Lock-purge & `z-index` invariant**: `.lock-curtain` (`z-index: 1000` screen
+  / `9999` print) strictly beats every non-curtain overlay (`.context-menu: 950`,
+  `.toast-stack: 900`, modals `200`, drawers `180`). Every mounted screen
+  declaring `lockEpoch` MUST receive `lockEpoch={lockEpoch}` from `App.tsx`, and
+  global shortcuts MUST stay disabled when locked.
+- **Context provider render isolation**: `ToastProvider` and
+  `ContextMenuProvider` use `useSyncExternalStore` + memoized overlays so toast
+  pops/dismissals and context menu toggles trigger zero re-renders in sibling
+  consumers.
+- **CSS token, print, contrast & tabular-num invariants**: keep zero undefined
+  `var(--...)` tokens (`qolMotionFocusAndTokens.test.ts`), preserve
+  `@media print` ink-friendly styling that keeps `.lock-curtain` visible and
+  redacts `.amount-masked`, and enforce `tabular-nums` alignment across
+  financial tables.
 
 ## Headless MCP, OAuth 2.1, and audit log architecture
 
