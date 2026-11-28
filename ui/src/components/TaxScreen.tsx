@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   localYearMonth,
@@ -17,6 +17,7 @@ import type {
 } from "@/ipc/types";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -35,8 +36,27 @@ import {
   parseOptionalMoneyMinor,
   parseRequiredMoneyMinor,
 } from "./formHelpers";
+import {
+  MAX_TAX_YEAR,
+  MIN_TAX_YEAR,
+  clampTaxYear,
+  computeTaxPaymentPersonCounts,
+  filterTaxPaymentsByPerson,
+  type TaxPaymentFilterable,
+  type TaxPaymentPersonResolveContext,
+} from "./taxFilters";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
+
+export {
+  MAX_TAX_YEAR,
+  MIN_TAX_YEAR,
+  clampTaxYear,
+  computeTaxPaymentPersonCounts,
+  filterTaxPaymentsByPerson,
+  type TaxPaymentFilterable,
+  type TaxPaymentPersonResolveContext,
+};
 
 const PAYMENT_METHOD_KINDS = new Set([
   "checking",
@@ -101,8 +121,136 @@ export const TaxScreen = memo(function TaxScreen({
     () => accounts.filter((a) => !a.closed_on && PAYMENT_METHOD_KINDS.has(a.kind)),
     [accounts],
   );
-  const [selectedYearId, setSelectedYearId] = useState<number | null>(taxYears[0]?.id ?? null);
-  const [selectedQuarter, setSelectedQuarter] = useState<TaxQuarter | null>(null);
+  const parsedTodayYear = useMemo(() => {
+    const match = /^(\d{4})/.exec(today.trim());
+    if (!match) return null;
+    const yr = Number(match[1]);
+    return Number.isInteger(yr) && yr >= MIN_TAX_YEAR && yr <= MAX_TAX_YEAR ? yr : null;
+  }, [today]);
+  const defaultYear = parsedTodayYear ?? clampTaxYear(localYearMonth().year);
+
+  const [filterState, setFilterState] = useState<{
+    epoch: number;
+    personId: number | null;
+    quarter: TaxQuarter | null;
+    yearNum: number | null;
+    yearId: number | null;
+  }>(() => ({
+    epoch: lockEpoch,
+    personId: null,
+    quarter: null,
+    yearNum: null,
+    yearId: null,
+  }));
+
+  const selectedPersonId = filterState.epoch === lockEpoch ? filterState.personId : null;
+  const selectedQuarter = filterState.epoch === lockEpoch ? filterState.quarter : null;
+  const userYearNum = filterState.epoch === lockEpoch ? filterState.yearNum : null;
+  const userYearId = filterState.epoch === lockEpoch ? filterState.yearId : null;
+
+  const defaultTaxYear = useMemo(
+    () => taxYears.find((y) => y.year === defaultYear) ?? taxYears[0] ?? null,
+    [defaultYear, taxYears],
+  );
+
+  const activeYear = userYearNum ?? defaultTaxYear?.year ?? defaultYear;
+  const isCurrentTaxYear = parsedTodayYear !== null && activeYear === parsedTodayYear;
+
+  const selectedYear = useMemo(() => {
+    if (userYearId !== null) {
+      const exact = taxYears.find((y) => y.id === userYearId);
+      if (exact) {
+        return exact;
+      }
+    }
+    if (userYearNum !== null) {
+      if (selectedPersonId !== null) {
+        const personMatch = taxYears.find(
+          (y) => y.year === userYearNum && y.person_id === selectedPersonId,
+        );
+        if (personMatch) return personMatch;
+      }
+      const householdMatch = taxYears.find(
+        (y) => y.year === userYearNum && y.person_id == null,
+      );
+      if (householdMatch) return householdMatch;
+      return taxYears.find((y) => y.year === userYearNum) ?? null;
+    }
+    return defaultTaxYear;
+  }, [defaultTaxYear, selectedPersonId, taxYears, userYearId, userYearNum]);
+
+  const handleSelectPerson = useCallback(
+    (nextPersonId: number | null) => {
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: nextPersonId,
+        quarter: prev.epoch === lockEpoch ? prev.quarter : null,
+        yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
+        yearId: prev.epoch === lockEpoch ? prev.yearId : null,
+      }));
+    },
+    [lockEpoch],
+  );
+
+  const handleSelectQuarter = useCallback(
+    (nextQuarter: TaxQuarter | null) => {
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        quarter: nextQuarter,
+        yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
+        yearId: prev.epoch === lockEpoch ? prev.yearId : null,
+      }));
+    },
+    [lockEpoch],
+  );
+
+  const handleClearFilters = useCallback(() => {
+    setFilterState((prev) => ({
+      epoch: lockEpoch,
+      personId: null,
+      quarter: null,
+      yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
+      yearId: prev.epoch === lockEpoch ? prev.yearId : null,
+    }));
+  }, [lockEpoch]);
+
+  const handleSelectTaxYearRecord = useCallback(
+    (yearId: number) => {
+      const matched = taxYears.find((y) => y.id === yearId) ?? null;
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        quarter: null,
+        yearNum: matched ? matched.year : (prev.epoch === lockEpoch ? prev.yearNum : null),
+        yearId: matched ? matched.id : null,
+      }));
+    },
+    [lockEpoch, taxYears],
+  );
+
+  const handleStepYear = useCallback(
+    (targetYear: number) => {
+      const clamped = clampTaxYear(targetYear);
+      const preferred =
+        (selectedPersonId !== null
+          ? taxYears.find((y) => y.year === clamped && y.person_id === selectedPersonId)
+          : undefined) ??
+        taxYears.find((y) => y.year === clamped && y.person_id == null) ??
+        taxYears.find((y) => y.year === clamped) ??
+        null;
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        quarter: null,
+        yearNum: clamped,
+        yearId: preferred?.id ?? null,
+      }));
+      setNewYearNum(String(clamped));
+    },
+    [lockEpoch, selectedPersonId, taxYears],
+  );
+
   const [tab, setTab] = useState<"installments" | "payments" | "links">("installments");
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const secretActions = useSecretActions({
@@ -113,7 +261,6 @@ export const TaxScreen = memo(function TaxScreen({
   });
 
   // Create tax year form
-  const defaultYear = Number(today.slice(0, 4)) || localYearMonth().year;
   const [newYearNum, setNewYearNum] = useState(String(defaultYear));
   const [newYearPersonId, setNewYearPersonId] = useState("");
   const [newYearLabel, setNewYearLabel] = useState("");
@@ -157,33 +304,112 @@ export const TaxScreen = memo(function TaxScreen({
   const [linkNotes, setLinkNotes] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
 
-  useEffect(() => {
-    if (taxYears.length === 0) {
-      setSelectedYearId(null);
-    } else if (selectedYearId === null || !taxYears.some((y) => y.id === selectedYearId)) {
-      setSelectedYearId(taxYears[0]!.id);
-    }
-  }, [taxYears, selectedYearId]);
-
-  const selectedYear = taxYears.find((y) => y.id === selectedYearId) ?? null;
-
   const prevLockEpochRef = useRef(lockEpoch);
 
   useEffect(() => {
-    setSelectedQuarter(null);
     if (prevLockEpochRef.current !== lockEpoch) {
       prevLockEpochRef.current = lockEpoch;
+      setFilterState({
+        epoch: lockEpoch,
+        personId: null,
+        quarter: null,
+        yearNum: null,
+        yearId: null,
+      });
+      setNewYearNum(String(defaultYear));
       setBanner(null);
     }
-  }, [lockEpoch, selectedYearId]);
+  }, [defaultYear, lockEpoch]);
+
+  const personResolveContext = useMemo<TaxPaymentPersonResolveContext>(
+    () => ({
+      accounts,
+      taxYearPersonId: selectedYear?.person_id ?? null,
+    }),
+    [accounts, selectedYear?.person_id],
+  );
+
+  const personCounts = useMemo(
+    () =>
+      selectedYear
+        ? computeTaxPaymentPersonCounts(selectedYear.payments, personResolveContext)
+        : new Map<number, number>(),
+    [personResolveContext, selectedYear],
+  );
+
+  const filterPeople = useMemo(
+    () => people.filter((p) => !p.archived || personCounts.has(p.id)),
+    [people, personCounts],
+  );
+
+  const selectedPersonName = useMemo(() => {
+    if (selectedPersonId === null) return "";
+    return (
+      people.find((p) => p.id === selectedPersonId)?.preferred_name ??
+      t("tax-person-filter-all")
+    );
+  }, [people, selectedPersonId, t]);
+
+  const personFilteredPayments = useMemo(() => {
+    if (!selectedYear) return [];
+    return filterTaxPaymentsByPerson(
+      selectedYear.payments,
+      selectedPersonId,
+      personResolveContext,
+    );
+  }, [personResolveContext, selectedPersonId, selectedYear]);
 
   const filteredPayments = useMemo(() => {
-    if (!selectedYear) return [];
-    if (selectedQuarter === null) return selectedYear.payments;
-    return selectedYear.payments.filter(
+    if (selectedQuarter === null) return personFilteredPayments;
+    return personFilteredPayments.filter(
       (p) => inferTaxPaymentQuarter(p) === selectedQuarter,
     );
-  }, [selectedQuarter, selectedYear]);
+  }, [personFilteredPayments, selectedQuarter]);
+
+  const summaryMetrics = useMemo(() => {
+    if (!selectedYear) return null;
+    if (selectedPersonId === null) {
+      return {
+        totalDueMinor: selectedYear.total_due_minor ?? null,
+        hasUnknownInstallments: selectedYear.has_unknown_installments,
+        knownDueMinor: selectedYear.known_due_minor,
+        totalNetPaidMinor: selectedYear.total_net_paid_minor,
+        totalFeesMinor: selectedYear.total_fees_minor,
+        totalGrossPaidMinor: selectedYear.total_gross_paid_minor,
+        remainingDueMinor: selectedYear.remaining_due_minor ?? null,
+        yearCreditMinor: selectedYear.year_credit_minor,
+      };
+    }
+    let netPaid = 0n;
+    let fees = 0n;
+    for (const p of personFilteredPayments) {
+      netPaid += parseStrictBigInt(p.amount_minor) ?? 0n;
+      const rawFee = parseStrictBigInt(p.processor_fee_minor) ?? 0n;
+      if (rawFee > 0n) {
+        fees += rawFee;
+      }
+    }
+    const grossPaid = netPaid + fees;
+    const knownDue = parseStrictBigInt(selectedYear.known_due_minor) ?? 0n;
+    const totalDue =
+      !selectedYear.has_unknown_installments && selectedYear.total_due_minor != null
+        ? parseStrictBigInt(selectedYear.total_due_minor)
+        : null;
+    const remaining =
+      totalDue !== null ? (totalDue > netPaid ? totalDue - netPaid : 0n) : null;
+    const basisDue = totalDue ?? knownDue;
+    const yearCredit = netPaid > basisDue ? netPaid - basisDue : 0n;
+    return {
+      totalDueMinor: selectedYear.total_due_minor ?? null,
+      hasUnknownInstallments: selectedYear.has_unknown_installments,
+      knownDueMinor: selectedYear.known_due_minor,
+      totalNetPaidMinor: netPaid.toString(),
+      totalFeesMinor: fees.toString(),
+      totalGrossPaidMinor: grossPaid.toString(),
+      remainingDueMinor: remaining !== null ? remaining.toString() : null,
+      yearCreditMinor: yearCredit.toString(),
+    };
+  }, [personFilteredPayments, selectedPersonId, selectedYear]);
 
   const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
     client,
@@ -214,7 +440,13 @@ export const TaxScreen = memo(function TaxScreen({
         seed_us_quarterly: newYearSeedUs,
         notes: newYearNotes.trim() || null,
       });
-      setSelectedYearId(created.id);
+      setFilterState((prev) => ({
+        epoch: lockEpoch,
+        personId: prev.epoch === lockEpoch ? prev.personId : null,
+        quarter: null,
+        yearNum: created.year,
+        yearId: created.id,
+      }));
       setNewYearLabel("");
       setNewYearNotes("");
       await onDataUpdated();
@@ -519,6 +751,71 @@ export const TaxScreen = memo(function TaxScreen({
         subtitle={t("tax-subtitle")}
         actions={
           <div className="row-wrap">
+            <div
+              className="month-stepper"
+              role="group"
+              aria-label={t("tax-year-stepper-aria")}
+              data-testid="tax-year-stepper"
+            >
+              <button
+                type="button"
+                className="month-stepper-btn"
+                disabled={activeYear <= MIN_TAX_YEAR}
+                onClick={() => handleStepYear(activeYear - 1)}
+                aria-label={t("tax-year-prev")}
+                title={t("tax-year-prev")}
+                data-testid="tax-year-prev"
+              >
+                <span aria-hidden="true">&lsaquo;</span> {t("tax-year-prev")}
+              </button>
+              <div className="month-stepper-pickers">
+                <input
+                  type="number"
+                  className="month-stepper-year mono-num"
+                  min={MIN_TAX_YEAR}
+                  max={MAX_TAX_YEAR}
+                  aria-label={t("tax-year-number")}
+                  value={activeYear}
+                  data-testid="tax-year-input"
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (
+                      Number.isInteger(next) &&
+                      next >= MIN_TAX_YEAR &&
+                      next <= MAX_TAX_YEAR
+                    ) {
+                      handleStepYear(next);
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="month-stepper-btn"
+                disabled={activeYear >= MAX_TAX_YEAR}
+                onClick={() => handleStepYear(activeYear + 1)}
+                aria-label={t("tax-year-next")}
+                title={t("tax-year-next")}
+                data-testid="tax-year-next"
+              >
+                {t("tax-year-next")} <span aria-hidden="true">&rsaquo;</span>
+              </button>
+              <button
+                type="button"
+                className="month-stepper-current"
+                disabled={isCurrentTaxYear || parsedTodayYear === null}
+                onClick={() => {
+                  if (parsedTodayYear !== null) {
+                    handleStepYear(parsedTodayYear);
+                  }
+                }}
+                aria-label={t("tax-year-current")}
+                title={t("tax-year-current")}
+                data-testid="tax-year-current"
+              >
+                {t("tax-year-current")}
+              </button>
+            </div>
             {taxYears.length > 0 && (
               <>
                 <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
@@ -526,7 +823,7 @@ export const TaxScreen = memo(function TaxScreen({
                   <select
                     aria-label={t("tax-year-select")}
                     value={selectedYear?.id ?? ""}
-                    onChange={(e) => setSelectedYearId(Number(e.target.value))}
+                    onChange={(e) => handleSelectTaxYearRecord(Number(e.target.value))}
                     data-testid="tax-year-selector"
                   >
                     {taxYears.map((y) => (
@@ -617,15 +914,30 @@ export const TaxScreen = memo(function TaxScreen({
         </div>
       </form>
 
-      {selectedYear ? (
+      {selectedYear && summaryMetrics ? (
         <>
+          {filterPeople.length > 0 && (
+            <PersonFilterBar
+              people={filterPeople}
+              selectedPersonId={selectedPersonId}
+              allLabel={t("tax-person-filter-all")}
+              ariaLabel={t("tax-person-filter-aria")}
+              onSelectPerson={handleSelectPerson}
+              toggleOffOnReselect
+              testId="tax-person-filter-bar"
+              chipDataAttr="person"
+              totalCount={selectedYear.payments.length}
+              countsByPersonId={personCounts}
+            />
+          )}
+
           <TaxPaymentsKpiStrip
-            payments={selectedYear.payments}
+            payments={personFilteredPayments}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
             selectedQuarter={selectedQuarter}
-            onSelectQuarter={setSelectedQuarter}
+            onSelectQuarter={handleSelectQuarter}
           />
 
           {/* Year summary strip */}
@@ -634,15 +946,15 @@ export const TaxScreen = memo(function TaxScreen({
               <div className="metric-item" data-testid="tax-summary-total-due">
                 <span className="metric-label">{t("tax-summary-total-due")}</span>
                 <span className={amountValueClass}>
-                  {selectedYear.has_unknown_installments || selectedYear.total_due_minor == null
+                  {summaryMetrics.hasUnknownInstallments || summaryMetrics.totalDueMinor == null
                     ? t("tax-unknown")
-                    : formatMoney(selectedYear.total_due_minor, reportingCurrency, reportingScale)}
+                    : formatMoney(summaryMetrics.totalDueMinor, reportingCurrency, reportingScale)}
                 </span>
-                {selectedYear.has_unknown_installments && (
+                {summaryMetrics.hasUnknownInstallments && (
                   <span className="field-hint mono-num">
                     {t("tax-summary-known-due", {
                       amount: formatMoney(
-                        selectedYear.known_due_minor,
+                        summaryMetrics.knownDueMinor,
                         reportingCurrency,
                         reportingScale,
                       ),
@@ -654,14 +966,18 @@ export const TaxScreen = memo(function TaxScreen({
               <div className="metric-item" data-testid="tax-summary-net-paid">
                 <span className="metric-label">{t("tax-summary-net-paid")}</span>
                 <span className={amountValueClass}>
-                  {formatMoney(selectedYear.total_net_paid_minor, reportingCurrency, reportingScale)}
+                  {formatMoney(
+                    summaryMetrics.totalNetPaidMinor,
+                    reportingCurrency,
+                    reportingScale,
+                  )}
                 </span>
               </div>
 
               <div className="metric-item" data-testid="tax-summary-fees">
                 <span className="metric-label">{t("tax-summary-fees")}</span>
                 <span className={amountValueClass}>
-                  {formatMoney(selectedYear.total_fees_minor, reportingCurrency, reportingScale)}
+                  {formatMoney(summaryMetrics.totalFeesMinor, reportingCurrency, reportingScale)}
                 </span>
               </div>
 
@@ -669,7 +985,7 @@ export const TaxScreen = memo(function TaxScreen({
                 <span className="metric-label">{t("tax-summary-out-of-pocket")}</span>
                 <span className={amountValueClass}>
                   {formatMoney(
-                    selectedYear.total_gross_paid_minor,
+                    summaryMetrics.totalGrossPaidMinor,
                     reportingCurrency,
                     reportingScale,
                   )}
@@ -679,9 +995,9 @@ export const TaxScreen = memo(function TaxScreen({
               <div className="metric-item" data-testid="tax-summary-remaining">
                 <span className="metric-label">{t("tax-summary-remaining")}</span>
                 <span className={amountValueClass}>
-                  {selectedYear.remaining_due_minor != null
+                  {summaryMetrics.remainingDueMinor != null
                     ? formatMoney(
-                        selectedYear.remaining_due_minor,
+                        summaryMetrics.remainingDueMinor,
                         reportingCurrency,
                         reportingScale,
                       )
@@ -695,7 +1011,7 @@ export const TaxScreen = memo(function TaxScreen({
               <div className="metric-item" data-testid="tax-summary-credit">
                 <span className="metric-label">{t("tax-summary-credit")}</span>
                 <span className={amountValueClass}>
-                  {formatMoney(selectedYear.year_credit_minor, reportingCurrency, reportingScale)}
+                  {formatMoney(summaryMetrics.yearCreditMinor, reportingCurrency, reportingScale)}
                 </span>
               </div>
             </div>
@@ -713,7 +1029,7 @@ export const TaxScreen = memo(function TaxScreen({
               {
                 id: "payments" as const,
                 label: t("tax-tab-payments"),
-                count: selectedYear.payments.length,
+                count: personFilteredPayments.length,
               },
               { id: "links" as const, label: t("tax-tab-links"), count: pinnedLinks.length },
             ]}
@@ -1049,14 +1365,14 @@ export const TaxScreen = memo(function TaxScreen({
                       {t("tax-quarter-filter-active", {
                         quarter: selectedQuarter,
                         shown: filteredPayments.length,
-                        total: selectedYear.payments.length,
+                        total: personFilteredPayments.length,
                       })}
                     </span>
                     <button
                       type="button"
                       className="btn-sm"
                       data-testid="tax-quarter-filter-clear"
-                      onClick={() => setSelectedQuarter(null)}
+                      onClick={() => handleSelectQuarter(null)}
                     >
                       {t("tax-quarter-filter-clear")}
                     </button>
@@ -1078,16 +1394,48 @@ export const TaxScreen = memo(function TaxScreen({
                         onChangeViewMode?.("boxes");
                       }}
                       onDeletePayment={handleDeletePay}
+                      emptyMessage={
+                        selectedYear.payments.length > 0 && filteredPayments.length === 0
+                          ? selectedPersonId !== null
+                            ? t("tax-person-empty-filtered", {
+                                person: selectedPersonName,
+                                year: String(selectedYear.year),
+                              })
+                            : selectedQuarter !== null
+                              ? t("tax-quarter-empty-filtered", { quarter: selectedQuarter })
+                              : undefined
+                          : undefined
+                      }
+                      emptyActionLabel={
+                        selectedYear.payments.length > 0 && filteredPayments.length === 0
+                          ? t("tax-filter-clear")
+                          : undefined
+                      }
+                      onEmptyAction={
+                        selectedYear.payments.length > 0 && filteredPayments.length === 0
+                          ? handleClearFilters
+                          : undefined
+                      }
                     />
                   </div>
                 ) : selectedYear.payments.length === 0 ? (
                   <EmptyState message={t("tax-pay-empty")} />
+                ) : filteredPayments.length === 0 && selectedPersonId !== null ? (
+                  <EmptyState
+                    variant="filtered"
+                    message={t("tax-person-empty-filtered", {
+                      person: selectedPersonName,
+                      year: String(selectedYear.year),
+                    })}
+                    actionLabel={t("tax-filter-clear")}
+                    onAction={handleClearFilters}
+                  />
                 ) : filteredPayments.length === 0 && selectedQuarter !== null ? (
                   <EmptyState
                     variant="filtered"
                     message={t("tax-quarter-empty-filtered", { quarter: selectedQuarter })}
                     actionLabel={t("sub-filter-show-all")}
-                    onAction={() => setSelectedQuarter(null)}
+                    onAction={() => handleSelectQuarter(null)}
                   />
                 ) : (
                   filteredPayments.map((p) => {
@@ -1437,7 +1785,13 @@ export const TaxScreen = memo(function TaxScreen({
           </div>
         </>
       ) : (
-        <EmptyState message={t("tax-years-empty")} />
+        <EmptyState
+          message={
+            taxYears.length > 0
+              ? t("tax-year-empty-for-year", { year: String(activeYear) })
+              : t("tax-years-empty")
+          }
+        />
       )}
     </section>
   );

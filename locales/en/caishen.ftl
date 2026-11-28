@@ -2998,3 +2998,14 @@ contrib-filter-clear = Clear filters
 contrib-filter-rooms-empty = No contribution rooms match the current filters.
 contrib-filter-limits-empty = No contribution limits match the current filters.
 contrib-filter-entries-empty = No contribution entries match the current filters.
+
+# Tax payments year stepper & person filter
+tax-year-stepper-aria = Tax year navigation
+tax-year-prev = Prev
+tax-year-next = Next
+tax-year-current = Current
+tax-year-empty-for-year = No tax year recorded for { $year } yet.
+tax-person-filter-aria = Filter tax payments by person
+tax-person-filter-all = All people
+tax-person-empty-filtered = No tax payments recorded for { $person } in { $year }.
+tax-filter-clear = Clear filter

@@ -2960,3 +2960,14 @@ contrib-filter-clear = ล้างตัวกรอง
 contrib-filter-rooms-empty = ไม่มีวงเงินสมทบที่ตรงกับตัวกรองปัจจุบัน
 contrib-filter-limits-empty = ไม่มีเพดานเงินสมทบที่ตรงกับตัวกรองปัจจุบัน
 contrib-filter-entries-empty = ไม่มีรายการเงินสมทบที่ตรงกับตัวกรองปัจจุบัน
+
+# ตัวเลือกปีภาษีและตัวกรองบุคคลสำหรับการชำระภาษี
+tax-year-stepper-aria = การนำทางปีภาษี
+tax-year-prev = ก่อนหน้า
+tax-year-next = ถัดไป
+tax-year-current = ปีปัจจุบัน
+tax-year-empty-for-year = ยังไม่มีข้อมูลปีภาษี { $year }
+tax-person-filter-aria = กรองรายการชำระภาษีตามบุคคล
+tax-person-filter-all = ทุกคน
+tax-person-empty-filtered = ไม่มีรายการชำระภาษีสำหรับ { $person } ในปี { $year }
+tax-filter-clear = ล้างตัวกรอง

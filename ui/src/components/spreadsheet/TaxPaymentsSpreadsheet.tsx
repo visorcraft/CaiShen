@@ -56,6 +56,9 @@ export interface TaxPaymentsSpreadsheetProps {
   onLockedError?: () => void;
   onEditPayment?: (payment: TaxPaymentDto) => void;
   onDeletePayment?: (id: number) => void | Promise<void>;
+  emptyMessage?: string;
+  emptyActionLabel?: string;
+  onEmptyAction?: () => void;
 }
 
 export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
@@ -68,6 +71,9 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   onLockedError,
   onEditPayment,
   onDeletePayment,
+  emptyMessage,
+  emptyActionLabel,
+  onEmptyAction,
 }: TaxPaymentsSpreadsheetProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
   const { openContextMenu } = useContextMenu();
@@ -215,7 +221,20 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={8} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <span>{rows.length === 0 && emptyMessage ? emptyMessage : t("sheet-empty")}</span>
+                  {rows.length === 0 && emptyActionLabel && onEmptyAction && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        data-testid="tax-sheet-clear-filter-btn"
+                        onClick={onEmptyAction}
+                      >
+                        {emptyActionLabel}
+                      </button>
+                    </>
+                  )}
                 </td>
               </tr>
             ) : (

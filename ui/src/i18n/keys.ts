@@ -2778,6 +2778,15 @@ export interface MessageVariableMap {
   "contrib-filter-rooms-empty": undefined;
   "contrib-filter-limits-empty": undefined;
   "contrib-filter-entries-empty": undefined;
+  "tax-year-stepper-aria": undefined;
+  "tax-year-prev": undefined;
+  "tax-year-next": undefined;
+  "tax-year-current": undefined;
+  "tax-year-empty-for-year": { year: string };
+  "tax-person-filter-aria": undefined;
+  "tax-person-filter-all": undefined;
+  "tax-person-empty-filtered": { person: string; year: string };
+  "tax-filter-clear": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;
