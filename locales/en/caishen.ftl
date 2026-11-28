@@ -3022,3 +3022,16 @@ tax-jurisdiction-fee-masked = +•••• fee
 tax-jurisdiction-filter-active = Showing { $jurisdiction } payments ({ $shown } of { $total })
 tax-jurisdiction-empty-filtered = No { $jurisdiction } tax payments match the current filters.
 tax-filters-clear = Clear filters
+
+# Education degree completion progress bar & term filter
+edu-degree-progress-title = Degree progress
+edu-degree-progress-aria = Degree completion progress
+edu-degree-progress-pct = { $pct }% complete
+edu-degree-progress-gpa = GPA { $gpa }
+edu-degree-progress-completed = Completed: { $credits }
+edu-degree-progress-in-progress = In progress: { $credits }
+edu-degree-progress-planned = Planned: { $credits }
+edu-degree-progress-of-target = of { $target } credits
+edu-degree-progress-total-tracked = { $total } credits tracked
+edu-courses-filter-term-aria = Filter courses by term
+edu-courses-filter-all-terms = All terms

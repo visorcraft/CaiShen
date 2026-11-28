@@ -6,6 +6,27 @@ import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { EducationCourseDto } from "@/ipc/types";
 
+export interface CourseTermOption {
+  readonly term: string;
+  readonly count: number;
+}
+
+export function computeCourseTermOptions(
+  courses: readonly EducationCourseDto[],
+): CourseTermOption[] {
+  const counts = new Map<string, number>();
+  for (const course of courses) {
+    const term = (course.grade_or_term ?? "").trim();
+    if (!term) {
+      continue;
+    }
+    counts.set(term, (counts.get(term) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([term, count]) => ({ term, count }))
+    .sort((a, b) => a.term.localeCompare(b.term, undefined, { numeric: true, sensitivity: "base" }));
+}
+
 export type CourseStatusFilter = "all" | "enrolled" | "completed" | "planned" | "other";
 
 export type CourseStatusBucket = Exclude<CourseStatusFilter, "all">;
@@ -53,9 +74,14 @@ export function filterEducationCourses(
   courses: readonly EducationCourseDto[],
   statusFilter: CourseStatusFilter,
   searchQuery: string,
+  termFilter: string | null = null,
 ): EducationCourseDto[] {
+  const normalizedTerm = termFilter ? termFilter.trim() : "";
   const q = searchQuery.trim().toLowerCase();
   return courses.filter((course) => {
+    if (normalizedTerm && (course.grade_or_term ?? "").trim() !== normalizedTerm) {
+      return false;
+    }
     if (statusFilter !== "all" && classifyCourseStatus(course.status) !== statusFilter) {
       return false;
     }
@@ -82,6 +108,8 @@ export interface EducationCoursesFilterBarProps {
   filteredCount: number;
   statusFilter: CourseStatusFilter;
   onStatusFilterChange: (next: CourseStatusFilter) => void;
+  termFilter?: string | null;
+  onTermFilterChange?: (next: string | null) => void;
   searchQuery: string;
   onSearchQueryChange: (next: string) => void;
   onClearFilters: () => void;
@@ -92,6 +120,8 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
   filteredCount,
   statusFilter,
   onStatusFilterChange,
+  termFilter = null,
+  onTermFilterChange,
   searchQuery,
   onSearchQueryChange,
   onClearFilters,
@@ -99,13 +129,21 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
   const { t, formatInt } = useI18n();
 
   const counts = useMemo(() => computeCourseStatusCounts(courses), [courses]);
+  const termOptions = useMemo(() => computeCourseTermOptions(courses), [courses]);
 
   if (courses.length === 0) {
     return null;
   }
 
-  const hasActiveFilters = statusFilter !== "all" || searchQuery.trim().length > 0;
+  const normalizedTermFilter = termFilter ? termFilter.trim() : null;
+  const hasActiveFilters =
+    statusFilter !== "all" || normalizedTermFilter !== null || searchQuery.trim().length > 0;
   const showMeta = hasActiveFilters || filteredCount === 0;
+
+  const displayedTerms =
+    normalizedTermFilter && !termOptions.some((opt) => opt.term === normalizedTermFilter)
+      ? [...termOptions, { term: normalizedTermFilter, count: 0 }]
+      : termOptions;
 
   const statusChips: {
     id: CourseStatusFilter;
@@ -194,6 +232,57 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
           )}
         </div>
       </div>
+
+      {onTermFilterChange && displayedTerms.length > 0 && (
+        <div
+          className="budget-filter-group"
+          role="group"
+          aria-label={t("edu-courses-filter-term-aria")}
+          data-testid="edu-course-term-filter"
+        >
+          <button
+            type="button"
+            className={
+              normalizedTermFilter === null
+                ? "sub-filter-pill sub-filter-pill--active"
+                : "sub-filter-pill"
+            }
+            aria-pressed={normalizedTermFilter === null}
+            data-testid="edu-course-term-all"
+            onClick={() => onTermFilterChange(null)}
+          >
+            <span>{t("edu-courses-filter-all-terms")}</span>
+            <span
+              className="sub-filter-count mono-num"
+              data-testid="edu-course-term-all-count"
+            >
+              {formatInt(courses.length)}
+            </span>
+          </button>
+          {displayedTerms.map((opt, idx) => {
+            const active = normalizedTermFilter === opt.term;
+            return (
+              <button
+                key={opt.term}
+                type="button"
+                className={active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"}
+                aria-pressed={active}
+                data-term={opt.term}
+                data-testid={`edu-course-term-${idx}`}
+                onClick={() => onTermFilterChange(active ? null : opt.term)}
+              >
+                <span>{opt.term}</span>
+                <span
+                  className="sub-filter-count mono-num"
+                  data-testid={`edu-course-term-${idx}-count`}
+                >
+                  {formatInt(opt.count)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {showMeta && (
         <div className="budget-bills-filter-meta">

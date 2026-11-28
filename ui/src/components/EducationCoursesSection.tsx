@@ -80,6 +80,8 @@ export interface EducationCoursesSectionProps {
   onSelectPerson?: (personId: number | null) => void;
   courseStatusFilter?: CourseStatusFilter;
   onCourseStatusFilterChange?: (next: CourseStatusFilter) => void;
+  courseTermFilter?: string | null;
+  onCourseTermFilterChange?: (next: string | null) => void;
   courseSearchQuery?: string;
   onCourseSearchQueryChange?: (next: string) => void;
   hideCourseFilterBar?: boolean;
@@ -101,6 +103,8 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   onSelectPerson,
   courseStatusFilter: controlledCourseStatusFilter,
   onCourseStatusFilterChange,
+  courseTermFilter: controlledCourseTermFilter,
+  onCourseTermFilterChange,
   courseSearchQuery: controlledCourseSearchQuery,
   onCourseSearchQueryChange,
   hideCourseFilterBar = false,
@@ -133,6 +137,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   // Course filters (supports controlled state from EducationScreen or standalone local state)
   const [localCourseStatusFilter, setLocalCourseStatusFilter] =
     useState<CourseStatusFilter>("all");
+  const [localCourseTermFilter, setLocalCourseTermFilter] = useState<string | null>(null);
   const [localCourseSearchQuery, setLocalCourseSearchQuery] = useState("");
   const effectiveCourseStatusFilter =
     controlledCourseStatusFilter !== undefined
@@ -140,6 +145,12 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
       : localCourseStatusFilter;
   const setEffectiveCourseStatusFilter =
     onCourseStatusFilterChange ?? setLocalCourseStatusFilter;
+  const effectiveCourseTermFilter =
+    controlledCourseTermFilter !== undefined
+      ? controlledCourseTermFilter
+      : localCourseTermFilter;
+  const setEffectiveCourseTermFilter =
+    onCourseTermFilterChange ?? setLocalCourseTermFilter;
   const effectiveCourseSearchQuery =
     controlledCourseSearchQuery !== undefined
       ? controlledCourseSearchQuery
@@ -150,6 +161,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   useEffect(() => {
     setLocalPersonId(null);
     setLocalCourseStatusFilter("all");
+    setLocalCourseTermFilter(null);
     setLocalCourseSearchQuery("");
   }, [lockEpoch]);
 
@@ -248,15 +260,24 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         personCourses,
         effectiveCourseStatusFilter,
         effectiveCourseSearchQuery,
+        effectiveCourseTermFilter,
       ),
-    [personCourses, effectiveCourseStatusFilter, effectiveCourseSearchQuery],
+    [
+      personCourses,
+      effectiveCourseStatusFilter,
+      effectiveCourseSearchQuery,
+      effectiveCourseTermFilter,
+    ],
   );
 
   const hasActiveCourseFilters =
-    effectiveCourseStatusFilter !== "all" || effectiveCourseSearchQuery.trim().length > 0;
+    effectiveCourseStatusFilter !== "all" ||
+    effectiveCourseTermFilter !== null ||
+    effectiveCourseSearchQuery.trim().length > 0;
 
   const clearCourseFilters = () => {
     setEffectiveCourseStatusFilter("all");
+    setEffectiveCourseTermFilter(null);
     setEffectiveCourseSearchQuery("");
   };
 
@@ -970,6 +991,8 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
             filteredCount={filteredCourses.length}
             statusFilter={effectiveCourseStatusFilter}
             onStatusFilterChange={setEffectiveCourseStatusFilter}
+            termFilter={effectiveCourseTermFilter}
+            onTermFilterChange={setEffectiveCourseTermFilter}
             searchQuery={effectiveCourseSearchQuery}
             onSearchQueryChange={setEffectiveCourseSearchQuery}
             onClearFilters={clearCourseFilters}
@@ -1128,9 +1151,13 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         {filteredCourses.length === 0 ? (
           <EmptyState
             compact={true}
+            variant={hasActiveCourseFilters ? "filtered" : "default"}
             message={
               hasActiveCourseFilters ? t("edu-courses-filter-empty") : t("edu-courses-empty")
             }
+            actionLabel={hasActiveCourseFilters ? t("edu-courses-filter-clear") : undefined}
+            onAction={hasActiveCourseFilters ? clearCourseFilters : undefined}
+            actionTestId="edu-courses-empty-clear-filters"
           />
         ) : (
           <div className="edu-item-list">

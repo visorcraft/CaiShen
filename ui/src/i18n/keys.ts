@@ -2798,6 +2798,17 @@ export interface MessageVariableMap {
   "tax-jurisdiction-filter-active": { jurisdiction: string; shown: number; total: number };
   "tax-jurisdiction-empty-filtered": { jurisdiction: string };
   "tax-filters-clear": undefined;
+  "edu-degree-progress-title": undefined;
+  "edu-degree-progress-aria": undefined;
+  "edu-degree-progress-pct": { pct: number };
+  "edu-degree-progress-gpa": { gpa: string };
+  "edu-degree-progress-completed": { credits: string };
+  "edu-degree-progress-in-progress": { credits: string };
+  "edu-degree-progress-planned": { credits: string };
+  "edu-degree-progress-of-target": { target: string };
+  "edu-degree-progress-total-tracked": { total: string };
+  "edu-courses-filter-term-aria": undefined;
+  "edu-courses-filter-all-terms": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

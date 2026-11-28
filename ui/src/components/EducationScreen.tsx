@@ -20,6 +20,7 @@ import {
   type CourseStatusFilter,
 } from "./EducationCoursesFilterBar";
 import { EducationCoursesSection } from "./EducationCoursesSection";
+import { EducationDegreeProgressBar } from "./EducationProgressAndFilters";
 import { EducationStudentKpiStrip } from "./EducationStudentKpiStrip";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
@@ -158,6 +159,7 @@ export const EducationScreen = memo(function EducationScreen({
   const [tab, setTab] = useState<"accounts" | "school">("accounts");
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [courseStatusFilter, setCourseStatusFilter] = useState<CourseStatusFilter>("all");
+  const [courseTermFilter, setCourseTermFilter] = useState<string | null>(null);
   const [courseSearchQuery, setCourseSearchQuery] = useState("");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
@@ -167,6 +169,7 @@ export const EducationScreen = memo(function EducationScreen({
   useEffect(() => {
     setSelectedPersonId(null);
     setCourseStatusFilter("all");
+    setCourseTermFilter(null);
     setCourseSearchQuery("");
     setBanner(null);
   }, [lockEpoch]);
@@ -244,13 +247,22 @@ export const EducationScreen = memo(function EducationScreen({
     [educationOverview.courses, selectedPersonId],
   );
   const filteredCourses = useMemo(
-    () => filterEducationCourses(kpiCourses, courseStatusFilter, courseSearchQuery),
-    [kpiCourses, courseStatusFilter, courseSearchQuery],
+    () =>
+      filterEducationCourses(
+        kpiCourses,
+        courseStatusFilter,
+        courseSearchQuery,
+        courseTermFilter,
+      ),
+    [kpiCourses, courseStatusFilter, courseSearchQuery, courseTermFilter],
   );
   const hasActiveCourseFilters =
-    courseStatusFilter !== "all" || courseSearchQuery.trim().length > 0;
+    courseStatusFilter !== "all" ||
+    courseTermFilter !== null ||
+    courseSearchQuery.trim().length > 0;
   const clearCourseFilters = () => {
     setCourseStatusFilter("all");
+    setCourseTermFilter(null);
     setCourseSearchQuery("");
   };
   const kpiFunding = useMemo(
@@ -421,6 +433,7 @@ export const EducationScreen = memo(function EducationScreen({
 
       {tab === "school" ? (
         <div className="nw-scroll">
+          <EducationDegreeProgressBar courses={kpiCourses} />
           {viewMode === "spreadsheet" && (
             <>
               <EducationCoursesFilterBar
@@ -428,6 +441,8 @@ export const EducationScreen = memo(function EducationScreen({
                 filteredCount={filteredCourses.length}
                 statusFilter={courseStatusFilter}
                 onStatusFilterChange={setCourseStatusFilter}
+                termFilter={courseTermFilter}
+                onTermFilterChange={setCourseTermFilter}
                 searchQuery={courseSearchQuery}
                 onSearchQueryChange={setCourseSearchQuery}
                 onClearFilters={clearCourseFilters}
@@ -467,6 +482,8 @@ export const EducationScreen = memo(function EducationScreen({
             onSelectPerson={setSelectedPersonId}
             courseStatusFilter={courseStatusFilter}
             onCourseStatusFilterChange={setCourseStatusFilter}
+            courseTermFilter={courseTermFilter}
+            onCourseTermFilterChange={setCourseTermFilter}
             courseSearchQuery={courseSearchQuery}
             onCourseSearchQueryChange={setCourseSearchQuery}
             hideCourseFilterBar={viewMode === "spreadsheet"}

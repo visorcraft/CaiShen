@@ -2984,3 +2984,16 @@ tax-jurisdiction-fee-masked = +•••• ค่าธรรมเนียม
 tax-jurisdiction-filter-active = แสดงรายการชำระภาษี{ $jurisdiction } ({ $shown } จาก { $total })
 tax-jurisdiction-empty-filtered = ไม่มีรายการชำระภาษี{ $jurisdiction }ที่ตรงกับตัวกรองปัจจุบัน
 tax-filters-clear = ล้างตัวกรอง
+
+# แถบความคืบหน้าหลักสูตรและตัวกรองภาคการศึกษา
+edu-degree-progress-title = ความคืบหน้าหลักสูตร
+edu-degree-progress-aria = ความคืบหน้าการสำเร็จการศึกษา
+edu-degree-progress-pct = สำเร็จแล้ว { $pct }%
+edu-degree-progress-gpa = เกรดเฉลี่ย { $gpa }
+edu-degree-progress-completed = เรียนจบแล้ว: { $credits }
+edu-degree-progress-in-progress = กำลังเรียน: { $credits }
+edu-degree-progress-planned = วางแผนไว้: { $credits }
+edu-degree-progress-of-target = จาก { $target } หน่วยกิต
+edu-degree-progress-total-tracked = ติดตามทั้งหมด { $total } หน่วยกิต
+edu-courses-filter-term-aria = กรองรายวิชาตามภาคการศึกษา
+edu-courses-filter-all-terms = ทุกภาคการศึกษา
