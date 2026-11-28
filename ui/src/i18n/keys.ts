@@ -1812,6 +1812,8 @@ export interface MessageVariableMap {
   "sheet-col-property": undefined;
   "sheet-col-value": undefined;
   "sheet-col-equity": undefined;
+  "sheet-col-net-equity": undefined;
+  "sheet-col-ltv": undefined;
   "sheet-col-linked-loan": undefined;
   "sheet-col-vehicle": undefined;
   "sheet-col-odometer": undefined;

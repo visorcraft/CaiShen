@@ -1,6 +1,6 @@
-import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
+import { defaultCurrencyScale, getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
@@ -31,8 +31,11 @@ import {
   compareMinorUnits,
   compareNullableNumbers,
   compareStrings,
+  computeShareBps,
+  formatSharePercent,
   isZeroMinorUnits,
   sumMinorUnits,
+  sumPositiveMinorUnits,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import {
@@ -53,6 +56,104 @@ const PROPERTY_KIND_KEYS: Record<string, StaticMessageId> = {
   other: "prop-kind-other",
 };
 
+export interface PropertyEquityMetrics {
+  linkedDebtMinor: MinorUnitsString | null;
+  linkedLoanNames: string[];
+  netEquityMinor: MinorUnitsString | null;
+  ltvBps: number | null;
+}
+
+/**
+ * Exact BigInt computation of a property's linked debt, net equity
+ * (`value - linked_debt`), and Loan-to-Value ratio in basis points
+ * (`linked_debt / value`, rounded half-up via `computeShareBps`).
+ *
+ * Cross-references `loans` matching `loan.linked_property_id === prop.id` or
+ * `prop.linked_loan_id === loan.account.id`, falling back to
+ * `prop.linked_loan_balance_minor` when the primary linked loan is not in `loans`.
+ */
+export function computePropertyEquityAndLtv(
+  prop: PropertyRowDto,
+  loans: readonly LoanRowDto[] | undefined,
+  reportingCurrency: string,
+): PropertyEquityMetrics {
+  const matchedLoans: LoanRowDto[] = [];
+  const seenLoanIds = new Set<number>();
+  for (const loan of loans ?? []) {
+    const matchesProperty =
+      loan.linked_property_id === prop.id ||
+      (prop.linked_loan_id != null && loan.account.id === prop.linked_loan_id);
+    if (matchesProperty && !seenLoanIds.has(loan.account.id)) {
+      seenLoanIds.add(loan.account.id);
+      matchedLoans.push(loan);
+    }
+  }
+
+  const seenPrimaryLinkedLoan =
+    prop.linked_loan_id != null && seenLoanIds.has(prop.linked_loan_id);
+
+  const linkedLoanNames: string[] = [];
+  for (const loan of matchedLoans) {
+    if (loan.account.name) {
+      linkedLoanNames.push(loan.account.name);
+    }
+  }
+  if (!seenPrimaryLinkedLoan && prop.linked_loan_name) {
+    linkedLoanNames.push(prop.linked_loan_name);
+  }
+
+  let linkedDebtBig: bigint | null = 0n;
+  if (matchedLoans.length > 0) {
+    let debtSum = 0n;
+    let unknownDebt = false;
+    for (const loan of matchedLoans) {
+      const balRaw = reportingAmountForAccount(loan.account, reportingCurrency);
+      const parsed = balRaw != null ? parseStrictBigInt(balRaw) : null;
+      if (parsed === null) {
+        unknownDebt = true;
+        break;
+      }
+      debtSum += parsed;
+    }
+    if (!unknownDebt && !seenPrimaryLinkedLoan && prop.linked_loan_id != null) {
+      const fallback =
+        prop.linked_loan_balance_minor != null
+          ? parseStrictBigInt(prop.linked_loan_balance_minor)
+          : null;
+      if (fallback === null) {
+        unknownDebt = true;
+      } else {
+        debtSum += fallback;
+      }
+    }
+    linkedDebtBig = unknownDebt ? null : debtSum;
+  } else if (prop.linked_loan_balance_minor != null) {
+    linkedDebtBig = parseStrictBigInt(prop.linked_loan_balance_minor);
+  } else if (prop.linked_loan_id != null) {
+    linkedDebtBig = null;
+  } else {
+    linkedDebtBig = 0n;
+  }
+
+  const valueBig = prop.value_minor != null ? parseStrictBigInt(prop.value_minor) : null;
+  const linkedDebtMinor = linkedDebtBig !== null ? linkedDebtBig.toString() : null;
+  const netEquityMinor =
+    valueBig !== null && linkedDebtBig !== null
+      ? (valueBig - linkedDebtBig).toString()
+      : null;
+  const ltvBps =
+    valueBig !== null && valueBig > 0n && linkedDebtMinor !== null
+      ? computeShareBps(linkedDebtMinor, valueBig)
+      : null;
+
+  return {
+    linkedDebtMinor,
+    linkedLoanNames,
+    netEquityMinor,
+    ltvBps,
+  };
+}
+
 type PropSortCol =
   | "property"
   | "type"
@@ -60,12 +161,14 @@ type PropSortCol =
   | "value"
   | "loan"
   | "equity"
+  | "ltv"
   | "notes"
   | "status";
 
 export interface PropertiesSpreadsheetProps {
   client: CaiShenClient;
   rows: readonly PropertyRowDto[];
+  loans?: readonly LoanRowDto[];
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -82,6 +185,7 @@ export interface PropertiesSpreadsheetProps {
 export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   client,
   rows,
+  loans,
   today,
   reportingCurrency,
   reportingScale,
@@ -95,11 +199,44 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   onDeleteProperty,
 }: PropertiesSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<PropSortCol>("property");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  const buildPropertyMenuEntries = useCallback(
+    (row: PropertyRowDto): ContextMenuEntry[] => {
+      const entries: ContextMenuEntry[] = [];
+      if (onEditProperty) {
+        entries.push({
+          id: "edit",
+          label: t("ctx-edit"),
+          onSelect: () => onEditProperty(row),
+        });
+      }
+      entries.push({
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(
+            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
+          );
+        },
+      });
+      if (onDeleteProperty) {
+        entries.push({ id: "div-del", kind: "divider" });
+        entries.push({
+          id: "delete",
+          label: t("ctx-delete"),
+          danger: true,
+          onSelect: () => onDeleteProperty(row),
+        });
+      }
+      return entries;
+    },
+    [formatMoney, onDeleteProperty, onEditProperty, reportingCurrency, reportingScale, t],
+  );
 
   const savePropertyVal = useCallback(
     async (prop: PropertyRowDto, nextMinor: MinorUnitsString | null) => {
@@ -169,6 +306,14 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
     [client, formatError, onBanner, onDataUpdated, onLockedError],
   );
 
+  const metricsByPropertyId = useMemo(() => {
+    const map = new Map<number, PropertyEquityMetrics>();
+    for (const row of rows) {
+      map.set(row.id, computePropertyEquityAndLtv(row, loans, reportingCurrency));
+    }
+    return map;
+  }, [loans, reportingCurrency, rows]);
+
   const { visibleRows, hiddenZeroCount } = useMemo(() => {
     const q = query.trim().toLowerCase();
     let zeroHidden = 0;
@@ -179,6 +324,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         zeroHidden += 1;
         continue;
       }
+      const metrics = metricsByPropertyId.get(row.id);
       if (q) {
         const hay = [
           row.nickname,
@@ -186,6 +332,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
           row.owner_names.join(" "),
           row.street ?? "",
           row.locality ?? "",
+          ...(metrics?.linkedLoanNames ?? []),
           row.linked_loan_name ?? "",
           row.notes ?? "",
         ]
@@ -200,6 +347,8 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
 
     const dir = sortDir === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
+      const ma = metricsByPropertyId.get(a.id);
+      const mb = metricsByPropertyId.get(b.id);
       let cmp = 0;
       switch (sortCol) {
         case "property":
@@ -219,10 +368,19 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
           cmp = compareMinorUnits(a.value_minor, b.value_minor);
           break;
         case "loan":
-          cmp = compareMinorUnits(a.linked_loan_balance_minor, b.linked_loan_balance_minor);
+          cmp = compareMinorUnits(
+            ma?.linkedDebtMinor ?? a.linked_loan_balance_minor,
+            mb?.linkedDebtMinor ?? b.linked_loan_balance_minor,
+          );
           break;
         case "equity":
-          cmp = compareMinorUnits(a.equity_minor, b.equity_minor);
+          cmp = compareMinorUnits(
+            ma?.netEquityMinor ?? a.equity_minor,
+            mb?.netEquityMinor ?? b.equity_minor,
+          );
+          break;
+        case "ltv":
+          cmp = compareNullableNumbers(ma?.ltvBps, mb?.ltvBps);
           break;
         case "notes":
           cmp = compareStrings(a.notes, b.notes, collator);
@@ -240,16 +398,21 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
     });
 
     return { visibleRows: filtered, hiddenZeroCount: zeroHidden };
-  }, [collator, query, rows, showZeroBalances, sortCol, sortDir, today]);
+  }, [collator, metricsByPropertyId, query, rows, showZeroBalances, sortCol, sortDir, today]);
 
-  const totals = useMemo(
-    () => ({
-      valueMinor: sumMinorUnits(visibleRows.map((r) => r.value_minor)),
-      loanMinor: sumMinorUnits(visibleRows.map((r) => r.linked_loan_balance_minor)),
-      equityMinor: sumMinorUnits(visibleRows.map((r) => r.equity_minor)),
-    }),
-    [visibleRows],
-  );
+  const totals = useMemo(() => {
+    const valueMinor = sumMinorUnits(visibleRows.map((r) => r.value_minor));
+    const loanMinor = sumMinorUnits(
+      visibleRows.map((r) => metricsByPropertyId.get(r.id)?.linkedDebtMinor ?? null),
+    );
+    const equityMinor = sumMinorUnits(
+      visibleRows.map((r) => metricsByPropertyId.get(r.id)?.netEquityMinor ?? null),
+    );
+    const positiveValueTotal = sumPositiveMinorUnits(visibleRows.map((r) => r.value_minor));
+    const ltvBps =
+      positiveValueTotal > 0n ? computeShareBps(loanMinor, positiveValueTotal) : null;
+    return { valueMinor, loanMinor, equityMinor, ltvBps };
+  }, [metricsByPropertyId, visibleRows]);
 
   return (
     <div className="spreadsheet-section" data-testid="properties-spreadsheet">
@@ -271,15 +434,17 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="value" label={t("sheet-col-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="loan" label={t("sheet-col-linked-loan")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="equity" label={t("sheet-col-equity")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="equity" label={t("sheet-col-net-equity")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
+              <SortableHeader column="ltv" label={t("sheet-col-ltv")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="spreadsheet-empty-cell">
+                <td colSpan={10} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -289,6 +454,10 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                 const accent = ownerAccentColor(row.is_joint, row.primary_owner_color);
                 const kindKey = PROPERTY_KIND_KEYS[row.kind];
                 const kindLabel = kindKey ? t(kindKey) : row.kind;
+                const metrics =
+                  metricsByPropertyId.get(row.id) ??
+                  computePropertyEquityAndLtv(row, loans, reportingCurrency);
+                const hasLinkedLoans = metrics.linkedLoanNames.length > 0;
 
                 return (
                   <tr
@@ -300,35 +469,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`prop-sheet-row-${row.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditProperty) {
-                        entries.push({
-                          id: "edit",
-                          label: t("ctx-edit"),
-                          onSelect: () => onEditProperty(row),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(
-                            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
-                          );
-                        },
-                      });
-                      if (onDeleteProperty) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeleteProperty(row),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    onContextMenu={(e) => openContextMenu(e, buildPropertyMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -365,12 +506,14 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                         onSave={(nextMinor) => savePropertyVal(row, nextMinor)}
                       />
                     </td>
-                    <td className="spreadsheet-td--num">
-                      {row.linked_loan_name ? (
+                    <td className="spreadsheet-td--num" data-testid={`prop-sheet-loan-${row.id}`}>
+                      {hasLinkedLoans ? (
                         <span className="spreadsheet-loan-pair">
-                          <span className="spreadsheet-sub-meta">{row.linked_loan_name}</span>
+                          <span className="spreadsheet-sub-meta">
+                            {metrics.linkedLoanNames.join(", ")}
+                          </span>
                           <MaskedMoneyValue
-                            valueMinor={row.linked_loan_balance_minor}
+                            valueMinor={metrics.linkedDebtMinor}
                             currency={reportingCurrency}
                             scale={reportingScale}
                             maskAmounts={maskAmounts}
@@ -380,13 +523,19 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                         <span className="spreadsheet-muted">{dash}</span>
                       )}
                     </td>
-                    <td className="spreadsheet-td--num">
+                    <td className="spreadsheet-td--num" data-testid={`prop-sheet-equity-${row.id}`}>
                       <MaskedMoneyValue
-                        valueMinor={row.equity_minor}
+                        valueMinor={metrics.netEquityMinor}
                         currency={reportingCurrency}
                         scale={reportingScale}
                         maskAmounts={maskAmounts}
                       />
+                    </td>
+                    <td
+                      className="spreadsheet-td--num mono-num"
+                      data-testid={`prop-sheet-ltv-${row.id}`}
+                    >
+                      {formatSharePercent(metrics.ltvBps, dash)}
                     </td>
                     <td className="spreadsheet-td--editable">
                       <InlineNotesCell
@@ -407,6 +556,23 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                           {t("status-filter-open")}
                         </span>
                       )}
+                    </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${row.nickname} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`prop-sheet-more-${row.id}`}
+                          onClick={(e) =>
+                            openMenuAtElement(e.currentTarget, buildPropertyMenuEntries(row))
+                          }
+                        >
+                          ⋯
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -435,7 +601,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className="spreadsheet-td--num">
+                <td className="spreadsheet-td--num" data-testid="prop-sheet-total-equity">
                   <MaskedMoneyValue
                     valueMinor={totals.equityMinor}
                     currency={reportingCurrency}
@@ -443,7 +609,13 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={2} />
+                <td
+                  className="spreadsheet-td--num mono-num"
+                  data-testid="prop-sheet-total-ltv"
+                >
+                  {formatSharePercent(totals.ltvBps, dash)}
+                </td>
+                <td colSpan={3} />
               </tr>
             </tfoot>
           )}
@@ -493,11 +665,44 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
   onDeleteVehicle,
 }: VehiclesSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<VehSortCol>("vehicle");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  const buildVehicleMenuEntries = useCallback(
+    (row: VehicleRowDto): ContextMenuEntry[] => {
+      const entries: ContextMenuEntry[] = [];
+      if (onEditVehicle) {
+        entries.push({
+          id: "edit",
+          label: t("ctx-edit"),
+          onSelect: () => onEditVehicle(row),
+        });
+      }
+      entries.push({
+        id: "copy",
+        label: t("ctx-copy"),
+        onSelect: () => {
+          void copyPlainText(
+            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
+          );
+        },
+      });
+      if (onDeleteVehicle) {
+        entries.push({ id: "div-del", kind: "divider" });
+        entries.push({
+          id: "delete",
+          label: t("ctx-delete"),
+          danger: true,
+          onSelect: () => onDeleteVehicle(row),
+        });
+      }
+      return entries;
+    },
+    [formatMoney, onDeleteVehicle, onEditVehicle, reportingCurrency, reportingScale, t],
+  );
 
   const saveVehicleVal = useCallback(
     async (veh: VehicleRowDto, nextMinor: MinorUnitsString | null) => {
@@ -668,12 +873,13 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
               <SortableHeader column="value" label={t("sheet-col-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="warranties" label={t("sheet-col-warranties")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="spreadsheet-empty-cell">
+                <td colSpan={7} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -696,35 +902,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                     className="spreadsheet-row row-owner-bar"
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`veh-sheet-row-${row.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditVehicle) {
-                        entries.push({
-                          id: "edit",
-                          label: t("ctx-edit"),
-                          onSelect: () => onEditVehicle(row),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(
-                            `${row.nickname}: ${formatMoney(row.value_minor, reportingCurrency, reportingScale)}`,
-                          );
-                        },
-                      });
-                      if (onDeleteVehicle) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeleteVehicle(row),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    onContextMenu={(e) => openContextMenu(e, buildVehicleMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -788,6 +966,23 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                         onSave={(nextNotes) => saveVehicleNotes(row, nextNotes)}
                       />
                     </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${row.nickname} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`veh-sheet-more-${row.id}`}
+                          onClick={(e) =>
+                            openMenuAtElement(e.currentTarget, buildVehicleMenuEntries(row))
+                          }
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -807,7 +1002,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={2} />
+                <td colSpan={3} />
               </tr>
             </tfoot>
           )}
@@ -860,11 +1055,20 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
   onSelectLoanRow,
 }: LoansSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
+  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
+  const mountedRef = useRef(true);
   const { sortCol, sortDir, toggleSort } = useSheetSort<LoanSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const vehicleNameById = useMemo(() => {
     const map = new Map<number, string>();
@@ -885,6 +1089,44 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
       formatError,
     }),
     [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+  );
+
+  const buildLoanMenuEntries = useCallback(
+    (row: LoanRowDto) => {
+      const { account } = row;
+      return buildAccountContextMenuEntries({
+        account,
+        today,
+        formatMoney,
+        t,
+        onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
+        onClearBalance: () => saveInlineAccountBalance(mutationCtx, account, null),
+        onOpenDetails: onSelectLoanRow ? () => onSelectLoanRow(account) : undefined,
+        onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+        onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+        onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+      });
+    },
+    [formatMoney, mutationCtx, onSelectLoanRow, t, today],
+  );
+
+  const handleConfirmUnchanged = useCallback(
+    async (account: AccountRowDto) => {
+      if (busyConfirmId !== null) {
+        return;
+      }
+      setBusyConfirmId(account.id);
+      try {
+        await confirmInlineAccountUnchanged(mutationCtx, account);
+      } catch {
+        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
+      } finally {
+        if (mountedRef.current) {
+          setBusyConfirmId(null);
+        }
+      }
+    },
+    [busyConfirmId, mutationCtx],
   );
 
   const linkedAssetLabel = useCallback(
@@ -1005,12 +1247,13 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
               <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={9} className="spreadsheet-empty-cell">
+                <td colSpan={10} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -1033,27 +1276,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`loan-sheet-row-${account.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(
-                        e,
-                        buildAccountContextMenuEntries({
-                          account,
-                          today,
-                          formatMoney,
-                          t,
-                          onConfirmUnchanged: () =>
-                            confirmInlineAccountUnchanged(mutationCtx, account),
-                          onClearBalance: () =>
-                            saveInlineAccountBalance(mutationCtx, account, null),
-                          onOpenDetails: onSelectLoanRow
-                            ? () => onSelectLoanRow(account)
-                            : undefined,
-                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
-                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
-                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
-                        }),
-                      )
-                    }
+                    onContextMenu={(e) => openContextMenu(e, buildLoanMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -1145,6 +1368,34 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                         </span>
                       )}
                     </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          disabled={closed || busyConfirmId !== null}
+                          title={t("review-confirm-unchanged")}
+                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
+                          data-testid={`loan-sheet-action-confirm-${account.id}`}
+                          onClick={() => void handleConfirmUnchanged(account)}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${account.name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`loan-sheet-more-${account.id}`}
+                          onClick={(e) =>
+                            openMenuAtElement(e.currentTarget, buildLoanMenuEntries(row))
+                          }
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -1164,7 +1415,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={4} />
+                <td colSpan={5} />
               </tr>
             </tfoot>
           )}
@@ -1259,6 +1510,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
     <PropertiesSpreadsheet
       client={client}
       rows={properties}
+      loans={loans}
       today={today}
       reportingCurrency={reportingCurrency}
       reportingScale={reportingScale}

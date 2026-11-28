@@ -52,9 +52,11 @@ export {
   LoansSpreadsheet,
   PropertiesSpreadsheet,
   VehiclesSpreadsheet,
+  computePropertyEquityAndLtv,
   type AssetsPropertySpreadsheetProps,
   type LoansSpreadsheetProps,
   type PropertiesSpreadsheetProps,
+  type PropertyEquityMetrics,
   type VehiclesSpreadsheetProps,
 } from "./AssetsPropertySpreadsheet";
 export {
