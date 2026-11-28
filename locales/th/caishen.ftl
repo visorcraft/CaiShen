@@ -1680,6 +1680,13 @@ sub-saved-created = เพิ่มโบนัสสมัครใหม่ "{
 sub-saved-updated = อัปเดตโบนัสสมัครใหม่ "{ $title }" แล้ว
 sub-saved-deleted = ลบโบนัสสมัครใหม่แล้ว
 sub-progress-saved = บันทึกความคืบหน้าเงื่อนไขแล้ว
+sub-progress-aria = ความคืบหน้ายอดใช้จ่ายสำหรับ { $title }
+sub-remaining-amount = เหลืออีก { $amount }
+sub-target-met = ถึงเป้าหมายแล้ว
+sub-days-left = เหลือ { $days } วัน
+sub-due-today = ครบกำหนดวันนี้
+sub-overdue-days = เลยกำหนด { $days } วัน
+sub-pace-daily-weekly = { $daily }/วัน · { $weekly }/สัปดาห์
 
 acct-notes-title = หมายเหตุบัญชี
 acct-notes-placeholder = เพิ่มหมายเหตุเกี่ยวกับสิทธิประโยชน์ ข้อเสนอรักษาสิทธิ์ หรือรายละเอียดบัญชี...

@@ -1628,6 +1628,13 @@ export interface MessageVariableMap {
   "sub-saved-updated": { title: string };
   "sub-saved-deleted": undefined;
   "sub-progress-saved": undefined;
+  "sub-progress-aria": { title: string };
+  "sub-remaining-amount": { amount: string };
+  "sub-target-met": undefined;
+  "sub-days-left": { days: number };
+  "sub-due-today": undefined;
+  "sub-overdue-days": { days: number };
+  "sub-pace-daily-weekly": { daily: string; weekly: string };
 
   "acct-notes-title": undefined;
   "acct-notes-placeholder": undefined;

@@ -1,9 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
+  civilDaysBetween,
   defaultCurrencyScale,
   formatInteger,
   minorUnitsToEditableString,
+  parseStrictBigInt,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
@@ -222,11 +224,150 @@ function bonusToModalDraft(bonus: SignupBonusViewDto, scale: number): BonusModal
   };
 }
 
+export type SubProgressTone = "fresh" | "info" | "aging" | "stale";
+
+export interface SubSpendMetrics {
+  targetMinor: bigint;
+  currentMinor: bigint;
+  remainingMinor: bigint;
+  progressBps: bigint;
+  progressPct: number;
+  progressLabel: string;
+  currency: string;
+  deadlineOn: string | null;
+  daysRemaining: number | null;
+  requiredDailyMinor: bigint | null;
+  requiredWeeklyMinor: bigint | null;
+  isActive: boolean;
+  isComplete: boolean;
+  tone: SubProgressTone;
+}
+
+/**
+ * Formats basis points (0n..=10000n) into an exact percentage label using BigInt
+ * arithmetic only (e.g. 6250n -> "62.5%", 10000n -> "100%", 0n -> "0%").
+ */
+function formatProgressBpsLabel(progressBps: bigint): string {
+  const tenths = (progressBps + 5n) / 10n;
+  const clamped = tenths < 0n ? 0n : tenths > 1000n ? 1000n : tenths;
+  const whole = clamped / 10n;
+  const frac = clamped % 10n;
+  return frac === 0n ? `${whole}%` : `${whole}.${frac}%`;
+}
+
+/**
+ * Computes exact-BigInt spend progress, remaining spend, strict UTC deadline countdown,
+ * and ceiling daily/weekly spend pace for a sign-up bonus.
+ *
+ * Uses `bonus.requirements` monetary targets (`target_amount_minor > 0`), preferring
+ * `kind === "spend"` requirements when present, and returns `null` when no monetary
+ * target exists.
+ *
+ * Required pace uses exact ceiling BigInt division so the user never falls short:
+ * - `requiredDailyMinor = ceil(remainingMinor / daysRemaining)`
+ * - `requiredWeeklyMinor = min(remainingMinor, ceil(remainingMinor * 7 / daysRemaining))`
+ */
+export function computeSubMetrics(
+  bonus: SignupBonusViewDto,
+  todayIso: string,
+): SubSpendMetrics | null {
+  const monetaryReqs: Array<{ req: SignupBonusRequirementViewDto; target: bigint }> = [];
+  for (const req of bonus.requirements) {
+    if (req.target_amount_minor == null) continue;
+    const target = parseStrictBigInt(req.target_amount_minor);
+    if (target !== null && target > 0n) {
+      monetaryReqs.push({ req, target });
+    }
+  }
+  if (monetaryReqs.length === 0) {
+    return null;
+  }
+
+  const spendReqs = monetaryReqs.filter((item) => item.req.kind === "spend");
+  const candidateReqs = spendReqs.length > 0 ? spendReqs : monetaryReqs;
+  const primaryReq = candidateReqs[0]!.req;
+  const currency = primaryReq.currency_code || bonus.account_currency;
+
+  let targetMinor = 0n;
+  let currentMinor = 0n;
+  for (const item of candidateReqs) {
+    const reqCurrency = item.req.currency_code || bonus.account_currency;
+    if (reqCurrency !== currency) continue;
+    const parsedCurrent = parseStrictBigInt(item.req.current_amount_minor ?? "0") ?? 0n;
+    targetMinor += item.target;
+    currentMinor += parsedCurrent > 0n ? parsedCurrent : 0n;
+  }
+
+  if (targetMinor <= 0n) {
+    return null;
+  }
+
+  const remainingMinor = targetMinor > currentMinor ? targetMinor - currentMinor : 0n;
+  const rawBps = (currentMinor * 10000n + targetMinor / 2n) / targetMinor;
+  const progressBps = rawBps < 0n ? 0n : rawBps > 10000n ? 10000n : rawBps;
+  const progressPct = Number(progressBps / 100n);
+  const progressLabel = formatProgressBpsLabel(progressBps);
+
+  const isActive = bonus.status === "active" || bonus.status === "in_progress";
+  const isComplete =
+    remainingMinor === 0n ||
+    bonus.status === "met" ||
+    bonus.status === "posted" ||
+    bonus.all_requirements_met;
+
+  const deadlineOn =
+    bonus.effective_deadline_on ??
+    bonus.deadline_on ??
+    primaryReq.effective_deadline_on ??
+    primaryReq.deadline_on ??
+    bonus.earliest_open_deadline ??
+    null;
+
+  const daysRemaining =
+    deadlineOn && todayIso ? civilDaysBetween(todayIso, deadlineOn) : null;
+
+  let requiredDailyMinor: bigint | null = null;
+  let requiredWeeklyMinor: bigint | null = null;
+  if (isActive && !isComplete && remainingMinor > 0n && daysRemaining !== null && daysRemaining > 0) {
+    const daysBig = BigInt(daysRemaining);
+    requiredDailyMinor = (remainingMinor + daysBig - 1n) / daysBig;
+    const rawWeekly = (remainingMinor * 7n + daysBig - 1n) / daysBig;
+    requiredWeeklyMinor = rawWeekly > remainingMinor ? remainingMinor : rawWeekly;
+  }
+
+  let tone: SubProgressTone = "info";
+  if (isComplete) {
+    tone = "fresh";
+  } else if (daysRemaining !== null && daysRemaining < 0 && remainingMinor > 0n) {
+    tone = "stale";
+  } else if (daysRemaining !== null && daysRemaining <= 14 && remainingMinor > 0n) {
+    tone = "aging";
+  }
+
+  return {
+    targetMinor,
+    currentMinor,
+    remainingMinor,
+    progressBps,
+    progressPct,
+    progressLabel,
+    currency,
+    deadlineOn,
+    daysRemaining,
+    requiredDailyMinor,
+    requiredWeeklyMinor,
+    isActive,
+    isComplete,
+    tone,
+  };
+}
+
 export interface SignupBonusPanelProps {
   client: CaiShenClient;
   account: AccountRowDto;
   bonuses: readonly SignupBonusViewDto[];
-  today: string;
+  today?: string;
+  maskAmounts?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
@@ -236,7 +377,8 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   client,
   account,
   bonuses,
-  today,
+  today = "",
+  maskAmounts = false,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -713,6 +855,21 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         <div className="sub-bonus-list">
           {accountBonuses.map((bonus) => {
             const rewardSummary = formatRewardSummary(bonus);
+            const spendMetrics = computeSubMetrics(bonus, today);
+            const metricsScale =
+              spendMetrics && spendMetrics.currency !== account.currency
+                ? defaultCurrencyScale(spendMetrics.currency)
+                : scale;
+            const displayPct = spendMetrics
+              ? spendMetrics.isComplete
+                ? 100
+                : spendMetrics.progressPct
+              : 0;
+            const displayLabel = spendMetrics
+              ? spendMetrics.isComplete
+                ? "100%"
+                : spendMetrics.progressLabel
+              : "";
             return (
               <div
                 key={bonus.id}
@@ -730,7 +887,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                     </span>
                     {rewardSummary && (
                       <span
-                        className="tag-badge mono-num"
+                        className={`tag-badge mono-num${maskAmounts && bonus.reward_cash_minor != null ? " amount-masked" : ""}`}
                         data-testid={`sub-bonus-reward-${bonus.id}`}
                       >
                         {rewardSummary}
@@ -794,6 +951,114 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                   </div>
                 )}
 
+                {spendMetrics && (
+                  <div
+                    className="sub-progress-wrap"
+                    data-testid={`sub-progress-wrap-${bonus.id}`}
+                  >
+                    <div className="sub-progress-row">
+                      <div
+                        className={
+                          maskAmounts
+                            ? "sub-progress-track sub-progress-track--masked"
+                            : "sub-progress-track"
+                        }
+                        role="progressbar"
+                        aria-valuenow={maskAmounts ? undefined : displayPct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={t("sub-progress-aria", { title: bonus.title })}
+                        data-testid={`sub-progress-bar-${bonus.id}`}
+                        data-tone={spendMetrics.tone}
+                        data-masked={maskAmounts ? "true" : "false"}
+                      >
+                        <div
+                          className={
+                            maskAmounts
+                              ? "sub-progress-fill sub-progress-fill--masked"
+                              : `sub-progress-fill sub-progress-fill--${spendMetrics.tone}`
+                          }
+                          style={maskAmounts ? undefined : { width: `${displayPct}%` }}
+                        />
+                      </div>
+                      <span
+                        className={`mono-num field-hint${maskAmounts ? " amount-masked" : ""}`}
+                        data-testid={`sub-progress-pct-${bonus.id}`}
+                      >
+                        {displayLabel}
+                      </span>
+                    </div>
+
+                    <div className="sub-metrics-row">
+                      {spendMetrics.isComplete ? (
+                        <span
+                          className="sub-metric-pill sub-metric-pill--fresh"
+                          data-testid={`sub-remaining-${bonus.id}`}
+                        >
+                          {t("sub-target-met")}
+                        </span>
+                      ) : (
+                        <span
+                          className={`sub-metric-pill mono-num${maskAmounts ? " amount-masked" : ""}`}
+                          data-testid={`sub-remaining-${bonus.id}`}
+                        >
+                          {t("sub-remaining-amount", {
+                            amount: formatMoney(
+                              spendMetrics.remainingMinor.toString(),
+                              spendMetrics.currency,
+                              metricsScale,
+                            ),
+                          })}
+                        </span>
+                      )}
+
+                      {spendMetrics.daysRemaining !== null &&
+                        spendMetrics.isActive &&
+                        !spendMetrics.isComplete && (
+                          <span
+                            className={
+                              spendMetrics.daysRemaining < 0
+                                ? "sub-metric-pill sub-metric-pill--stale mono-num"
+                                : spendMetrics.daysRemaining <= 14
+                                  ? "sub-metric-pill sub-metric-pill--aging mono-num"
+                                  : "sub-metric-pill mono-num"
+                            }
+                            data-testid={`sub-deadline-pill-${bonus.id}`}
+                          >
+                            {spendMetrics.daysRemaining < 0
+                              ? t("sub-overdue-days", {
+                                  days: Math.abs(spendMetrics.daysRemaining),
+                                })
+                              : spendMetrics.daysRemaining === 0
+                                ? t("sub-due-today")
+                                : t("sub-days-left", { days: spendMetrics.daysRemaining })}
+                          </span>
+                        )}
+
+                      {spendMetrics.requiredDailyMinor !== null &&
+                        spendMetrics.requiredWeeklyMinor !== null && (
+                          <span
+                            className={`sub-metric-pill mono-num${maskAmounts ? " amount-masked" : ""}`}
+                            data-testid={`sub-pace-${bonus.id}`}
+                          >
+                            {t("sub-pace-daily-weekly", {
+                              daily: formatMoney(
+                                spendMetrics.requiredDailyMinor.toString(),
+                                spendMetrics.currency,
+                                metricsScale,
+                              ),
+                              weekly: formatMoney(
+                                spendMetrics.requiredWeeklyMinor.toString(),
+                                spendMetrics.currency,
+                                metricsScale,
+                              ),
+                            })}
+                          </span>
+                        )}
+                    </div>
+                  </div>
+                )}
+
                 {bonus.requirements.length > 0 && (
                   <div className="sub-req-list">
                     {bonus.requirements.map((req) => {
@@ -801,6 +1066,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                       const reqCurr = req.currency_code || account.currency;
                       const reqScale =
                         reqCurr === account.currency ? scale : defaultCurrencyScale(reqCurr);
+                      const maskReqBar = maskAmounts && req.target_amount_minor != null;
 
                       return (
                         <div
@@ -814,7 +1080,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                               {req.label && <span>{req.label}</span>}
                               {req.target_amount_minor != null && (
                                 <span
-                                  className="mono-num text-strong"
+                                  className={`mono-num text-strong${maskAmounts ? " amount-masked" : ""}`}
                                   data-testid={`sub-req-amount-summary-${req.id}`}
                                 >
                                   {t("sub-progress-amount", {
@@ -851,20 +1117,28 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
 
                           <div className="sub-progress-row">
                             <div
-                              className="sub-progress-track"
+                              className={
+                                maskReqBar
+                                  ? "sub-progress-track sub-progress-track--masked"
+                                  : "sub-progress-track"
+                              }
                               role="progressbar"
-                              aria-valuenow={pct}
+                              aria-valuenow={maskReqBar ? undefined : pct}
                               aria-valuemin={0}
                               aria-valuemax={100}
                               aria-label={req.label || localizeReqKind(req.kind)}
                             >
                               <div
-                                className={`sub-progress-fill ${req.satisfied ? "sub-progress-fill--done" : ""}`}
-                                style={{ width: `${pct}%` }}
+                                className={
+                                  maskReqBar
+                                    ? "sub-progress-fill sub-progress-fill--masked"
+                                    : `sub-progress-fill ${req.satisfied ? "sub-progress-fill--done" : ""}`
+                                }
+                                style={maskReqBar ? undefined : { width: `${pct}%` }}
                               />
                             </div>
                             <span
-                              className="mono-num field-hint"
+                              className={`mono-num field-hint${maskReqBar ? " amount-masked" : ""}`}
                               data-testid={`sub-req-pct-${req.id}`}
                             >
                               {pct}%

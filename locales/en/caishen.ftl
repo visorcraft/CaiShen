@@ -1689,6 +1689,13 @@ sub-saved-created = Added sign-up bonus "{ $title }".
 sub-saved-updated = Updated sign-up bonus "{ $title }".
 sub-saved-deleted = Deleted sign-up bonus.
 sub-progress-saved = Saved requirement progress.
+sub-progress-aria = Spend progress for { $title }
+sub-remaining-amount = { $amount } left
+sub-target-met = Target met
+sub-days-left = { $days }d left
+sub-due-today = Due today
+sub-overdue-days = Overdue by { $days }d
+sub-pace-daily-weekly = { $daily }/day · { $weekly }/wk
 
 acct-notes-title = Account notes
 acct-notes-placeholder = Add notes about perks, retention offers, reminders, or account details...

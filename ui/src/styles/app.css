@@ -4537,6 +4537,12 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+.sub-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .sub-progress-row {
   display: flex;
   align-items: center;
@@ -4553,6 +4559,11 @@ input[type="checkbox"] {
   min-width: 80px;
 }
 
+.sub-progress-track--masked {
+  border-style: dashed;
+  background: var(--surface-2);
+}
+
 .sub-progress-fill {
   height: 100%;
   background: var(--accent);
@@ -4560,8 +4571,66 @@ input[type="checkbox"] {
   transition: width var(--duration-normal) var(--easing-standard);
 }
 
-.sub-progress-fill--done {
+.sub-progress-fill--done,
+.sub-progress-fill--fresh {
   background: var(--status-fresh-border);
+}
+
+.sub-progress-fill--info {
+  background: var(--accent);
+}
+
+.sub-progress-fill--aging {
+  background: var(--status-aging-border);
+}
+
+.sub-progress-fill--stale {
+  background: var(--status-stale-border);
+}
+
+.sub-progress-fill--masked {
+  width: 0;
+  background: transparent;
+}
+
+.sub-metrics-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sub-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--separator-strong);
+}
+
+.sub-metric-pill--fresh {
+  color: var(--status-fresh-fg);
+  background: var(--status-fresh-bg);
+  border-color: var(--status-fresh-border);
+  font-weight: 600;
+}
+
+.sub-metric-pill--aging {
+  color: var(--status-aging-fg);
+  background: var(--status-aging-bg);
+  border-color: var(--status-aging-border);
+  font-weight: 600;
+}
+
+.sub-metric-pill--stale {
+  color: var(--status-stale-fg);
+  background: var(--status-stale-bg);
+  border-color: var(--status-stale-border);
+  font-weight: 600;
 }
 
 .sub-req-controls {
@@ -6629,6 +6698,16 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
+:root[data-contrast="high"] .sub-progress-track {
+  border-width: 2px;
+  border-color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .sub-metric-pill {
+  border-width: 1.5px;
+  color: var(--text-primary);
+}
+
 /* ---- In-App Toast Feedback Stack ---- */
 .toast-stack {
   position: fixed;
@@ -6775,6 +6854,7 @@ input[type="checkbox"] {
 :root[data-motion="reduced"] .command-palette,
 :root[data-motion="reduced"] .command-palette-item,
 :root[data-motion="reduced"] .review-progress-fill,
+:root[data-motion="reduced"] .sub-progress-fill,
 :root[data-motion="reduced"] .util-meter-fill,
 :root[data-motion="reduced"] .spreadsheet-table thead th,
 :root[data-motion="reduced"] .spreadsheet-table tbody td.spreadsheet-col-sticky,
@@ -6898,6 +6978,10 @@ input[type="checkbox"] {
 
   .sub-progress-fill,
   .sub-progress-fill--done,
+  .sub-progress-fill--fresh,
+  .sub-progress-fill--info,
+  .sub-progress-fill--aging,
+  .sub-progress-fill--stale,
   .contrib-progress-fill,
   .contrib-progress-fill--done,
   .contrib-progress-fill--warn,
