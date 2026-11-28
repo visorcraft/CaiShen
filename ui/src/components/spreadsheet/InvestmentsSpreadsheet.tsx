@@ -188,6 +188,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
         testId="investments-sheet-toolbar"

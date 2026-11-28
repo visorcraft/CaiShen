@@ -257,6 +257,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
         testId="credit-cards-sheet-toolbar"

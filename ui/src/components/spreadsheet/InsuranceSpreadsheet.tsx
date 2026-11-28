@@ -156,6 +156,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length}
         testId="insurance-sheet-toolbar"
       />
       <div className="spreadsheet-wrap">

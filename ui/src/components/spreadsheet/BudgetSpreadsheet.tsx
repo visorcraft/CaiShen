@@ -235,7 +235,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     [dash, formatDate],
   );
 
-  const visibleRows = useMemo(() => {
+  const { visibleRows, totalRowCount } = useMemo(() => {
     const unified: UnifiedRow[] = [];
     const linkedServiceIds = new Set<number>();
 
@@ -351,7 +351,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
       return cmp * dir;
     });
 
-    return filtered;
+    return { visibleRows: filtered, totalRowCount: unified.length };
   }, [collator, filterKind, formatDueOrPrepaid, lines, query, services, sortCol, sortDir]);
 
   const { monthlyTotalMinor, annualTotalMinor } = useMemo(() => {
@@ -375,6 +375,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={totalRowCount}
         testId="budget-sheet-toolbar"
       />
       <div className="spreadsheet-wrap">

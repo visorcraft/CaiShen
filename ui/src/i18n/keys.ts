@@ -1765,7 +1765,9 @@ export interface MessageVariableMap {
   "view-mode-boxes": undefined;
   "view-mode-spreadsheet": undefined;
   "sheet-search-placeholder": undefined;
+  "sheet-filter-clear": undefined;
   "sheet-rows-count": { count: number | string };
+  "sheet-rows-filtered-count": { shown: number | string; total: number | string };
   "sheet-hide-zero-active": undefined;
   "sheet-confirm-unchanged": undefined;
   "sheet-never": undefined;

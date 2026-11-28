@@ -685,6 +685,7 @@ export const AgendaScreen = memo(function AgendaScreen({
                   query={sheetQuery}
                   onQueryChange={setSheetQuery}
                   rowCount={sheetItems.length}
+                  totalCount={visibleItems.length}
                   testId="agenda-sheet-toolbar"
                 />
                 <div className="spreadsheet-wrap">

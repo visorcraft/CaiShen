@@ -202,6 +202,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
         testId="bank-accounts-sheet-toolbar"

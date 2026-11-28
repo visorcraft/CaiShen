@@ -199,6 +199,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
         testId="retirement-sheet-toolbar"

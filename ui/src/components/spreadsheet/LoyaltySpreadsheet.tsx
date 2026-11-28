@@ -205,6 +205,7 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length - hiddenZeroCount}
         hideZeroActive={!showZeroBalances}
         hiddenZeroCount={hiddenZeroCount}
         testId="loyalty-sheet-toolbar"

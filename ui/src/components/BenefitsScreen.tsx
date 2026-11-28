@@ -282,6 +282,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                 query={sheetQuery}
                 onQueryChange={setSheetQuery}
                 rowCount={sheetBenefits.length}
+                totalCount={displayedBenefits.length}
                 testId="benefits-sheet-toolbar"
               />
               <div className="spreadsheet-wrap">

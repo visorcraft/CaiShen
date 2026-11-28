@@ -1172,6 +1172,7 @@ export interface SpreadsheetToolbarProps {
   query: string;
   onQueryChange: (next: string) => void;
   rowCount: number;
+  totalCount?: number;
   hideZeroActive?: boolean;
   hiddenZeroCount?: number;
   testId?: string;
@@ -1182,27 +1183,72 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
   query,
   onQueryChange,
   rowCount,
+  totalCount,
   hideZeroActive = false,
   hiddenZeroCount = 0,
   testId,
   children,
 }: SpreadsheetToolbarProps) {
   const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const hasQuery = query.length > 0;
+  const showFilteredCount = typeof totalCount === "number" && totalCount !== rowCount;
+
+  const handleClear = useCallback(() => {
+    onQueryChange("");
+    inputRef.current?.focus();
+  }, [onQueryChange]);
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Escape" && query.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        onQueryChange("");
+      }
+    },
+    [onQueryChange, query],
+  );
 
   return (
     <div className="spreadsheet-toolbar" data-testid={testId ?? "spreadsheet-toolbar"}>
       <div className="spreadsheet-toolbar-left">
-        <input
-          type="search"
-          className="spreadsheet-search-input"
-          placeholder={t("sheet-search-placeholder")}
-          aria-label={t("sheet-search-placeholder")}
-          value={query}
-          data-testid={testId ? `${testId}-search` : "spreadsheet-search"}
-          onChange={(e) => onQueryChange(e.target.value)}
-        />
-        <span className="spreadsheet-row-count mono-num">
-          {t("sheet-rows-count", { count: rowCount })}
+        <div className="spreadsheet-filter-wrap">
+          <input
+            ref={inputRef}
+            type="search"
+            className={
+              hasQuery
+                ? "spreadsheet-search-input spreadsheet-search-input--has-clear"
+                : "spreadsheet-search-input"
+            }
+            placeholder={t("sheet-search-placeholder")}
+            aria-label={t("sheet-search-placeholder")}
+            value={query}
+            data-testid={testId ? `${testId}-search` : "spreadsheet-search"}
+            onChange={(e) => onQueryChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+          {hasQuery && (
+            <button
+              type="button"
+              className="spreadsheet-filter-clear"
+              data-testid="sheet-filter-clear-btn"
+              aria-label={t("sheet-filter-clear")}
+              title={t("sheet-filter-clear")}
+              onClick={handleClear}
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <span
+          className="spreadsheet-row-count mono-num"
+          data-testid={testId ? `${testId}-count` : "spreadsheet-row-count"}
+        >
+          {showFilteredCount
+            ? t("sheet-rows-filtered-count", { shown: rowCount, total: totalCount })
+            : t("sheet-rows-count", { count: rowCount })}
         </span>
         {hideZeroActive && (
           <span

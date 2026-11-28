@@ -817,6 +817,7 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
               query={sheetQuery}
               onQueryChange={setSheetQuery}
               rowCount={visibleSheetRows.length}
+              totalCount={data.rows.length}
               testId="needs-review-sheet-toolbar"
             />
             <div className="spreadsheet-wrap">

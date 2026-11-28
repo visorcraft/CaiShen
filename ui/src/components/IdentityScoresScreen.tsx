@@ -705,6 +705,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                   query={docQuery}
                   onQueryChange={setDocQuery}
                   rowCount={sheetDocs.length}
+                  totalCount={visibleDocs.length}
                   testId="identity-docs-sheet-toolbar"
                 />
                 <div className="spreadsheet-wrap">
@@ -1047,6 +1048,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                     query={scoreQuery}
                     onQueryChange={setScoreQuery}
                     rowCount={sheetScores.length}
+                    totalCount={visibleScoreHistory.length}
                     testId="identity-scores-sheet-toolbar"
                   />
                   <div className="spreadsheet-wrap">

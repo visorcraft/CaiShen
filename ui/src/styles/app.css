@@ -4222,12 +4222,60 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 
+.spreadsheet-filter-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
 .spreadsheet-search-input {
   width: 220px;
   max-width: 100%;
   min-height: 28px;
   padding: 4px 8px !important;
   font-size: 12px;
+}
+
+.spreadsheet-search-input--has-clear {
+  padding-right: 26px !important;
+}
+
+.spreadsheet-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.spreadsheet-filter-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.spreadsheet-filter-clear:hover {
+  color: var(--text-primary);
+  background: var(--surface-row-hover);
+  border-color: var(--separator);
+}
+
+.spreadsheet-filter-clear:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+  color: var(--text-primary);
 }
 
 .spreadsheet-row-count {
@@ -5260,6 +5308,16 @@ input[type="checkbox"] {
 :root[data-contrast="high"] .search-clear-btn {
   color: var(--text-primary);
   border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .spreadsheet-filter-clear {
+  color: var(--text-primary);
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .spreadsheet-filter-clear:hover,
+:root[data-contrast="high"] .spreadsheet-filter-clear:focus-visible {
+  border-color: var(--focus-ring, var(--accent));
 }
 
 :root[data-contrast="high"] .caps-lock-hint {

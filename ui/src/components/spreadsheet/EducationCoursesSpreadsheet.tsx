@@ -189,6 +189,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length}
         testId="edu-courses-sheet-toolbar"
       />
       <div className="spreadsheet-wrap">

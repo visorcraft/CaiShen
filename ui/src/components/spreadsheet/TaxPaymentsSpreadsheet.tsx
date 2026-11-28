@@ -168,6 +168,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleRows.length}
+        totalCount={rows.length}
         testId="tax-payments-sheet-toolbar"
       />
       <div className="spreadsheet-wrap">

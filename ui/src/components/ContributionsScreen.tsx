@@ -814,6 +814,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   query={roomsQuery}
                   onQueryChange={setRoomsQuery}
                   rowCount={sheetRooms.length}
+                  totalCount={overview.rooms.length}
                   testId="ctr-rooms-sheet-toolbar"
                 />
                 <div className="spreadsheet-wrap">
@@ -1383,6 +1384,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   query={limitsQuery}
                   onQueryChange={setLimitsQuery}
                   rowCount={sheetLimits.length}
+                  totalCount={overview.limits.length}
                   testId="ctr-limits-sheet-toolbar"
                 />
                 <div className="spreadsheet-wrap">
@@ -1614,6 +1616,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                   query={entriesQuery}
                   onQueryChange={setEntriesQuery}
                   rowCount={sheetEntries.length}
+                  totalCount={overview.entries.length}
                   testId="ctr-entries-sheet-toolbar"
                 />
                 <div className="spreadsheet-wrap">

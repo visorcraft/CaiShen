@@ -297,6 +297,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
         query={query}
         onQueryChange={setQuery}
         rowCount={visibleSnapshots.length}
+        totalCount={overview.snapshots.length}
         testId="net-worth-sheet-toolbar"
       />
       <div className="spreadsheet-wrap">
