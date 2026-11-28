@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -593,7 +594,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   } | null>(null);
   const prevLockEpochRef = useRef(lockEpoch);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevLockEpochRef.current === lockEpoch) {
       return;
     }
@@ -603,6 +604,9 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     setPropFormOverride(null);
     setVehFormOverride(null);
     setLoanFormOverride(null);
+    setVehVin("");
+    setVehClearVin(false);
+    setBanner(null);
   }, [lockEpoch]);
 
   const propFormExpanded =

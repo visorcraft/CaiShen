@@ -853,6 +853,17 @@ export const SettingsPage = memo(function SettingsPage({
 
   useLayoutEffect(() => {
     setResetLayoutConfirmOpen(false);
+    setBladeSearchQuery("");
+    setHealthReport(null);
+    setHealthTablesExpanded(false);
+    setHealthShowEmptyTables(false);
+    setHealthTableSort("rows");
+    setHealthBusy(false);
+    setAuditEntries([]);
+    setAuditLoaded(false);
+    setAuditBusy(false);
+    setAuditCategoryFilter("all");
+    setAuditSearchQuery("");
     setAuditPageSize(DEFAULT_AUDIT_PAGE_SIZE);
     setAuditLimit(DEFAULT_AUDIT_PAGE_SIZE);
     auditLimitRef.current = DEFAULT_AUDIT_PAGE_SIZE;
@@ -861,6 +872,18 @@ export const SettingsPage = memo(function SettingsPage({
       auditCopyTimerRef.current = null;
     }
     setAuditCopied(false);
+    setLedgerBanner(null);
+    setRemindersBanner(null);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+    setSavedNoticeVisible(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopiedTarget(null);
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -886,31 +909,6 @@ export const SettingsPage = memo(function SettingsPage({
       window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [resetLayoutConfirmOpen]);
-
-  useEffect(() => {
-    setBladeSearchQuery("");
-    setHealthReport(null);
-    setHealthTablesExpanded(false);
-    setHealthShowEmptyTables(false);
-    setHealthBusy(false);
-    setAuditEntries([]);
-    setAuditLoaded(false);
-    setAuditBusy(false);
-    setAuditCategoryFilter("all");
-    setAuditSearchQuery("");
-    setLedgerBanner(null);
-    setRemindersBanner(null);
-    if (savedTimerRef.current !== null) {
-      window.clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = null;
-    }
-    setSavedNoticeVisible(false);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = null;
-    }
-    setCopiedTarget(null);
-  }, [lockEpoch]);
 
   useEffect(() => {
     setClipboardSecondsDraft(

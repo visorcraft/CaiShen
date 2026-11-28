@@ -1181,13 +1181,17 @@ export const RegisterGrid = memo(function RegisterGrid({
     [undoCount],
   );
 
-  // Clear local quick-search, pending filter debounce timer, and local undo state cleanly whenever the book lock epoch changes.
-  useEffect(() => {
+  // Synchronously clear local quick-search, filter inputs, column panel, pending debounce timer, and local undo state whenever lockEpoch changes.
+  useLayoutEffect(() => {
     if (filterDebounceTimerRef.current !== null) {
       window.clearTimeout(filterDebounceTimerRef.current);
       filterDebounceTimerRef.current = null;
     }
     setQuickSearch("");
+    setFilterValueInput("");
+    lastPropFilterValueRef.current = "";
+    setCustomFilter(null);
+    setShowColumnMenu(false);
     setLocalUndoStack([]);
     setUndoBusy(false);
   }, [lockEpoch]);
