@@ -2330,38 +2330,36 @@ function AppInner({
         />
       )}
 
-      {commandPaletteOpen && (
-        <CommandPalette
-          open={commandPaletteOpen}
-          lockEpoch={lockEpoch}
-          activeScreen={screen}
-          viewMode={viewMode}
-          maskAmounts={maskAmounts}
-          showZeroBalances={showZeroBalances}
-          sidebarCollapsed={sidebarCollapsed}
-          highContrast={settings.high_contrast}
-          density={settings.density}
-          locale={locale}
-          readOnly={isReadOnlyMismatch}
-          accounts={paletteAccounts}
-          onClose={closeCommandPalette}
-          onNavigateScreen={handleNavigateScreen}
-          onSelectAccount={session.handleSelectRow}
-          onToggleViewMode={handleToggleViewMode}
-          onToggleMaskAmounts={handleToggleMaskAmounts}
-          onToggleShowZeroBalances={handlePaletteToggleShowZeroBalances}
-          onToggleSidebar={isMobile ? undefined : handlePaletteToggleSidebar}
-          onToggleHighContrast={handlePaletteToggleHighContrast}
-          onCycleDensity={handlePaletteCycleDensity}
-          onToggleLocale={handleToggleLocale}
-          onRefresh={handlePaletteRefresh}
-          onAddAccount={openAddAccount}
-          onAddPerson={openAddPerson}
-          onOpenSettingsBlade={openSettingsBlade}
-          onOpenShortcuts={openShortcuts}
-          onLockLedger={triggerManualLock}
-        />
-      )}
+      <CommandPalette
+        open={commandPaletteOpen}
+        lockEpoch={lockEpoch}
+        activeScreen={screen}
+        viewMode={viewMode}
+        maskAmounts={maskAmounts}
+        showZeroBalances={showZeroBalances}
+        sidebarCollapsed={sidebarCollapsed}
+        highContrast={settings.high_contrast}
+        density={settings.density}
+        locale={locale}
+        readOnly={isReadOnlyMismatch}
+        accounts={paletteAccounts}
+        onClose={closeCommandPalette}
+        onNavigateScreen={handleNavigateScreen}
+        onSelectAccount={session.handleSelectRow}
+        onToggleViewMode={handleToggleViewMode}
+        onToggleMaskAmounts={handleToggleMaskAmounts}
+        onToggleShowZeroBalances={handlePaletteToggleShowZeroBalances}
+        onToggleSidebar={isMobile ? undefined : handlePaletteToggleSidebar}
+        onToggleHighContrast={handlePaletteToggleHighContrast}
+        onCycleDensity={handlePaletteCycleDensity}
+        onToggleLocale={handleToggleLocale}
+        onRefresh={handlePaletteRefresh}
+        onAddAccount={openAddAccount}
+        onAddPerson={openAddPerson}
+        onOpenSettingsBlade={openSettingsBlade}
+        onOpenShortcuts={openShortcuts}
+        onLockLedger={triggerManualLock}
+      />
     </div>
   );
 }
