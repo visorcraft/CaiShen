@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   computeUtilizationDecimalString,
@@ -93,11 +93,20 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   onEditCard,
 }: CreditCardsSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [query, setQuery] = useState("");
+  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
+  const mountedRef = useRef(true);
   const { sortCol, sortDir, toggleSort } = useSheetSort<CardSortCol>("card");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mutationCtx = useMemo(
     () => ({
@@ -110,6 +119,45 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
       formatError,
     }),
     [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+  );
+
+  const buildRowMenuEntries = useCallback(
+    (row: CardRowDto) => {
+      const { account } = row;
+      return buildAccountContextMenuEntries({
+        account,
+        today,
+        formatMoney,
+        t,
+        onConfirmUnchanged: () => confirmInlineAccountUnchanged(mutationCtx, account),
+        onClearBalance: () => saveInlineAccountBalance(mutationCtx, account, null),
+        onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
+        onEdit: onEditCard ? () => onEditCard(row) : undefined,
+        onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
+        onCloseAccount: () => closeInlineAccount(mutationCtx, account),
+        onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
+      });
+    },
+    [formatMoney, mutationCtx, onEditCard, onSelectRow, t, today],
+  );
+
+  const handleConfirmUnchanged = useCallback(
+    async (account: AccountRowDto) => {
+      if (busyConfirmId !== null) {
+        return;
+      }
+      setBusyConfirmId(account.id);
+      try {
+        await confirmInlineAccountUnchanged(mutationCtx, account);
+      } catch {
+        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
+      } finally {
+        if (mountedRef.current) {
+          setBusyConfirmId(null);
+        }
+      }
+    },
+    [busyConfirmId, mutationCtx],
   );
 
   const { visibleRows, hiddenZeroCount } = useMemo(() => {
@@ -280,12 +328,13 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
               <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={13} className="spreadsheet-empty-cell">
+                <td colSpan={14} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -320,26 +369,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`cc-sheet-row-${account.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(
-                        e,
-                        buildAccountContextMenuEntries({
-                          account,
-                          today,
-                          formatMoney,
-                          t,
-                          onConfirmUnchanged: () =>
-                            confirmInlineAccountUnchanged(mutationCtx, account),
-                          onClearBalance: () =>
-                            saveInlineAccountBalance(mutationCtx, account, null),
-                          onOpenDetails: onSelectRow ? () => onSelectRow(account) : undefined,
-                          onEdit: onEditCard ? () => onEditCard(row) : undefined,
-                          onOpenLogin: (url) => openInlineLoginUrl(mutationCtx, url),
-                          onCloseAccount: () => closeInlineAccount(mutationCtx, account),
-                          onReopenAccount: () => reopenInlineAccount(mutationCtx, account),
-                        }),
-                      )
-                    }
+                    onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <button
@@ -455,6 +485,32 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         </span>
                       )}
                     </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          disabled={closed || busyConfirmId !== null}
+                          title={t("review-confirm-unchanged")}
+                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
+                          data-testid={`cc-sheet-action-confirm-${account.id}`}
+                          onClick={() => void handleConfirmUnchanged(account)}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${account.name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`cc-sheet-more-${account.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildRowMenuEntries(row))}
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -492,7 +548,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={4} />
+                <td colSpan={5} />
               </tr>
             </tfoot>
           )}
