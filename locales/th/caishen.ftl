@@ -2860,3 +2860,18 @@ inv-currency-missing-fx = ขาดอัตราแลกเปลี่ยน
 inv-currency-unknown-balance = ไม่ทราบยอด { $count }
 inv-currency-masked-note = ซ่อนยอดเงินและสัดส่วนขณะปิดบังยอดเงิน
 inv-currency-base-badge = หลัก
+
+# ตัวกรองประเภทภาษีบัญชีเกษียณและแถบสัดส่วน
+ret-filter-aria = กรองบัญชีเกษียณตามประเภทภาษี
+ret-filter-all = ทั้งหมด
+ret-filter-tax-deferred = ชะลอภาษี
+ret-filter-tax-free = ปลอดภาษี (Roth)
+ret-filter-hsa-other = HSA และอื่นๆ
+ret-filter-clear = ล้างตัวกรอง
+ret-filter-empty = ไม่มีบัญชีเกษียณที่ตรงกับประเภทภาษีที่เลือก
+ret-filter-empty-with-person = ไม่มีบัญชีเกษียณประเภท{ $treatment }สำหรับ { $person }
+ret-tax-mix-aria = สัดส่วนประเภทภาษีของบัญชีเกษียณ
+ret-tax-mix-title = สัดส่วนประเภทภาษี
+ret-tax-mix-masked-note = ซ่อนยอดเงินและสัดส่วนขณะปิดบังยอดเงิน
+ret-tax-mix-excluded = ไม่รวม { $count } รายการ
+ret-tax-mix-filter-hint = กรองตาม{ $treatment }

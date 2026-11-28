@@ -20,6 +20,14 @@ import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { RetirementKpiStrip } from "./RetirementKpiStrip";
+import {
+  RetirementFilterBar,
+  RetirementTaxMixBar,
+  computeRetirementFilterCounts,
+  filterRetirementAccounts,
+  getRetirementTreatmentLabelKey,
+  type RetirementTaxTreatmentFilter,
+} from "./RetirementTaxMixBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
@@ -150,6 +158,17 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [treatmentFilter, setTreatmentFilter] = useState<RetirementTaxTreatmentFilter>("all");
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    if (selectedPersonId !== null) {
+      setSelectedPersonId(null);
+    }
+    if (treatmentFilter !== "all") {
+      setTreatmentFilter("all");
+    }
+  }
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
@@ -337,12 +356,20 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     }
     return counts;
   }, [rowsBeforePersonFilter]);
-  const displayedRows = useMemo(
+  const rowsBeforeTreatmentFilter = useMemo(
     () =>
       selectedPersonId === null
         ? rowsBeforePersonFilter
         : rowsBeforePersonFilter.filter((row) => row.account.owner_ids.includes(selectedPersonId)),
     [rowsBeforePersonFilter, selectedPersonId],
+  );
+  const treatmentCounts = useMemo(
+    () => computeRetirementFilterCounts(rowsBeforeTreatmentFilter),
+    [rowsBeforeTreatmentFilter],
+  );
+  const displayedRows = useMemo(
+    () => filterRetirementAccounts(rowsBeforeTreatmentFilter, treatmentFilter),
+    [rowsBeforeTreatmentFilter, treatmentFilter],
   );
   const hiddenZeroCount = useMemo(() => {
     if (showZeroBalances) {
@@ -397,6 +424,12 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
           counts={statusCounts}
           testId="retirement-status-filter"
         />
+        <RetirementFilterBar
+          value={treatmentFilter}
+          onChange={setTreatmentFilter}
+          counts={treatmentCounts}
+          testId="retirement-treatment-filter"
+        />
         {activePeople.length > 0 && (
           <PersonFilterBar
             people={activePeople}
@@ -429,7 +462,37 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         maskAmounts={maskAmounts}
       />
 
-      {selectedPersonId !== null &&
+      <RetirementTaxMixBar
+        rows={rowsBeforeTreatmentFilter}
+        reportingCurrency={reportingCurrency}
+        reportingScale={reportingScale}
+        today={today}
+        maskAmounts={maskAmounts}
+        lockEpoch={lockEpoch}
+        activeTreatment={treatmentFilter}
+        onSelectTreatment={setTreatmentFilter}
+      />
+
+      {treatmentFilter !== "all" && displayedRows.length === 0 ? (
+        <EmptyState
+          variant="filtered"
+          testId="ret-treatment-empty"
+          message={
+            selectedPersonId !== null
+              ? t("ret-filter-empty-with-person", {
+                  treatment: t(getRetirementTreatmentLabelKey(treatmentFilter)),
+                  person: selectedPersonName,
+                })
+              : t("ret-filter-empty")
+          }
+          actionLabel={t("ret-filter-clear")}
+          onAction={() => {
+            setTreatmentFilter("all");
+            setSelectedPersonId(null);
+          }}
+          actionTestId="ret-clear-filters"
+        />
+      ) : selectedPersonId !== null &&
       displayedRows.length === 0 &&
       rowsBeforePersonFilter.length > 0 ? (
         <EmptyState

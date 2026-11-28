@@ -2694,6 +2694,19 @@ export interface MessageVariableMap {
   "inv-currency-unknown-balance": { count: number };
   "inv-currency-masked-note": undefined;
   "inv-currency-base-badge": undefined;
+  "ret-filter-aria": undefined;
+  "ret-filter-all": undefined;
+  "ret-filter-tax-deferred": undefined;
+  "ret-filter-tax-free": undefined;
+  "ret-filter-hsa-other": undefined;
+  "ret-filter-clear": undefined;
+  "ret-filter-empty": undefined;
+  "ret-filter-empty-with-person": { treatment: string; person: string };
+  "ret-tax-mix-aria": undefined;
+  "ret-tax-mix-title": undefined;
+  "ret-tax-mix-masked-note": undefined;
+  "ret-tax-mix-excluded": { count: number };
+  "ret-tax-mix-filter-hint": { treatment: string };
 }
 
 export type MessageId = keyof MessageVariableMap;

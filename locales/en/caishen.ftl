@@ -2895,3 +2895,18 @@ inv-currency-missing-fx = Missing FX ({ $count })
 inv-currency-unknown-balance = { $count } unknown
 inv-currency-masked-note = Balances and shares hidden while amounts are masked
 inv-currency-base-badge = Base
+
+# Retirement tax-treatment filter & proportional mix bar
+ret-filter-aria = Filter retirement accounts by tax treatment
+ret-filter-all = All
+ret-filter-tax-deferred = Tax-Deferred
+ret-filter-tax-free = Tax-Free (Roth)
+ret-filter-hsa-other = HSA & Other
+ret-filter-clear = Clear filters
+ret-filter-empty = No retirement accounts match the selected tax treatment.
+ret-filter-empty-with-person = No { $treatment } retirement accounts for { $person }.
+ret-tax-mix-aria = Retirement tax-treatment mix
+ret-tax-mix-title = Tax-treatment mix
+ret-tax-mix-masked-note = Balances and shares hidden while amounts are masked
+ret-tax-mix-excluded = { $count } excluded
+ret-tax-mix-filter-hint = Filter by { $treatment }
