@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 VisorCraft LLC -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<component type="desktop-application">
+  <id>org.visorcraft.caishen</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>CaiShen</name>
+  <summary>Local-first, always-encrypted household financial ledger</summary>
+  <developer id="com.visorcraft">
+    <name>VisorCraft LLC</name>
+  </developer>
+
+  <description>
+    <p>
+      CaiShen replaces sprawling household spreadsheets with an always-encrypted,
+      typed ledger backed by Argon2id key derivation and AES-256-GCM storage
+      encryption. Every register supports both Boxes and Excel-style Spreadsheet
+      views with exact integer minor-unit arithmetic and zero floating-point
+      rounding.
+    </p>
+    <p>Highlights:</p>
+    <ul>
+      <li>Always-on Argon2id + AES-256-GCM encryption with zero plaintext mode</li>
+      <li>Exact integer money math across multi-currency accounts and FX quotes</li>
+      <li>17 dedicated household registers spanning net worth, cards, banks, investments, retirement, education, property, insurance, budget, tax, loyalty, identity, and reminders</li>
+      <li>Boxes and Spreadsheet view modes with pinned totals, formula-safe TSV export, and keyboard cell navigation</li>
+      <li>Command Palette with live account jump, global search, custom right-click context menus, and 13 Grexa themes</li>
+      <li>Headless TLS host and 38-tool Model Context Protocol (MCP) server with safe-by-default scopes and OAuth 2.1</li>
+      <li>English and Thai localization via Mozilla Fluent</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">org.visorcraft.caishen.desktop</launchable>
+
+  <url type="homepage">https://github.com/visorcraft/CaiShen</url>
+  <url type="bugtracker">https://github.com/visorcraft/CaiShen/issues</url>
+  <url type="vcs-browser">https://github.com/visorcraft/CaiShen</url>
+
+  <provides>
+    <binary>caishen-desktop</binary>
+    <binary>caishen</binary>
+  </provides>
+
+  <categories>
+    <category>Office</category>
+    <category>Finance</category>
+  </categories>
+
+  <keywords>
+    <keyword>finance</keyword>
+    <keyword>ledger</keyword>
+    <keyword>net-worth</keyword>
+    <keyword>budget</keyword>
+    <keyword>encrypted</keyword>
+    <keyword>household</keyword>
+  </keywords>
+
+  <content_rating type="oars-1.1" />
+
+  <branding>
+    <color type="primary" scheme_preference="light">#FCE4C4</color>
+    <color type="primary" scheme_preference="dark">#4A1B12</color>
+  </branding>
+
+  <recommends>
+    <display_length compare="ge">768</display_length>
+    <internet>offline-only</internet>
+  </recommends>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <releases>
+    <release version="1.1.0" date="2026-11-28">
+      <description>
+        <p>Major quality-of-life, visual telemetry, spreadsheet, accessibility, and security release.</p>
+        <ul>
+          <li>Command Palette live account jump, power-user quick actions, lock-purged recent history, global search table filter chips, and active-screen Ctrl+F filter focus.</li>
+          <li>Formula-safe TSV export across all 17 registers and the Audit Log, pinned exact-BigInt spreadsheet summary totals, and keyboard grid navigation.</li>
+          <li>Net Worth Bucket Breakdown bar, Assets and Liabilities chart overlays, Snapshot Comparison, Multi-Currency Exposure, Retirement Tax-Treatment Mix, Property Equity vs. Mortgage Debt bar, Estimated Annual Interest, Annualized Budget toggle, Upcoming Bills Timeline, and strict-UTC countdown pills.</li>
+          <li>Live secret clipboard auto-wipe and 30-second reveal auto-hide countdowns, Unicode passphrase strength meter, collapsible form cards, Settings People blade, Reminders horizon preview, Hosted TLS diagnostics, WCAG 2.1 AA skip links, Live ARIA Announcer, and acyclic Vite bundle chunking.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.0.0" date="2026-11-28">
+      <description>
+        <p>Initial public architecture release of CaiShen.</p>
+        <ul>
+          <li>Encrypted household ledger (schema v18) with Tauri 2 desktop and zero-engine mobile shells, 17 registers, 13 Grexa themes, English and Thai localization, and 38-tool MCP server with TLS container stack.</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+</component>
