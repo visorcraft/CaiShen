@@ -176,6 +176,9 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   const [userFormExpanded, setUserFormExpanded] = useState<boolean | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
 
   // Synchronously reset transient UI/filter/form state when lockEpoch changes
   // so no search text, filter selection, or partial input lingers across locks.
@@ -196,9 +199,12 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   }
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copiedTimerRef.current !== null) {
         clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
       }
     };
   }, []);
@@ -267,24 +273,22 @@ export const BenefitsScreen = memo(function BenefitsScreen({
       if (!trimmed) {
         return;
       }
-      try {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(trimmed);
-        } else {
-          await copyPlainText(trimmed);
-        }
-        setCopiedKey(key);
-        if (copiedTimerRef.current !== null) {
-          clearTimeout(copiedTimerRef.current);
-        }
-        copiedTimerRef.current = setTimeout(() => {
-          setCopiedKey((curr) => (curr === key ? null : curr));
-          copiedTimerRef.current = null;
-        }, COPIED_PILL_RESET_MS);
-        pushToast({ kind: "info", text: toastText });
-      } catch {
-        // Ignore clipboard denial in restricted environments.
+      const epochAtStart = lockEpochRef.current;
+      const ok = await copyPlainText(trimmed);
+      if (!ok || !mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
       }
+      setCopiedKey(key);
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+          setCopiedKey((curr) => (curr === key ? null : curr));
+        }
+      }, COPIED_PILL_RESET_MS);
+      pushToast({ kind: "info", text: toastText });
     },
     [pushToast],
   );

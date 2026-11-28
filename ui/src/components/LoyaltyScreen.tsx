@@ -1138,6 +1138,10 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                         id: "copy",
                         label: t("ctx-copy"),
                         onSelect: () => {
+                          if (maskAmounts) {
+                            void copyPlainText(prog.name);
+                            return;
+                          }
                           const bal = prog.balance
                             ? `${formatInteger(locale, prog.balance)} ${prog.unit}`
                             : t("balance-unknown-dash");

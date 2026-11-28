@@ -1438,7 +1438,7 @@ export interface TsvExportData {
 }
 
 const SAFE_SIGNED_NUMERIC_RE =
-  /^[+-]\s*(?:[A-Z]{3}\s+|[^\dA-Za-z+\-=\s()|*/^]{1,3}\s*)?\d[\d,.\u00A0\s]*(?:%)?$/u;
+  /^[+-]\s*(?:[A-Z]{3}\s+|\p{Sc}{1,3}\s*)?\d[\d,.\u00A0\s]*(?:%)?$/u;
 
 function sanitizeTsvCell(raw: string): string {
   const flat = raw.replace(/\r\n|[\t\r\n]/g, " ");

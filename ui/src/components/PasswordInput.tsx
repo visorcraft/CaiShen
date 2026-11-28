@@ -57,6 +57,7 @@ export const PasswordInput = memo(function PasswordInput({
           id={id}
           className="password-input"
           type={revealed ? "text" : "password"}
+          data-password-input="true"
           data-testid={inputTestId}
           value={value}
           disabled={disabled}

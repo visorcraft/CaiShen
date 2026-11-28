@@ -893,6 +893,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                 </label>
                 <input
                   id="create-passphrase-confirm"
+                  data-password-input="true"
                   type={showSecretInput ? "text" : "password"}
                   value={confirmed}
                   aria-invalid={

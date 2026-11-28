@@ -260,6 +260,7 @@ export const SettingsSecurityOverviewCard = memo(
                     <input
                       id="settings-passphrase-tester-input"
                       data-testid="settings-passphrase-tester-input"
+                      data-password-input="true"
                       type={showCandidate ? "text" : "password"}
                       autoComplete="new-password"
                       spellCheck={false}
@@ -302,6 +303,7 @@ export const SettingsSecurityOverviewCard = memo(
                   <input
                     id="settings-passphrase-tester-confirm"
                     data-testid="settings-passphrase-tester-confirm"
+                    data-password-input="true"
                     type={showCandidate ? "text" : "password"}
                     autoComplete="new-password"
                     spellCheck={false}

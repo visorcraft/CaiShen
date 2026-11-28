@@ -313,6 +313,10 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                         id: "copy",
                         label: t("ctx-copy"),
                         onSelect: () => {
+                          if (maskAmounts) {
+                            void copyPlainText(row.name);
+                            return;
+                          }
                           const pts = row.balance
                             ? `${formatInteger(locale, row.balance)} ${row.unit}`
                             : dash;

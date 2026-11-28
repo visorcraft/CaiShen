@@ -153,6 +153,20 @@ function isTextEditableElement(
   return false;
 }
 
+function isPasswordInput(el: HTMLInputElement | HTMLTextAreaElement): boolean {
+  if (!(el instanceof HTMLInputElement)) {
+    return false;
+  }
+  if (el.type.toLowerCase() === "password") {
+    return true;
+  }
+  const ac = (el.getAttribute("autocomplete") ?? "").trim().toLowerCase();
+  if (ac === "current-password" || ac === "new-password") {
+    return true;
+  }
+  return el.dataset.passwordInput === "true";
+}
+
 function getSelectionBounds(
   el: HTMLInputElement | HTMLTextAreaElement,
 ): { start: number; end: number } | null {
@@ -533,7 +547,7 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
 
   const buildEditableMenuEntries = useCallback(
     (el: HTMLInputElement | HTMLTextAreaElement): ContextMenuEntry[] => {
-      const isPassword = el instanceof HTMLInputElement && el.type.toLowerCase() === "password";
+      const isPassword = isPasswordInput(el);
       const isReadOnly = el.readOnly || el.disabled;
       const selected = isPassword ? "" : getSelectedEditableText(el);
       const hasSelection = !isPassword && selected.length > 0;
