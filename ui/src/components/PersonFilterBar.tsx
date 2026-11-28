@@ -12,6 +12,29 @@ export interface PersonFilterBarProps {
   testId?: string;
   /** Optional `data-*` chip attribute preserved for existing selectors. */
   chipDataAttr?: "person" | "nw-person";
+  /** Optional total item count badge rendered on the "All / Everyone" chip. */
+  totalCount?: number;
+  /** Optional per-person item count badges rendered inside each person chip. */
+  countsByPersonId?: ReadonlyMap<number, number> | Readonly<Record<number, number>>;
+}
+
+function getPersonCount(
+  countsByPersonId: PersonFilterBarProps["countsByPersonId"],
+  personId: number,
+): number | undefined {
+  if (countsByPersonId == null) {
+    return undefined;
+  }
+  if (countsByPersonId instanceof Map) {
+    return countsByPersonId.get(personId) ?? 0;
+  }
+  const mapLike = countsByPersonId as ReadonlyMap<number, number>;
+  if (typeof mapLike.get === "function") {
+    return mapLike.get(personId) ?? 0;
+  }
+  const record = countsByPersonId as Readonly<Record<number, number>>;
+  const val = record[personId];
+  return typeof val === "number" ? val : 0;
 }
 
 export const PersonFilterBar = memo(function PersonFilterBar({
@@ -23,43 +46,81 @@ export const PersonFilterBar = memo(function PersonFilterBar({
   toggleOffOnReselect = false,
   testId,
   chipDataAttr,
+  totalCount,
+  countsByPersonId,
 }: PersonFilterBarProps) {
+  const isAllSelected = selectedPersonId === null;
+
   return (
     <div className="chip-group" role="group" aria-label={ariaLabel} data-testid={testId}>
       <button
         type="button"
-        className={selectedPersonId === null ? "chip chip--active" : "chip"}
-        aria-pressed={selectedPersonId === null}
+        className={
+          isAllSelected
+            ? "chip person-chip chip--active person-chip--active"
+            : "chip person-chip"
+        }
+        aria-pressed={isAllSelected}
+        title={totalCount !== undefined ? `${allLabel} (${totalCount})` : undefined}
         onClick={() => onSelectPerson(null)}
       >
-        {allLabel}
+        <span>{allLabel}</span>
+        {totalCount !== undefined && (
+          <span
+            className="person-chip-count mono-num"
+            data-testid="person-chip-count-all"
+            aria-hidden="true"
+          >
+            {totalCount}
+          </span>
+        )}
       </button>
       {people.map((person) => {
         const isSelected = selectedPersonId === person.id;
+        const count = getPersonCount(countsByPersonId, person.id);
+        const isZero = count === 0;
         const dataAttrs =
           chipDataAttr === "person"
             ? { "data-person-chip": person.id }
             : chipDataAttr === "nw-person"
               ? { "data-nw-person-chip": person.id }
               : {};
+        const chipClassName = [
+          "chip",
+          "person-chip",
+          isSelected ? "chip--active person-chip--active" : "",
+          isZero ? "person-chip--zero" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
 
         return (
           <button
             key={person.id}
             type="button"
-            className={isSelected ? "chip chip--active" : "chip"}
+            className={chipClassName}
             aria-pressed={isSelected}
+            title={count !== undefined ? `${person.preferred_name} (${count})` : undefined}
             {...dataAttrs}
             onClick={() =>
               onSelectPerson(toggleOffOnReselect && isSelected ? null : person.id)
             }
           >
             <span
-              className="owner-dot"
+              className="owner-dot person-chip-dot"
               style={{ background: person.color }}
               aria-hidden="true"
             />
             <span>{person.preferred_name}</span>
+            {count !== undefined && (
+              <span
+                className="person-chip-count mono-num"
+                data-testid={`person-chip-count-${person.id}`}
+                aria-hidden="true"
+              >
+                {count}
+              </span>
+            )}
           </button>
         );
       })}

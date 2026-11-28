@@ -191,6 +191,16 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
     [policies, policiesStatusFilter, today],
   );
 
+  const policyCountsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const p of statusFilteredPolicies) {
+      for (const ownerId of new Set(p.owner_ids)) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [statusFilteredPolicies]);
+
   const personFilteredPolicies = useMemo(
     () =>
       selectedPersonId === null
@@ -628,6 +638,8 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
               onSelectPerson={setSelectedPersonId}
               toggleOffOnReselect
               testId="ins-person-filter"
+              totalCount={statusFilteredPolicies.length}
+              countsByPersonId={policyCountsByPerson}
             />
           )}
           {policyTypeOptions.length > 0 && (

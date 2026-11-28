@@ -308,6 +308,15 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       ),
     [view.rows, effectiveStatusFilter, showZeroBalances, today],
   );
+  const countsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const row of rowsBeforePersonFilter) {
+      for (const ownerId of new Set(row.account.owner_ids)) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [rowsBeforePersonFilter]);
   const displayedRows = useMemo(
     () =>
       selectedPersonId === null
@@ -359,6 +368,8 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
             toggleOffOnReselect={true}
             chipDataAttr="person"
             testId="retirement-person-filter"
+            totalCount={rowsBeforePersonFilter.length}
+            countsByPersonId={countsByPerson}
             onSelectPerson={setSelectedPersonId}
           />
         )}

@@ -469,6 +469,15 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       ),
     [cardsView.rows, effectiveCardsStatus, showZeroBalances, today],
   );
+  const cardsCountsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const r of cardsBeforePersonFilter) {
+      for (const ownerId of new Set(r.account.owner_ids)) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [cardsBeforePersonFilter]);
   const displayedCards = useMemo(
     () =>
       selectedPersonId === null
@@ -485,6 +494,15 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
       ),
     [cashView.rows, effectiveCashStatus, showZeroBalances, today],
   );
+  const cashCountsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const r of cashBeforePersonFilter) {
+      for (const ownerId of new Set(r.account.owner_ids)) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [cashBeforePersonFilter]);
   const displayedCash = useMemo(
     () =>
       selectedPersonId === null
@@ -1100,6 +1118,8 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 toggleOffOnReselect={true}
                 chipDataAttr="person"
                 testId="cards-person-filter"
+                totalCount={cardsBeforePersonFilter.length}
+                countsByPersonId={cardsCountsByPerson}
                 onSelectPerson={setSelectedPersonId}
               />
             )}
@@ -2174,6 +2194,8 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 toggleOffOnReselect={true}
                 chipDataAttr="person"
                 testId="cash-person-filter"
+                totalCount={cashBeforePersonFilter.length}
+                countsByPersonId={cashCountsByPerson}
                 onSelectPerson={setSelectedPersonId}
               />
             )}

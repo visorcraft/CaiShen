@@ -176,6 +176,20 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   const ownerColor = (personId: number): string =>
     peopleById.get(personId)?.color ?? "var(--color-joint-accent)";
 
+  const personCountSummary = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (tab === "documents") {
+      for (const d of documents) {
+        counts.set(d.person_id, (counts.get(d.person_id) ?? 0) + 1);
+      }
+      return { totalCount: documents.length, countsByPersonId: counts };
+    }
+    for (const s of latestCreditScores) {
+      counts.set(s.person_id, (counts.get(s.person_id) ?? 0) + 1);
+    }
+    return { totalCount: latestCreditScores.length, countsByPersonId: counts };
+  }, [documents, latestCreditScores, tab]);
+
   const personFilteredDocs = useMemo(
     () =>
       filterPersonId === null
@@ -621,6 +635,8 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                 ariaLabel={t("id-doc-person")}
                 testId="id-person-filter"
                 toggleOffOnReselect
+                totalCount={personCountSummary.totalCount}
+                countsByPersonId={personCountSummary.countsByPersonId}
                 onSelectPerson={setFilterPersonId}
               />
             </div>

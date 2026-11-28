@@ -2160,6 +2160,105 @@ input[type="checkbox"] {
   border-color: var(--accent-pressed);
 }
 
+/* ---- PersonFilterBar count badges & contrast refinement ---- */
+.person-chip-dot {
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 28%, transparent);
+}
+
+.person-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  border: 1px solid var(--separator-strong);
+}
+
+.person-chip--active .person-chip-dot,
+.person-chip[aria-pressed="true"] .person-chip-dot {
+  box-shadow: 0 0 0 1.5px var(--color-on-accent);
+}
+
+.person-chip--active .person-chip-count,
+.person-chip[aria-pressed="true"] .person-chip-count {
+  background: color-mix(in srgb, var(--color-on-accent) 14%, var(--accent));
+  color: var(--color-on-accent);
+  border-color: color-mix(in srgb, var(--color-on-accent) 45%, transparent);
+}
+
+.person-chip--zero {
+  background: var(--surface-input);
+  color: var(--text-secondary);
+  border-color: var(--separator);
+}
+
+.person-chip--zero:hover:not(:disabled) {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  border-color: var(--separator-strong);
+}
+
+.person-chip--zero .person-chip-dot {
+  opacity: 0.72;
+}
+
+.person-chip--zero .person-chip-count {
+  background: transparent;
+  color: var(--text-secondary);
+  border-color: var(--separator);
+}
+
+.person-chip--active.person-chip--zero,
+.person-chip--zero[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--accent);
+}
+
+.person-chip--active.person-chip--zero .person-chip-dot,
+.person-chip--zero[aria-pressed="true"] .person-chip-dot {
+  opacity: 1;
+}
+
+.person-chip--active.person-chip--zero .person-chip-count,
+.person-chip--zero[aria-pressed="true"] .person-chip-count {
+  background: color-mix(in srgb, var(--color-on-accent) 14%, var(--accent));
+  color: var(--color-on-accent);
+  border-color: color-mix(in srgb, var(--color-on-accent) 45%, transparent);
+}
+
+:root[data-contrast="high"] .person-chip {
+  border-width: 1.5px;
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .person-chip-count {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  border: 1.5px solid var(--separator-strong);
+}
+
+:root[data-contrast="high"] .person-chip--zero,
+:root[data-contrast="high"] .person-chip--zero .person-chip-count {
+  color: var(--text-primary);
+  border-color: var(--separator-strong);
+}
+
+:root[data-contrast="high"] .person-chip--active .person-chip-count,
+:root[data-contrast="high"] .person-chip[aria-pressed="true"] .person-chip-count {
+  background: var(--accent);
+  color: var(--color-on-accent);
+  border-color: var(--color-on-accent);
+}
+
 /* ---- Segmented Status Filter Bar (Open / Closed / All) ---- */
 .status-filter-bar {
   display: inline-flex;
@@ -9564,9 +9663,21 @@ input[type="checkbox"] {
   }
 
   .theme-palette-dot,
-  .theme-swatch-dot {
+  .theme-swatch-dot,
+  .person-chip-dot {
     forced-color-adjust: none;
     border: 1px solid CanvasText;
+  }
+
+  .person-chip-count {
+    border: 1px solid ButtonBorder;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .person-chip--active .person-chip-count,
+  .person-chip[aria-pressed="true"] .person-chip-count {
+    border-color: Highlight;
   }
 
   .theme-card-preview {

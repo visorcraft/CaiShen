@@ -183,6 +183,34 @@ export const EducationScreen = memo(function EducationScreen({
     () => view.rows.filter((row) => row.account.kind === "education"),
     [view.rows],
   );
+  const educationRowsBeforePersonFilter = useMemo(
+    () =>
+      educationRows.filter((row) => {
+        if (
+          !matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter)
+        ) {
+          return false;
+        }
+        if (!showZeroBalances && isZeroMinorBalance(row.account.balance_minor)) {
+          return false;
+        }
+        return true;
+      }),
+    [educationRows, effectiveStatusFilter, showZeroBalances, today],
+  );
+  const educationAccountCountsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const row of educationRowsBeforePersonFilter) {
+      const matchedIds = new Set<number>(row.account.owner_ids);
+      for (const b of row.beneficiaries) {
+        matchedIds.add(b.person_id);
+      }
+      for (const id of matchedIds) {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [educationRowsBeforePersonFilter]);
   const kpiEducationRows = useMemo(
     () =>
       selectedPersonId === null
@@ -448,6 +476,8 @@ export const EducationScreen = memo(function EducationScreen({
                 allLabel={t("edu-filter-person-all")}
                 ariaLabel={t("edu-screen-title")}
                 testId="edu-accounts-person-chips"
+                totalCount={educationRowsBeforePersonFilter.length}
+                countsByPersonId={educationAccountCountsByPerson}
                 onSelectPerson={setSelectedPersonId}
               />
             )}

@@ -144,6 +144,15 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
         : programs.filter((p) => !isZeroMinorBalance(p.balance)),
     [programs, showZeroBalances],
   );
+  const programCountsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const p of basePrograms) {
+      for (const ownerId of new Set(p.owner_ids)) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [basePrograms]);
   const personFilteredPrograms = useMemo(
     () =>
       selectedPersonId === null
@@ -574,6 +583,8 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                     onSelectPerson={setSelectedPersonId}
                     toggleOffOnReselect
                     testId="loy-person-filter"
+                    totalCount={basePrograms.length}
+                    countsByPersonId={programCountsByPerson}
                   />
                 )}
                 <div

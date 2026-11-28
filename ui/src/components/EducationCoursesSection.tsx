@@ -654,6 +654,22 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     }
   };
 
+  const schoolItemCountsByPerson = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const p of overview.profiles) {
+      counts.set(p.person_id, (counts.get(p.person_id) ?? 0) + 1);
+    }
+    for (const c of overview.courses) {
+      counts.set(c.person_id, (counts.get(c.person_id) ?? 0) + 1);
+    }
+    for (const f of overview.funding) {
+      counts.set(f.person_id, (counts.get(f.person_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [overview.courses, overview.funding, overview.profiles]);
+  const totalSchoolItemCount =
+    overview.profiles.length + overview.courses.length + overview.funding.length;
+
   const profilesForCoursePerson = useMemo(
     () => overview.profiles.filter((p) => p.person_id === coursePersonId),
     [overview.profiles, coursePersonId],
@@ -670,6 +686,8 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         allLabel={t("edu-filter-person-all")}
         ariaLabel={t("edu-title")}
         testId="edu-person-chips"
+        totalCount={totalSchoolItemCount}
+        countsByPersonId={schoolItemCountsByPerson}
         onSelectPerson={setSelectedPersonId}
       />
 
