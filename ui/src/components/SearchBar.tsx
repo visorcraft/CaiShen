@@ -20,8 +20,11 @@ export interface SearchBarProps {
   client: CaiShenClient;
   lockEpoch: number;
   onSelectHit: (hit: SearchHitDto) => void;
+  onInspectAccount?: (accountId: number) => void;
   onLockedError: () => void;
 }
+
+const MAX_RECENT_SEARCHES = 5;
 
 interface SearchHitGroup {
   table: string;
@@ -80,14 +83,16 @@ export const SearchBar = memo(function SearchBar({
   client,
   lockEpoch,
   onSelectHit,
+  onInspectAccount,
   onLockedError,
 }: SearchBarProps) {
   const { t, formatError } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const optionRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const optionRefs = useRef<Map<number, HTMLElement>>(new Map());
   const debounceTimerRef = useRef<number | null>(null);
   const searchSeqRef = useRef(0);
+  const skipNextDebounceRef = useRef(false);
   const listboxId = useId();
 
   const [query, setQuery] = useState("");
@@ -98,6 +103,8 @@ export const SearchBar = memo(function SearchBar({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [selectedTable, setSelectedTable] = useState<string>("all");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [recentQueries, setRecentQueries] = useState<string[]>([]);
+  const [recentDismissed, setRecentDismissed] = useState(false);
 
   const allGroups = useMemo(() => {
     const byTable = new Map<string, SearchHitDto[]>();
@@ -164,14 +171,29 @@ export const SearchBar = memo(function SearchBar({
     setErrorText(null);
   }, [cancelPendingSearch]);
 
+  const recordRecentQuery = useCallback((raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return;
+    }
+    const lower = trimmed.toLowerCase();
+    setRecentQueries((prev) => {
+      const next = [trimmed, ...prev.filter((item) => item.toLowerCase() !== lower)];
+      return next.slice(0, MAX_RECENT_SEARCHES);
+    });
+  }, []);
+
   useLayoutEffect(() => {
     clearSearchState();
+    setRecentQueries([]);
+    setRecentDismissed(false);
   }, [lockEpoch, clearSearchState]);
 
   useEffect(() => {
     setSelectedTable("all");
     const trimmed = query.trim();
     if (!trimmed) {
+      skipNextDebounceRef.current = false;
       cancelPendingSearch();
       setHits([]);
       setSearchedQuery("");
@@ -184,7 +206,10 @@ export const SearchBar = memo(function SearchBar({
     let cancelled = false;
     cancelPendingSearch();
     const seq = searchSeqRef.current;
-    debounceTimerRef.current = window.setTimeout(() => {
+    const immediate = skipNextDebounceRef.current;
+    skipNextDebounceRef.current = false;
+
+    const runSearch = () => {
       debounceTimerRef.current = null;
       void client
         .searchBook(trimmed)
@@ -212,7 +237,13 @@ export const SearchBar = memo(function SearchBar({
           setSelectedTable("all");
           setOpen(true);
         });
-    }, 120);
+    };
+
+    if (immediate) {
+      runSearch();
+    } else {
+      debounceTimerRef.current = window.setTimeout(runSearch, 120);
+    }
 
     return () => {
       cancelled = true;
@@ -220,22 +251,27 @@ export const SearchBar = memo(function SearchBar({
     };
   }, [query, client, formatError, onLockedError, cancelPendingSearch]);
 
+  const showRecentPopover =
+    focused && query.trim() === "" && recentQueries.length > 0 && !open && !recentDismissed;
+
   // Dismiss popover on outside pointer interaction or focus leaving the search widget.
   // Attached synchronously in useLayoutEffect so outside clicks right after commit are never missed.
   useLayoutEffect(() => {
-    if (!open || typeof document === "undefined") {
+    if ((!open && !showRecentPopover) || typeof document === "undefined") {
       return;
     }
     const handlePointerDown = (e: MouseEvent) => {
       const root = containerRef.current;
       if (root && e.target instanceof Node && !root.contains(e.target)) {
         dismissPopover();
+        setRecentDismissed(true);
       }
     };
     const handleFocusIn = (e: FocusEvent) => {
       const root = containerRef.current;
       if (root && e.target instanceof Node && !root.contains(e.target)) {
         dismissPopover();
+        setRecentDismissed(true);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -244,7 +280,7 @@ export const SearchBar = memo(function SearchBar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("focusin", handleFocusIn);
     };
-  }, [open, dismissPopover]);
+  }, [open, showRecentPopover, dismissPopover]);
 
   useEffect(() => {
     if (!open || activeIndex < 0) {
@@ -257,12 +293,23 @@ export const SearchBar = memo(function SearchBar({
   }, [open, activeIndex]);
 
   const handleSelectHit = (hit: SearchHitDto) => {
+    recordRecentQuery(searchedQuery || query);
     dismissPopover();
     onSelectHit(hit);
   };
 
+  const handleInspectAccountHit = (hit: SearchHitDto) => {
+    if (!onInspectAccount) {
+      return;
+    }
+    recordRecentQuery(searchedQuery || query);
+    dismissPopover();
+    onInspectAccount(hit.record_id);
+  };
+
   const handleClear = () => {
     clearSearchState();
+    setRecentDismissed(false);
     inputRef.current?.focus();
   };
 
@@ -271,6 +318,9 @@ export const SearchBar = memo(function SearchBar({
       if (open) {
         e.preventDefault();
         dismissPopover();
+      } else if (showRecentPopover) {
+        e.preventDefault();
+        setRecentDismissed(true);
       } else if (query) {
         e.preventDefault();
         clearSearchState();
@@ -327,6 +377,8 @@ export const SearchBar = memo(function SearchBar({
         e.preventDefault();
         handleSelectHit(targetHit);
       }
+    } else if (e.key === "Enter" && !open && hits.length > 0 && searchedQuery) {
+      recordRecentQuery(searchedQuery);
     }
   };
 
@@ -387,6 +439,7 @@ export const SearchBar = memo(function SearchBar({
           onKeyDown={handleInputKeyDown}
           onFocus={() => {
             setFocused(true);
+            setRecentDismissed(false);
             if (searchedQuery) {
               setOpen(true);
               if (orderedHits.length > 0 && activeIndex < 0) {
@@ -394,7 +447,10 @@ export const SearchBar = memo(function SearchBar({
               }
             }
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            setFocused(false);
+            setRecentDismissed(false);
+          }}
         />
         {showKbdHint && (
           <kbd
@@ -422,6 +478,50 @@ export const SearchBar = memo(function SearchBar({
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {liveSummary}
       </div>
+
+      {showRecentPopover && (
+        <div
+          className="search-popover search-recent-popover"
+          data-testid="search-recent-popover"
+          role="region"
+          aria-label={t("search-recent-heading")}
+        >
+          <div className="search-recent-header">
+            <span className="search-recent-title">{t("search-recent-heading")}</span>
+            <button
+              type="button"
+              className="search-recent-clear"
+              data-testid="search-recent-clear"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setRecentQueries([]);
+                setRecentDismissed(false);
+              }}
+            >
+              {t("search-recent-clear")}
+            </button>
+          </div>
+          <div className="search-recent-chips">
+            {recentQueries.map((recent, idx) => (
+              <button
+                key={`${recent.toLowerCase()}-${idx}`}
+                type="button"
+                className="search-recent-chip"
+                data-testid={`search-recent-chip-${idx}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  skipNextDebounceRef.current = true;
+                  setRecentDismissed(false);
+                  setQuery(recent);
+                  inputRef.current?.focus();
+                }}
+              >
+                {recent}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {open && (
         <div
@@ -513,8 +613,9 @@ export const SearchBar = memo(function SearchBar({
                   </div>
                   {group.items.map(({ hit, flatIndex }) => {
                     const isActive = flatIndex === activeIndex;
+                    const canInspect = Boolean(onInspectAccount && hit.table === "account");
                     return (
-                      <button
+                      <div
                         key={`${hit.table}-${hit.record_id}-${hit.field}-${flatIndex}`}
                         ref={(el) => {
                           if (el) {
@@ -524,8 +625,8 @@ export const SearchBar = memo(function SearchBar({
                           }
                         }}
                         id={`${listboxId}-opt-${flatIndex}`}
-                        type="button"
                         role="option"
+                        tabIndex={-1}
                         aria-selected={isActive}
                         className={
                           isActive
@@ -548,10 +649,26 @@ export const SearchBar = memo(function SearchBar({
                             </span>
                           ) : null}
                         </span>
-                        <span className="tag-badge">
-                          {localizeSearchTableName(hit.table, t)}
+                        <span className="search-hit-trailing">
+                          {canInspect && (
+                            <button
+                              type="button"
+                              className="search-hit-inspect-btn"
+                              data-testid={`search-hit-inspect-${hit.record_id}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleInspectAccountHit(hit);
+                              }}
+                            >
+                              {t("search-hit-inspect")}
+                            </button>
+                          )}
+                          <span className="tag-badge">
+                            {localizeSearchTableName(hit.table, t)}
+                          </span>
                         </span>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>

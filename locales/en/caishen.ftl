@@ -358,6 +358,9 @@ search-table-person = Person
 search-table-institution = Institution
 search-table-account = Account
 search-table-login = Login
+search-recent-heading = Recent searches
+search-recent-clear = Clear
+search-hit-inspect = Inspect
 
 ## Dialogs: Add Person & Add Account
 dialog-cancel = Cancel

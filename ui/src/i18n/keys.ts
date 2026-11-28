@@ -317,6 +317,9 @@ export interface MessageVariableMap {
   "search-table-institution": undefined;
   "search-table-account": undefined;
   "search-table-login": undefined;
+  "search-recent-heading": undefined;
+  "search-recent-clear": undefined;
+  "search-hit-inspect": undefined;
 
   "dialog-cancel": undefined;
   "dialog-save": undefined;

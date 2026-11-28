@@ -347,6 +347,9 @@ search-table-person = สมาชิก
 search-table-institution = สถาบันการเงิน
 search-table-account = บัญชี
 search-table-login = ล็อกอิน
+search-recent-heading = การค้นหาล่าสุด
+search-recent-clear = ล้าง
+search-hit-inspect = ดูรายละเอียด
 
 ## Dialogs: Add Person & Add Account
 dialog-cancel = ยกเลิก

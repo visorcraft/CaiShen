@@ -794,6 +794,23 @@ function AppInner({
     session.loansView.rows,
   ]);
 
+  const handleInspectAccount = useCallback(
+    (accountId: number) => {
+      const existing = paletteAccounts.find((row) => row.id === accountId);
+      if (existing) {
+        session.handleSelectRow(existing);
+        return;
+      }
+      session.handleSearchHitSelect({
+        table: "account",
+        record_id: accountId,
+        field: "name",
+        label: "",
+      });
+    },
+    [paletteAccounts, session.handleSelectRow, session.handleSearchHitSelect],
+  );
+
   if (session.lockCurtain) {
     return (
       <LockCurtain
@@ -1128,6 +1145,7 @@ function AppInner({
             client={client}
             lockEpoch={lockEpoch}
             onSelectHit={session.handleSearchHitSelect}
+            onInspectAccount={handleInspectAccount}
             onLockedError={session.handleLockedError}
           />
           <div className="topbar-actions">
