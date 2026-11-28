@@ -5244,14 +5244,51 @@ input[type="checkbox"] {
 }
 
 .modal-panel--shortcuts {
-  max-width: 620px;
+  max-width: 660px;
   width: 92vw;
+  max-height: min(84vh, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.shortcuts-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.shortcuts-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .shortcuts-sections {
   display: flex;
   flex-direction: column;
   gap: var(--space-m);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.shortcuts-empty {
+  background: var(--surface-0);
+  border: 1px dashed var(--separator-strong);
+  border-radius: var(--radius-input);
+  padding: var(--space-l);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-s);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.shortcuts-empty-text {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--text-muted);
 }
 
 .shortcuts-section {

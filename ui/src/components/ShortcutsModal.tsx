@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { Fragment, memo, useLayoutEffect, useRef } from "react";
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { useDialogA11y } from "./useDialogA11y";
@@ -61,6 +61,19 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
           { kind: "key", text: "Cmd" },
           { kind: "sep", text: "+" },
           { kind: "key", text: "K" },
+        ],
+      },
+      {
+        id: "global-screen-filter",
+        labelKey: "shortcuts-global-screen-filter",
+        keys: [
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "F" },
+          { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "F" },
         ],
       },
       {
@@ -136,6 +149,11 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
           { kind: "key", text: "/" },
         ],
       },
+      {
+        id: "global-skip-links",
+        labelKey: "shortcuts-global-skip-links",
+        keys: [{ kind: "key", text: "Tab" }],
+      },
     ],
   },
   {
@@ -146,11 +164,6 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         id: "register-arrows",
         labelKey: "shortcuts-register-arrows",
         keys: [{ kind: "keyMsg", msgId: "shortcuts-key-arrows" }],
-      },
-      {
-        id: "register-enter",
-        labelKey: "shortcuts-register-enter",
-        keys: [{ kind: "key", text: "Enter" }],
       },
       {
         id: "register-tab",
@@ -164,9 +177,40 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         ],
       },
       {
-        id: "register-esc",
-        labelKey: "shortcuts-register-esc",
-        keys: [{ kind: "key", text: "Esc" }],
+        id: "register-column-ends",
+        labelKey: "shortcuts-register-column-ends",
+        keys: [
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Home" },
+          { kind: "sep", text: "/" },
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "End" },
+        ],
+      },
+      {
+        id: "register-column-page",
+        labelKey: "shortcuts-register-column-page",
+        keys: [
+          { kind: "key", text: "PageUp" },
+          { kind: "sep", text: "/" },
+          { kind: "key", text: "PageDown" },
+        ],
+      },
+      {
+        id: "register-enter",
+        labelKey: "shortcuts-register-enter",
+        keys: [{ kind: "key", text: "Enter" }],
+      },
+      {
+        id: "register-shift-enter",
+        labelKey: "shortcuts-register-shift-enter",
+        keys: [
+          { kind: "key", text: "Shift" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Enter" },
+        ],
       },
       {
         id: "register-undo",
@@ -205,6 +249,37 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
     titleKey: "shortcuts-section-menus",
     items: [
       {
+        id: "details-drawer-nav",
+        labelKey: "shortcuts-details-drawer-nav",
+        keys: [
+          { kind: "key", text: "Alt" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Up" },
+          { kind: "sep", text: "/" },
+          { kind: "key", text: "Alt" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Down" },
+        ],
+      },
+      {
+        id: "details-notes-save",
+        labelKey: "shortcuts-details-notes-save",
+        keys: [
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Enter" },
+          { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Enter" },
+        ],
+      },
+      {
+        id: "register-esc",
+        labelKey: "shortcuts-register-esc",
+        keys: [{ kind: "key", text: "Esc" }],
+      },
+      {
         id: "menus-context",
         labelKey: "shortcuts-menus-context",
         keys: [
@@ -217,6 +292,31 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
   },
 ];
 
+function buildKeySearchText(
+  tokens: readonly KeyToken[],
+  t: (id: StaticMessageId) => string,
+): string {
+  const compactParts: string[] = [];
+  const spacedParts: string[] = [];
+  for (const token of tokens) {
+    if (token.kind === "key") {
+      compactParts.push(token.text);
+      spacedParts.push(token.text);
+    } else if (token.kind === "keyMsg") {
+      const translated = t(token.msgId);
+      compactParts.push(translated);
+      spacedParts.push(translated);
+    } else if (token.kind === "or") {
+      compactParts.push(" ");
+      spacedParts.push(t("shortcuts-key-or"));
+    } else {
+      compactParts.push(token.text);
+      spacedParts.push(token.text);
+    }
+  }
+  return `${compactParts.join("")} ${spacedParts.join(" ")}`;
+}
+
 export const ShortcutsModal = memo(function ShortcutsModal({
   open,
   lockEpoch,
@@ -224,20 +324,57 @@ export const ShortcutsModal = memo(function ShortcutsModal({
 }: ShortcutsModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const openEpochRef = useRef<number>(lockEpoch);
+  const [filterQuery, setFilterQuery] = useState("");
 
-  useDialogA11y({ open, containerRef: dialogRef, onClose });
+  const handleClearFilter = useCallback(() => {
+    setFilterQuery("");
+    filterInputRef.current?.focus();
+  }, []);
+
+  const handleDialogEscape = useCallback(() => {
+    if (filterQuery.length > 0) {
+      setFilterQuery("");
+      filterInputRef.current?.focus();
+      return;
+    }
+    onClose();
+  }, [filterQuery, onClose]);
+
+  useDialogA11y({ open, containerRef: dialogRef, onClose: handleDialogEscape });
 
   useLayoutEffect(() => {
     if (!open) {
       openEpochRef.current = lockEpoch;
+      setFilterQuery("");
       return;
     }
     if (openEpochRef.current !== lockEpoch) {
       openEpochRef.current = lockEpoch;
+      setFilterQuery("");
       onClose();
     }
   }, [open, lockEpoch, onClose]);
+
+  const filteredCategories = useMemo(() => {
+    const trimmed = filterQuery.trim().toLowerCase();
+    if (!trimmed) {
+      return SHORTCUT_CATEGORIES;
+    }
+    const terms = trimmed.split(/\s+/).filter(Boolean);
+    const result: ShortcutCategory[] = [];
+    for (const category of SHORTCUT_CATEGORIES) {
+      const matchingItems = category.items.filter((item) => {
+        const haystack = `${t(item.labelKey)} ${buildKeySearchText(item.keys, t)}`.toLowerCase();
+        return terms.every((term) => haystack.includes(term));
+      });
+      if (matchingItems.length > 0) {
+        result.push({ ...category, items: matchingItems });
+      }
+    }
+    return result;
+  }, [filterQuery, t]);
 
   if (!open) {
     return null;
@@ -269,47 +406,95 @@ export const ShortcutsModal = memo(function ShortcutsModal({
           </button>
         </div>
 
-        <div className="shortcuts-sections">
-          {SHORTCUT_CATEGORIES.map((category) => (
-            <section
-              key={category.id}
-              className="shortcuts-section"
-              aria-labelledby={`shortcuts-section-${category.id}`}
+        <div className="shortcuts-filter-bar">
+          <input
+            ref={filterInputRef}
+            type="text"
+            className="shortcuts-filter-input"
+            data-testid="shortcuts-filter-input"
+            aria-label={t("shortcuts-filter-aria")}
+            placeholder={t("shortcuts-filter-placeholder")}
+            value={filterQuery}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setFilterQuery(e.target.value)}
+          />
+          {filterQuery.length > 0 && (
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid="shortcuts-filter-clear"
+              onClick={handleClearFilter}
             >
-              <h3
-                id={`shortcuts-section-${category.id}`}
-                className="shortcuts-section-title"
+              {t("shortcuts-filter-clear")}
+            </button>
+          )}
+        </div>
+
+        <div className="shortcuts-sections">
+          {filteredCategories.length === 0 ? (
+            <div
+              className="shortcuts-empty"
+              data-testid="shortcuts-filter-empty"
+              role="status"
+            >
+              <p className="shortcuts-empty-text">{t("shortcuts-filter-empty")}</p>
+              <button
+                type="button"
+                className="btn-sm"
+                data-testid="shortcuts-filter-empty-clear"
+                onClick={handleClearFilter}
               >
-                {t(category.titleKey)}
-              </h3>
-              <ul className="shortcuts-list">
-                {category.items.map((item) => (
-                  <li key={item.id} className="shortcuts-row">
-                    <span className="shortcuts-desc">{t(item.labelKey)}</span>
-                    <span className="shortcuts-keys">
-                      {item.keys.map((token, idx) => (
-                        <Fragment key={`${item.id}-${idx}`}>
-                          {token.kind === "key" ? (
-                            <kbd className="kbd-key">{token.text}</kbd>
-                          ) : token.kind === "keyMsg" ? (
-                            <kbd className="kbd-key">{t(token.msgId)}</kbd>
-                          ) : token.kind === "or" ? (
-                            <span className="shortcuts-key-sep">
-                              {t("shortcuts-key-or")}
-                            </span>
-                          ) : (
-                            <span className="shortcuts-key-sep" aria-hidden="true">
-                              {token.text}
-                            </span>
-                          )}
-                        </Fragment>
-                      ))}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+                {t("shortcuts-filter-clear")}
+              </button>
+            </div>
+          ) : (
+            filteredCategories.map((category) => (
+              <section
+                key={category.id}
+                className="shortcuts-section"
+                aria-labelledby={`shortcuts-section-${category.id}`}
+                data-testid={`shortcuts-section-${category.id}`}
+              >
+                <h3
+                  id={`shortcuts-section-${category.id}`}
+                  className="shortcuts-section-title"
+                >
+                  {t(category.titleKey)}
+                </h3>
+                <ul className="shortcuts-list">
+                  {category.items.map((item) => (
+                    <li
+                      key={item.id}
+                      className="shortcuts-row"
+                      data-testid={`shortcuts-row-${item.id}`}
+                    >
+                      <span className="shortcuts-desc">{t(item.labelKey)}</span>
+                      <span className="shortcuts-keys">
+                        {item.keys.map((token, idx) => (
+                          <Fragment key={`${item.id}-${idx}`}>
+                            {token.kind === "key" ? (
+                              <kbd className="kbd-key">{token.text}</kbd>
+                            ) : token.kind === "keyMsg" ? (
+                              <kbd className="kbd-key">{t(token.msgId)}</kbd>
+                            ) : token.kind === "or" ? (
+                              <span className="shortcuts-key-sep">
+                                {t("shortcuts-key-or")}
+                              </span>
+                            ) : (
+                              <span className="shortcuts-key-sep" aria-hidden="true">
+                                {token.text}
+                              </span>
+                            )}
+                          </Fragment>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
         </div>
 
         <p className="field-hint shortcuts-footer-hint">{t("shortcuts-footer-hint")}</p>

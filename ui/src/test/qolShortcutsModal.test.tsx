@@ -32,9 +32,13 @@ describe("Keyboard Shortcuts Cheat Sheet Modal", () => {
     expect(modal).toHaveAttribute("role", "dialog");
     expect(modal).toHaveAttribute("aria-modal", "true");
     expect(within(modal).getByRole("heading", { name: "Keyboard shortcuts" })).toBeInTheDocument();
-    expect(within(modal).getByRole("heading", { name: "Global" })).toBeInTheDocument();
-    expect(within(modal).getByRole("heading", { name: "Register & spreadsheets" })).toBeInTheDocument();
-    expect(within(modal).getByRole("heading", { name: "Context & menus" })).toBeInTheDocument();
+    expect(within(modal).getByRole("heading", { name: "Navigation & shell" })).toBeInTheDocument();
+    expect(
+      within(modal).getByRole("heading", { name: "Spreadsheets & fast triage" }),
+    ).toBeInTheDocument();
+    expect(
+      within(modal).getByRole("heading", { name: "Details, forms & overlays" }),
+    ).toBeInTheDocument();
     expect(modal.querySelectorAll("kbd.kbd-key").length).toBeGreaterThanOrEqual(10);
 
     // Pressing Escape closes the modal cleanly.
