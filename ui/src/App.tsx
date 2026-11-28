@@ -34,6 +34,7 @@ import { InvestmentsQuotesScreen } from "./components/InvestmentsQuotesScreen";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { LockCurtain } from "./components/LockCurtain";
 import { LoyaltyScreen } from "./components/LoyaltyScreen";
+import { NavScreenIcon, SidebarActionIcon, SidebarToggleIcon } from "./components/NavIcons";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { NetWorthScreen } from "./components/NetWorthScreen";
 import { PersonRequiredGate } from "./components/PersonRequiredGate";
@@ -65,6 +66,33 @@ const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>
   "identity",
 ]);
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "caishen.sidebarCollapsed";
+
+function readPersistedSidebarCollapsed(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return false;
+    }
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writePersistedSidebarCollapsed(collapsed: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(
+      SIDEBAR_COLLAPSED_STORAGE_KEY,
+      collapsed ? "true" : "false",
+    );
+  } catch {
+    // Ignore storage errors in restricted WebViews or test environments.
+  }
+}
+
 interface AppInnerProps {
   client: CaiShenClient;
   settings: DeviceSettingsDto;
@@ -87,6 +115,7 @@ function AppInner({
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readPersistedSidebarCollapsed);
   const topbarRef = useRef<HTMLElement | null>(null);
 
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
@@ -250,6 +279,17 @@ function AppInner({
     setCommandPaletteOpen((prev) => !prev);
   }, [session.setupWizardOpen, settingsBlade]);
 
+  const toggleSidebarCollapsed = useCallback(() => {
+    if (settingsBlade !== null || session.setupWizardOpen) {
+      return;
+    }
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      writePersistedSidebarCollapsed(next);
+      return next;
+    });
+  }, [session.setupWizardOpen, settingsBlade]);
+
   useGlobalShortcuts({
     enabled: isInteractiveUnlocked,
     onFocusSearch: focusGlobalSearch,
@@ -257,6 +297,7 @@ function AppInner({
     onToggleMaskAmounts: handleToggleMaskAmounts,
     onToggleShortcuts: toggleShortcuts,
     onToggleCommandPalette: toggleCommandPalette,
+    onToggleSidebar: toggleSidebarCollapsed,
   });
 
   const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
@@ -281,6 +322,13 @@ function AppInner({
         label: maskAmounts ? t("ctx-mask-amounts-show") : t("ctx-mask-amounts-hide"),
         onSelect: handleToggleMaskAmounts,
       });
+      if (!session.isMobile) {
+        entries.push({
+          id: "page-toggle-sidebar",
+          label: sidebarCollapsed ? t("ctx-sidebar-expand") : t("ctx-sidebar-collapse"),
+          onSelect: toggleSidebarCollapsed,
+        });
+      }
       entries.push({
         id: "page-add-account",
         label: t("ctx-add-account"),
@@ -381,7 +429,9 @@ function AppInner({
     session.lockCurtain,
     session.setupWizardOpen,
     settingsBlade,
+    sidebarCollapsed,
     t,
+    toggleSidebarCollapsed,
     triggerManualLock,
     viewMode,
   ]);
@@ -695,13 +745,26 @@ function AppInner({
     activePeopleCount === 0 &&
     PERSON_REQUIRED_SCREENS.has(screen);
 
+  const effectiveSidebarCollapsed = !isMobile && sidebarCollapsed;
+
   return (
     <div
-      className={`app-shell ${isMobile ? "app-shell--mobile" : ""}`}
+      className={[
+        "app-shell",
+        isMobile ? "app-shell--mobile" : "",
+        effectiveSidebarCollapsed ? "app-shell--sidebar-collapsed" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-mode={bookMode}
       data-mobile={isMobile ? "true" : "false"}
+      data-sidebar-collapsed={effectiveSidebarCollapsed ? "true" : "false"}
     >
-      <aside className="sidebar" data-testid="main-sidebar">
+      <aside
+        className="sidebar"
+        data-testid="main-sidebar"
+        data-sidebar-collapsed={effectiveSidebarCollapsed ? "true" : "false"}
+      >
         <div className="brand-block">
           <div className="brand-lockup">
             <img
@@ -712,56 +775,110 @@ function AppInner({
               height={28}
               className="brand-emblem"
             />
-            <div className="brand-copy">
+            <div className={effectiveSidebarCollapsed ? "brand-copy sr-only" : "brand-copy"}>
               <h1 className="brand-title">{t("app-name")}</h1>
               <p className="brand-tagline">{t("app-tagline")}</p>
             </div>
           </div>
+          {!isMobile && (
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              data-testid="sidebar-collapse-btn"
+              aria-expanded={!effectiveSidebarCollapsed}
+              aria-label={
+                effectiveSidebarCollapsed ? t("nav-sidebar-expand") : t("nav-sidebar-collapse")
+              }
+              title={
+                effectiveSidebarCollapsed ? t("nav-sidebar-expand") : t("nav-sidebar-collapse")
+              }
+              onClick={toggleSidebarCollapsed}
+            >
+              <SidebarToggleIcon collapsed={effectiveSidebarCollapsed} />
+            </button>
+          )}
         </div>
 
         <nav className="nav-list" aria-label={t("mobile-nav-label")}>
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="nav-item"
-              aria-current={screen === item.id ? "page" : undefined}
-              onClick={() => session.navigateToScreen(item.id)}
-            >
-              <span>{t(item.labelKey)}</span>
-              {showSidebarCounts && item.count !== undefined && (
-                <span className="nav-count-pill" data-testid={`nav-count-${item.id}`}>
-                  {formatInt(item.count)}
+          {navItems.map((item) => {
+            const label = t(item.labelKey);
+            const hasCount = showSidebarCounts && item.count !== undefined;
+            const countText = hasCount ? formatInt(item.count!) : null;
+            const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="nav-item"
+                aria-current={screen === item.id ? "page" : undefined}
+                aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                onClick={() => session.navigateToScreen(item.id)}
+              >
+                <NavScreenIcon screen={item.icon} />
+                <span
+                  className={
+                    effectiveSidebarCollapsed ? "nav-item-label sr-only" : "nav-item-label"
+                  }
+                >
+                  {label}
                 </span>
-              )}
-            </button>
-          ))}
+                {hasCount && (
+                  <span
+                    className={`nav-count-pill${
+                      item.count === 0 ? " nav-count-pill--zero" : ""
+                    }`}
+                    data-testid={`nav-count-${item.id}`}
+                  >
+                    {countText}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="sidebar-section">
           <button
             type="button"
+            className="sidebar-action-btn"
             disabled={isReadOnlyMismatch}
+            aria-label={effectiveSidebarCollapsed ? t("nav-add-person") : undefined}
+            title={effectiveSidebarCollapsed ? t("nav-add-person") : undefined}
             onClick={openAddPerson}
           >
-            {t("nav-add-person")}
+            <SidebarActionIcon kind="add-person" />
+            <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+              {t("nav-add-person")}
+            </span>
           </button>
           <button
             type="button"
+            className="sidebar-action-btn"
             disabled={isReadOnlyMismatch}
+            aria-label={effectiveSidebarCollapsed ? t("nav-add-account") : undefined}
+            title={effectiveSidebarCollapsed ? t("nav-add-account") : undefined}
             onClick={openAddAccount}
           >
-            {t("nav-add-account")}
+            <SidebarActionIcon kind="add-account" />
+            <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+              {t("nav-add-account")}
+            </span>
           </button>
         </div>
 
         <div className="sidebar-footer">
           <button
             type="button"
-            className="btn-danger"
+            className="btn-danger sidebar-action-btn"
+            aria-label={effectiveSidebarCollapsed ? t("nav-lock") : undefined}
+            title={effectiveSidebarCollapsed ? t("nav-lock") : undefined}
             onClick={triggerManualLock}
           >
-            {t("nav-lock")}
+            <SidebarActionIcon kind="lock" />
+            <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+              {t("nav-lock")}
+            </span>
           </button>
         </div>
       </aside>
@@ -1300,11 +1417,13 @@ function AppInner({
           activeScreen={screen}
           viewMode={viewMode}
           maskAmounts={maskAmounts}
+          sidebarCollapsed={sidebarCollapsed}
           readOnly={isReadOnlyMismatch}
           onClose={closeCommandPalette}
           onNavigateScreen={session.navigateToScreen}
           onToggleViewMode={handleToggleViewMode}
           onToggleMaskAmounts={handleToggleMaskAmounts}
+          onToggleSidebar={toggleSidebarCollapsed}
           onRefresh={handleManualRefreshClick}
           onAddAccount={openAddAccount}
           onAddPerson={openAddPerson}

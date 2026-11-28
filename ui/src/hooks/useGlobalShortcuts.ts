@@ -7,6 +7,7 @@ export interface UseGlobalShortcutsOptions {
   onToggleMaskAmounts?: () => void;
   onToggleShortcuts?: () => void;
   onToggleCommandPalette?: () => void;
+  onToggleSidebar?: () => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -45,6 +46,7 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  * - `Ctrl+K` / `Cmd+K`: focuses the global book search bar (suppressed while an
  *   `aria-modal="true"` dialog is open so modal focus traps stay intact)
  * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
+ * - `Ctrl+B` / `Cmd+B` (outside text inputs): collapses or expands the left sidebar rail
  * - `Ctrl+Shift+M` / `Cmd+Shift+M`: toggles privacy masking of monetary amounts
  * - `Ctrl+Shift+L` / `Cmd+Shift+L`: locks the book immediately
  * - `?` (outside text inputs) or `Ctrl+/` / `Cmd+/`: toggles the keyboard
@@ -57,12 +59,14 @@ export function useGlobalShortcuts({
   onToggleMaskAmounts,
   onToggleShortcuts,
   onToggleCommandPalette,
+  onToggleSidebar,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
   const onLockBookRef = useRef(onLockBook);
   const onToggleMaskAmountsRef = useRef(onToggleMaskAmounts);
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
   const onToggleCommandPaletteRef = useRef(onToggleCommandPalette);
+  const onToggleSidebarRef = useRef(onToggleSidebar);
 
   useLayoutEffect(() => {
     onFocusSearchRef.current = onFocusSearch;
@@ -70,12 +74,14 @@ export function useGlobalShortcuts({
     onToggleMaskAmountsRef.current = onToggleMaskAmounts;
     onToggleShortcutsRef.current = onToggleShortcuts;
     onToggleCommandPaletteRef.current = onToggleCommandPalette;
+    onToggleSidebarRef.current = onToggleSidebar;
   }, [
     onFocusSearch,
     onLockBook,
     onToggleMaskAmounts,
     onToggleShortcuts,
     onToggleCommandPalette,
+    onToggleSidebar,
   ]);
 
   useEffect(() => {
@@ -107,6 +113,21 @@ export function useGlobalShortcuts({
           }
           e.preventDefault();
           onToggleCommandPaletteRef.current();
+        } else if (!e.shiftKey && key === "b" && onToggleSidebarRef.current) {
+          if (
+            isEditableElement(e.target) ||
+            (typeof document !== "undefined" && isEditableElement(document.activeElement))
+          ) {
+            return;
+          }
+          if (
+            typeof document !== "undefined" &&
+            document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+          ) {
+            return;
+          }
+          e.preventDefault();
+          onToggleSidebarRef.current();
         } else if (e.shiftKey && key === "m" && onToggleMaskAmountsRef.current) {
           e.preventDefault();
           onToggleMaskAmountsRef.current();

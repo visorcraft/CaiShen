@@ -4,6 +4,7 @@ import type { ActiveScreen } from "./appDefaults";
 export interface ScreenNavSpec {
   readonly id: ActiveScreen;
   readonly labelKey: StaticMessageId;
+  readonly icon: ActiveScreen;
 }
 
 /**
@@ -17,23 +18,23 @@ export interface ScreenNavSpec {
  * - "Backup & export" lives inside Settings rather than the main sidebar
  */
 export const SCREEN_NAV_SPECS: readonly ScreenNavSpec[] = [
-  { id: "needs-review", labelKey: "nav-needs-review" },
-  { id: "net-worth", labelKey: "nav-net-worth" },
-  { id: "register", labelKey: "nav-register" },
-  { id: "credit-cards", labelKey: "nav-credit-cards" },
-  { id: "bank-accounts", labelKey: "nav-bank-accounts" },
-  { id: "investments", labelKey: "nav-investments" },
-  { id: "retirement", labelKey: "nav-retirement" },
-  { id: "education", labelKey: "nav-education" },
-  { id: "benefits", labelKey: "nav-benefits" },
-  { id: "assets-property", labelKey: "nav-assets-property" },
-  { id: "insurance", labelKey: "nav-insurance" },
-  { id: "budget", labelKey: "nav-budget" },
-  { id: "contributions", labelKey: "nav-contributions" },
-  { id: "tax", labelKey: "nav-tax" },
-  { id: "loyalty", labelKey: "nav-loyalty" },
-  { id: "identity", labelKey: "nav-identity" },
-  { id: "agenda", labelKey: "nav-agenda" },
+  { id: "needs-review", labelKey: "nav-needs-review", icon: "needs-review" },
+  { id: "net-worth", labelKey: "nav-net-worth", icon: "net-worth" },
+  { id: "register", labelKey: "nav-register", icon: "register" },
+  { id: "credit-cards", labelKey: "nav-credit-cards", icon: "credit-cards" },
+  { id: "bank-accounts", labelKey: "nav-bank-accounts", icon: "bank-accounts" },
+  { id: "investments", labelKey: "nav-investments", icon: "investments" },
+  { id: "retirement", labelKey: "nav-retirement", icon: "retirement" },
+  { id: "education", labelKey: "nav-education", icon: "education" },
+  { id: "benefits", labelKey: "nav-benefits", icon: "benefits" },
+  { id: "assets-property", labelKey: "nav-assets-property", icon: "assets-property" },
+  { id: "insurance", labelKey: "nav-insurance", icon: "insurance" },
+  { id: "budget", labelKey: "nav-budget", icon: "budget" },
+  { id: "contributions", labelKey: "nav-contributions", icon: "contributions" },
+  { id: "tax", labelKey: "nav-tax", icon: "tax" },
+  { id: "loyalty", labelKey: "nav-loyalty", icon: "loyalty" },
+  { id: "identity", labelKey: "nav-identity", icon: "identity" },
+  { id: "agenda", labelKey: "nav-agenda", icon: "agenda" },
 ] as const;
 
 export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> = {
@@ -47,6 +48,7 @@ export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId
 export interface NavItem {
   readonly id: ActiveScreen;
   readonly labelKey: StaticMessageId;
+  readonly icon: ActiveScreen;
   readonly count?: number;
 }
 

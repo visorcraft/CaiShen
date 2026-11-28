@@ -24,11 +24,13 @@ export interface CommandPaletteProps {
   activeScreen: ActiveScreen;
   viewMode: ViewMode;
   maskAmounts: boolean;
+  sidebarCollapsed: boolean;
   readOnly: boolean;
   onClose: () => void;
   onNavigateScreen: (screen: ActiveScreen) => void;
   onToggleViewMode: () => void;
   onToggleMaskAmounts: () => void;
+  onToggleSidebar: () => void;
   onRefresh: () => void;
   onAddAccount: () => void;
   onAddPerson: () => void;
@@ -89,11 +91,13 @@ export const CommandPalette = memo(function CommandPalette({
   activeScreen,
   viewMode,
   maskAmounts,
+  sidebarCollapsed,
   readOnly,
   onClose,
   onNavigateScreen,
   onToggleViewMode,
   onToggleMaskAmounts,
+  onToggleSidebar,
   onRefresh,
   onAddAccount,
   onAddPerson,
@@ -155,6 +159,18 @@ export const CommandPalette = memo(function CommandPalette({
       label: viewToggleLabel,
       searchText: `${viewToggleLabel} boxes spreadsheet view mode toggle`,
       run: onToggleViewMode,
+    });
+
+    const sidebarToggleLabel = sidebarCollapsed
+      ? t("palette-action-sidebar-expand")
+      : t("palette-action-sidebar-collapse");
+    items.push({
+      id: "action-toggle-sidebar",
+      group: "actions",
+      label: sidebarToggleLabel,
+      searchText: `${sidebarToggleLabel} toggle sidebar collapse expand rail navigation`,
+      shortcut: "Ctrl+B",
+      run: onToggleSidebar,
     });
 
     const maskLabel = maskAmounts
@@ -277,8 +293,10 @@ export const CommandPalette = memo(function CommandPalette({
     onOpenShortcuts,
     onRefresh,
     onToggleMaskAmounts,
+    onToggleSidebar,
     onToggleViewMode,
     readOnly,
+    sidebarCollapsed,
     t,
     viewMode,
   ]);

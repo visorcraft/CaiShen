@@ -190,6 +190,11 @@ input[type="checkbox"] {
   width: 100%;
   overflow: hidden;
   background: var(--surface-0);
+  transition: grid-template-columns var(--duration-normal, 180ms) var(--easing-standard, ease);
+}
+
+.app-shell--sidebar-collapsed {
+  grid-template-columns: 60px minmax(0, 1fr);
 }
 
 .sidebar {
@@ -200,14 +205,43 @@ input[type="checkbox"] {
   padding: var(--space-l) var(--space-m);
   gap: var(--space-m);
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .brand-block {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding-bottom: var(--space-m);
   border-bottom: 1px solid var(--separator);
+}
+
+.sidebar-collapse-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-button);
+}
+
+.sidebar-collapse-btn:hover:not(:disabled) {
+  background: var(--accent-mute);
+  color: var(--text-primary);
+  border-color: var(--separator-strong);
+}
+
+.sidebar-toggle-icon,
+.sidebar-action-icon,
+.nav-item-icon {
+  flex-shrink: 0;
+  display: block;
 }
 
 .brand-lockup {
@@ -261,9 +295,10 @@ input[type="checkbox"] {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 9px;
   min-height: var(--nav-row-height);
   padding: 6px 10px;
   border-radius: var(--radius-button);
@@ -272,6 +307,14 @@ input[type="checkbox"] {
   color: var(--text-primary);
   text-align: left;
   font-weight: 500;
+}
+
+.nav-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nav-item:hover:not(:disabled) {
@@ -296,6 +339,7 @@ input[type="checkbox"] {
 }
 
 .nav-count-pill {
+  flex-shrink: 0;
   background: var(--accent);
   color: var(--color-on-accent);
   border-radius: var(--radius-pill);
@@ -303,6 +347,13 @@ input[type="checkbox"] {
   font-weight: 700;
   padding: 1px 7px;
   font-family: var(--font-mono);
+}
+
+.sidebar-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
 }
 
 .sidebar-section {
@@ -330,6 +381,71 @@ input[type="checkbox"] {
 
 .sidebar-footer > button {
   width: 100%;
+}
+
+/* ---- Collapsed Icon-Rail Sidebar ---- */
+.app-shell--sidebar-collapsed .sidebar {
+  padding: var(--space-m) 6px;
+  gap: var(--space-s);
+  align-items: center;
+}
+
+.app-shell--sidebar-collapsed .brand-block {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: var(--space-s);
+}
+
+.app-shell--sidebar-collapsed .brand-lockup {
+  justify-content: center;
+  gap: 0;
+}
+
+.app-shell--sidebar-collapsed .nav-list {
+  width: 100%;
+  align-items: center;
+}
+
+.app-shell--sidebar-collapsed .nav-item {
+  width: 44px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.app-shell--sidebar-collapsed .nav-count-pill {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--surface-sidebar);
+}
+
+.app-shell--sidebar-collapsed .nav-count-pill--zero {
+  opacity: 0.45;
+}
+
+.app-shell--sidebar-collapsed .sidebar-section,
+.app-shell--sidebar-collapsed .sidebar-footer {
+  width: 100%;
+  align-items: center;
+}
+
+.app-shell--sidebar-collapsed .sidebar-action-btn {
+  width: 44px;
+  height: 34px;
+  padding: 0;
+  gap: 0;
 }
 
 .main-pane {
@@ -4844,6 +4960,23 @@ input[type="checkbox"] {
   box-shadow: inset 0 0 0 2px var(--focus-ring, var(--accent));
 }
 
+:root[data-contrast="high"] .sidebar-collapse-btn {
+  border-color: var(--separator-strong);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .app-shell--sidebar-collapsed .nav-item[aria-current="page"] {
+  border-width: 2px;
+  border-color: var(--focus-ring, var(--accent));
+}
+
+:root[data-contrast="high"] .app-shell--sidebar-collapsed .nav-count-pill {
+  border: 1px solid var(--color-on-accent);
+}
+
+:root[data-motion="reduced"] .app-shell,
+:root[data-motion="reduced"] .sidebar,
+:root[data-motion="reduced"] .sidebar-collapse-btn,
 :root[data-motion="reduced"] .context-menu,
 :root[data-motion="reduced"] .modal-panel--shortcuts,
 :root[data-motion="reduced"] .command-palette,

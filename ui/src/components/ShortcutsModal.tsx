@@ -64,6 +64,19 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         ],
       },
       {
+        id: "global-sidebar",
+        labelKey: "shortcuts-global-sidebar",
+        keys: [
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "B" },
+          { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "B" },
+        ],
+      },
+      {
         id: "global-mask",
         labelKey: "shortcuts-global-mask",
         keys: [

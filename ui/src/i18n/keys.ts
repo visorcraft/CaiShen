@@ -1874,9 +1874,13 @@ export interface MessageVariableMap {
   "ctx-revise": undefined;
   "ctx-shortcuts": undefined;
   "ctx-command-palette": undefined;
+  "ctx-sidebar-collapse": undefined;
+  "ctx-sidebar-expand": undefined;
   "ctx-mask-amounts-hide": undefined;
   "ctx-mask-amounts-show": undefined;
   "nav-shortcuts": undefined;
+  "nav-sidebar-collapse": undefined;
+  "nav-sidebar-expand": undefined;
   "nav-mask-amounts-hide": undefined;
   "nav-mask-amounts-show": undefined;
   "shortcuts-title": undefined;
@@ -1886,6 +1890,7 @@ export interface MessageVariableMap {
   "shortcuts-section-menus": undefined;
   "shortcuts-global-palette": undefined;
   "shortcuts-global-search": undefined;
+  "shortcuts-global-sidebar": undefined;
   "shortcuts-global-mask": undefined;
   "shortcuts-global-lock": undefined;
   "shortcuts-global-help": undefined;
@@ -1909,6 +1914,8 @@ export interface MessageVariableMap {
   "palette-current-badge": undefined;
   "palette-action-toggle-mask-on": undefined;
   "palette-action-toggle-mask-off": undefined;
+  "palette-action-sidebar-collapse": undefined;
+  "palette-action-sidebar-expand": undefined;
   "palette-action-settings-appearance": undefined;
   "palette-action-settings-workflow": undefined;
   "palette-action-settings-ledger": undefined;
