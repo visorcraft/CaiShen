@@ -539,6 +539,7 @@ interface RegisterGridRowProps {
   onOpenAttachments?: (row: AccountRowDto) => void;
   onOpenLogin: (url: string) => void;
   onRowContextMenu?: (e: ReactMouseEvent, row: AccountRowDto) => void;
+  onOpenRowMenu?: (anchor: HTMLElement, row: AccountRowDto) => void;
   onBalanceEditorChange: (value: string) => void;
   onBalanceEditorPaste: (e: ClipboardEvent<HTMLInputElement>) => void;
   onBalanceEditorBlur: (row: AccountRowDto) => void;
@@ -596,6 +597,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
   onOpenAttachments,
   onOpenLogin,
   onRowContextMenu,
+  onOpenRowMenu,
   onBalanceEditorChange,
   onBalanceEditorPaste,
   onBalanceEditorBlur,
@@ -678,7 +680,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                     aria-hidden="true"
                   />
                 )}
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", fontWeight: 600 }}>
+                <span className="register-row-name" title={row.name}>
                   {row.name}
                 </span>
                 {row.is_joint && (
@@ -691,11 +693,11 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                     testId={`row-closed-badge-${row.id}`}
                   />
                 )}
-                <div style={{ marginLeft: "auto", display: "inline-flex", gap: "4px" }}>
+                <div className="register-row-actions">
                   {onOpenAttachments && (
                     <button
                       type="button"
-                      className="btn-sm btn-subtle"
+                      className="spreadsheet-action-btn register-row-action-btn"
                       data-testid={`row-attachments-btn-${row.id}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -709,7 +711,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   )}
                   <button
                     type="button"
-                    className="btn-sm btn-subtle"
+                    className="spreadsheet-action-btn register-row-action-btn"
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectRow(row);
@@ -717,6 +719,22 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   >
                     {t("register-inspect-row")}
                   </button>
+                  {onOpenRowMenu && (
+                    <button
+                      type="button"
+                      className="spreadsheet-action-btn spreadsheet-action-btn--icon register-row-more-btn"
+                      data-testid={`register-row-more-${row.id}`}
+                      title={t("sheet-more-actions")}
+                      aria-label={`${row.name} ${t("sheet-more-actions")}`}
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenRowMenu(e.currentTarget, row);
+                      }}
+                    >
+                      ⋯
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -1036,7 +1054,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   onRowRender,
 }: RegisterGridProps) {
   const { locale, t, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -2106,28 +2124,24 @@ export const RegisterGrid = memo(function RegisterGrid({
     [client, handleError, onDataUpdated, readOnly],
   );
 
-  const handleRowContextMenu = useCallback(
-    (e: ReactMouseEvent, row: AccountRowDto) => {
-      openContextMenu(
-        e,
-        buildAccountContextMenuEntries({
-          account: row,
-          today,
-          readOnly,
-          formatMoney,
-          t,
-          onConfirmUnchanged: () => handleConfirmUnchanged(row),
-          onClearBalance: async () => {
-            await commitBalanceEdit(row, "", row.version);
-          },
-          onOpenDetails: () => onSelectRow(row),
-          onOpenAttachments: onOpenAttachments ? () => onOpenAttachments(row) : undefined,
-          onOpenLogin: handleOpenLogin,
-          onCloseAccount: () => handleCloseAccountFromMenu(row),
-          onReopenAccount: () => handleReopenAccountFromMenu(row),
-        }),
-      );
-    },
+  const buildRegisterRowMenuEntries = useCallback(
+    (row: AccountRowDto) =>
+      buildAccountContextMenuEntries({
+        account: row,
+        today,
+        readOnly,
+        formatMoney,
+        t,
+        onConfirmUnchanged: () => handleConfirmUnchanged(row),
+        onClearBalance: async () => {
+          await commitBalanceEdit(row, "", row.version);
+        },
+        onOpenDetails: () => onSelectRow(row),
+        onOpenAttachments: onOpenAttachments ? () => onOpenAttachments(row) : undefined,
+        onOpenLogin: handleOpenLogin,
+        onCloseAccount: () => handleCloseAccountFromMenu(row),
+        onReopenAccount: () => handleReopenAccountFromMenu(row),
+      }),
     [
       commitBalanceEdit,
       formatMoney,
@@ -2137,11 +2151,24 @@ export const RegisterGrid = memo(function RegisterGrid({
       handleReopenAccountFromMenu,
       onOpenAttachments,
       onSelectRow,
-      openContextMenu,
       readOnly,
       t,
       today,
     ],
+  );
+
+  const handleRowContextMenu = useCallback(
+    (e: ReactMouseEvent, row: AccountRowDto) => {
+      openContextMenu(e, buildRegisterRowMenuEntries(row));
+    },
+    [buildRegisterRowMenuEntries, openContextMenu],
+  );
+
+  const handleOpenRowMenuAtButton = useCallback(
+    (anchor: HTMLElement, row: AccountRowDto) => {
+      openMenuAtElement(anchor, buildRegisterRowMenuEntries(row));
+    },
+    [buildRegisterRowMenuEntries, openMenuAtElement],
   );
 
   const handleUndo = useCallback(async () => {
@@ -3179,6 +3206,7 @@ export const RegisterGrid = memo(function RegisterGrid({
                       onOpenAttachments={onOpenAttachments}
                       onOpenLogin={handleOpenLoginSync}
                       onRowContextMenu={handleRowContextMenu}
+                      onOpenRowMenu={handleOpenRowMenuAtButton}
                       onBalanceEditorChange={handleBalanceEditorChange}
                       onBalanceEditorPaste={handleEditorPaste}
                       onBalanceEditorBlur={handleBalanceEditorBlur}
