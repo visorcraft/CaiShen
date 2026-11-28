@@ -1925,6 +1925,7 @@ ctx-edit = แก้ไข
 ctx-delete = ลบ
 ctx-revise = คำนวณใหม่
 ctx-shortcuts = แป้นพิมพ์ลัด
+ctx-command-palette = แผงคำสั่งด่วน
 
 ## หน้าต่างแป้นพิมพ์ลัด
 nav-shortcuts = แป้นพิมพ์ลัด
@@ -1933,6 +1934,7 @@ shortcuts-subtitle = คู่มืออ้างอิงด่วนสำ�
 shortcuts-section-global = ทั่วไป
 shortcuts-section-register = ทะเบียนบัญชีและสเปรดชีต
 shortcuts-section-menus = เมนูบริบทและเมนูเพิ่มเติม
+shortcuts-global-palette = แผงคำสั่งด่วน
 shortcuts-global-search = ค้นหาทั้งสมุดบัญชี
 shortcuts-global-lock = ล็อกสมุดบัญชี
 shortcuts-global-help = แป้นพิมพ์ลัด
@@ -1947,3 +1949,22 @@ shortcuts-key-arrows = ปุ่มลูกศร
 shortcuts-key-right-click = คลิกขวา
 shortcuts-key-or = หรือ
 shortcuts-footer-hint = กด ? หรือ Ctrl+/ ได้ทุกเมื่อขณะปลดล็อกเพื่อเปิดหรือปิดหน้าต่างนี้
+
+## แผงคำสั่งด่วน
+palette-title = แผงคำสั่งด่วน
+palette-placeholder = ข้ามไปยังหน้าจอหรือเรียกใช้คำสั่ง...
+palette-search-label = ค้นหาหน้าจอและคำสั่ง
+palette-group-navigation = การนำทาง
+palette-group-actions = คำสั่ง
+palette-group-settings = ตั้งค่า
+palette-current-badge = หน้าปัจจุบัน
+palette-action-toggle-mask-on = ซ่อนยอดเงิน (โหมดความเป็นส่วนตัว)
+palette-action-toggle-mask-off = แสดงยอดเงิน (ปิดโหมดซ่อน)
+palette-action-settings-appearance = เปิดการตั้งค่า: รูปลักษณ์
+palette-action-settings-workflow = เปิดการตั้งค่า: ขั้นตอนการทำงานและค่าเริ่มต้น
+palette-action-settings-ledger = เปิดการตั้งค่า: สมุดบัญชีและความปลอดภัย
+palette-action-settings-reminders = เปิดการตั้งค่า: การแจ้งเตือนและเตือนความจำ
+palette-action-settings-backup = เปิดการตั้งค่า: สำรองข้อมูลและส่งออก
+palette-action-settings-mcp = เปิดการตั้งค่า: AI และ MCP
+palette-empty = ไม่พบหน้าจอหรือคำสั่งที่ตรงกัน
+palette-footer-hint = ใช้ปุ่มลูกศรเพื่อเลื่อน กด Enter เพื่อเรียกใช้ และ Esc เพื่อปิด

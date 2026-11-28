@@ -1946,6 +1946,146 @@ input[type="checkbox"] {
   margin: 0;
 }
 
+.modal-backdrop--palette {
+  align-items: flex-start;
+  padding-top: clamp(44px, 11vh, 112px);
+}
+
+.command-palette {
+  width: min(600px, 92vw);
+  max-height: min(560px, 76vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.command-palette-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  padding: var(--space-m) var(--space-l);
+  border-bottom: 1px solid var(--separator);
+  background: var(--surface-0);
+}
+
+.command-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: 1.4;
+  padding: 4px 0;
+  outline: none;
+}
+
+.command-palette-input::placeholder {
+  color: var(--text-muted);
+}
+
+.command-palette-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-s) var(--space-s);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.command-palette-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.command-palette-group-label {
+  padding: 6px 10px 4px;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.command-palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-palette-item:hover,
+.command-palette-item--active {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+
+.command-palette-item--danger {
+  color: var(--status-stale-text);
+}
+
+.command-palette-item--danger.command-palette-item--active,
+.command-palette-item--danger:hover {
+  border-color: var(--status-stale-border);
+}
+
+.command-palette-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  flex-shrink: 0;
+}
+
+.command-palette-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--color-on-accent);
+}
+
+.command-palette-empty {
+  padding: var(--space-xl) var(--space-l);
+  text-align: center;
+  font-size: var(--text-body);
+  color: var(--text-muted);
+}
+
+.command-palette-footer {
+  padding: var(--space-s) var(--space-l);
+  border-top: 1px solid var(--separator);
+  background: var(--surface-0);
+}
+
+.command-palette-footer .field-hint {
+  margin: 0;
+}
+
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -4678,13 +4818,21 @@ input[type="checkbox"] {
   border-color: var(--text-primary);
 }
 
-:root[data-contrast="high"] .shortcuts-section {
+:root[data-contrast="high"] .shortcuts-section,
+:root[data-contrast="high"] .command-palette {
   border-width: 1.5px;
   border-color: var(--separator-strong);
 }
 
+:root[data-contrast="high"] .command-palette-item--active {
+  border-width: 1.5px;
+  border-color: var(--focus-ring, var(--accent));
+}
+
 :root[data-motion="reduced"] .context-menu,
-:root[data-motion="reduced"] .modal-panel--shortcuts {
+:root[data-motion="reduced"] .modal-panel--shortcuts,
+:root[data-motion="reduced"] .command-palette,
+:root[data-motion="reduced"] .command-palette-item {
   animation: none;
   transition: none;
 }
@@ -4793,12 +4941,14 @@ input[type="checkbox"] {
   .view-mode-toggle,
   .spreadsheet-wrap,
   .audit-log-wrap,
-  .context-menu {
+  .context-menu,
+  .command-palette {
     border: 1px solid CanvasText;
   }
 
   .context-menu-item:hover:not(:disabled),
-  .context-menu-item:focus-visible:not(:disabled) {
+  .context-menu-item:focus-visible:not(:disabled),
+  .command-palette-item--active {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;

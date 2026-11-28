@@ -5,6 +5,7 @@ export interface UseGlobalShortcutsOptions {
   onFocusSearch: () => void;
   onLockBook: () => void;
   onToggleShortcuts?: () => void;
+  onToggleCommandPalette?: () => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -25,13 +26,13 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
-function hasOtherBlockingModalOpen(): boolean {
+function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
   if (typeof document === "undefined") {
     return false;
   }
   const modals = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
   for (const modal of modals) {
-    if (modal.getAttribute("data-testid") !== "shortcuts-modal") {
+    if (modal.getAttribute("data-testid") !== allowedTestId) {
       return true;
     }
   }
@@ -42,6 +43,7 @@ function hasOtherBlockingModalOpen(): boolean {
  * Registers unlocked-session global keyboard shortcuts:
  * - `Ctrl+K` / `Cmd+K`: focuses the global book search bar (suppressed while an
  *   `aria-modal="true"` dialog is open so modal focus traps stay intact)
+ * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
  * - `Ctrl+Shift+L` / `Cmd+Shift+L`: locks the book immediately
  * - `?` (outside text inputs) or `Ctrl+/` / `Cmd+/`: toggles the keyboard
  *   shortcuts cheat sheet modal
@@ -51,16 +53,19 @@ export function useGlobalShortcuts({
   onFocusSearch,
   onLockBook,
   onToggleShortcuts,
+  onToggleCommandPalette,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
   const onLockBookRef = useRef(onLockBook);
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
+  const onToggleCommandPaletteRef = useRef(onToggleCommandPalette);
 
   useLayoutEffect(() => {
     onFocusSearchRef.current = onFocusSearch;
     onLockBookRef.current = onLockBook;
     onToggleShortcutsRef.current = onToggleShortcuts;
-  }, [onFocusSearch, onLockBook, onToggleShortcuts]);
+    onToggleCommandPaletteRef.current = onToggleCommandPalette;
+  }, [onFocusSearch, onLockBook, onToggleShortcuts, onToggleCommandPalette]);
 
   useEffect(() => {
     if (!enabled) {
@@ -82,6 +87,15 @@ export function useGlobalShortcuts({
           }
           e.preventDefault();
           onFocusSearchRef.current();
+        } else if (
+          ((!e.shiftKey && key === "j") || (e.shiftKey && key === "p")) &&
+          onToggleCommandPaletteRef.current
+        ) {
+          if (hasOtherBlockingModalOpen("command-palette")) {
+            return;
+          }
+          e.preventDefault();
+          onToggleCommandPaletteRef.current();
         } else if (e.shiftKey && key === "l") {
           e.preventDefault();
           onLockBookRef.current();
@@ -90,7 +104,7 @@ export function useGlobalShortcuts({
           (e.key === "/" || e.code === "Slash") &&
           onToggleShortcutsRef.current
         ) {
-          if (hasOtherBlockingModalOpen()) {
+          if (hasOtherBlockingModalOpen("shortcuts-modal")) {
             return;
           }
           e.preventDefault();
@@ -106,7 +120,7 @@ export function useGlobalShortcuts({
         ) {
           return;
         }
-        if (hasOtherBlockingModalOpen()) {
+        if (hasOtherBlockingModalOpen("shortcuts-modal")) {
           return;
         }
         e.preventDefault();

@@ -1931,6 +1931,7 @@ ctx-edit = Edit
 ctx-delete = Delete
 ctx-revise = Revise
 ctx-shortcuts = Keyboard shortcuts
+ctx-command-palette = Command palette
 
 ## Keyboard Shortcuts Modal
 nav-shortcuts = Keyboard shortcuts
@@ -1939,6 +1940,7 @@ shortcuts-subtitle = Quick reference for navigating and editing CaiShen.
 shortcuts-section-global = Global
 shortcuts-section-register = Register & spreadsheets
 shortcuts-section-menus = Context & menus
+shortcuts-global-palette = Command palette
 shortcuts-global-search = Global search
 shortcuts-global-lock = Lock ledger
 shortcuts-global-help = Keyboard shortcuts
@@ -1953,3 +1955,22 @@ shortcuts-key-arrows = Arrow keys
 shortcuts-key-right-click = Right-click
 shortcuts-key-or = or
 shortcuts-footer-hint = Press ? or Ctrl+/ at any time while unlocked to toggle this reference.
+
+## Command Palette
+palette-title = Command palette
+palette-placeholder = Jump to a screen or run an action...
+palette-search-label = Search screens and actions
+palette-group-navigation = Navigation
+palette-group-actions = Actions
+palette-group-settings = Settings
+palette-current-badge = Current
+palette-action-toggle-mask-on = Mask amounts (privacy mode)
+palette-action-toggle-mask-off = Unmask amounts (show balances)
+palette-action-settings-appearance = Open Settings: Appearance
+palette-action-settings-workflow = Open Settings: Workflow & defaults
+palette-action-settings-ledger = Open Settings: Ledger & Security
+palette-action-settings-reminders = Open Settings: Reminders & alerts
+palette-action-settings-backup = Open Settings: Backup & export
+palette-action-settings-mcp = Open Settings: AI & MCP
+palette-empty = No matching screens or actions.
+palette-footer-hint = Use arrow keys to move, Enter to run, and Esc to close.

@@ -1873,12 +1873,14 @@ export interface MessageVariableMap {
   "ctx-delete": undefined;
   "ctx-revise": undefined;
   "ctx-shortcuts": undefined;
+  "ctx-command-palette": undefined;
   "nav-shortcuts": undefined;
   "shortcuts-title": undefined;
   "shortcuts-subtitle": undefined;
   "shortcuts-section-global": undefined;
   "shortcuts-section-register": undefined;
   "shortcuts-section-menus": undefined;
+  "shortcuts-global-palette": undefined;
   "shortcuts-global-search": undefined;
   "shortcuts-global-lock": undefined;
   "shortcuts-global-help": undefined;
@@ -1893,6 +1895,23 @@ export interface MessageVariableMap {
   "shortcuts-key-right-click": undefined;
   "shortcuts-key-or": undefined;
   "shortcuts-footer-hint": undefined;
+  "palette-title": undefined;
+  "palette-placeholder": undefined;
+  "palette-search-label": undefined;
+  "palette-group-navigation": undefined;
+  "palette-group-actions": undefined;
+  "palette-group-settings": undefined;
+  "palette-current-badge": undefined;
+  "palette-action-toggle-mask-on": undefined;
+  "palette-action-toggle-mask-off": undefined;
+  "palette-action-settings-appearance": undefined;
+  "palette-action-settings-workflow": undefined;
+  "palette-action-settings-ledger": undefined;
+  "palette-action-settings-reminders": undefined;
+  "palette-action-settings-backup": undefined;
+  "palette-action-settings-mcp": undefined;
+  "palette-empty": undefined;
+  "palette-footer-hint": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -1,0 +1,487 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import type { ActiveScreen } from "@/hooks/appDefaults";
+import { SCREEN_NAV_SPECS } from "@/hooks/appNav";
+import { useI18n } from "@/i18n/I18nProvider";
+import type { ViewMode } from "@/ipc/types";
+import type { SettingsBladeId } from "./SettingsPage";
+import { useDialogA11y } from "./useDialogA11y";
+
+export interface CommandPaletteProps {
+  open: boolean;
+  lockEpoch: number;
+  activeScreen: ActiveScreen;
+  viewMode: ViewMode;
+  maskAmounts: boolean;
+  readOnly: boolean;
+  onClose: () => void;
+  onNavigateScreen: (screen: ActiveScreen) => void;
+  onToggleViewMode: () => void;
+  onToggleMaskAmounts: () => void;
+  onRefresh: () => void;
+  onAddAccount: () => void;
+  onAddPerson: () => void;
+  onOpenSettingsBlade: (blade: SettingsBladeId) => void;
+  onOpenShortcuts: () => void;
+  onLockLedger: () => void;
+}
+
+type CommandGroup = "navigation" | "actions" | "settings";
+
+interface PaletteItem {
+  id: string;
+  group: CommandGroup;
+  label: string;
+  searchText: string;
+  shortcut?: string;
+  current?: boolean;
+  danger?: boolean;
+  run: () => void;
+}
+
+const SCREEN_KEYWORDS: Readonly<Record<Exclude<ActiveScreen, "backup-export">, string>> = {
+  "needs-review": "review stale inbox queue check",
+  "net-worth": "net worth assets liabilities snapshot total",
+  register: "register all accounts grid ledger",
+  "credit-cards": "credit cards debt apr annual fee",
+  "bank-accounts": "bank accounts checking savings cash",
+  investments: "investments brokerage stocks quotes",
+  retirement: "retirement 401k ira pension",
+  education: "education 529 tuition courses",
+  benefits: "benefits employer perks hsa fsa",
+  "assets-property": "assets property real estate home mortgage loans vehicles",
+  insurance: "insurance policies auto home life health",
+  budget: "budget monthly bills recurring subscriptions",
+  contributions: "contributions limits annual ira 401k",
+  tax: "tax payments estimated quarterly irs",
+  loyalty: "loyalty points miles rewards programs",
+  identity: "identity documents passport credit scores",
+  agenda: "reminders agenda alerts deadlines upcoming",
+};
+
+function matchesQuery(searchText: string, tokens: readonly string[]): boolean {
+  if (tokens.length === 0) {
+    return true;
+  }
+  const haystack = searchText.toLowerCase();
+  for (const token of tokens) {
+    if (!haystack.includes(token)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const CommandPalette = memo(function CommandPalette({
+  open,
+  lockEpoch,
+  activeScreen,
+  viewMode,
+  maskAmounts,
+  readOnly,
+  onClose,
+  onNavigateScreen,
+  onToggleViewMode,
+  onToggleMaskAmounts,
+  onRefresh,
+  onAddAccount,
+  onAddPerson,
+  onOpenSettingsBlade,
+  onOpenShortcuts,
+  onLockLedger,
+}: CommandPaletteProps) {
+  const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const openEpochRef = useRef<number>(lockEpoch);
+
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useDialogA11y({ open, containerRef: dialogRef, onClose });
+
+  useLayoutEffect(() => {
+    if (!open) {
+      openEpochRef.current = lockEpoch;
+      return;
+    }
+    if (openEpochRef.current !== lockEpoch) {
+      openEpochRef.current = lockEpoch;
+      onClose();
+    }
+  }, [open, lockEpoch, onClose]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      setQuery("");
+      setActiveIndex(0);
+      inputRef.current?.focus();
+    }
+  }, [open]);
+
+  const allItems = useMemo<PaletteItem[]>(() => {
+    const items: PaletteItem[] = [];
+
+    for (const spec of SCREEN_NAV_SPECS) {
+      const label = t(spec.labelKey);
+      const extra = SCREEN_KEYWORDS[spec.id as Exclude<ActiveScreen, "backup-export">] ?? "";
+      items.push({
+        id: `nav-${spec.id}`,
+        group: "navigation",
+        label,
+        searchText: `${label} ${spec.id} ${extra} navigation screen jump`,
+        current: activeScreen === spec.id,
+        run: () => onNavigateScreen(spec.id),
+      });
+    }
+
+    const viewToggleLabel =
+      viewMode === "spreadsheet" ? t("ctx-switch-boxes") : t("ctx-switch-spreadsheet");
+    items.push({
+      id: "action-toggle-view-mode",
+      group: "actions",
+      label: viewToggleLabel,
+      searchText: `${viewToggleLabel} boxes spreadsheet view mode toggle`,
+      run: onToggleViewMode,
+    });
+
+    const maskLabel = maskAmounts
+      ? t("palette-action-toggle-mask-off")
+      : t("palette-action-toggle-mask-on");
+    items.push({
+      id: "action-toggle-mask-amounts",
+      group: "actions",
+      label: maskLabel,
+      searchText: `${maskLabel} mask amounts privacy hide show balances toggle`,
+      run: onToggleMaskAmounts,
+    });
+
+    const refreshLabel = t("ctx-refresh");
+    items.push({
+      id: "action-refresh",
+      group: "actions",
+      label: refreshLabel,
+      searchText: `${refreshLabel} reload sync refresh view`,
+      run: onRefresh,
+    });
+
+    if (!readOnly) {
+      const addAccountLabel = t("ctx-add-account");
+      items.push({
+        id: "action-add-account",
+        group: "actions",
+        label: addAccountLabel,
+        searchText: `${addAccountLabel} new create account`,
+        run: onAddAccount,
+      });
+
+      const addPersonLabel = t("nav-add-person");
+      items.push({
+        id: "action-add-person",
+        group: "actions",
+        label: addPersonLabel,
+        searchText: `${addPersonLabel} new create person member owner`,
+        run: onAddPerson,
+      });
+    }
+
+    const shortcutsLabel = t("ctx-shortcuts");
+    items.push({
+      id: "action-shortcuts",
+      group: "actions",
+      label: shortcutsLabel,
+      searchText: `${shortcutsLabel} keyboard hotkeys help reference`,
+      shortcut: "?",
+      run: onOpenShortcuts,
+    });
+
+    const lockLabel = t("ctx-lock-ledger");
+    items.push({
+      id: "action-lock-ledger",
+      group: "actions",
+      label: lockLabel,
+      searchText: `${lockLabel} lock book security sign out`,
+      shortcut: "Ctrl+Shift+L",
+      danger: true,
+      run: onLockLedger,
+    });
+
+    const settingsEntries: ReadonlyArray<{
+      blade: SettingsBladeId;
+      label: string;
+      keywords: string;
+    }> = [
+      {
+        blade: "appearance",
+        label: t("palette-action-settings-appearance"),
+        keywords: "settings appearance theme dark light contrast motion density",
+      },
+      {
+        blade: "workflow",
+        label: t("palette-action-settings-workflow"),
+        keywords: "settings workflow defaults view mode mask zero balances",
+      },
+      {
+        blade: "ledger-security",
+        label: t("palette-action-settings-ledger"),
+        keywords: "settings ledger security passphrase auto-lock currency timezone",
+      },
+      {
+        blade: "reminders",
+        label: t("palette-action-settings-reminders"),
+        keywords: "settings reminders alerts notifications agenda",
+      },
+      {
+        blade: "backup-export",
+        label: t("palette-action-settings-backup"),
+        keywords: "settings backup export csv json archive restore",
+      },
+      {
+        blade: "ai-mcp",
+        label: t("palette-action-settings-mcp"),
+        keywords: "settings ai mcp model context protocol host server",
+      },
+    ];
+
+    for (const entry of settingsEntries) {
+      items.push({
+        id: `settings-${entry.blade}`,
+        group: "settings",
+        label: entry.label,
+        searchText: `${entry.label} ${entry.keywords}`,
+        run: () => onOpenSettingsBlade(entry.blade),
+      });
+    }
+
+    return items;
+  }, [
+    activeScreen,
+    maskAmounts,
+    onAddAccount,
+    onAddPerson,
+    onLockLedger,
+    onNavigateScreen,
+    onOpenSettingsBlade,
+    onOpenShortcuts,
+    onRefresh,
+    onToggleMaskAmounts,
+    onToggleViewMode,
+    readOnly,
+    t,
+    viewMode,
+  ]);
+
+  const filteredItems = useMemo(() => {
+    const tokens = query
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((tok) => tok.length > 0);
+    return allItems.filter((item) => matchesQuery(item.searchText, tokens));
+  }, [allItems, query]);
+
+  const safeActiveIndex =
+    filteredItems.length === 0 ? -1 : Math.min(activeIndex, filteredItems.length - 1);
+
+  useEffect(() => {
+    if (!open || safeActiveIndex < 0) {
+      return;
+    }
+    const el = itemRefs.current[safeActiveIndex];
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, safeActiveIndex]);
+
+  const executeItem = useCallback(
+    (item: PaletteItem) => {
+      onClose();
+      item.run();
+    },
+    [onClose],
+  );
+
+  const handleInputKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      const count = filteredItems.length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (count > 0) {
+          setActiveIndex((prev) => (prev + 1) % count);
+        }
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (count > 0) {
+          setActiveIndex((prev) => (prev - 1 + count) % count);
+        }
+      } else if (e.key === "Home") {
+        if (count > 0) {
+          e.preventDefault();
+          setActiveIndex(0);
+        }
+      } else if (e.key === "End") {
+        if (count > 0) {
+          e.preventDefault();
+          setActiveIndex(count - 1);
+        }
+      } else if (e.key === "Enter") {
+        if (safeActiveIndex >= 0 && safeActiveIndex < count) {
+          e.preventDefault();
+          executeItem(filteredItems[safeActiveIndex]!);
+        }
+      }
+    },
+    [executeItem, filteredItems, safeActiveIndex],
+  );
+
+  const groupedSections = useMemo(() => {
+    const groups: Array<{
+      group: CommandGroup;
+      title: string;
+      entries: Array<{ item: PaletteItem; flatIndex: number }>;
+    }> = [];
+    const groupTitles: Record<CommandGroup, string> = {
+      navigation: t("palette-group-navigation"),
+      actions: t("palette-group-actions"),
+      settings: t("palette-group-settings"),
+    };
+    const byGroup = new Map<CommandGroup, Array<{ item: PaletteItem; flatIndex: number }>>();
+    filteredItems.forEach((item, flatIndex) => {
+      const list = byGroup.get(item.group) ?? [];
+      list.push({ item, flatIndex });
+      byGroup.set(item.group, list);
+    });
+    for (const group of ["navigation", "actions", "settings"] as const) {
+      const entries = byGroup.get(group);
+      if (entries && entries.length > 0) {
+        groups.push({ group, title: groupTitles[group], entries });
+      }
+    }
+    return groups;
+  }, [filteredItems, t]);
+
+  if (!open) {
+    return null;
+  }
+
+  const activeDescendantId =
+    safeActiveIndex >= 0 && filteredItems[safeActiveIndex]
+      ? `command-palette-option-${filteredItems[safeActiveIndex]!.id}`
+      : undefined;
+
+  return (
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      className="modal-backdrop modal-backdrop--palette"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("palette-title")}
+      data-testid="command-palette"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="command-palette">
+        <div className="command-palette-header">
+          <input
+            ref={inputRef}
+            type="text"
+            className="command-palette-input"
+            data-testid="command-palette-input"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="command-palette-listbox"
+            aria-autocomplete="list"
+            aria-activedescendant={activeDescendantId}
+            aria-label={t("palette-search-label")}
+            placeholder={t("palette-placeholder")}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={handleInputKeyDown}
+          />
+          <kbd className="kbd-key">Esc</kbd>
+        </div>
+
+        <div
+          id="command-palette-listbox"
+          className="command-palette-list"
+          role="listbox"
+          aria-label={t("palette-title")}
+        >
+          {groupedSections.length === 0 ? (
+            <div className="command-palette-empty" role="status">
+              {t("palette-empty")}
+            </div>
+          ) : (
+            groupedSections.map((section) => (
+              <div
+                key={section.group}
+                className="command-palette-group"
+                role="group"
+                aria-label={section.title}
+              >
+                <div className="command-palette-group-label" aria-hidden="true">
+                  {section.title}
+                </div>
+                {section.entries.map(({ item, flatIndex }) => {
+                  const isActive = flatIndex === safeActiveIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`command-palette-option-${item.id}`}
+                      ref={(el) => {
+                        itemRefs.current[flatIndex] = el;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      tabIndex={-1}
+                      data-testid={`command-palette-item-${item.id}`}
+                      className={`command-palette-item${
+                        isActive ? " command-palette-item--active" : ""
+                      }${item.danger ? " command-palette-item--danger" : ""}`}
+                      onMouseEnter={() => setActiveIndex(flatIndex)}
+                      onClick={() => executeItem(item)}
+                    >
+                      <span className="command-palette-item-label">{item.label}</span>
+                      <span className="command-palette-item-meta">
+                        {item.current && (
+                          <span className="command-palette-badge">
+                            {t("palette-current-badge")}
+                          </span>
+                        )}
+                        {item.shortcut && <kbd className="kbd-key">{item.shortcut}</kbd>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="command-palette-footer">
+          <span className="field-hint">{t("palette-footer-hint")}</span>
+        </div>
+      </div>
+    </div>
+  );
+});

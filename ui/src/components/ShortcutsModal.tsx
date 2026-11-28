@@ -36,6 +36,21 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
     titleKey: "shortcuts-section-global",
     items: [
       {
+        id: "global-palette",
+        labelKey: "shortcuts-global-palette",
+        keys: [
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "J" },
+          { kind: "or" },
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Shift" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "P" },
+        ],
+      },
+      {
         id: "global-search",
         labelKey: "shortcuts-global-search",
         keys: [

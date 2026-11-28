@@ -17,6 +17,7 @@ import { BackupExportScreen } from "./components/BackupExportScreen";
 import { BenefitsScreen } from "./components/BenefitsScreen";
 import { BudgetScreen } from "./components/BudgetScreen";
 import { CardsCashExtrasScreen } from "./components/CardsCashExtrasScreen";
+import { CommandPalette } from "./components/CommandPalette";
 import {
   ContextMenuProvider,
   useContextMenu,
@@ -85,16 +86,27 @@ function AppInner({
   const { closeContextMenu } = useContextMenu();
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const topbarRef = useRef<HTMLElement | null>(null);
 
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
+  const openSettingsBlade = useCallback((blade: SettingsBladeId) => setSettingsBlade(blade), []);
   const openAbout = useCallback(() => setSettingsBlade("about"), []);
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
-  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const openShortcuts = useCallback(() => {
+    setCommandPaletteOpen(false);
+    setShortcutsOpen(true);
+  }, []);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
+  const openCommandPalette = useCallback(() => {
+    setShortcutsOpen(false);
+    setCommandPaletteOpen(true);
+  }, []);
+  const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
   const handleBeforeLockOrPurge = useCallback(() => {
     closeContextMenu();
     setShortcutsOpen(false);
+    setCommandPaletteOpen(false);
   }, [closeContextMenu]);
 
   const session = useBookSession({
@@ -115,6 +127,18 @@ function AppInner({
     },
     [onUpdateSettings, settings],
   );
+  const handleToggleViewMode = useCallback(() => {
+    onUpdateSettings({
+      ...settings,
+      view_mode: viewMode === "spreadsheet" ? "boxes" : "spreadsheet",
+    });
+  }, [onUpdateSettings, settings, viewMode]);
+  const handleToggleMaskAmounts = useCallback(() => {
+    onUpdateSettings({
+      ...settings,
+      mask_amounts: !maskAmounts,
+    });
+  }, [maskAmounts, onUpdateSettings, settings]);
   const handleBookUnlocked = useCallback(
     (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
       if (status.path && status.mode !== "hosted") {
@@ -139,9 +163,9 @@ function AppInner({
     }
   }, [session.lockCurtain]);
 
-  // Synchronously dismiss any open context menu or shortcuts modal on lock, disconnect,
-  // screen change, Setup Wizard toggle, or Settings toggle so unlocked overlays never
-  // persist above LockCurtain.
+  // Synchronously dismiss any open context menu, shortcuts modal, or command palette
+  // on lock, disconnect, screen change, Setup Wizard toggle, or Settings toggle so
+  // unlocked overlays never persist above LockCurtain.
   useLayoutEffect(() => {
     closeContextMenu();
     if (
@@ -152,6 +176,7 @@ function AppInner({
       session.setupWizardOpen
     ) {
       setShortcutsOpen(false);
+      setCommandPaletteOpen(false);
     }
   }, [
     closeContextMenu,
@@ -204,6 +229,7 @@ function AppInner({
   const triggerManualLock = useCallback(() => {
     closeContextMenu();
     setShortcutsOpen(false);
+    setCommandPaletteOpen(false);
     setSettingsBlade(null);
     void session.performLock("manual");
   }, [closeContextMenu, session.performLock]);
@@ -212,7 +238,16 @@ function AppInner({
     if (settingsBlade !== null || session.setupWizardOpen) {
       return;
     }
+    setCommandPaletteOpen(false);
     setShortcutsOpen((prev) => !prev);
+  }, [session.setupWizardOpen, settingsBlade]);
+
+  const toggleCommandPalette = useCallback(() => {
+    if (settingsBlade !== null || session.setupWizardOpen) {
+      return;
+    }
+    setShortcutsOpen(false);
+    setCommandPaletteOpen((prev) => !prev);
   }, [session.setupWizardOpen, settingsBlade]);
 
   useGlobalShortcuts({
@@ -220,6 +255,7 @@ function AppInner({
     onFocusSearch: focusGlobalSearch,
     onLockBook: triggerManualLock,
     onToggleShortcuts: toggleShortcuts,
+    onToggleCommandPalette: toggleCommandPalette,
   });
 
   const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
@@ -246,6 +282,11 @@ function AppInner({
         onSelect: openAddAccount,
       });
       entries.push({ id: "page-div-1", kind: "divider" });
+      entries.push({
+        id: "page-command-palette",
+        label: t("ctx-command-palette"),
+        onSelect: openCommandPalette,
+      });
       entries.push({
         id: "page-shortcuts",
         label: t("ctx-shortcuts"),
@@ -322,6 +363,7 @@ function AppInner({
     handleManualRefreshClick,
     isInteractiveUnlocked,
     openAddAccount,
+    openCommandPalette,
     openSettings,
     openShortcuts,
     session.bookStatus.unlocked,
@@ -1239,6 +1281,27 @@ function AppInner({
           open={shortcutsOpen}
           lockEpoch={lockEpoch}
           onClose={closeShortcuts}
+        />
+      )}
+
+      {commandPaletteOpen && (
+        <CommandPalette
+          open={commandPaletteOpen}
+          lockEpoch={lockEpoch}
+          activeScreen={screen}
+          viewMode={viewMode}
+          maskAmounts={maskAmounts}
+          readOnly={isReadOnlyMismatch}
+          onClose={closeCommandPalette}
+          onNavigateScreen={session.navigateToScreen}
+          onToggleViewMode={handleToggleViewMode}
+          onToggleMaskAmounts={handleToggleMaskAmounts}
+          onRefresh={handleManualRefreshClick}
+          onAddAccount={openAddAccount}
+          onAddPerson={openAddPerson}
+          onOpenSettingsBlade={openSettingsBlade}
+          onOpenShortcuts={openShortcuts}
+          onLockLedger={triggerManualLock}
         />
       )}
     </div>
