@@ -309,6 +309,10 @@ export interface MessageVariableMap {
   "search-no-results": { query: string };
   "search-result-count": { count: number };
   "search-total-results": { count: number };
+  "search-filter-tables-aria": undefined;
+  "search-filter-table-all": undefined;
+  "search-summary-matches": { count: number };
+  "search-summary-matches-groups": { count: number; groups: number };
   "search-table-person": undefined;
   "search-table-institution": undefined;
   "search-table-account": undefined;

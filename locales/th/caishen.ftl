@@ -335,6 +335,14 @@ search-result-count = { $count ->
 search-total-results = { $count ->
    *[other] { $count } ผลลัพธ์
   }
+search-filter-tables-aria = กรองผลการค้นหาตามหมวดหมู่
+search-filter-table-all = ทั้งหมด
+search-summary-matches = { $count ->
+   *[other] { $count } รายการที่ตรงกัน
+  }
+search-summary-matches-groups = { $count ->
+   *[other] { $count } รายการที่ตรงกันใน { $groups } หมวดหมู่
+  }
 search-table-person = สมาชิก
 search-table-institution = สถาบันการเงิน
 search-table-account = บัญชี

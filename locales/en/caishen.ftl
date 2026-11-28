@@ -344,6 +344,16 @@ search-total-results = { $count ->
     [one] { $count } result
    *[other] { $count } results
   }
+search-filter-tables-aria = Filter search results by section
+search-filter-table-all = All
+search-summary-matches = { $count ->
+    [one] { $count } match
+   *[other] { $count } matches
+  }
+search-summary-matches-groups = { $count ->
+    [one] { $count } match across { $groups } sections
+   *[other] { $count } matches across { $groups } sections
+  }
 search-table-person = Person
 search-table-institution = Institution
 search-table-account = Account

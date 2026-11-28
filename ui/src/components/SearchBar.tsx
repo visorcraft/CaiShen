@@ -91,13 +91,15 @@ export const SearchBar = memo(function SearchBar({
   const listboxId = useId();
 
   const [query, setQuery] = useState("");
+  const [focused, setFocused] = useState(false);
   const [hits, setHits] = useState<SearchHitDto[]>([]);
   const [searchedQuery, setSearchedQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [selectedTable, setSelectedTable] = useState<string>("all");
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const { groups, orderedHits } = useMemo(() => {
+  const allGroups = useMemo(() => {
     const byTable = new Map<string, SearchHitDto[]>();
     for (const hit of hits) {
       const existing = byTable.get(hit.table);
@@ -107,20 +109,34 @@ export const SearchBar = memo(function SearchBar({
         byTable.set(hit.table, [hit]);
       }
     }
+    return Array.from(byTable.entries()).map(([table, tableHits]) => ({
+      table,
+      hits: tableHits,
+    }));
+  }, [hits]);
 
+  const effectiveSelectedTable =
+    selectedTable === "all" || allGroups.some((g) => g.table === selectedTable)
+      ? selectedTable
+      : "all";
+
+  const { groups, orderedHits } = useMemo(() => {
     const grouped: SearchHitGroup[] = [];
     const flat: SearchHitDto[] = [];
-    for (const [table, tableHits] of byTable.entries()) {
+    for (const group of allGroups) {
+      if (effectiveSelectedTable !== "all" && group.table !== effectiveSelectedTable) {
+        continue;
+      }
       const items: Array<{ hit: SearchHitDto; flatIndex: number }> = [];
-      for (const hit of tableHits) {
+      for (const hit of group.hits) {
         const flatIndex = flat.length;
         flat.push(hit);
         items.push({ hit, flatIndex });
       }
-      grouped.push({ table, items });
+      grouped.push({ table: group.table, items });
     }
     return { groups: grouped, orderedHits: flat };
-  }, [hits]);
+  }, [allGroups, effectiveSelectedTable]);
 
   const cancelPendingSearch = useCallback(() => {
     searchSeqRef.current += 1;
@@ -134,6 +150,7 @@ export const SearchBar = memo(function SearchBar({
     cancelPendingSearch();
     setOpen(false);
     setActiveIndex(-1);
+    setSelectedTable("all");
   }, [cancelPendingSearch]);
 
   const clearSearchState = useCallback(() => {
@@ -143,6 +160,7 @@ export const SearchBar = memo(function SearchBar({
     setSearchedQuery("");
     setOpen(false);
     setActiveIndex(-1);
+    setSelectedTable("all");
     setErrorText(null);
   }, [cancelPendingSearch]);
 
@@ -151,6 +169,7 @@ export const SearchBar = memo(function SearchBar({
   }, [lockEpoch, clearSearchState]);
 
   useEffect(() => {
+    setSelectedTable("all");
     const trimmed = query.trim();
     if (!trimmed) {
       cancelPendingSearch();
@@ -173,6 +192,7 @@ export const SearchBar = memo(function SearchBar({
           if (!cancelled && seq === searchSeqRef.current) {
             setHits(res);
             setSearchedQuery(trimmed);
+            setSelectedTable("all");
             setOpen(true);
             setActiveIndex(res.length > 0 ? 0 : -1);
             setErrorText(null);
@@ -189,6 +209,7 @@ export const SearchBar = memo(function SearchBar({
           }
           setErrorText(formatError(ipcErr.code));
           setActiveIndex(-1);
+          setSelectedTable("all");
           setOpen(true);
         });
     }, 120);
@@ -315,6 +336,17 @@ export const SearchBar = memo(function SearchBar({
       : undefined;
 
   const highlightQuery = searchedQuery || query;
+  const showKbdHint = query === "" && !focused;
+
+  const summaryText =
+    orderedHits.length === 0
+      ? ""
+      : groups.length >= 2
+        ? t("search-summary-matches-groups", {
+            count: orderedHits.length,
+            groups: groups.length,
+          })
+        : t("search-summary-matches", { count: orderedHits.length });
 
   const liveSummary =
     !open
@@ -323,7 +355,14 @@ export const SearchBar = memo(function SearchBar({
         ? errorText
         : orderedHits.length === 0
           ? t("search-no-results", { query: searchedQuery })
-          : t("search-result-count", { count: orderedHits.length });
+          : summaryText;
+
+  const inputClassName =
+    query.length > 0
+      ? "search-input search-input--has-clear"
+      : showKbdHint
+        ? "search-input search-input--has-hint"
+        : "search-input";
 
   return (
     <div
@@ -336,7 +375,7 @@ export const SearchBar = memo(function SearchBar({
         <input
           ref={inputRef}
           type="text"
-          className={query.length > 0 ? "search-input search-input--has-clear" : "search-input"}
+          className={inputClassName}
           aria-label={t("search-label")}
           aria-expanded={open}
           aria-controls={open ? listboxId : undefined}
@@ -347,6 +386,7 @@ export const SearchBar = memo(function SearchBar({
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleInputKeyDown}
           onFocus={() => {
+            setFocused(true);
             if (searchedQuery) {
               setOpen(true);
               if (orderedHits.length > 0 && activeIndex < 0) {
@@ -354,7 +394,17 @@ export const SearchBar = memo(function SearchBar({
               }
             }
           }}
+          onBlur={() => setFocused(false)}
         />
+        {showKbdHint && (
+          <kbd
+            className="search-kbd-hint mono-num"
+            aria-hidden="true"
+            data-testid="search-kbd-hint"
+          >
+            Ctrl+K
+          </kbd>
+        )}
         {query.length > 0 && (
           <button
             type="button"
@@ -390,8 +440,64 @@ export const SearchBar = memo(function SearchBar({
             <div className="field-hint">{t("search-no-results", { query: searchedQuery })}</div>
           ) : (
             <>
-              <div className="field-hint search-total-summary">
-                {t("search-total-results", { count: orderedHits.length })}
+              <div className="search-popover-header" role="presentation">
+                <div
+                  className="field-hint search-total-summary"
+                  data-testid="search-results-summary"
+                >
+                  {summaryText}
+                </div>
+                {allGroups.length >= 2 && (
+                  <div
+                    className="search-table-filter-bar"
+                    data-testid="search-table-filter-bar"
+                    role="group"
+                    aria-label={t("search-filter-tables-aria")}
+                  >
+                    <button
+                      type="button"
+                      className={
+                        effectiveSelectedTable === "all"
+                          ? "search-table-chip search-table-chip--active"
+                          : "search-table-chip"
+                      }
+                      data-testid="search-table-chip-all"
+                      aria-pressed={effectiveSelectedTable === "all"}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setSelectedTable("all");
+                        setActiveIndex(0);
+                      }}
+                    >
+                      <span>{t("search-filter-table-all")}</span>
+                      <span className="search-table-chip-count">{hits.length}</span>
+                    </button>
+                    {allGroups.map((group) => {
+                      const isSelected = effectiveSelectedTable === group.table;
+                      return (
+                        <button
+                          key={group.table}
+                          type="button"
+                          className={
+                            isSelected
+                              ? "search-table-chip search-table-chip--active"
+                              : "search-table-chip"
+                          }
+                          data-testid={`search-table-chip-${group.table}`}
+                          aria-pressed={isSelected}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setSelectedTable(group.table);
+                            setActiveIndex(0);
+                          }}
+                        >
+                          <span>{localizeSearchTableName(group.table, t)}</span>
+                          <span className="search-table-chip-count">{group.hits.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
               {groups.map((group) => (
                 <div key={group.table} className="search-group" role="presentation">
