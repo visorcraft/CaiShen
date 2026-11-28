@@ -48,6 +48,7 @@ import { ColumnLayoutPanel } from "./ColumnLayoutPanel";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
@@ -991,6 +992,7 @@ export interface RegisterGridProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   savedLayout?: RegisterLayoutDto | null;
   onSaveLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
   onDataUpdated: () => Promise<void>;
@@ -1042,6 +1044,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  onToggleShowZeroBalances,
   savedLayout,
   onSaveLayout,
   onDataUpdated,
@@ -1357,10 +1360,8 @@ export const RegisterGrid = memo(function RegisterGrid({
   const trimmedQuickSearch = quickSearch.trim();
   const hasActiveQuickSearch = trimmedQuickSearch.length > 0;
 
-  const rowsBeforeStatusFilter = useMemo(() => {
-    let rows = view.rows.filter(
-      (row) => showZeroBalances || !isZeroMinorBalance(row.balance_minor),
-    );
+  const rowsBeforeZeroAndStatusFilter = useMemo(() => {
+    let rows = view.rows;
     if (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) {
       const needle = customFilter.query.trim().toLowerCase();
       rows = rows.filter((row) => {
@@ -1402,7 +1403,6 @@ export const RegisterGrid = memo(function RegisterGrid({
     return rows;
   }, [
     view.rows,
-    showZeroBalances,
     activeCustomFilterDef,
     customFilter,
     trimmedQuickSearch,
@@ -1412,6 +1412,30 @@ export const RegisterGrid = memo(function RegisterGrid({
     reportingScale,
     t,
   ]);
+
+  const rowsBeforeStatusFilter = useMemo(
+    () =>
+      showZeroBalances
+        ? rowsBeforeZeroAndStatusFilter
+        : rowsBeforeZeroAndStatusFilter.filter((row) => !isZeroMinorBalance(row.balance_minor)),
+    [rowsBeforeZeroAndStatusFilter, showZeroBalances],
+  );
+
+  const hiddenZeroCount = useMemo(() => {
+    if (showZeroBalances) {
+      return 0;
+    }
+    let count = 0;
+    for (const row of rowsBeforeZeroAndStatusFilter) {
+      if (
+        matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter) &&
+        isZeroMinorBalance(row.balance_minor)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [effectiveStatusFilter, rowsBeforeZeroAndStatusFilter, showZeroBalances, today]);
 
   const statusCounts = useMemo(
     () =>
@@ -3009,6 +3033,14 @@ export const RegisterGrid = memo(function RegisterGrid({
             <span className="tag-badge" data-testid="register-row-count">
               {t("register-row-count", { count: sortedRows.length })}
             </span>
+            {onToggleShowZeroBalances && (
+              <HideZeroToggleChip
+                showZeroBalances={showZeroBalances}
+                onToggle={onToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroCount}
+                testId="register-hide-zero-chip"
+              />
+            )}
             <button
               type="button"
               className="btn-sm register-undo-btn"

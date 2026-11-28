@@ -24,6 +24,7 @@ import type {
 import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { InvestmentsKpiStrip } from "./InvestmentsKpiStrip";
 import { computeFilteredFooter } from "./RegisterGrid";
 import {
@@ -215,6 +216,7 @@ export interface InvestmentsQuotesScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch?: number;
@@ -282,6 +284,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  onToggleShowZeroBalances,
   confirmBeforeDelete = true,
   today,
   lockEpoch = 0,
@@ -607,6 +610,21 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
       ),
     [view.rows, effectiveStatusFilter, showZeroBalances, today],
   );
+  const hiddenZeroCount = useMemo(() => {
+    if (showZeroBalances) {
+      return 0;
+    }
+    let count = 0;
+    for (const item of view.rows) {
+      if (
+        matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveStatusFilter) &&
+        isZeroMinorBalance(item.account.balance_minor)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [effectiveStatusFilter, showZeroBalances, today, view.rows]);
   const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
   const effectiveFooter = useMemo(
     () =>
@@ -667,6 +685,14 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
             <span className="tag-badge" data-testid="inv-row-count">
               {t("register-row-count", { count: displayedRows.length })}
             </span>
+            {onToggleShowZeroBalances && (
+              <HideZeroToggleChip
+                showZeroBalances={showZeroBalances}
+                onToggle={onToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroCount}
+                testId="investments-hide-zero-chip"
+              />
+            )}
           </div>
 
           <InvestmentsKpiStrip

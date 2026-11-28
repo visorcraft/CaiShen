@@ -2608,3 +2608,8 @@ settings-mcp-copy-error-toast = Could not copy to clipboard.
 # Loading skeleton accessible status labels
 loading-screen = Loading...
 att-loading = Loading attachments...
+
+# Quick Hide $0 balance toggle chip
+hide-zero-balances-chip = Hide $0
+hide-zero-balances-tooltip-on = Zero-balance accounts are hidden (unknown balances stay visible). Click to show all.
+hide-zero-balances-tooltip-off = Hide accounts with a known $0 balance (unknown balances stay visible)

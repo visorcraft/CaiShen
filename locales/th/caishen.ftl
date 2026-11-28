@@ -2596,3 +2596,8 @@ settings-mcp-copy-error-toast = ไม่สามารถคัดลอกไ
 # Loading skeleton accessible status labels
 loading-screen = กำลังโหลด...
 att-loading = กำลังโหลดไฟล์แนบ...
+
+# Quick Hide $0 balance toggle chip
+hide-zero-balances-chip = ซ่อนยอด 0
+hide-zero-balances-tooltip-on = ซ่อนบัญชีที่มียอดคงเหลือ 0 อยู่ (บัญชีที่ยังไม่ทราบยอดยังคงแสดงอยู่) คลิกเพื่อแสดงทั้งหมด
+hide-zero-balances-tooltip-off = ซ่อนบัญชีที่ทราบว่ามียอดคงเหลือ 0 (บัญชีที่ยังไม่ทราบยอดยังคงแสดงอยู่)

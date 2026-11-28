@@ -34,6 +34,7 @@ import {
   matchesStatusFilter,
   type AccountStatusFilter,
 } from "./StatusFilterBar";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { RetirementSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
   closeInlineAccount,
@@ -75,6 +76,7 @@ export interface RetirementEducationScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   today?: string;
   lockEpoch?: number;
   reportingCurrency: string;
@@ -135,6 +137,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  onToggleShowZeroBalances,
   today = "",
   lockEpoch = 0,
   reportingCurrency,
@@ -341,6 +344,23 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         : rowsBeforePersonFilter.filter((row) => row.account.owner_ids.includes(selectedPersonId)),
     [rowsBeforePersonFilter, selectedPersonId],
   );
+  const hiddenZeroCount = useMemo(() => {
+    if (showZeroBalances) {
+      return 0;
+    }
+    let count = 0;
+    for (const row of view.rows) {
+      if (
+        row.account.kind === "retirement" &&
+        matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter) &&
+        (selectedPersonId === null || row.account.owner_ids.includes(selectedPersonId)) &&
+        isZeroMinorBalance(row.account.balance_minor)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [effectiveStatusFilter, selectedPersonId, showZeroBalances, today, view.rows]);
   const accountRows = useMemo(() => displayedRows.map((r) => r.account), [displayedRows]);
   const effectiveFooter = useMemo(
     () => computeFilteredFooter(accountRows, view.footer, selectedPersonId, reportingCurrency, today),
@@ -389,6 +409,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
             totalCount={rowsBeforePersonFilter.length}
             countsByPersonId={countsByPerson}
             onSelectPerson={setSelectedPersonId}
+          />
+        )}
+        {onToggleShowZeroBalances && (
+          <HideZeroToggleChip
+            showZeroBalances={showZeroBalances}
+            onToggle={onToggleShowZeroBalances}
+            hiddenZeroCount={hiddenZeroCount}
+            testId="retirement-hide-zero-chip"
           />
         )}
         <div className="field-hint">{t("ret-room-rule-note")}</div>

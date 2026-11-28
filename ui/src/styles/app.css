@@ -9229,7 +9229,7 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: center;
   padding: 1px 6px;
-  border-radius: var(--radius-badge);
+  border-radius: var(--radius-button);
   background: var(--surface-2);
   border: 1px solid var(--separator);
   font-family: inherit;
@@ -11855,5 +11855,90 @@ input[type="checkbox"] {
   .backup-guided-card {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+}
+
+/* ============================================================================
+ * Quick Hide $0 Balance Toggle Chip
+ * ============================================================================ */
+
+.hide-zero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-snap) var(--easing-standard),
+    border-color var(--duration-snap) var(--easing-standard),
+    color var(--duration-snap) var(--easing-standard);
+}
+
+.hide-zero-chip:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.hide-zero-chip--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--color-on-accent);
+}
+
+.hide-zero-chip--active:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--color-on-accent);
+}
+
+.hide-zero-chip-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+}
+
+.hide-zero-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:root[data-contrast="high"] .hide-zero-chip {
+  border-width: 2px;
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+:root[data-contrast="high"] .hide-zero-chip--active {
+  background: var(--accent);
+  border-color: var(--text-primary);
+  color: var(--color-on-accent);
+}
+
+@media (forced-colors: active) {
+  .hide-zero-chip {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    forced-color-adjust: auto;
+  }
+
+  .hide-zero-chip--active {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+
+  .hide-zero-chip:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }

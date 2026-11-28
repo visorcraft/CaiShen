@@ -42,6 +42,7 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { LoanRowChips, LoansSummaryBar } from "./LoanSummaryTelemetry";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { VehicleWarrantyTelemetry } from "./VehicleWarrantyTelemetry";
 import { AssetsPropertySpreadsheet, ViewModeToggle } from "./spreadsheet";
 import {
@@ -127,6 +128,7 @@ export interface LoansPropertyScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch?: number;
@@ -258,6 +260,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  onToggleShowZeroBalances,
   confirmBeforeDelete = true,
   today,
   lockEpoch = 0,
@@ -300,6 +303,21 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
       ),
     [loansView.rows, effectiveLoansStatus, showZeroBalances, today],
   );
+  const hiddenZeroLoansCount = useMemo(() => {
+    if (showZeroBalances) {
+      return 0;
+    }
+    let count = 0;
+    for (const item of loansView.rows) {
+      if (
+        matchesStatusFilter(isClosedOnDate(item.account.closed_on, today), effectiveLoansStatus) &&
+        isZeroMinorBalance(item.account.balance_minor)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [effectiveLoansStatus, loansView.rows, showZeroBalances, today]);
   const loanAccountRows = useMemo(() => displayedLoans.map((r) => r.account), [displayedLoans]);
   const effectiveLoansFooter = useMemo(
     () =>
@@ -1062,6 +1080,14 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                 <span className="tag-badge" data-testid="loans-row-count">
                   {t("register-row-count", { count: displayedLoans.length })}
                 </span>
+                {onToggleShowZeroBalances && (
+                  <HideZeroToggleChip
+                    showZeroBalances={showZeroBalances}
+                    onToggle={onToggleShowZeroBalances}
+                    hiddenZeroCount={hiddenZeroLoansCount}
+                    testId="loans-hide-zero-chip"
+                  />
+                )}
               </div>
               <LoansSummaryBar
                 loans={displayedLoans}
@@ -1629,6 +1655,14 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
             <span className="tag-badge" data-testid="loans-row-count">
               {t("register-row-count", { count: displayedLoans.length })}
             </span>
+            {onToggleShowZeroBalances && (
+              <HideZeroToggleChip
+                showZeroBalances={showZeroBalances}
+                onToggle={onToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroLoansCount}
+                testId="loans-hide-zero-chip"
+              />
+            )}
           </div>
 
           <LoansSummaryBar

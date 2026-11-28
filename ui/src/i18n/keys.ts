@@ -2464,6 +2464,9 @@ export interface MessageVariableMap {
   "settings-mcp-copy-error-toast": undefined;
   "loading-screen": undefined;
   "att-loading": undefined;
+  "hide-zero-balances-chip": undefined;
+  "hide-zero-balances-tooltip-on": undefined;
+  "hide-zero-balances-tooltip-off": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -56,6 +56,7 @@ import {
   matchesStatusFilter,
   type AccountStatusFilter,
 } from "./StatusFilterBar";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
 import {
@@ -263,6 +264,7 @@ export interface CardsCashExtrasScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   today: string;
   lockEpoch: number;
   reportingCurrency: string;
@@ -373,6 +375,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  onToggleShowZeroBalances,
   today,
   lockEpoch,
   reportingCurrency,
@@ -500,6 +503,22 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         : cardsBeforePersonFilter.filter((r) => r.account.owner_ids.includes(selectedPersonId)),
     [cardsBeforePersonFilter, selectedPersonId],
   );
+  const hiddenZeroCardsCount = useMemo(() => {
+    if (showZeroBalances) {
+      return 0;
+    }
+    let count = 0;
+    for (const r of cardsView.rows) {
+      if (
+        matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCardsStatus) &&
+        (selectedPersonId === null || r.account.owner_ids.includes(selectedPersonId)) &&
+        isZeroMinorBalance(r.account.balance_minor)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [cardsView.rows, effectiveCardsStatus, selectedPersonId, showZeroBalances, today]);
   const cashStatusCounts = useMemo(
     () =>
       computeStatusCounts(
@@ -538,6 +557,22 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         : cashBeforePersonFilter.filter((r) => r.account.owner_ids.includes(selectedPersonId)),
     [cashBeforePersonFilter, selectedPersonId],
   );
+  const hiddenZeroCashCount = useMemo(() => {
+    if (showZeroBalances) {
+      return 0;
+    }
+    let count = 0;
+    for (const r of cashView.rows) {
+      if (
+        matchesStatusFilter(isClosedOnDate(r.account.closed_on, today), effectiveCashStatus) &&
+        (selectedPersonId === null || r.account.owner_ids.includes(selectedPersonId)) &&
+        isZeroMinorBalance(r.account.balance_minor)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [cashView.rows, effectiveCashStatus, selectedPersonId, showZeroBalances, today]);
   const visibleCardSignupBonuses = useMemo(() => {
     if (selectedPersonId === null) {
       return signupBonuses;
@@ -1155,6 +1190,14 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             <span className="tag-badge" data-testid="cards-row-count">
               {t("register-row-count", { count: displayedCards.length })}
             </span>
+            {onToggleShowZeroBalances && (
+              <HideZeroToggleChip
+                showZeroBalances={showZeroBalances}
+                onToggle={onToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroCardsCount}
+                testId="cards-hide-zero-chip"
+              />
+            )}
           </div>
 
           <CreditCardsKpiStrip
@@ -2234,6 +2277,14 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
             <span className="tag-badge" data-testid="cash-row-count">
               {t("register-row-count", { count: displayedCash.length })}
             </span>
+            {onToggleShowZeroBalances && (
+              <HideZeroToggleChip
+                showZeroBalances={showZeroBalances}
+                onToggle={onToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroCashCount}
+                testId="cash-hide-zero-chip"
+              />
+            )}
           </div>
 
           <BankAccountsKpiStrip

@@ -186,6 +186,15 @@ function AppInner({
       mask_amounts: !maskAmounts,
     });
   }, [maskAmounts, onUpdateSettings, settings]);
+  const handleToggleShowZeroBalances = useCallback(
+    (nextShowZero: boolean) => {
+      onUpdateSettings({
+        ...settings,
+        show_zero_balances: nextShowZero,
+      });
+    },
+    [onUpdateSettings, settings],
+  );
   const handleBookUnlocked = useCallback(
     (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
       if (status.path && status.mode !== "hosted") {
@@ -1201,6 +1210,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -1227,6 +1237,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -1249,6 +1260,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -1273,6 +1285,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -1333,6 +1346,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -1487,6 +1501,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 savedLayout={settings.register_layouts[`register:${session.registerTab}`]}
                 onSaveLayout={onSaveRegisterLayout}
                 onDataUpdated={session.handleActiveScreenMutation}
