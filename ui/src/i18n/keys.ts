@@ -282,6 +282,7 @@ export interface MessageVariableMap {
   "drawer-notes-saved": { name: string };
   "drawer-notes-shortcut-hint": undefined;
   "drawer-copy-last4": undefined;
+  "last4-copy-pill-title": { last4: string };
   "drawer-copy-username": undefined;
   "drawer-copy-url": undefined;
   "drawer-copied-inline": undefined;

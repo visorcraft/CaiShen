@@ -9,6 +9,7 @@ import type {
 } from "@/ipc/types";
 import { localizeKind } from "../StalenessBadge";
 import { BankPromoCountdownBadge } from "../BankPromoCountdownBadge";
+import { Last4CopyPill } from "../Last4CopyPill";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
@@ -56,6 +57,7 @@ export interface BankAccountsSpreadsheetProps {
   rows: readonly CashAccountRowDto[];
   signupBonuses?: readonly SignupBonusViewDto[];
   today: string;
+  lockEpoch?: number;
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
@@ -73,6 +75,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
   rows,
   signupBonuses,
   today,
+  lockEpoch = 0,
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
@@ -427,7 +430,17 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                       />
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
-                      {account.last4 ? `••••${account.last4}` : dash}
+                      {account.last4?.trim() ? (
+                        <Last4CopyPill
+                          last4={account.last4}
+                          accountName={account.name}
+                          lockEpoch={lockEpoch}
+                          compact
+                          testId={`sheet-last4-pill-${account.id}`}
+                        />
+                      ) : (
+                        dash
+                      )}
                     </td>
                     <td className="spreadsheet-cell-sub">
                       {sub.active ? (

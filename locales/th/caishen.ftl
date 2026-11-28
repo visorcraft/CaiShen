@@ -303,6 +303,7 @@ drawer-notes-unsaved = มีการเปลี่ยนแปลงที่
 drawer-notes-saved = บันทึกข้อมูลทั่วไปสำหรับ { $name } แล้ว
 drawer-notes-shortcut-hint = กด Ctrl/Cmd+Enter เพื่อบันทึก, Esc เพื่อยกเลิก
 drawer-copy-last4 = คัดลอกเลข 4 หลักท้าย
+last4-copy-pill-title = คัดลอกเลข 4 หลักท้าย ({ $last4 })
 drawer-copy-username = คัดลอกชื่อผู้ใช้เข้าสู่ระบบ
 drawer-copy-url = คัดลอกลิงก์เข้าสู่ระบบ
 drawer-copied-inline = คัดลอกแล้ว

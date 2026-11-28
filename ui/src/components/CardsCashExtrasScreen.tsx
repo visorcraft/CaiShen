@@ -30,6 +30,7 @@ import {
 } from "./CreditCardUtilizationBar";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { Last4CopyPill } from "./Last4CopyPill";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { ScreenHeader } from "./ScreenHeader";
@@ -973,6 +974,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 rows={displayedCards}
                 signupBonuses={visibleCardSignupBonuses}
                 today={today}
+                lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 maskAmounts={maskAmounts}
@@ -1057,11 +1059,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                         )}
                         {row.network && <span className="tag-badge">{row.network}</span>}
                         {row.product && <span className="tag-badge">{row.product}</span>}
-                        {acc.last4 && (
-                          <span className="tag-badge mono-num">
-                            {t("col-last4")}: •••• {acc.last4}
-                          </span>
-                        )}
+                        <Last4CopyPill
+                          last4={acc.last4}
+                          accountName={acc.name}
+                          lockEpoch={lockEpoch}
+                          testId={`card-last4-pill-${acc.id}`}
+                        />
                         {acc.is_joint && (
                           <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                         )}
@@ -1989,6 +1992,7 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                 rows={displayedCash}
                 signupBonuses={visibleCashSignupBonuses}
                 today={today}
+                lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 maskAmounts={maskAmounts}
@@ -2061,11 +2065,12 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                             testId={`cash-closed-badge-${acc.id}`}
                           />
                         )}
-                        {acc.last4 && (
-                          <span className="tag-badge mono-num">
-                            {t("col-last4")}: •••• {acc.last4}
-                          </span>
-                        )}
+                        <Last4CopyPill
+                          last4={acc.last4}
+                          accountName={acc.name}
+                          lockEpoch={lockEpoch}
+                          testId={`bank-last4-pill-${acc.id}`}
+                        />
                         {acc.is_joint && (
                           <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                         )}

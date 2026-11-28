@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { copyPlainText } from "./ContextMenu";
+import { useToast } from "./ToastProvider";
+
+const COPY_FEEDBACK_MS = 1500;
+
+export interface Last4CopyPillProps {
+  last4: string | null | undefined;
+  accountName?: string;
+  lockEpoch?: number;
+  compact?: boolean;
+  testId?: string;
+}
+
+export const Last4CopyPill = memo(function Last4CopyPill({
+  last4,
+  accountName,
+  lockEpoch = 0,
+  compact = false,
+  testId,
+}: Last4CopyPillProps) {
+  const { t } = useI18n();
+  const { pushToast } = useToast();
+  const cleaned = last4?.trim() ?? "";
+  const mountedRef = useRef(true);
+  const scopeRef = useRef<{ lockEpoch: number; last4: string }>({
+    lockEpoch,
+    last4: cleaned,
+  });
+  const copyReqGenRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      copyReqGenRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (scopeRef.current.lockEpoch !== lockEpoch || scopeRef.current.last4 !== cleaned) {
+      scopeRef.current = { lockEpoch, last4: cleaned };
+      copyReqGenRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      setCopied(false);
+    }
+  }, [lockEpoch, cleaned]);
+
+  if (!cleaned) {
+    return null;
+  }
+
+  const titleText = t("last4-copy-pill-title", { last4: cleaned });
+  const ariaLabel = accountName ? `${accountName}: ${titleText}` : titleText;
+
+  const handleClick = async (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const targetEpoch = lockEpoch;
+    const targetLast4 = cleaned;
+    const reqGen = copyReqGenRef.current + 1;
+    copyReqGenRef.current = reqGen;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
+    const ok = await copyPlainText(targetLast4);
+    if (
+      !mountedRef.current ||
+      scopeRef.current.lockEpoch !== targetEpoch ||
+      scopeRef.current.last4 !== targetLast4 ||
+      copyReqGenRef.current !== reqGen
+    ) {
+      return;
+    }
+
+    if (!ok) {
+      setCopied(false);
+      pushToast({ kind: "error", text: t("drawer-copy-failed") });
+      return;
+    }
+
+    setCopied(true);
+    pushToast({ kind: "success", text: t("drawer-copied-last4") });
+
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      if (
+        mountedRef.current &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.last4 === targetLast4 &&
+        copyReqGenRef.current === reqGen
+      ) {
+        setCopied(false);
+      }
+    }, COPY_FEEDBACK_MS);
+  };
+
+  const className = [
+    "last4-copy-pill",
+    compact ? "last4-copy-pill--compact" : "",
+    copied ? "last4-copy-pill--copied" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      type="button"
+      className={className}
+      title={titleText}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      data-copied={copied ? "true" : "false"}
+      onClick={(e) => void handleClick(e)}
+    >
+      {copied ? (
+        <span>✓ {t("drawer-copied-inline")}</span>
+      ) : (
+        <span className="mono-num">••••{cleaned}</span>
+      )}
+    </button>
+  );
+});

@@ -18,6 +18,7 @@ import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
 import { CardDueCountdownPill } from "../CardDueCountdownPill";
 import { CreditCardUtilizationBar } from "../CreditCardUtilizationBar";
+import { Last4CopyPill } from "../Last4CopyPill";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
@@ -66,6 +67,7 @@ export interface CreditCardsSpreadsheetProps {
   rows: readonly CardRowDto[];
   signupBonuses?: readonly SignupBonusViewDto[];
   today: string;
+  lockEpoch?: number;
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
@@ -83,6 +85,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   rows,
   signupBonuses,
   today,
+  lockEpoch = 0,
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
@@ -418,19 +421,23 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
-                        onClick={handleNameClick}
-                      >
-                        <span className="spreadsheet-name-text">{account.name}</span>
-                        {account.last4 && (
-                          <span className="spreadsheet-sub-meta mono-num">
-                            ·{account.last4}
-                          </span>
-                        )}
-                      </button>
+                      <div className="spreadsheet-name-with-last4">
+                        <button
+                          type="button"
+                          className="spreadsheet-link-btn"
+                          title={t("sheet-edit-row")}
+                          onClick={handleNameClick}
+                        >
+                          <span className="spreadsheet-name-text">{account.name}</span>
+                        </button>
+                        <Last4CopyPill
+                          last4={account.last4}
+                          accountName={account.name}
+                          lockEpoch={lockEpoch}
+                          compact
+                          testId={`sheet-last4-pill-${account.id}`}
+                        />
+                      </div>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">

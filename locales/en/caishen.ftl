@@ -310,6 +310,7 @@ drawer-notes-unsaved = Unsaved changes
 drawer-notes-saved = Saved notes for { $name }.
 drawer-notes-shortcut-hint = Ctrl/Cmd+Enter to save, Esc to cancel
 drawer-copy-last4 = Copy last 4 digits
+last4-copy-pill-title = Copy last 4 digits ({ $last4 })
 drawer-copy-username = Copy login username
 drawer-copy-url = Copy login URL
 drawer-copied-inline = Copied
