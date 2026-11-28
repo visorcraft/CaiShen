@@ -20,6 +20,7 @@ import type {
   AuditLogEntryDto,
   AuditLogFilterDto,
   BackupResultDto,
+  BalanceObservationDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookHealthReportDto,
@@ -417,6 +418,7 @@ export type IpcCommandName =
   | "unlock_from_keychain"
   | "clear_mobile_keychain_token"
   | "hosted_request_backup"
+  | "list_balance_observations"
   | "update_account_notes"
   | "update_account"
   | "set_account_secret_note"
@@ -660,6 +662,10 @@ export interface CaiShenClient {
   unlockFromKeychain(): Promise<BookStatusDto>;
   clearMobileKeychainToken(): Promise<void>;
   hostedRequestBackup(): Promise<HostedBackupResultDto>;
+  listBalanceObservations(
+    accountId: number,
+    limit?: number | null,
+  ): Promise<BalanceObservationDto[]>;
   updateAccountNotes(
     accountId: number,
     notes: string | null,
@@ -1090,6 +1096,11 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     listAuditLog: (filter) =>
       call<AuditLogEntryDto[]>("list_audit_log", { filter: filter ?? null }),
     bookHealthCheck: () => call<BookHealthReportDto>("book_health_check"),
+    listBalanceObservations: (accountId, limit) =>
+      call<BalanceObservationDto[]>("list_balance_observations", {
+        account_id: accountId,
+        limit: limit ?? null,
+      }),
   };
 }
 

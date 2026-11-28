@@ -195,6 +195,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands_backup::backup_book,
             commands_backup::list_exportable_registers,
             commands_backup::export_register_csv,
+            commands_accounts_people::list_balance_observations,
             commands_accounts_people::update_account_notes,
             commands_accounts_people::update_account,
             commands_accounts_people::set_account_secret_note,

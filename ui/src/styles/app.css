@@ -2879,6 +2879,136 @@ input[type="checkbox"] {
   border-width: 2px;
 }
 
+.drawer-history-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+}
+
+.drawer-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.drawer-sparkline-wrap {
+  width: 100%;
+  padding: 6px 4px 2px;
+  border-radius: var(--radius-input);
+  background: var(--surface-1);
+  border: 1px solid var(--separator);
+  box-sizing: border-box;
+}
+
+.drawer-sparkline {
+  display: block;
+  width: 100%;
+  height: 52px;
+  overflow: visible;
+}
+
+.drawer-sparkline-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drawer-sparkline-area {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: none;
+}
+
+.drawer-sparkline-dot {
+  fill: var(--accent);
+  stroke: var(--surface-0);
+  stroke-width: 1.5;
+}
+
+.drawer-sparkline-masked {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--space-s);
+  border-radius: var(--radius-input);
+  border: 1px dashed var(--separator-strong);
+  background: var(--surface-1);
+  color: var(--text-muted);
+  font-size: var(--text-small);
+}
+
+.drawer-history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-small);
+}
+
+.drawer-history-table th,
+.drawer-history-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--separator);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.drawer-history-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.75rem;
+}
+
+.drawer-history-table th:nth-child(2),
+.drawer-history-table td:nth-child(2),
+.drawer-history-table th:nth-child(3),
+.drawer-history-table td:nth-child(3) {
+  text-align: right;
+}
+
+.drawer-history-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.drawer-history-delta--up {
+  color: var(--status-fresh, var(--accent));
+  font-weight: 600;
+}
+
+.drawer-history-delta--down {
+  color: var(--status-stale, var(--danger));
+  font-weight: 600;
+}
+
+.drawer-history-delta--flat {
+  color: var(--text-muted);
+}
+
+.drawer-history-toggle {
+  align-self: flex-start;
+}
+
+:root[data-contrast="high"] .drawer-history-section,
+:root[data-contrast="high"] .drawer-sparkline-wrap,
+:root[data-contrast="high"] .drawer-sparkline-masked {
+  border-width: 2px;
+}
+
+:root[data-contrast="high"] .drawer-sparkline-line {
+  stroke-width: 2.5;
+}
+
+:root[data-motion="reduced"] .drawer-sparkline,
+:root[data-motion="reduced"] .drawer-sparkline * {
+  transition: none !important;
+  animation: none !important;
+}
+
 .theme-swatch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

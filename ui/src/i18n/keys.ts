@@ -251,6 +251,17 @@ export interface MessageVariableMap {
   "drawer-balance-updated": { name: string };
   "drawer-balance-confirmed": { name: string };
   "drawer-balance-invalid": undefined;
+  "drawer-history-heading": undefined;
+  "drawer-history-empty": undefined;
+  "drawer-history-loading": undefined;
+  "drawer-history-error": undefined;
+  "drawer-history-col-date": undefined;
+  "drawer-history-col-balance": undefined;
+  "drawer-history-col-change": undefined;
+  "drawer-history-sparkline-label": { count: number };
+  "drawer-history-masked": undefined;
+  "drawer-history-show-more": { count: number };
+  "drawer-history-show-less": undefined;
   "detail-owners": undefined;
   "detail-currency": undefined;
   "detail-version": undefined;

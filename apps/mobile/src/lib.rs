@@ -964,7 +964,8 @@ hosted_cmd_args!(list_custom_column_defs(register: Option<String>));
 hosted_cmd_args!(list_custom_column_values(register: String, record_id: Option<i64>));
 hosted_cmd_args!(list_attachments_meta(record_table: Option<String>, record_id: Option<i64>));
 
-// Wave B: Account Notes & Lifecycle (6)
+// Wave B: Account Notes & Lifecycle (7)
+hosted_cmd_args!(list_balance_observations(account_id: i64, limit: Option<usize>));
 hosted_cmd_args!(update_account_notes(account_id: i64, notes: Option<String>, expected_version: i64));
 hosted_cmd_args!(update_account(account_id: i64, patch: Value));
 hosted_cmd_args!(set_account_secret_note(account_id: i64, secret_note: Option<String>, expected_version: i64));
@@ -1209,6 +1210,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             backup_book,
             list_exportable_registers,
             export_register_csv,
+            list_balance_observations,
             update_account_notes,
             update_account,
             set_account_secret_note,
@@ -1576,6 +1578,7 @@ mod tests {
         let svc = MobileService::new(tmp.path().join("settings.json"), keychain);
 
         let wave_b_commands = [
+            "list_balance_observations",
             "update_account_notes",
             "update_account",
             "set_account_secret_note",
@@ -1612,7 +1615,7 @@ mod tests {
             "list_audit_log",
             "book_health_check",
         ];
-        assert_eq!(wave_b_commands.len(), 35);
+        assert_eq!(wave_b_commands.len(), 36);
 
         for cmd in wave_b_commands {
             let err = svc

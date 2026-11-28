@@ -20,6 +20,7 @@ import type {
   AuditLogEntryDto,
   AuditLogFilterDto,
   BackupResultDto,
+  BalanceObservationDto,
   BeneficiaryDto,
   BenefitsRecordDto,
   BookHealthReportDto,
@@ -216,6 +217,7 @@ export interface MockBackendOptions {
   schemaMismatch?: SchemaMismatchDto | null;
   people?: PersonDto[];
   accounts?: AccountRowDto[];
+  balanceObservations?: BalanceObservationDto[];
   currencies?: CurrencyDto[];
   quotes?: QuoteDto[];
   receivables?: Record<number, string>;
@@ -386,6 +388,11 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   };
 
   const undoStack: AccountRowDto[] = [];
+  const balanceObservationsStore: BalanceObservationDto[] = opts.balanceObservations
+    ? opts.balanceObservations.map((o) => ({ ...o }))
+    : [];
+  let nextBalanceObsId =
+    balanceObservationsStore.reduce((acc, o) => Math.max(acc, o.id), 0) + 1;
 
   const currencies: CurrencyDto[] = opts.currencies
     ? opts.currencies.map((c) => ({ ...c }))
@@ -3051,6 +3058,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           existing.last_checked = today;
           existing.staleness = req.edit.amount_minor === null ? "unknown" : "fresh";
           existing.version += 1;
+          balanceObservationsStore.push({
+            id: nextBalanceObsId++,
+            account_id: existing.id,
+            amount_minor: req.edit.amount_minor,
+            currency_code: existing.currency,
+            as_of: req.edit.as_of,
+            recorded_at: Math.floor(Date.now() / 1000) + nextBalanceObsId,
+            source: "manual",
+            correction_of: null,
+          });
           const { footer, snapshot } = computeFooterAndSnapshot(accounts);
           return {
             outcome: "applied",
@@ -6486,6 +6503,24 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             idle_minutes: idleMinutes,
             include_entities: defaultIncludeEntities,
           } satisfies BookSettingsSummaryDto as T;
+        }
+
+        case "list_balance_observations": {
+          ensureUnlocked();
+          const accountId = Number(args?.account_id);
+          const rawLimit = args?.limit;
+          const limit =
+            rawLimit === null || rawLimit === undefined ? null : Math.max(0, Number(rawLimit));
+          const sorted = balanceObservationsStore
+            .filter((o) => o.account_id === accountId)
+            .sort(
+              (a, b) =>
+                b.as_of.localeCompare(a.as_of) ||
+                b.recorded_at - a.recorded_at ||
+                b.id - a.id,
+            );
+          const sliced = limit === null ? sorted : sorted.slice(0, limit);
+          return sliced.map((o) => ({ ...o })) as T;
         }
 
         case "list_audit_log": {

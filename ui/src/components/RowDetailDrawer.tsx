@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
@@ -6,10 +6,16 @@ import {
   localTodayIsoDate,
   minorUnitsToEditableString,
   parseSanitizedDecimalToMinor,
+  parseStrictBigInt,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
-import { createIdempotencyKey, type CaiShenClient } from "@/ipc/client";
-import type { AccountRowDto, SaveBalanceResponseDto, SecretFieldReq } from "@/ipc/types";
+import { createIdempotencyKey, isLockedIpcError, type CaiShenClient } from "@/ipc/client";
+import type {
+  AccountRowDto,
+  BalanceObservationDto,
+  SaveBalanceResponseDto,
+  SecretFieldReq,
+} from "@/ipc/types";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -18,6 +24,108 @@ import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
+
+const HISTORY_FETCH_LIMIT = 12;
+const HISTORY_DEFAULT_VISIBLE = 6;
+const SPARKLINE_WIDTH = 240;
+const SPARKLINE_HEIGHT = 48;
+const SPARKLINE_PAD_X = 6;
+const SPARKLINE_PAD_Y = 6;
+
+interface SparklineGeometry {
+  polylinePoints: string;
+  areaPath: string;
+  lastX: string;
+  lastY: string;
+  pointCount: number;
+}
+
+function buildSparklineGeometry(
+  observations: readonly BalanceObservationDto[],
+): SparklineGeometry | null {
+  // Observations arrive newest-first; plot chronologically oldest -> newest.
+  const values: bigint[] = [];
+  for (let i = observations.length - 1; i >= 0; i -= 1) {
+    const raw = observations[i]?.amount_minor;
+    if (raw === null || raw === undefined) {
+      continue;
+    }
+    const parsed = parseStrictBigInt(raw);
+    if (parsed !== null) {
+      values.push(parsed);
+    }
+  }
+  if (values.length < 2) {
+    return null;
+  }
+
+  let min = values[0]!;
+  let max = values[0]!;
+  for (let i = 1; i < values.length; i += 1) {
+    const v = values[i]!;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+
+  const range = max - min;
+  const innerW = SPARKLINE_WIDTH - SPARKLINE_PAD_X * 2;
+  const innerH = SPARKLINE_HEIGHT - SPARKLINE_PAD_Y * 2;
+  const bottomY = SPARKLINE_HEIGHT - SPARKLINE_PAD_Y;
+  const coords: Array<{ x: string; y: string }> = [];
+
+  for (let i = 0; i < values.length; i += 1) {
+    const xNum = SPARKLINE_PAD_X + (i * innerW) / (values.length - 1);
+    const yNorm = range === 0n ? 500 : Number(((values[i]! - min) * 1000n) / range);
+    const yNum = SPARKLINE_PAD_Y + innerH - (yNorm * innerH) / 1000;
+    coords.push({ x: xNum.toFixed(2), y: yNum.toFixed(2) });
+  }
+
+  const first = coords[0]!;
+  const last = coords[coords.length - 1]!;
+  const polylinePoints = coords.map((p) => `${p.x},${p.y}`).join(" ");
+  const lineSegments = coords.map((p) => `L ${p.x} ${p.y}`).join(" ");
+  const areaPath = `M ${first.x} ${bottomY.toFixed(2)} ${lineSegments} L ${last.x} ${bottomY.toFixed(2)} Z`;
+
+  return {
+    polylinePoints,
+    areaPath,
+    lastX: last.x,
+    lastY: last.y,
+    pointCount: values.length,
+  };
+}
+
+interface HistoryRowWithDelta {
+  obs: BalanceObservationDto;
+  deltaMinor: bigint | null;
+}
+
+function computeHistoryRowsWithDelta(
+  observations: readonly BalanceObservationDto[],
+): HistoryRowWithDelta[] {
+  const parsed: Array<bigint | null> = observations.map((obs) =>
+    obs.amount_minor !== null && obs.amount_minor !== undefined
+      ? parseStrictBigInt(obs.amount_minor)
+      : null,
+  );
+  return observations.map((obs, idx) => {
+    const current = parsed[idx] ?? null;
+    if (current === null) {
+      return { obs, deltaMinor: null };
+    }
+    let prevKnown: bigint | null = null;
+    for (let j = idx + 1; j < parsed.length; j += 1) {
+      if (parsed[j] !== null) {
+        prevKnown = parsed[j]!;
+        break;
+      }
+    }
+    return {
+      obs,
+      deltaMinor: prevKnown !== null ? current - prevKnown : null,
+    };
+  });
+}
 
 export interface RowDetailDrawerProps {
   client: CaiShenClient;
@@ -67,6 +175,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const balanceReqGenRef = useRef(0);
   const notesInFlightRef = useRef(false);
   const notesReqGenRef = useRef(0);
+  const historyReqGenRef = useRef(0);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -74,6 +183,11 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const [balanceBusy, setBalanceBusy] = useState(false);
   const [quickBalanceError, setQuickBalanceError] = useState<string | null>(null);
   const [localRowOverride, setLocalRowOverride] = useState<AccountRowDto | null>(null);
+  const [historyRows, setHistoryRows] = useState<BalanceObservationDto[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [historyReloadNonce, setHistoryReloadNonce] = useState(0);
 
   const effectiveRow =
     row &&
@@ -85,6 +199,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const effectiveRowId = effectiveRow?.id ?? null;
   const effectiveRowVersion = effectiveRow?.version ?? null;
   const effectiveRowBalanceMinor = effectiveRow?.balance_minor ?? null;
+  const effectiveRowLastChecked = effectiveRow?.last_checked ?? null;
   const effectiveRowNotes = effectiveRow?.notes ?? "";
   const effectiveRowScale = effectiveRow
     ? (effectiveRow.currency_scale ?? defaultCurrencyScale(effectiveRow.currency))
@@ -154,6 +269,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       balanceReqGenRef.current += 1;
       notesInFlightRef.current = false;
       notesReqGenRef.current += 1;
+      historyReqGenRef.current += 1;
     };
   }, []);
 
@@ -177,6 +293,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       balanceInFlightRef.current = false;
       notesReqGenRef.current += 1;
       notesInFlightRef.current = false;
+      historyReqGenRef.current += 1;
       setClipboardNotice(null);
       setLifecycleNotice(null);
       setErrorText(null);
@@ -187,6 +304,10 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       setNotesBusy(false);
       setNotesError(null);
       setLocalRowOverride(null);
+      setHistoryRows([]);
+      setHistoryLoading(false);
+      setHistoryError(null);
+      setHistoryExpanded(false);
     }
   }, [nextRowId, lockEpoch]);
 
@@ -212,6 +333,71 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     setNotesBusy(false);
     setNotesError(null);
   }, [lockEpoch, effectiveRowId, effectiveRowVersion, effectiveRowNotes]);
+
+  // Fetch recent balance observations whenever the active row opens or updates,
+  // strictly fenced against unmount, row switches, and lockEpoch increments.
+  useEffect(() => {
+    if (effectiveRowId === null || typeof client.listBalanceObservations !== "function") {
+      historyReqGenRef.current += 1;
+      setHistoryRows([]);
+      setHistoryLoading(false);
+      setHistoryError(null);
+      return;
+    }
+    const targetEpoch = lockEpoch;
+    const targetRowId = effectiveRowId;
+    const reqGen = historyReqGenRef.current + 1;
+    historyReqGenRef.current = reqGen;
+    setHistoryLoading(true);
+    setHistoryError(null);
+
+    const isHistoryScopeActive = (): boolean =>
+      mountedRef.current &&
+      scopeRef.current.lockEpoch === targetEpoch &&
+      scopeRef.current.rowId === targetRowId &&
+      historyReqGenRef.current === reqGen;
+
+    void client
+      .listBalanceObservations(targetRowId, HISTORY_FETCH_LIMIT)
+      .then((rows) => {
+        if (!isHistoryScopeActive()) {
+          return;
+        }
+        setHistoryRows(rows.slice(0, HISTORY_FETCH_LIMIT));
+      })
+      .catch((err) => {
+        if (!isHistoryScopeActive()) {
+          return;
+        }
+        if (isLockedIpcError(err)) {
+          onLockedError();
+          return;
+        }
+        setHistoryRows([]);
+        setHistoryError(t("drawer-history-error"));
+      })
+      .finally(() => {
+        if (isHistoryScopeActive()) {
+          setHistoryLoading(false);
+        }
+      });
+  }, [
+    client,
+    effectiveRowId,
+    effectiveRowVersion,
+    effectiveRowBalanceMinor,
+    effectiveRowLastChecked,
+    lockEpoch,
+    historyReloadNonce,
+    onLockedError,
+    t,
+  ]);
+
+  const sparkline = useMemo(() => buildSparklineGeometry(historyRows), [historyRows]);
+  const historyWithDelta = useMemo(
+    () => computeHistoryRowsWithDelta(historyRows),
+    [historyRows],
+  );
 
   if (!row || !effectiveRow) {
     return null;
@@ -393,6 +579,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       } else {
         const nextScale = res.row.currency_scale ?? defaultCurrencyScale(res.row.currency);
         setBalanceDraft(minorUnitsToEditableString(res.row.balance_minor, nextScale));
+        setHistoryReloadNonce((n) => n + 1);
         pushToast({
           kind: "success",
           text:
@@ -458,6 +645,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           }),
         );
       } else {
+        setHistoryReloadNonce((n) => n + 1);
         pushToast({
           kind: "success",
           text: t("drawer-balance-confirmed", { name: res.row.name }),
@@ -785,6 +973,140 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
             <div className="field-hint" data-testid="drawer-quick-balance-closed-hint">
               {t("drawer-quick-balance-closed")}
             </div>
+          )}
+        </section>
+
+        {/* Recent Balance Observations History & Sparkline */}
+        <section className="drawer-history-section" data-testid="drawer-balance-history">
+          <div className="drawer-history-header">
+            <strong>{t("drawer-history-heading")}</strong>
+            {historyRows.length > 0 && (
+              <span className="field-hint mono-num">{historyRows.length}</span>
+            )}
+          </div>
+
+          {historyLoading && historyRows.length === 0 && !historyError && (
+            <div className="field-hint" data-testid="drawer-history-loading">
+              {t("drawer-history-loading")}
+            </div>
+          )}
+
+          {historyError && (
+            <div className="field-error" role="status" data-testid="drawer-history-error">
+              {historyError}
+            </div>
+          )}
+
+          {!historyLoading && !historyError && historyRows.length === 0 && (
+            <div className="field-hint" data-testid="drawer-history-empty">
+              {t("drawer-history-empty")}
+            </div>
+          )}
+
+          {historyRows.length > 0 && (
+            <>
+              {maskAmounts ? (
+                <div
+                  className="drawer-sparkline-masked"
+                  data-testid="drawer-balance-sparkline-masked"
+                >
+                  {t("drawer-history-masked")}
+                </div>
+              ) : (
+                sparkline && (
+                  <div className="drawer-sparkline-wrap">
+                    <svg
+                      className="drawer-sparkline"
+                      viewBox={`0 0 ${SPARKLINE_WIDTH} ${SPARKLINE_HEIGHT}`}
+                      preserveAspectRatio="none"
+                      role="img"
+                      aria-label={t("drawer-history-sparkline-label", {
+                        count: sparkline.pointCount,
+                      })}
+                      data-testid="drawer-balance-sparkline"
+                    >
+                      <path className="drawer-sparkline-area" d={sparkline.areaPath} />
+                      <polyline
+                        className="drawer-sparkline-line"
+                        points={sparkline.polylinePoints}
+                      />
+                      <circle
+                        className="drawer-sparkline-dot"
+                        cx={sparkline.lastX}
+                        cy={sparkline.lastY}
+                        r={3}
+                      />
+                    </svg>
+                  </div>
+                )
+              )}
+
+              <table className="drawer-history-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("drawer-history-col-date")}</th>
+                    <th scope="col">{t("drawer-history-col-balance")}</th>
+                    <th scope="col">{t("drawer-history-col-change")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(historyExpanded
+                    ? historyWithDelta
+                    : historyWithDelta.slice(0, HISTORY_DEFAULT_VISIBLE)
+                  ).map(({ obs, deltaMinor }) => {
+                    const obsCurrency = obs.currency_code || effectiveRow.currency;
+                    const obsScale =
+                      obsCurrency === effectiveRow.currency
+                        ? scale
+                        : defaultCurrencyScale(obsCurrency);
+                    let deltaText = "-";
+                    let deltaClass = "mono-num drawer-history-delta--flat";
+                    if (maskAmounts) {
+                      deltaText = t("secret-masked");
+                      deltaClass = "mono-num amount-masked";
+                    } else if (deltaMinor !== null) {
+                      if (deltaMinor > 0n) {
+                        deltaText = `+${formatMoney(deltaMinor.toString(), obsCurrency, obsScale)}`;
+                        deltaClass = "mono-num drawer-history-delta--up";
+                      } else if (deltaMinor < 0n) {
+                        deltaText = `-${formatMoney((-deltaMinor).toString(), obsCurrency, obsScale)}`;
+                        deltaClass = "mono-num drawer-history-delta--down";
+                      } else {
+                        deltaText = formatMoney("0", obsCurrency, obsScale);
+                        deltaClass = "mono-num drawer-history-delta--flat";
+                      }
+                    }
+
+                    return (
+                      <tr key={obs.id} data-testid={`drawer-history-row-${obs.id}`}>
+                        <td className="mono-num">{formatDate(obs.as_of)}</td>
+                        <td className={maskAmounts ? "mono-num amount-masked" : "mono-num"}>
+                          {maskAmounts
+                            ? t("secret-masked")
+                            : formatMoney(obs.amount_minor ?? null, obsCurrency, obsScale)}
+                        </td>
+                        <td className={deltaClass}>{deltaText}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {historyWithDelta.length > HISTORY_DEFAULT_VISIBLE && (
+                <button
+                  type="button"
+                  className="btn-sm drawer-history-toggle"
+                  data-testid="drawer-history-toggle"
+                  onClick={() => setHistoryExpanded((prev) => !prev)}
+                >
+                  {historyExpanded
+                    ? t("drawer-history-show-less")
+                    : t("drawer-history-show-more", {
+                        count: historyWithDelta.length - HISTORY_DEFAULT_VISIBLE,
+                      })}
+                </button>
+              )}
+            </>
           )}
         </section>
 

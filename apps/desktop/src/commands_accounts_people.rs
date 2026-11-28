@@ -240,7 +240,53 @@ impl fmt::Debug for UpdatePersonPatch {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalanceObservationDto {
+    pub id: i64,
+    pub account_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount_minor: Option<String>,
+    pub currency_code: String,
+    pub as_of: String,
+    pub recorded_at: i64,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correction_of: Option<i64>,
+}
+
+impl From<caishen_core::BalanceObservationRecord> for BalanceObservationDto {
+    fn from(r: caishen_core::BalanceObservationRecord) -> Self {
+        Self {
+            id: r.id,
+            account_id: r.account_id,
+            amount_minor: r.amount_minor.map(|v| v.to_string()),
+            currency_code: r.currency_code,
+            as_of: r.as_of.to_string(),
+            recorded_at: r.recorded_at,
+            source: r.source,
+            correction_of: r.correction_of,
+        }
+    }
+}
+
 impl DesktopService {
+    pub fn list_balance_observations(
+        &self,
+        account_id: i64,
+        limit: Option<usize>,
+    ) -> Result<Vec<BalanceObservationDto>, IpcError> {
+        if let Some(res) = self.try_hosted_with("list_balance_observations", || {
+            json!({
+                "account_id": account_id,
+                "limit": limit,
+            })
+        }) {
+            return res;
+        }
+        let rows = self.with_book_read(|book| book.list_balance_observations(account_id, limit))?;
+        Ok(rows.into_iter().map(BalanceObservationDto::from).collect())
+    }
+
     // ---- Account Notes & Lifecycle (6) ----
 
     pub fn update_account_notes(
@@ -456,6 +502,7 @@ impl DesktopService {
 }
 
 desktop_commands! {
+    list_balance_observations(account_id: i64, limit: Option<usize>) -> Vec<BalanceObservationDto>;
     update_account_notes(account_id: i64, notes: Option<String>, expected_version: i64) -> AccountRowDto;
     update_account(account_id: i64, patch: UpdateAccountPatch) -> AccountRowDto;
     set_account_secret_note(account_id: i64, secret_note: Option<String>, expected_version: i64) -> AccountRowDto;

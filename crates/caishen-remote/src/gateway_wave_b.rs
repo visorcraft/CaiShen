@@ -1,11 +1,12 @@
 use caishen_core::{
-    AccountOwnerInput, AccountRow, AuditLogEntry, AuditLogFilter, BookHealthReport,
-    BookSettingsSummary, Date, EducationCourseRow, EducationFundingCurrencyTotals,
-    EducationFundingRow, EducationOverview, EducationPersonSummary, EducationProfileRow,
-    NewEducationCourse, NewEducationFunding, NewEducationProfile, NewSignupBonus,
-    NewSignupBonusRequirement, Patch, PersonDetail, SignupBonusRequirementView, SignupBonusView,
-    UpdateAccount, UpdateBookSettings, UpdateEducationCourse, UpdateEducationFunding,
-    UpdateEducationProfile, UpdatePerson, UpdateSignupBonus, UpsertSignupBonusRequirement,
+    AccountOwnerInput, AccountRow, AuditLogEntry, AuditLogFilter, BalanceObservationRecord,
+    BookHealthReport, BookSettingsSummary, Date, EducationCourseRow,
+    EducationFundingCurrencyTotals, EducationFundingRow, EducationOverview,
+    EducationPersonSummary, EducationProfileRow, NewEducationCourse, NewEducationFunding,
+    NewEducationProfile, NewSignupBonus, NewSignupBonusRequirement, Patch, PersonDetail,
+    SignupBonusRequirementView, SignupBonusView, UpdateAccount, UpdateBookSettings,
+    UpdateEducationCourse, UpdateEducationFunding, UpdateEducationProfile, UpdatePerson,
+    UpdateSignupBonus, UpsertSignupBonusRequirement,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -245,12 +246,42 @@ fn education_overview_dto(o: EducationOverview) -> Value {
     })
 }
 
+fn balance_observation_dto(r: BalanceObservationRecord) -> Value {
+    json!({
+        "id": r.id,
+        "account_id": r.account_id,
+        "amount_minor": opt_minor_str(r.amount_minor),
+        "currency_code": r.currency_code,
+        "as_of": r.as_of.to_string(),
+        "recorded_at": r.recorded_at,
+        "source": r.source,
+        "correction_of": r.correction_of,
+    })
+}
+
 pub(crate) fn dispatch_wave_b(
     client: &Client,
     command: &str,
     args: ZeroizeJsonGuard,
 ) -> Result<Value, RemoteIpcError> {
     match command {
+        "list_balance_observations" => {
+            let account_id = req_i64(&args, "account_id")?;
+            let limit = match opt_i64(&args, "limit") {
+                Some(n) if n < 0 => return Err(RemoteIpcError::new("invalid_constraint")),
+                Some(n) => Some(n as usize),
+                None => None,
+            };
+            let rows: Vec<BalanceObservationRecord> = client
+                .rpc(
+                    "list_balance_observations",
+                    json!({ "account_id": account_id, "limit": limit }),
+                )
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(
+                rows.into_iter().map(balance_observation_dto).collect(),
+            ))
+        }
         // ---- Account Notes & Lifecycle (6) ----
         "update_account_notes" => {
             let row: AccountRow = client

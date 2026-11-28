@@ -280,6 +280,17 @@ export interface NavCountsDto {
   net_worth_count: number;
 }
 
+export interface BalanceObservationDto {
+  id: number;
+  account_id: number;
+  amount_minor?: MinorUnitsString | null;
+  currency_code: string;
+  as_of: string;
+  recorded_at: number;
+  source: string;
+  correction_of?: number | null;
+}
+
 export type BalanceEditDto =
   | {
       kind: "set";
