@@ -239,6 +239,12 @@ export interface MessageVariableMap {
   "footer-card-pending": undefined;
   "footer-card-annual-fee": undefined;
   "footer-card-utilization": undefined;
+  "footer-staleness-aria": undefined;
+  "footer-staleness-fresh-count": { count: number };
+  "footer-staleness-aging-count": { count: number };
+  "footer-staleness-stale-count": { count: number };
+  "footer-staleness-unknown-count": { count: number };
+  "footer-review-gaps-btn": { count: number };
   "snapshot-title": undefined;
   "snapshot-as-of": { date: string };
   "snapshot-total": undefined;

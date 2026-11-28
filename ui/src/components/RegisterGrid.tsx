@@ -1030,6 +1030,7 @@ export interface RegisterGridProps {
   lockEpoch?: number;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
+  onOpenNeedsReview?: () => void;
   onAddAccount?: () => void;
   onRowRender?: (rowId: number) => void;
 }
@@ -1077,6 +1078,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   lockEpoch = 0,
   onOpenCustomColumns,
   onOpenAttachments,
+  onOpenNeedsReview,
   onAddAccount,
   onRowRender,
 }: RegisterGridProps) {
@@ -3573,6 +3575,8 @@ export const RegisterGrid = memo(function RegisterGrid({
         activePersonName={activePerson?.preferred_name ?? null}
         showCardTotals={registerTab === "cards"}
         today={today}
+        maskAmounts={maskAmounts}
+        onOpenNeedsReview={onOpenNeedsReview}
       />
     </div>
   );

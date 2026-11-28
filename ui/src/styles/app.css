@@ -13240,3 +13240,195 @@ input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
 }
+
+/* ============================================================================
+ * Footer Proportional Staleness Mini-Bar & Clickable Needs-Review Gap Pill
+ * ============================================================================ */
+
+.footer-staleness-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding-top: var(--space-s);
+  border-top: 1px solid var(--separator);
+}
+
+.footer-staleness-track {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-2);
+  gap: 1px;
+}
+
+.footer-stale-seg {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  transition: width 160ms ease;
+}
+
+.footer-stale-seg--fresh {
+  background: var(--status-fresh-text);
+}
+
+.footer-stale-seg--aging {
+  background: var(--status-aging-text);
+}
+
+.footer-stale-seg--stale {
+  background: var(--status-stale-text);
+}
+
+.footer-stale-seg--unknown {
+  background: var(--status-unknown-text);
+}
+
+.footer-staleness-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-s) var(--space-m);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.footer-stale-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.footer-stale-legend-item--zero {
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+
+.footer-stale-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.footer-stale-dot--fresh {
+  background: var(--status-fresh-text);
+}
+
+.footer-stale-dot--aging {
+  background: var(--status-aging-text);
+}
+
+.footer-stale-dot--stale {
+  background: var(--status-stale-text);
+}
+
+.footer-stale-dot--unknown {
+  background: var(--status-unknown-text);
+}
+
+.footer-review-gap-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--status-stale-border);
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.footer-review-gap-btn:hover {
+  border-color: var(--status-stale-text);
+  background: color-mix(in srgb, var(--status-stale-bg) 75%, var(--status-stale-text) 25%);
+}
+
+.footer-review-gap-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:root[data-motion="reduced"] .footer-stale-seg,
+:root[data-motion="reduced"] .footer-review-gap-btn {
+  transition: none;
+}
+
+:root[data-contrast="high"] .footer-staleness-track {
+  border: 1px solid var(--text-primary);
+  height: 8px;
+}
+
+:root[data-contrast="high"] .footer-review-gap-btn {
+  border-width: 2px;
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .footer-staleness-track {
+    forced-color-adjust: none;
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .footer-stale-seg--fresh {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .footer-stale-seg--aging {
+    forced-color-adjust: none;
+    background: repeating-linear-gradient(
+      45deg,
+      CanvasText,
+      CanvasText 2px,
+      Canvas 2px,
+      Canvas 4px
+    );
+  }
+
+  .footer-stale-seg--stale {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .footer-stale-seg--unknown {
+    forced-color-adjust: none;
+    background: repeating-linear-gradient(
+      -45deg,
+      GrayText,
+      GrayText 2px,
+      Canvas 2px,
+      Canvas 4px
+    );
+  }
+
+  .footer-stale-dot {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+
+  .footer-review-gap-btn {
+    forced-color-adjust: auto;
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+
+  .footer-review-gap-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

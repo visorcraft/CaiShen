@@ -4,6 +4,95 @@ import { computeUtilizationDecimalString, parseStrictBigInt } from "@/i18n/forma
 import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
 import { localizeSnapshotBucket } from "./StalenessBadge";
 
+export interface StalenessDistribution {
+  fresh: number;
+  aging: number;
+  stale: number;
+  unknown: number;
+  total: number;
+  needsAttention: number;
+  freshPct: number;
+  agingPct: number;
+  stalePct: number;
+  unknownPct: number;
+}
+
+/**
+ * Pure helper computing exact counts and largest-remainder integer percentages
+ * across fresh, aging, stale, and unknown account rows.
+ */
+export function computeStalenessDistribution(
+  rows: readonly AccountRowDto[],
+): StalenessDistribution {
+  let fresh = 0;
+  let aging = 0;
+  let stale = 0;
+  let unknown = 0;
+
+  for (const row of rows) {
+    switch (row.staleness) {
+      case "fresh":
+        fresh += 1;
+        break;
+      case "aging":
+        aging += 1;
+        break;
+      case "stale":
+        stale += 1;
+        break;
+      default:
+        unknown += 1;
+        break;
+    }
+  }
+
+  const total = rows.length;
+  const needsAttention = stale + unknown;
+
+  if (total === 0) {
+    return {
+      fresh: 0,
+      aging: 0,
+      stale: 0,
+      unknown: 0,
+      total: 0,
+      needsAttention: 0,
+      freshPct: 0,
+      agingPct: 0,
+      stalePct: 0,
+      unknownPct: 0,
+    };
+  }
+
+  const counts = [fresh, aging, stale, unknown];
+  const floors = counts.map((c) => Math.floor((c * 100) / total));
+  const remainders = counts.map((c, idx) => ({
+    idx,
+    rem: (c * 100) % total,
+  }));
+  let remaining = 100 - (floors[0]! + floors[1]! + floors[2]! + floors[3]!);
+  remainders.sort((a, b) => b.rem - a.rem || a.idx - b.idx);
+  for (let i = 0; i < remaining; i += 1) {
+    const target = remainders[i];
+    if (target) {
+      floors[target.idx] = floors[target.idx]! + 1;
+    }
+  }
+
+  return {
+    fresh,
+    aging,
+    stale,
+    unknown,
+    total,
+    needsAttention,
+    freshPct: floors[0]!,
+    agingPct: floors[1]!,
+    stalePct: floors[2]!,
+    unknownPct: floors[3]!,
+  };
+}
+
 export interface FooterAndSnapshotProps {
   footer: FooterDto;
   snapshot?: SnapshotDto | null;
@@ -14,6 +103,8 @@ export interface FooterAndSnapshotProps {
   activePersonName?: string | null;
   showCardTotals?: boolean;
   today?: string | null;
+  maskAmounts?: boolean;
+  onOpenNeedsReview?: () => void;
 }
 
 /**
@@ -53,14 +144,20 @@ export interface SnapshotSummaryBarProps {
   snapshot?: SnapshotDto | null;
   reportingCurrency: string;
   reportingScale: number;
+  maskAmounts?: boolean;
 }
 
 export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
   snapshot,
   reportingCurrency,
   reportingScale,
+  maskAmounts = false,
 }: SnapshotSummaryBarProps) {
   const { t, formatMoney, formatDate } = useI18n();
+  const snapshotTotalClass = maskAmounts
+    ? "mono-num snapshot-total-value amount-masked"
+    : "mono-num snapshot-total-value";
+  const snapshotBucketClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
   return (
     <div className="snapshot-bar" data-testid="snapshot-summary">
@@ -71,7 +168,7 @@ export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
             <span className="field-hint">
               {t("snapshot-as-of", { date: formatDate(snapshot.as_of) })}
             </span>
-            <span className="mono-num snapshot-total-value" data-testid="snapshot-total">
+            <span className={snapshotTotalClass} data-testid="snapshot-total">
               {t("snapshot-total")}:{" "}
               {formatMoney(snapshot.total_minor, reportingCurrency, reportingScale)}
             </span>
@@ -83,7 +180,7 @@ export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
           </div>
           <div className="snapshot-buckets">
             {snapshot.buckets.map((b) => (
-              <span key={b.bucket} className="mono-num">
+              <span key={b.bucket} className={snapshotBucketClass}>
                 {localizeSnapshotBucket(b.bucket, t)}:{" "}
                 {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
               </span>
@@ -107,8 +204,13 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   activePersonName,
   showCardTotals = false,
   today = null,
+  maskAmounts = false,
+  onOpenNeedsReview,
 }: FooterAndSnapshotProps) {
   const { t, formatMoney, formatPercent } = useI18n();
+  const maskedMetricClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
+
+  const stalenessDist = useMemo(() => computeStalenessDistribution(rows), [rows]);
 
   const hasCardData = useMemo(
     () =>
@@ -146,7 +248,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
       <div className="footer-metrics">
         <div className="metric-item" data-testid="footer-visible-total">
           <span className="metric-label">{t("footer-visible-total")}</span>
-          <span className="metric-value">
+          <span className={maskedMetricClass}>
             {formatMoney(footer.visible_total_minor, reportingCurrency, reportingScale)}
           </span>
         </div>
@@ -154,7 +256,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
         {isFiltered && (
           <div className="metric-item" data-testid="footer-household-total">
             <span className="metric-label">{t("footer-household-total")}</span>
-            <span className="metric-value">
+            <span className={maskedMetricClass}>
               {formatMoney(footer.household_total_minor, reportingCurrency, reportingScale)}
             </span>
           </div>
@@ -165,7 +267,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
             <span className="metric-label">
               {t("footer-person-share", { person: activePersonName })}
             </span>
-            <span className="metric-value">
+            <span className={maskedMetricClass}>
               {formatMoney(footer.person_share_minor, reportingCurrency, reportingScale)}
             </span>
           </div>
@@ -182,34 +284,114 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
           <>
             <div className="metric-item" data-testid="footer-card-limit">
               <span className="metric-label">{t("footer-card-limit")}</span>
-              <span className="metric-value">
+              <span className={maskedMetricClass}>
                 {formatMoney(footer.credit_limit_total_minor, reportingCurrency, reportingScale)}
               </span>
             </div>
             <div className="metric-item" data-testid="footer-card-pending">
               <span className="metric-label">{t("footer-card-pending")}</span>
-              <span className="metric-value">
+              <span className={maskedMetricClass}>
                 {formatMoney(footer.pending_total_minor, reportingCurrency, reportingScale)}
               </span>
             </div>
             <div className="metric-item" data-testid="footer-card-annual-fee">
               <span className="metric-label">{t("footer-card-annual-fee")}</span>
-              <span className="metric-value">
+              <span className={maskedMetricClass}>
                 {formatMoney(footer.annual_fee_total_minor, reportingCurrency, reportingScale)}
               </span>
             </div>
             <div className="metric-item" data-testid="footer-card-utilization">
               <span className="metric-label">{t("footer-card-utilization")}</span>
-              <span className="metric-value">{formatPercent(aggregateUtilization)}</span>
+              <span className={maskedMetricClass}>{formatPercent(aggregateUtilization)}</span>
             </div>
           </>
         )}
       </div>
 
+      {stalenessDist.total > 0 && (
+        <div
+          className="footer-staleness-wrap"
+          data-testid="footer-staleness-bar"
+          aria-label={t("footer-staleness-aria")}
+        >
+          <div className="footer-staleness-track" aria-hidden="true">
+            {stalenessDist.fresh > 0 && (
+              <span
+                className="footer-stale-seg footer-stale-seg--fresh"
+                style={{ width: `${stalenessDist.freshPct}%` }}
+                data-count={stalenessDist.fresh}
+                data-pct={stalenessDist.freshPct}
+              />
+            )}
+            {stalenessDist.aging > 0 && (
+              <span
+                className="footer-stale-seg footer-stale-seg--aging"
+                style={{ width: `${stalenessDist.agingPct}%` }}
+                data-count={stalenessDist.aging}
+                data-pct={stalenessDist.agingPct}
+              />
+            )}
+            {stalenessDist.stale > 0 && (
+              <span
+                className="footer-stale-seg footer-stale-seg--stale"
+                style={{ width: `${stalenessDist.stalePct}%` }}
+                data-count={stalenessDist.stale}
+                data-pct={stalenessDist.stalePct}
+              />
+            )}
+            {stalenessDist.unknown > 0 && (
+              <span
+                className="footer-stale-seg footer-stale-seg--unknown"
+                style={{ width: `${stalenessDist.unknownPct}%` }}
+                data-count={stalenessDist.unknown}
+                data-pct={stalenessDist.unknownPct}
+              />
+            )}
+          </div>
+          <div className="footer-staleness-legend">
+            <span
+              className={`footer-stale-legend-item mono-num${stalenessDist.fresh === 0 ? " footer-stale-legend-item--zero" : ""}`}
+            >
+              <span className="footer-stale-dot footer-stale-dot--fresh" aria-hidden="true" />
+              {t("footer-staleness-fresh-count", { count: stalenessDist.fresh })}
+            </span>
+            <span
+              className={`footer-stale-legend-item mono-num${stalenessDist.aging === 0 ? " footer-stale-legend-item--zero" : ""}`}
+            >
+              <span className="footer-stale-dot footer-stale-dot--aging" aria-hidden="true" />
+              {t("footer-staleness-aging-count", { count: stalenessDist.aging })}
+            </span>
+            <span
+              className={`footer-stale-legend-item mono-num${stalenessDist.stale === 0 ? " footer-stale-legend-item--zero" : ""}`}
+            >
+              <span className="footer-stale-dot footer-stale-dot--stale" aria-hidden="true" />
+              {t("footer-staleness-stale-count", { count: stalenessDist.stale })}
+            </span>
+            <span
+              className={`footer-stale-legend-item mono-num${stalenessDist.unknown === 0 ? " footer-stale-legend-item--zero" : ""}`}
+            >
+              <span className="footer-stale-dot footer-stale-dot--unknown" aria-hidden="true" />
+              {t("footer-staleness-unknown-count", { count: stalenessDist.unknown })}
+            </span>
+            {onOpenNeedsReview && stalenessDist.needsAttention > 0 && (
+              <button
+                type="button"
+                className="footer-review-gap-btn"
+                data-testid="footer-review-gap-btn"
+                onClick={onOpenNeedsReview}
+              >
+                {t("footer-review-gaps-btn", { count: stalenessDist.needsAttention })}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <SnapshotSummaryBar
         snapshot={snapshot}
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
+        maskAmounts={maskAmounts}
       />
     </section>
   );

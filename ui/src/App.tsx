@@ -1958,6 +1958,7 @@ function AppInner({
                 lockEpoch={lockEpoch}
                 onOpenCustomColumns={session.handleOpenCustomColumns}
                 onOpenAttachments={session.handleOpenAttachments}
+                onOpenNeedsReview={() => handleNavigateScreen("needs-review")}
                 onAddAccount={canQuickAddAccount ? openAddAccount : undefined}
               />
             )}
